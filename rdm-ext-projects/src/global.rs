@@ -51,11 +51,6 @@ pub fn set_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()
             config.remote.get_or_insert_with(Default::default).default = Some(value.to_string());
         }
         "default_branch" => config.default_branch = Some(value.to_string()),
-        "max_refutations" => {
-            config.max_refutations = Some(
-                rdm_core::config::parse_max_refutations(key, value).map_err(|e| e.to_string())?,
-            );
-        }
         "server.access.user_header" => {
             access(config).user_header = Some(header_name(key, value)?);
         }

@@ -30,9 +30,20 @@ rdm review show <review-id> --format json {proj_flag}
 
 Read the review's summary (`body`) **before** touching any comment: it carries the reviewer's overall intent, and each comment is an instance of that intent, not an isolated request. The JSON also carries, per comment, the stored `anchor` (a tagged union on `anchor_type`) and a computed `resolution`.
 
-### 3. Dispatch each open comment on its anchor
+### 3. Decide what each open comment asks for, then find its place
 
-For each comment with `status: open`, branch on the anchor:
+A comment written by a plan review starts with header lines. Its `disposition:` line says what the comment is, and so what to do:
+
+| `disposition` | What to do |
+|---|---|
+| `confirmed` | A refuter checked it and quotes the passages under `Evidence:`. Fix the document. When you hold that the **rule** it cites is wrong, or does not apply here, do not work around it: close the comment `wont-fix` with your reason (step 7). The next review reads that as a dispute, and a person decides if the rule is still broken. |
+| `could-not-run` | Nobody could check it. Check it yourself by reading, then fix the document or answer with what you found. |
+| `observation`, `correction` | A remark that holds nothing back. Apply it when the change is small and improves the document; otherwise close it `wont-fix` with the reason. |
+| `gate` | It says why the review escalated or failed. Leave it open; a person answers it. |
+
+A comment with a line `Contradicts: the recorded Intent` is a person's decision, whatever its disposition: leave it **open** with the question as your reply (step 6), unless a person's reply on it already decides it. A comment with no such header is a person's: do what it asks. One whose header starts with `severity:` is from an older review: read it like a person's.
+
+For each comment with `status: open` that asks for an edit, branch on the anchor to find the place:
 
 - **`anchor_type: text-quote`, `resolution.state: resolved`** — the quoted span was located. `resolution.range_start`/`range_end` index the body version named by `resolution.body`: `original` means the document as of the review's `created_commit` (re-read it with `--at <created_commit>` if needed), `current` means the document at HEAD. Make the targeted edit at that span.
 - **`anchor_type: text-quote`, `resolution.state: drifted`** — the document changed since the review; the range indexes the `created_commit` body, and `resolution.quote` is the text the reviewer saw. If you can confidently map the intent onto the current text, edit it and note the drift in your reply. If not, do **not** guess — go to step 6.
@@ -78,9 +89,9 @@ rdm review update <review-id> --comment <n> --status addressed --applied-commit 
 
 Always pass `--applied-commit` explicitly with the SHA captured in step 4 — never a later HEAD, which may be a review-file-only commit. `--applied-commit` takes the commit that made the change, in whichever repository it landed (the source repo or the plan repo); rdm finds which one holds it and records that on the comment. When the reply cites a specific implementation location the comment was about, use a pinned `rdm:src/<path>@<sha>#Lline` link instead of a bare `file:line` — an `rdm:src/` link always pins a **source-repo** revision (`git rev-parse HEAD` in that checkout), which is not the SHA from step 4 when that commit was a plan-repo document edit; omit `@<sha>` to fall back to the item's own stamped `commit` field when you don't have a source-repo checkout at hand.
 
-### 6. Ambiguous comment or anchor drifted beyond recovery
+### 6. Ambiguous comment, a person's decision, or anchor drifted beyond recovery
 
-Set a reply asking for clarification, leave the comment **open** (no `--status`), and continue with the remaining comments:
+Set a reply asking for clarification or for the decision, leave the comment **open** (no `--status`), and continue with the remaining comments:
 
 ```bash
 rdm review update <review-id> --comment <n> --reply "The quoted text changed since the review — did you mean X or Y?" {proj_flag}
@@ -102,7 +113,7 @@ When **no comments remain open**:
 rdm review update <review-id> --state addressed {proj_flag}
 ```
 
-If any comment was left open for clarification, **leave the review submitted** (the transition would be refused anyway) and report the open comment ids and the questions you asked.
+If any comment was left open for clarification or a decision, **leave the review submitted** (the transition would be refused anyway) and report the open comment ids and the questions you asked.
 
 ## Guidelines
 

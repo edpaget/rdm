@@ -74,20 +74,27 @@ fn git_root() -> TempDir {
 #[test]
 fn config_get_project_is_not_taken_from_rdm_project() {
     let repo = Repo::new();
-    repo.ok(&["config", "set", "max_refutations", "3", "--project", "acme"]);
+    repo.ok(&[
+        "config",
+        "set",
+        "default_branch",
+        "trunk",
+        "--project",
+        "acme",
+    ]);
     let scoped = repo.ok(&[
         "config",
         "get",
-        "max_refutations",
+        "default_branch",
         "--raw",
         "--project",
         "acme",
     ]);
-    assert_eq!(scoped, "3\n");
+    assert_eq!(scoped, "trunk\n");
     let unscoped = stdout_of(
         repo.cmd()
             .env("RDM_PROJECT", "acme")
-            .args(["config", "get", "max_refutations", "--raw"]),
+            .args(["config", "get", "default_branch", "--raw"]),
         0,
     );
     assert_ne!(unscoped, scoped);
@@ -121,15 +128,15 @@ fn config_set_writes_an_rdm_toml_only_at_a_git_root() {
     let config = TempDir::new().unwrap();
     let git = git_root();
     stdout_of(
-        rdm(git.path(), config.path()).args(["config", "set", "max_refutations", "4"]),
+        rdm(git.path(), config.path()).args(["config", "set", "default_branch", "trunk"]),
         0,
     );
     let written = std::fs::read_to_string(git.path().join("rdm.toml")).unwrap();
-    assert!(written.contains("max_refutations = 4"), "{written}");
+    assert!(written.contains("default_branch = \"trunk\""), "{written}");
 
     let bare = TempDir::new().unwrap();
     stdout_of(
-        rdm(bare.path(), config.path()).args(["config", "set", "max_refutations", "4"]),
+        rdm(bare.path(), config.path()).args(["config", "set", "default_branch", "trunk"]),
         1,
     );
     assert_eq!(std::fs::read_dir(bare.path()).unwrap().count(), 0);

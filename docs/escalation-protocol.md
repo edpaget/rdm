@@ -31,6 +31,9 @@ can decide for itself:
 |------|---------|
 | **Ambiguous / untestable AC** | An acceptance criterion that can be read two ways, or that names no observable outcome. |
 | **Architectural / design decision with no clear default** | Two defensible designs with materially different consequences and nothing in the phase that picks one. |
+| **Contradicted Intent** | A plan review confirmed that the plan pursues a recorded non-goal, or excludes something the roadmap's Intent asks for. |
+| **Disputed architecture rule** | A plan breaks the same architecture rule in two review rounds, or its planner closed the finding `wont-fix` with a reason. |
+| **Unchecked claim** | Nobody could check a review finding that would have held the work back. |
 | **Exhausted budget** | The bounded plan-revise or rework-retry budget ran out without converging (see *Budgets*). |
 | **Hard blocker** | A missing dependency, an external credential, or a requirement that conflicts with another phase — work cannot proceed at all. |
 
@@ -57,7 +60,7 @@ original plan → review → revise 1 → review → revise 2 → review → esc
 
 A budget of N means N revisions **after** the original attempt, i.e. N + 1 plan
 attempts in total. The loop breaks early the moment a review comes back with no
-blocking findings. If the plan still does not satisfy the AC after the last
+`confirmed` finding, and when a review escalates. If the plan still does not satisfy the AC after the last
 revision, escalate (stage `plan`) rather than revising again.
 
 ### 2. Code-rework budget = 2 — in-run, per dispatch

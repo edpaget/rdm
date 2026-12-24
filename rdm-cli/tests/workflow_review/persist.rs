@@ -10,8 +10,8 @@ use crate::plan_fixture::{PlanRepo, hermetic};
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Js, Lib, Outcome, Reply, defect, merge, observation, run_real, structural,
-    violation,
+    Agent, Failure, Js, Lib, Outcome, broken_step, contradiction, defect, merge, missing_citation,
+    observation, run_real, structural, violation,
 };
 
 pub(crate) const PROJECT: &str = "persist-verify";
@@ -157,87 +157,10 @@ fn verdict_map_and_unknown_outcome_throws() {
     });
 }
 
+/// A finding's header: every disposition a review writes comes back with the
+/// kind, the verdict, the rule and the prose it was written with.
 #[test]
 fn comment_header_round_trip() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let keys = js.get("PERSIST_HEADER_KEYS")?;
-        let keys: Vec<String> = keys
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|k| k.as_str().map(str::to_owned))
-            .collect();
-        let matrix = [
-            json!({ "id": "g1", "concern": "specification", "severity": "blocking", "confidence": 90, "what_fails": "plain" }),
-            json!({ "id": "n1", "concern": "scope", "severity": "suggestion", "confidence": 75, "what_fails": "ng", "unrefuted": true, "unrefutedReason": "non-gating" }),
-            json!({ "id": "b1", "concern": "architectural-fit", "severity": "concern", "confidence": 80, "what_fails": "bg", "unrefuted": true, "unrefutedReason": "budget" }),
-            json!({ "id": "e1", "concern": "specification", "severity": "blocking", "confidence": 99, "what_fails": "line one\nline two", "refuterError": true }),
-        ];
-        for f in matrix {
-            let body = js.call("formatCommentBody", vec![f.clone()])?;
-            let text = body.as_str().unwrap_or_default();
-            let lines: Vec<&str> = text.split('\n').collect();
-            for (i, key) in keys.iter().enumerate() {
-                check!(
-                    lines
-                        .get(i)
-                        .is_some_and(|l| l.starts_with(&format!("{key}: "))),
-                    "{}: header line {i} is `{key}: `: {text:?}",
-                    f["id"]
-                );
-            }
-            check_eq!(
-                lines.get(keys.len()).copied(),
-                Some(""),
-                "{}: a blank line separates header and prose",
-                f["id"]
-            );
-            let h = js.call("parseCommentHeader", vec![body.clone()])?;
-            check_eq!(h["severity"], f["severity"], "severity round-trips");
-            check_eq!(h["confidence"], f["confidence"], "confidence round-trips");
-            check_eq!(h["refuted"], json!(false), "refuted is always false");
-            let reason = f.get("unrefutedReason").cloned().unwrap_or(json!("none"));
-            check_eq!(
-                h["unrefutedReason"],
-                reason,
-                "unrefutedReason uses the `none` sentinel"
-            );
-            check_eq!(h["dimension"], f["concern"], "dimension round-trips");
-            check_eq!(h["findingId"], f["id"], "finding-id round-trips");
-            let disposition = match f["id"].as_str() {
-                Some("n1") => "non-gating",
-                Some("b1") => "budget",
-                Some("e1") => "refuter-crashed",
-                _ => "survived",
-            };
-            check_eq!(
-                h["disposition"],
-                json!(disposition),
-                "{}: a survivor's disposition is read off its markers",
-                f["id"]
-            );
-            let first = f["what_fails"]
-                .as_str()
-                .unwrap_or_default()
-                .split('\n')
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            check_eq!(
-                h["whatFails"],
-                json!(first),
-                "whatFails is recovered (first line)"
-            );
-        }
-        Ok(())
-    });
-}
-
-/// A code finding's header: every disposition a code review writes comes back
-/// with the kind, the verdict and the prose it was written with.
-#[test]
-fn code_comment_header_round_trip() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let verdict = |f: Value, verdict: &str, disposition: &str| {
@@ -258,10 +181,27 @@ fn code_comment_header_round_trip() {
             ),
             verdict(structural("f", json!({})), "confirmed", "confirmed"),
             observation("g", json!({ "disposition": "observation" })),
+            verdict(contradiction("h", json!({})), "confirmed", "confirmed"),
+            verdict(
+                missing_citation("i", "a file", json!({})),
+                "not-reproduced",
+                "not-reproduced",
+            ),
+            verdict(
+                broken_step("j", "docs/rules.md", json!({})),
+                "confirmed",
+                "confirmed",
+            ),
         ];
         for f in matrix {
             let id = &f["id"];
             let body = js.call("formatCommentBody", vec![f.clone(), json!("quote")])?;
+            let text = body.as_str().unwrap_or_default();
+            check_eq!(
+                text.lines().position(str::is_empty),
+                Some(6),
+                "{id}: a blank line after the six header lines: {text}"
+            );
             let h = js.call("parseCommentHeader", vec![body])?;
             let none = json!("none");
             for (key, want) in [
@@ -284,9 +224,15 @@ fn code_comment_header_round_trip() {
             for key in ["severity", "confidence", "refuted", "unrefutedReason"] {
                 check!(
                     rdm_devtools::workflow::member(&h, key).is_none(),
-                    "{id}: a code finding has no {key}: {h}"
+                    "{id}: no finding has a {key}: {h}"
                 );
             }
+            let rule = if f["kind"] == json!("violation") {
+                json!({ "source": "docs/rules.md", "anchor": "RULE-1", "kind": null })
+            } else {
+                Value::Null
+            };
+            check_eq!(h["rule"], rule, "{id}: the rule it cites");
         }
         Ok(())
     });
@@ -600,9 +546,18 @@ fn prior_round_and_findings_from_reviews() {
             json!([]),
             "unreadable -> no findings"
         );
+        let found = |id: &str, kind: &str, disposition: &str, what: &str| {
+            json!({ "id": id, "concern": "specification", "kind": kind, "disposition": disposition,
+                    "what_fails": what })
+        };
         let body = js.call(
             "formatCommentBody",
-            vec![json!({ "id": "p1", "concern": "specification", "severity": "blocking", "confidence": 91, "what_fails": "the backoff is unspecified" })],
+            vec![found(
+                "p1",
+                "defect",
+                "confirmed",
+                "the backoff is unspecified",
+            )],
         )?;
         let reviews = json!([
             { "id": "2026-01-01-0000-aaaa", "state": "submitted", "created": "2026-01-01T00:00:00Z", "comments": [{ "body": "a human note" }] },
@@ -612,7 +567,7 @@ fn prior_round_and_findings_from_reviews() {
         let prior = js.plan_call("priorFindingsFromReviews", vec![reviews.clone()])?;
         check_eq!(
             prior,
-            json!([{ "severity": "blocking", "concern": "specification", "what_fails": "the backoff is unspecified" }]),
+            json!([{ "kind": "defect", "concern": "specification", "what_fails": "the backoff is unspecified" }]),
             "only header-carrying comments of the latest review"
         );
         let reversed = json!([reviews[1], reviews[0]]);
@@ -625,11 +580,23 @@ fn prior_round_and_findings_from_reviews() {
         // reported as a finding then, so it is no prior finding now.
         let mut with_record = reviews.clone();
         for recorded in [
-            json!({ "id": "p2", "concern": "scope", "severity": "blocking", "confidence": 90, "what_fails": "a refuted claim", "disposition": "refuted" }),
-            json!({ "id": "p3", "concern": "scope", "severity": "concern", "confidence": 40, "what_fails": "an unsure claim", "disposition": "below-floor" }),
-            json!({ "id": "p4", "concern": "scope", "severity": "concern", "confidence": 90, "what_fails": "a closed claim", "disposition": "wont-fixed" }),
-            json!({ "id": "p2.correction", "concern": "scope", "severity": "suggestion", "confidence": 90, "what_fails": "a narrower claim",
-                    "disposition": "correction", "correctionOf": { "id": "p2", "disposition": "refuted", "what_fails": "a refuted claim" } }),
+            found(
+                "p2",
+                "defect",
+                "not-reproduced",
+                "a claim that did not hold",
+            ),
+            found("p4", "violation", "wont-fixed", "a closed claim"),
+            merge(&[
+                found(
+                    "p2.correction",
+                    "observation",
+                    "correction",
+                    "a narrower claim",
+                ),
+                json!({ "correctionOf": { "id": "p2", "disposition": "not-reproduced",
+                                          "what_fails": "a claim that did not hold" } }),
+            ]),
         ] {
             let body = js.call("formatCommentBody", vec![recorded])?;
             if let Some(comments) = with_record[1]["comments"].as_array_mut() {
@@ -645,34 +612,25 @@ fn prior_round_and_findings_from_reviews() {
     });
 }
 
+/// A code reviewer's broken rule with a quoted hunk, whose refuter answers
+/// `quote_ok` with `quote_ok`.
 fn quoted_agent(quote_ok: Option<bool>) -> Agent {
-    Agent::scripted(move |call| {
-        if call.label.starts_with("find:") {
-            if call.label.contains("specification") {
-                Reply::Value(
-                    json!({ "findings": [{ "id": "q1", "concern": "specification", "severity": "blocking", "confidence": 90,
-                    "what_fails": "the retry backoff strategy is unspecified", "quote": "retry with backoff" }] }),
-                )
-            } else {
-                Reply::Value(json!({ "findings": [] }))
-            }
-        } else {
-            let mut v = json!({ "refuted": false, "confidence": 95 });
-            if let Some(ok) = quote_ok {
-                v["quote_ok"] = json!(ok);
-            }
-            Reply::Value(v)
-        }
-    })
+    let found = violation(
+        "q1",
+        "docs/rules.md",
+        json!({ "quote": "retry with backoff" }),
+    );
+    let verdict = quote_ok.map_or(json!({}), |ok| json!({ "quote_ok": ok }));
+    Agent::planted(json!({ "correctness": [found] }), json!({ "q1": verdict }))
 }
 
 #[test]
 fn quote_ok_preserves_or_clears_quote() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let ctx = json!({ "target": "the plan" });
+        let ctx = json!({ "target": "the change" });
         for (ok, keeps) in [(Some(true), true), (None, true), (Some(false), false)] {
-            let out = js.review_ok("plan", &quoted_agent(ok), ctx.clone())?;
+            let out = js.review_ok("code", &quoted_agent(ok), ctx.clone())?;
             let f = crate::support::find(&out, "survivors", "q1")
                 .ok_or_else(|| Failure::Check(format!("quote_ok {ok:?} dropped the finding")))?;
             if keeps {
@@ -698,11 +656,11 @@ fn strip_quote_is_pure() {
         let mut js = Js::open(lib)?;
         let out = js.call(
             "stripQuote",
-            vec![json!({ "id": "x", "quote": "q", "severity": "blocking" })],
+            vec![json!({ "id": "x", "quote": "q", "kind": "defect" })],
         )?;
         check_eq!(
             out,
-            json!({ "id": "x", "severity": "blocking" }),
+            json!({ "id": "x", "kind": "defect" }),
             "the quote key is removed, the rest kept"
         );
         let none = js.call("stripQuote", vec![json!({ "id": "y" })])?;
@@ -711,34 +669,6 @@ fn strip_quote_is_pure() {
             json!({ "id": "y" }),
             "a quote-less finding comes back unchanged"
         );
-        Ok(())
-    });
-}
-
-#[test]
-fn quote_changes_refute_prompt() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let dims = js.call("resolveReviewers", vec![json!("plan")])?;
-        let dim = dims[0].clone();
-        let no_quote = json!({ "id": "f1", "concern": "specification", "severity": "blocking", "confidence": 90, "what_fails": "x" });
-        let mut with_quote = no_quote.clone();
-        with_quote["quote"] = json!("a verbatim span");
-        let ctx = json!({ "target": "t" });
-        let a = js.call(
-            "refutePrompt",
-            vec![json!("plan"), dim.clone(), no_quote.clone(), ctx.clone()],
-        )?;
-        let b = js.call(
-            "refutePrompt",
-            vec![json!("plan"), dim.clone(), with_quote, ctx.clone()],
-        )?;
-        check!(
-            a != b,
-            "a quote-carrying finding gets a different refuter prompt"
-        );
-        let again = js.call("refutePrompt", vec![json!("plan"), dim, no_quote, ctx])?;
-        check_eq!(a, again, "the refuter prompt is deterministic");
         Ok(())
     });
 }
@@ -859,10 +789,10 @@ fn ladder_lands_anchored_whole_doc_and_cleared_comments() {
         let mut js = Js::open(lib)?;
         let repo = seeded()?;
         let survivors = json!([
-            { "id": "a1", "concern": "specification", "severity": "blocking", "confidence": 90, "what_fails": "the backoff is unspecified",
+            { "id": "a1", "concern": "specification", "kind": "defect", "disposition": "confirmed", "what_fails": "the backoff is unspecified",
               "why": "no rule", "recommendation": "state it", "quote": "The retry backoff strategy is unspecified here." },
-            { "id": "w1", "concern": "scope", "severity": "concern", "confidence": 80, "what_fails": "scope creep" },
-            { "id": "c1", "concern": "architectural-fit", "severity": "concern", "confidence": 85, "what_fails": "a stale quote was cleared by the refuter" }
+            { "id": "w1", "concern": "scope", "kind": "observation", "what_fails": "scope creep" },
+            { "id": "c1", "concern": "architectural-fit", "kind": "observation", "what_fails": "a stale quote was cleared by the refuter" }
         ]);
         let script = ladder(&mut js, "plan", "rework", survivors, "task/persist-target")?;
         let id = land(&repo, &script, "ladder")?;
@@ -919,19 +849,15 @@ fn ladder_lands_anchored_whole_doc_and_cleared_comments() {
                 "every persisted body parses back: {}",
                 c["body"]
             );
-            check_eq!(h["refuted"], json!(false), "refuted is false");
-            check_eq!(h["unrefutedReason"], json!("none"), "no unrefuted reason");
             by_id.insert(h["findingId"].as_str().unwrap_or_default().to_owned(), h);
         }
-        check_eq!(by_id["a1"]["severity"], json!("blocking"), "a1 severity");
-        check_eq!(by_id["a1"]["confidence"], json!(90), "a1 confidence");
+        check_eq!(by_id["a1"]["kind"], json!("defect"), "a1 kind");
         check_eq!(
             by_id["a1"]["dimension"],
             json!("specification"),
             "a1 dimension"
         );
-        check_eq!(by_id["w1"]["severity"], json!("concern"), "w1 severity");
-        check_eq!(by_id["c1"]["confidence"], json!(85), "c1 confidence");
+        check_eq!(by_id["w1"]["kind"], json!("observation"), "w1 kind");
         let body = cs
             .iter()
             .find(|c| c["resolution"]["state"] == json!("resolved"))
@@ -967,7 +893,7 @@ fn verdict_mapping_via_real_binary() {
             "a zero-survivor review is submitted"
         );
 
-        let esc = json!([{ "id": "e1", "concern": "specification", "severity": "blocking", "confidence": 95, "what_fails": "the goal is wrong" }]);
+        let esc = json!([{ "id": "e1", "concern": "specification", "kind": "defect", "disposition": "confirmed", "what_fails": "the goal is wrong" }]);
         let script = ladder(
             &mut js,
             "plan",
@@ -1014,7 +940,7 @@ fn phase_stem_and_numeric_refs_resolve() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let repo = seeded()?;
-        let survivors = json!([{ "id": "p1", "concern": "specification", "severity": "blocking", "confidence": 90,
+        let survivors = json!([{ "id": "p1", "concern": "specification", "kind": "defect", "disposition": "confirmed",
                                  "what_fails": "phase gap", "quote": "a unique phase sentence" }]);
         let script = ladder(
             &mut js,
@@ -1080,7 +1006,7 @@ fn ambiguous_quote_not_silently_anchored() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let repo = seeded()?;
-        let survivors = json!([{ "id": "amb", "concern": "specification", "severity": "blocking", "confidence": 90,
+        let survivors = json!([{ "id": "amb", "concern": "specification", "kind": "defect", "disposition": "confirmed",
                                  "what_fails": "ambiguous", "quote": "A repeated sentence." }]);
         let script = ladder(&mut js, "plan", "rework", survivors, "task/persist-target")?;
         let tmp = repo.tmpdir("amb")?;
@@ -1238,7 +1164,7 @@ fn ladder_scratch_file_not_at_predictable_path() {
 fn leaves_no_scratch(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let repo = seeded()?;
-    let survivors = json!([{ "id": "f1", "concern": "specification", "severity": "blocking", "confidence": 90, "what_fails": "x" }]);
+    let survivors = json!([{ "id": "f1", "concern": "specification", "kind": "defect", "disposition": "confirmed", "what_fails": "x" }]);
     let script = ladder(&mut js, "plan", "rework", survivors, "task/persist-target")?;
     let tmp = repo.tmpdir("clean")?;
     let out = repo.sh(&script, "clean", &tmp)?;
@@ -1324,24 +1250,12 @@ fn concurrent_ladders_do_not_collide() {
 /// A plan-mode run whose specification finder reports a line span on the task
 /// body, and whose refuter answers `lines_ok` with `lines_ok`.
 fn spanned_agent(lines_ok: Option<bool>) -> Agent {
-    Agent::scripted(move |call| {
-        if call.label.starts_with("find:") {
-            if call.label.contains("specification") {
-                Reply::Value(
-                    json!({ "findings": [{ "id": "s1", "concern": "specification", "severity": "blocking", "confidence": 90,
-                    "what_fails": "the retry backoff strategy is unspecified", "start_line": 2, "end_line": 3 }] }),
-                )
-            } else {
-                Reply::Value(json!({ "findings": [] }))
-            }
-        } else {
-            let mut v = json!({ "refuted": false, "confidence": 95 });
-            if let Some(ok) = lines_ok {
-                v["lines_ok"] = json!(ok);
-            }
-            Reply::Value(v)
-        }
-    })
+    let found = contradiction("s1", json!({ "start_line": 2, "end_line": 3 }));
+    let verdict = lines_ok.map_or(json!({}), |ok| json!({ "lines_ok": ok }));
+    Agent::planted(
+        json!({ "specification": [found] }),
+        json!({ "s1": verdict }),
+    )
 }
 
 #[test]
@@ -1411,30 +1325,6 @@ fn strip_span_is_pure() {
 }
 
 #[test]
-fn span_changes_refute_prompt() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let dims = js.call("resolveReviewers", vec![json!("plan")])?;
-        let dim = dims[0].clone();
-        let no_span = json!({ "id": "f1", "concern": "specification", "severity": "blocking", "confidence": 90, "what_fails": "x" });
-        let mut with_span = no_span.clone();
-        with_span["start_line"] = json!(3);
-        with_span["end_line"] = json!(4);
-        let ctx = json!({ "target": "t" });
-        let a = js.call(
-            "refutePrompt",
-            vec![json!("plan"), dim.clone(), no_span, ctx.clone()],
-        )?;
-        let b = js.call("refutePrompt", vec![json!("plan"), dim, with_span, ctx])?;
-        check!(
-            a != b,
-            "a span-carrying finding gets a different refuter prompt"
-        );
-        Ok(())
-    });
-}
-
-#[test]
 fn reflowed_wrap_persists_with_its_line_anchor() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
@@ -1487,7 +1377,7 @@ fn reflowed_wrap_persists_with_its_line_anchor() {
             String::from_utf8_lossy(&refused.stdout)
         );
 
-        let survivors = json!([{ "id": "w1", "concern": "specification", "severity": "blocking", "confidence": 90,
+        let survivors = json!([{ "id": "w1", "concern": "specification", "kind": "defect", "disposition": "confirmed",
                                  "what_fails": "the claim is unsupported", "start_line": 2, "end_line": 3 }]);
         let script = ladder(&mut js, "plan", "rework", survivors, "task/wrapped")?;
         let review = repo.review(PROJECT, &land(&repo, &script, "wrapped")?)?;
@@ -1534,7 +1424,7 @@ fn refused_line_anchor_lands_whole_document_and_is_counted() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let repo = seeded()?;
-        let survivors = json!([{ "id": "o1", "concern": "specification", "severity": "blocking", "confidence": 90,
+        let survivors = json!([{ "id": "o1", "concern": "specification", "kind": "defect", "disposition": "confirmed",
                                  "what_fails": "past the end", "start_line": 40, "end_line": 41 }]);
         let script = ladder(&mut js, "plan", "rework", survivors, "task/persist-target")?;
         let tmp = repo.tmpdir("oor")?;
@@ -1702,7 +1592,7 @@ fn plan_target_span_beats_quote() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let cfg = json!({ "rdmBin": "/fake/bin/rdm", "project": "demo" });
-        let base = json!({ "id": "p1", "concern": "specification", "severity": "blocking", "confidence": 90,
+        let base = json!({ "id": "p1", "concern": "specification", "kind": "defect", "disposition": "confirmed",
                            "what_fails": "x" });
         let mut span_only = base.clone();
         span_only["start_line"] = json!(2);
@@ -2222,13 +2112,13 @@ fn follows_is_refused_on_a_document_target_and_for_bad_values() {
 
 // --- The gate comment of a rework with nothing to act on -------------------------
 
-/// The code finding `f` as the review left it.
+/// The finding `f` as the review left it.
 fn graded(f: Value, disposition: &str) -> Value {
     merge(&[f, json!({ "disposition": disposition })])
 }
 
 fn complete_evidence(ac: Value) -> Value {
-    json!({ "coverage": { "complete": true, "acDimensionRan": true }, "budget": {},
+    json!({ "coverage": { "complete": true, "acDimensionRan": true },
             "acTable": ac, "survivors": [] })
 }
 
@@ -2249,7 +2139,6 @@ fn persist_gate_finding_names_what_gated() {
             vec![rework(complete_evidence(json!([pass, fail])))],
         )?;
         check_eq!(g["kind"], json!("gate"), "the gate comment's own kind");
-        check!(g.get("severity").is_none(), "and no severity: {g}");
         check_eq!(g["concern"], json!("ac"), "an acceptance-criteria gate");
         check!(
             g["id"].as_str().is_some_and(|s| !s.is_empty()),
@@ -2357,14 +2246,29 @@ fn persist_gate_finding_names_what_gated() {
             json!("The review escalated: boom"),
             "no evidence clauses without evidence"
         );
-        // An escalation with no failure (a round-cap escalation) still has none.
+        // What a finished plan review leaves to a person is said the same way,
+        // and is no failure.
+        let g = js.call(
+            "persistGateFinding",
+            vec![json!({ "mode": "plan", "outcome": "escalated", "cause": "f contradicts the recorded Intent",
+                         "survivors": [graded(contradiction("f", json!({})), "confirmed")] })],
+        )?;
+        check_eq!(
+            (g["what_fails"].clone(), g.get("why")),
+            (
+                json!("The review escalated: f contradicts the recorded Intent"),
+                None
+            ),
+            "the decision needed"
+        );
+        // An escalation that says nothing has none.
         check_eq!(
             js.call(
                 "persistGateFinding",
                 vec![json!({ "mode": "plan", "outcome": "escalated", "survivors": [] })]
             )?,
             Value::Null,
-            "a failure-less escalation gets no gate finding"
+            "an escalation without a cause gets no gate finding"
         );
         Ok(())
     });
@@ -2389,7 +2293,7 @@ fn a_survivorless_rework_lands_one_gate_comment() {
         );
         check_eq!(review["anchors_degraded"], json!(0), "and not counted");
         let h = js.call("parseCommentHeader", vec![cs[0]["body"].clone()])?;
-        check_eq!(h["severity"], json!("blocking"), "headered like a finding");
+        check_eq!(h["kind"], json!("gate"), "the gate comment's own kind");
         check_eq!(h["anchor"], json!("wholeDocumentIntended"), "no anchor");
 
         // A reviewed outcome with no survivors still carries no comment.
@@ -2414,8 +2318,10 @@ fn a_repeat_persists_the_comment_it_repeats() {
         let mut js = Js::open(lib)?;
         let repo = seeded()?;
         let found = |extra: Value| {
-            let mut f = json!({ "id": "f", "concern": "tests", "severity": "blocking",
-                                "confidence": 90, "what_fails": "it is untested" });
+            let mut f = observation(
+                "f",
+                json!({ "concern": "tests", "what_fails": "it is untested" }),
+            );
             for (k, v) in extra.as_object().into_iter().flatten() {
                 f[k] = v.clone();
             }
@@ -2451,9 +2357,9 @@ fn a_repeat_persists_the_comment_it_repeats() {
         );
         let header = |js: &mut Js, body: &Value| js.call("parseCommentHeader", vec![body.clone()]);
         check_eq!(
-            header(&mut js, &body)?["severity"],
-            json!("blocking"),
-            "the header still parses, with the reported severity"
+            header(&mut js, &body)?["kind"],
+            json!("observation"),
+            "the header still parses"
         );
         Ok(())
     });
@@ -2467,11 +2373,11 @@ fn a_downgraded_finding_persists_its_attacker_and_its_premise() {
         let mut js = Js::open(lib)?;
         let repo = seeded()?;
         let survivors = json!([
-            { "id": "cited", "concern": "security", "severity": "blocking", "confidence": 90,
+            { "id": "cited", "concern": "security", "kind": "observation", "claimedKind": "defect",
               "what_fails": "a local user can read it", "recommendation": "restrict it",
               "assumed_attacker": "another account\non this machine",
               "premise": { "document": "docs/guidance/trust.md", "anchor": "TRUST-1" } },
-            { "id": "uncited", "concern": "security", "severity": "concern", "confidence": 90,
+            { "id": "uncited", "concern": "security", "kind": "observation",
               "what_fails": "it is logged", "premise": { "document": "docs/guidance/trust.md" } }
         ]);
         let script = ladder(
@@ -2495,7 +2401,7 @@ fn a_downgraded_finding_persists_its_attacker_and_its_premise() {
         }
         let h = js.call("parseCommentHeader", vec![json!(body)])?;
         check_eq!(h["findingId"], json!("cited"), "the header still parses");
-        check_eq!(h["severity"], json!("blocking"), "the reported severity");
+        check_eq!(h["kind"], json!("observation"), "and what it is");
         let body = cs[1]["body"].as_str().unwrap_or_default();
         check!(
             !body.contains("Premise:") && !body.contains("Assumed attacker:"),

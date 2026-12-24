@@ -162,9 +162,6 @@ pub struct Arm {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigOverrides {
-    /// `max_refutations`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_refutations: Option<u64>,
     /// The `dispatch` table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch: Option<ConfigDispatch>,
@@ -183,7 +180,7 @@ pub struct ConfigDispatch {
 impl ConfigOverrides {
     /// Whether no key is set.
     pub fn is_empty(&self) -> bool {
-        self.max_refutations.is_none() && self.verify().is_none()
+        self.verify().is_none()
     }
 
     /// The `dispatch.verify` override, if set.
@@ -195,9 +192,6 @@ impl ConfigOverrides {
     /// `rdm config set`, in key order.
     pub fn entries(&self) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
-        if let Some(v) = self.max_refutations {
-            out.insert("max_refutations".to_owned(), v.to_string());
-        }
         if let Some(v) = self.verify() {
             out.insert("dispatch.verify".to_owned(), v.to_owned());
         }
@@ -205,9 +199,6 @@ impl ConfigOverrides {
     }
 
     fn merge(&mut self, over: &Self) {
-        if over.max_refutations.is_some() {
-            self.max_refutations = over.max_refutations;
-        }
         if let Some(v) = over.verify() {
             self.dispatch = Some(ConfigDispatch {
                 verify: Some(v.to_owned()),
@@ -220,10 +211,7 @@ impl ConfigOverrides {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DispatchFlags {
-    /// `--max-refutations <n>` (`0` is a value).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_refutations: Option<u64>,
-    /// `--max-plan-revise <n>`.
+    /// `--max-plan-revise <n>` (`0` is a value).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_plan_revise: Option<u64>,
     /// `--max-code-rework <n>`.
@@ -241,7 +229,7 @@ impl DispatchFlags {
     }
 
     /// The flags as arguments, in a fixed order: `--max-plan-revise`,
-    /// `--max-code-rework`, `--max-refutations`, `--models`.
+    /// `--max-code-rework`, `--models`.
     pub fn args(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (flag, value) in [
@@ -252,10 +240,6 @@ impl DispatchFlags {
             (
                 "--max-code-rework",
                 self.max_code_rework.map(|n| n.to_string()),
-            ),
-            (
-                "--max-refutations",
-                self.max_refutations.map(|n| n.to_string()),
             ),
             ("--models", self.models.clone()),
         ] {
@@ -268,9 +252,6 @@ impl DispatchFlags {
     }
 
     fn merge(&mut self, over: &Self) {
-        if over.max_refutations.is_some() {
-            self.max_refutations = over.max_refutations;
-        }
         if over.max_plan_revise.is_some() {
             self.max_plan_revise = over.max_plan_revise;
         }
@@ -309,9 +290,7 @@ pub struct Overrides {
 /// The settings a `sweep` may vary, one per sweep, besides a key path inside
 /// the `models` table (`models.<key>(.<key>)*`, bare key segments).
 pub const SWEEP_SETTINGS: &[&str] = &[
-    "config.max_refutations",
     "config.dispatch.verify",
-    "dispatch.max_refutations",
     "dispatch.max_plan_revise",
     "dispatch.max_code_rework",
     "dispatch.models",
@@ -625,9 +604,7 @@ impl Fragment {
             return false;
         }
         match setting {
-            "config.max_refutations" => self.config.max_refutations.is_some(),
             "config.dispatch.verify" => self.config.verify().is_some(),
-            "dispatch.max_refutations" => self.dispatch.max_refutations.is_some(),
             "dispatch.max_plan_revise" => self.dispatch.max_plan_revise.is_some(),
             "dispatch.max_code_rework" => self.dispatch.max_code_rework.is_some(),
             "dispatch.models" => self.dispatch.models.is_some(),
@@ -1681,7 +1658,7 @@ prompt = "configs/prompts/anti_slop.jinja"
         format!(
             "{RDM}{}\n[[arm]]\nname = \"full-lane\"\nprompt = \"prompts/full-lane.jinja\"\n\
              prompt_from = \"manifest\"\nimage = \"rdm\"\ngroup = \"rdm\"\nstep_limit = 1000\n\
-             cost_limit = 4\nconfig = {{ max_refutations = 3, dispatch = {{ verify = \"pytest\" }} }}\n\
+             cost_limit = 4\nconfig = {{ dispatch = {{ verify = \"pytest\" }} }}\n\
              dispatch = {{ max_plan_revise = 2 }}\n{extra}",
             text()
         )
@@ -1698,7 +1675,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     fn a_variant_inherits_its_base_and_overrides_only_what_it_declares() {
         let m = parse(&variants(
             "[[arm]]\nname = \"fl\"\nbase = \"full-lane\"\nstep_limit = 1500\n\
-             config.max_refutations = 0\ndispatch = { models = \"fable\" }\n",
+             dispatch = { models = \"fable\" }\n",
         ))
         .expect("valid");
         let base = arm(&m, "full-lane");
@@ -1713,7 +1690,6 @@ prompt = "configs/prompts/anti_slop.jinja"
             (v.step_limit, v.cost_limit, v.net_cost_limit),
             (Some(1500), Some(4.0), None)
         );
-        assert_eq!(v.config.max_refutations, Some(0));
         assert_eq!(v.config.verify(), Some("pytest"), "inherited from the base");
         assert_eq!(
             v.dispatch,
@@ -1726,12 +1702,9 @@ prompt = "configs/prompts/anti_slop.jinja"
         let o = v.overrides();
         assert_eq!(
             o.config,
-            BTreeMap::from([
-                ("dispatch.verify".to_owned(), "pytest".to_owned()),
-                ("max_refutations".to_owned(), "0".to_owned()),
-            ])
+            BTreeMap::from([("dispatch.verify".to_owned(), "pytest".to_owned())])
         );
-        assert_eq!(v.config_lines().as_deref(), Some("max_refutations=0"));
+        assert_eq!(v.config_lines(), None, "the gate has a variable of its own");
         assert_eq!(v.verify(m.rdm.as_ref()), Some("pytest"));
         assert_eq!(arm(&m, "just-solve").config_lines(), None);
     }
@@ -1859,7 +1832,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     fn an_unsupported_config_key_fails() {
         variant_fails(
             "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\nconfig.gates.reviewed = true\n",
-            &["gates", "max_refutations"],
+            &["gates", "dispatch"],
         );
         variant_fails(
             "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\nconfig.models.preset = \"fable\"\n",
@@ -1876,15 +1849,32 @@ prompt = "configs/prompts/anti_slop.jinja"
     }
 
     #[test]
-    fn a_negative_max_refutations_fails() {
+    fn a_manifest_that_still_sets_the_retired_refutation_budget_fails() {
+        for retired in ["config.max_refutations", "dispatch.max_refutations"] {
+            variant_fails(
+                &format!("[[arm]]\nname = \"v\"\nbase = \"full-lane\"\n{retired} = 0\n"),
+                &["max_refutations"],
+            );
+            variant_fails(
+                &format!(
+                    "[[arm]]\nbase = \"full-lane\"\n\
+                     sweep = {{ setting = \"{retired}\", values = [0] }}\n"
+                ),
+                &[retired],
+            );
+        }
+    }
+
+    #[test]
+    fn a_negative_max_plan_revise_fails() {
         variant_fails(
-            "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\nconfig.max_refutations = -1\n",
-            &["max_refutations"],
+            "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\ndispatch.max_plan_revise = -1\n",
+            &["max_plan_revise"],
         );
         variant_fails(
             "[[arm]]\nbase = \"full-lane\"\n\
-             sweep = { setting = \"config.max_refutations\", values = [1, -1] }\n",
-            &["-1", "config.max_refutations"],
+             sweep = { setting = \"dispatch.max_plan_revise\", values = [1, -1] }\n",
+            &["-1", "dispatch.max_plan_revise"],
         );
     }
 
@@ -1900,7 +1890,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     #[test]
     fn config_on_a_stock_arm_and_dispatch_on_an_upstream_prompt_arm_fail() {
         variant_fails(
-            "[[arm]]\nname = \"v\"\nbase = \"just-solve\"\nconfig.max_refutations = 1\n",
+            "[[arm]]\nname = \"v\"\nbase = \"just-solve\"\nconfig.dispatch.verify = \"make\"\n",
             &["arm v", "config", "image = \"rdm\""],
         );
         variant_fails(
@@ -1921,7 +1911,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     fn a_sweep_without_base_fails() {
         variant_fails(
             "[[arm]]\nname = \"v\"\nprompt = \"y.jinja\"\n\
-             sweep = { setting = \"config.max_refutations\", values = [1] }\n",
+             sweep = { setting = \"dispatch.max_plan_revise\", values = [1] }\n",
             &["arm v", "a sweep needs base"],
         );
     }
@@ -1947,7 +1937,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     fn a_sweep_generates_one_arm_per_value_in_place_and_in_order() {
         let m = parse(&variants(
             "[[arm]]\nbase = \"full-lane\"\n\
-             sweep = { setting = \"config.max_refutations\", values = [0, 2, 5] }\n\
+             sweep = { setting = \"dispatch.max_plan_revise\", values = [0, 3, 5] }\n\
              [[arm]]\nname = \"after\"\nprompt = \"z.jinja\"\n",
         ))
         .expect("valid");
@@ -1957,23 +1947,22 @@ prompt = "configs/prompts/anti_slop.jinja"
                 "just-solve",
                 "anti_slop",
                 "full-lane",
-                "full-lane.max_refutations-0",
-                "full-lane.max_refutations-2",
-                "full-lane.max_refutations-5",
+                "full-lane.max_plan_revise-0",
+                "full-lane.max_plan_revise-3",
+                "full-lane.max_plan_revise-5",
                 "after",
             ]
         );
-        for n in [0, 2, 5] {
-            let a = arm(&m, &format!("full-lane.max_refutations-{n}"));
+        for n in [0, 3, 5] {
+            let a = arm(&m, &format!("full-lane.max_plan_revise-{n}"));
             assert_eq!(a.base.as_deref(), Some("full-lane"));
-            assert_eq!(a.config.max_refutations, Some(n));
-            assert_eq!(a.config_lines(), Some(format!("max_refutations={n}")));
-            assert_eq!(a.dispatch, arm(&m, "full-lane").dispatch);
+            assert_eq!(a.dispatch.max_plan_revise, Some(n));
+            assert_eq!(a.config, arm(&m, "full-lane").config);
         }
         let picked = m
-            .select_arms(Some(&["full-lane.max_refutations-0".to_owned()]))
+            .select_arms(Some(&["full-lane.max_plan_revise-0".to_owned()]))
             .expect("selects a generated arm");
-        assert_eq!(arm_names(&picked), ["full-lane.max_refutations-0"]);
+        assert_eq!(arm_names(&picked), ["full-lane.max_plan_revise-0"]);
     }
 
     #[test]
@@ -2012,7 +2001,7 @@ prompt = "configs/prompts/anti_slop.jinja"
             "[[arm]]\nbase = \"full-lane\"\nsweep = { setting = \"gates.reviewed\", values = [true] }\n",
             &[
                 "gates.reviewed",
-                "config.max_refutations",
+                "config.dispatch.verify",
                 "dispatch.models",
             ],
         );
@@ -2048,12 +2037,12 @@ prompt = "configs/prompts/anti_slop.jinja"
     fn sweeps_whose_generated_names_collide_fail_naming_the_name() {
         variant_fails(
             "[[arm]]\nbase = \"full-lane\"\n\
-             sweep = { setting = \"config.max_refutations\", values = [0] }\n\
+             sweep = { setting = \"dispatch.max_plan_revise\", values = [0] }\n\
              [[arm]]\nbase = \"full-lane\"\n\
-             sweep = { setting = \"dispatch.max_refutations\", values = [0] }\n",
+             sweep = { setting = \"dispatch.max_plan_revise\", values = [0] }\n",
             &[
-                "arm.name \"full-lane.max_refutations-0\" is duplicated",
-                "dispatch.max_refutations",
+                "arm.name \"full-lane.max_plan_revise-0\" is duplicated",
+                "dispatch.max_plan_revise",
                 "base full-lane",
             ],
         );
@@ -2062,7 +2051,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     #[test]
     fn the_arm_name_rule_allows_dots_but_not_a_leading_one() {
         assert!(valid_arm_name("a.b-1"));
-        assert!(valid_arm_name("full-lane.max_refutations-0"));
+        assert!(valid_arm_name("full-lane.max_plan_revise-0"));
         for bad in [".hidden", ".", "..", "", "a/b", "a b"] {
             assert!(!valid_arm_name(bad), "{bad:?}");
         }

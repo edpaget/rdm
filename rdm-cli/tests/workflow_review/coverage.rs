@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, ids, parse_label, run_real,
+    Agent, Js, Label, Lib, Outcome, Reply, bundle_reply, contradiction, defect, ids, merge,
+    parse_label, run_real,
 };
 
 const TARGET: &str = "phase widget/phase-1-foo";
@@ -391,9 +392,9 @@ fn dead_dimension_does_not_gate() {
                 "they differ only in recorded coverage"
             );
         }
-        let frozen = [
+        let inputs = [
             (
-                json!({ "planFindings": [{ "severity": "blocking" }] }),
+                json!({ "planFindings": [{ "disposition": "confirmed" }] }),
                 "escalated",
             ),
             (
@@ -405,22 +406,18 @@ fn dead_dimension_does_not_gate() {
                 "reviewed",
             ),
             (
-                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "severity": "blocking" }]] }),
+                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "disposition": "confirmed" }]] }),
                 "rework",
             ),
             (
-                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "severity": "concern" }]] }),
+                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "disposition": "observation" }]] }),
                 "reviewed",
-            ),
-            (
-                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "severity": "concern" }]], "tier": "large" }),
-                "rework",
             ),
             (json!({}), "reviewed"),
         ];
-        for (input, want) in frozen {
+        for (input, want) in inputs {
             let got = js.call("classifyOutcome", vec![input.clone()])?;
-            check_eq!(got, json!(want), "legacy classifyOutcome input {input}");
+            check_eq!(got, json!(want), "classifyOutcome input {input}");
         }
         Ok(())
     });
@@ -654,7 +651,7 @@ fn follow_up_blocker_gates_only_inside_the_delta() {
                 json!(disposition),
                 "the refuter's scope verdict decides what becomes of it"
             );
-            let evidence = json!({ "coverage": out["coverage"], "budget": out["budget"],
+            let evidence = json!({ "coverage": out["coverage"],
                                    "acTable": out["acTable"], "survivors": out["survivors"] });
             check_eq!(
                 js.call(
@@ -677,26 +674,32 @@ fn follow_up_prompts_name_the_followed_review_and_grade_delta_scope() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let dim = json!({ "key": "follow-up", "title": "Follow-up", "focus": "focus" });
-        let f = json!({ "id": "f1", "concern": "follow-up", "severity": "blocking", "confidence": 90,
-                        "what_fails": "the fix is incomplete" });
         let review_command = "rdm review show 'sentinel-review-5c1e' --format json";
         let plan_command = "rdm plan show sentinel-plan-7f3a --format json";
         let follow_up = json!({ "review": "sentinel-review-5c1e",
                                 "head": "1111111111111111111111111111111111111111",
                                 "reviewCommand": review_command });
-        // `findPrompt(mode, dim, ctx)` or `refutePrompt(mode, dim, finding, ctx)`.
-        let mut prompt = |name: &str, ctx: &Value| -> Result<String, crate::support::Failure> {
-            let mut args = vec![json!("code"), dim.clone()];
-            if name == "refutePrompt" {
-                args.push(f.clone());
-            }
-            args.push(ctx.clone());
-            Ok(js.call(name, args)?.as_str().unwrap_or_default().to_owned())
+        // One reviewer in every review, so that each has the one finding to refute.
+        let bare = json!({ "target": "T", "reviewers": ["correctness"] });
+        let of = |extra: Value| merge(&[bare.clone(), extra]);
+        let follow = of(json!({ "followUp": follow_up }));
+        let planned = of(json!({ "planCommand": plan_command }));
+        let both = of(json!({ "planCommand": plan_command, "followUp": follow_up }));
+        let find_prompt = |js: &mut Js, ctx: &Value| -> Result<String, crate::support::Failure> {
+            let prompt = js.call("findPrompt", vec![json!("code"), dim.clone(), ctx.clone()])?;
+            Ok(prompt.as_str().unwrap_or_default().to_owned())
         };
-        let bare = json!({ "target": "T" });
-        let follow = json!({ "target": "T", "followUp": follow_up });
-        let planned = json!({ "target": "T", "planCommand": plan_command });
-        let both = json!({ "target": "T", "planCommand": plan_command, "followUp": follow_up });
+        let refute_prompt = |js: &mut Js, ctx: &Value| -> Result<String, crate::support::Failure> {
+            let found = json!({ "findings": [defect("f1", json!({}))] });
+            let agent = scripted(vec![
+                ("correctness", vec![Some(found.clone())]),
+                ("follow-up", vec![Some(found)]),
+            ]);
+            js.code_review(&agent, ctx.clone())?;
+            let calls = agent.calls_with("refute:");
+            check_eq!(calls.len(), 1, "one refuter: {:?}", agent.labels());
+            Ok(calls[0].prompt.clone())
+        };
         let only_in = |a: &str, b: &str| -> Vec<String> {
             let other: std::collections::HashSet<&str> = b.lines().collect();
             a.lines()
@@ -705,8 +708,8 @@ fn follow_up_prompts_name_the_followed_review_and_grade_delta_scope() {
                 .collect()
         };
 
-        let find_bare = prompt("findPrompt", &bare)?;
-        let find_follow = prompt("findPrompt", &follow)?;
+        let find_bare = find_prompt(&mut js, &bare)?;
+        let find_follow = find_prompt(&mut js, &follow)?;
         check!(
             find_follow.contains(review_command),
             "the finder is handed the command that prints the followed review"
@@ -716,8 +719,8 @@ fn follow_up_prompts_name_the_followed_review_and_grade_delta_scope() {
             "a full review's finder is told nothing about a followed review"
         );
 
-        let refute_bare = prompt("refutePrompt", &bare)?;
-        let refute_follow = prompt("refutePrompt", &follow)?;
+        let refute_bare = refute_prompt(&mut js, &bare)?;
+        let refute_follow = refute_prompt(&mut js, &follow)?;
         check!(
             refute_follow.contains(review_command),
             "the refuter is handed it too"
@@ -727,13 +730,13 @@ fn follow_up_prompts_name_the_followed_review_and_grade_delta_scope() {
         let find_added = only_in(&find_follow, &find_bare);
         let refute_added = only_in(&refute_follow, &refute_bare);
         check!(
-            refute_added.len() > find_added.len(),
+            refute_added.iter().any(|l| !find_added.contains(l)),
             "a follow-up refuter gets a clause the finder does not: {refute_added:?} vs {find_added:?}"
         );
         // With an approved plan too, that clause stands in place of the
         // plan-scope clause rather than beside it.
-        let refute_planned = prompt("refutePrompt", &planned)?;
-        let refute_both = prompt("refutePrompt", &both)?;
+        let refute_planned = refute_prompt(&mut js, &planned)?;
+        let refute_both = refute_prompt(&mut js, &both)?;
         let plan_scope = only_in(&refute_planned, &refute_follow);
         check!(
             plan_scope.len() > 1,
@@ -743,6 +746,42 @@ fn follow_up_prompts_name_the_followed_review_and_grade_delta_scope() {
         check!(
             !plan_read.is_empty() && plan_read.len() < plan_scope.len(),
             "a follow-up with a plan keeps the plan-read line and drops the plan-scope clause: {plan_read:?}"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn crashed_finder_contributes_no_candidates() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let two = json!([
+            contradiction("one", json!({})),
+            contradiction("two", json!({}))
+        ]);
+        let base = scripted(vec![(
+            "specification",
+            vec![Some(json!({ "findings": two }))],
+        )]);
+        let agent = Agent::scripted(move |call| {
+            if call.label == "find:plan:scope" {
+                return Reply::Throw("boom finder".to_owned());
+            }
+            base.reply_for(call)
+        });
+        let out = js.review_ok("plan", &agent, ctx())?;
+        check_eq!(
+            (
+                &out["consolidation"]["produced"],
+                &out["record"]["produced"]
+            ),
+            (&json!(2), &json!(2)),
+            "only the reviewers that ran produced findings"
+        );
+        check_eq!(
+            out["coverage"]["failed"],
+            json!(["scope"]),
+            "and it is named"
         );
         Ok(())
     });

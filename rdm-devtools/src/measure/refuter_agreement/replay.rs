@@ -8,17 +8,16 @@
 //! `label-refuter-corpus`; truth is the label, weighted by its inclusion
 //! probability), `wont-fix`, and `unlabelled` (refuted or undispositioned,
 //! with no label). Each class `c` is replayed at fraction `f_c`, multiplied by
-//! `--below-floor` for an item below the canonical finder-confidence floor
-//! (`survives(finding, null)` false). An item is selected when
+//! `--below-floor` for an item below the recorded finder-confidence floor
+//! ([`recorded::below_floor`]). An item is selected when
 //! `draw(seed, "replay", id) < f`, so raising a fraction only adds items.
 //!
 //! **Pinned context.** The corpus records the rendered context block of each
 //! refuter's target ([`parse_target_block`]). The replay recovers its
 //! commands, pins every `show` to the document's commit with `--at` and to
 //! the `--rdm-bin` given ([`pin_context`]), and renders the prompt through
-//! the canonical `refutePrompt(mode, dim, finding, context)` of
-//! `.claude/workflows/lib/review.mjs`; the `--json-schema` is the canonical
-//! `VERDICT_SCHEMA`. A code item, and a plan item with a source pin, runs in
+//! [`recorded::refute_prompt`]; the `--json-schema` is
+//! [`recorded::VERDICT_SCHEMA`]. A code item, and a plan item with a source pin, runs in
 //! a private `--shared` clone of its repository at the pinned head
 //! ([`super::checkout`]); its source command becomes `cat` of a report with
 //! the shape `rdm review source --format json` prints
@@ -68,10 +67,10 @@ use super::corpus::sha256;
 use super::dispatch::{Dispatcher, Profile, is_legal_effort, parse_refuter_result, run_pool};
 use super::is_legal_tier;
 use super::labels::{Corpus, default_out, draw, load_corpus, stratum_of};
+use super::recorded;
 use super::replay_score::{self, Labels, load_labels};
 use crate::measure::jsjson::{JsValue, obj};
 use crate::measure::jsnum::to_locale_en_us;
-use crate::measure::review_rules::ReviewRules;
 
 /// The header's `instrument`.
 pub const INSTRUMENT: &str = "rdm-measure replay-refuter-corpus";
@@ -344,18 +343,14 @@ pub fn classify(item: &JsValue, labels: Option<&Labels>) -> Option<Classified> {
 /// Selects the replayed items: class fraction `f_c`, times `below_floor`
 /// for an item `is_below_floor` says is under the floor, then
 /// `draw(seed, "replay", id) < f`.
-///
-/// # Errors
-///
-/// When `is_below_floor` fails.
 pub fn select(
     items: &[JsValue],
     labels: Option<&Labels>,
     fractions: &BTreeMap<String, f64>,
     below_floor: f64,
     seed: u64,
-    is_below_floor: &mut dyn FnMut(&JsValue) -> Result<bool, String>,
-) -> Result<Selection, String> {
+    is_below_floor: &dyn Fn(&JsValue) -> bool,
+) -> Selection {
     let mut sel = Selection::default();
     for m in MODES {
         for c in CLASSES {
@@ -373,7 +368,7 @@ pub fn select(
         if f_c <= 0.0 {
             continue;
         }
-        let below = is_below_floor(item.get("finding").unwrap_or(&JsValue::Null))?;
+        let below = is_below_floor(item.get("finding").unwrap_or(&JsValue::Null));
         let f = if below { f_c * below_floor } else { f_c };
         let id = item_str(item, "id").unwrap_or("").to_owned();
         if f > 0.0 && draw(seed, "replay", &id) < f {
@@ -392,7 +387,7 @@ pub fn select(
             });
         }
     }
-    Ok(sel)
+    sel
 }
 
 // ---------------------------------------------------------------- the block
@@ -591,7 +586,7 @@ fn pin_command(cmd: &str, pins: &Pins) -> String {
     )
 }
 
-/// The canonical `refutePrompt` context for a recorded block: `target` is
+/// The [`recorded::refute_prompt`] context for a recorded block: `target` is
 /// the item ref; `itemCommand`, `planCommand` (code) or `implementsCommand`
 /// (plan) and `roadmapCommand` are the recorded commands pinned with
 /// [`Pins`]; `sourceCommand`, only when the block had one, is
@@ -1075,9 +1070,9 @@ fn review_commit(rdm_bin: &Path, rdm_root: &Path, project: &str, review: &str) -
 ///
 /// # Errors
 ///
-/// Bad options, an unreadable corpus or labels file, a labels file for
-/// another corpus, or a failed canonical call.
-pub fn build_world(o: &ReplayOptions, rules: &mut dyn ReviewRules) -> Result<World, String> {
+/// Bad options, an unreadable corpus or labels file, or a labels file for
+/// another corpus.
+pub fn build_world(o: &ReplayOptions) -> Result<World, String> {
     validate(o)?;
     let rdm_root = o
         .rdm_root
@@ -1120,16 +1115,15 @@ pub fn build_world(o: &ReplayOptions, rules: &mut dyn ReviewRules) -> Result<Wor
         .clone()
         .unwrap_or_else(|| default_replay_out(&o.corpus));
     let work = stable_abs(&o.work_dir.clone().unwrap_or_else(|| default_work_dir(&out)));
-    let mut below = |finding: &JsValue| rules.survives(finding, None).map(|s| !s);
     let selection = select(
         &corpus.items,
         labels.as_ref(),
         &fractions,
         o.below_floor,
         o.seed,
-        &mut below,
-    )?;
-    let schema = rules.verdict_schema()?.stringify();
+        &recorded::below_floor,
+    );
+    let schema = recorded::VERDICT_SCHEMA.to_owned();
     let schema_sha = sha256(&schema);
     let mut skips: BTreeMap<String, BTreeMap<&'static str, usize>> = BTreeMap::new();
     let mut prepared = Vec::new();
@@ -1141,7 +1135,7 @@ pub fn build_world(o: &ReplayOptions, rules: &mut dyn ReviewRules) -> Result<Wor
     };
     for it in &selection.selected {
         let item = &corpus.items[it.index];
-        match prepare_one(it, item, &env, &mut commits, rules)? {
+        match prepare_one(it, item, &env, &mut commits) {
             Ok(p) => prepared.push(p),
             Err(reason) => {
                 *skips
@@ -1196,18 +1190,17 @@ fn prepare_one(
     item: &JsValue,
     env: &Env<'_>,
     commits: &mut BTreeMap<(String, String), Option<String>>,
-    rules: &mut dyn ReviewRules,
-) -> Result<Result<Prepared, &'static str>, String> {
+) -> Result<Prepared, &'static str> {
     let Ok(block) = parse_target_block(item_str(item, "target").unwrap_or("")) else {
-        return Ok(Err("context-unrecoverable"));
+        return Err("context-unrecoverable");
     };
     let dim = item.get("dim").cloned().unwrap_or(JsValue::Null);
     if block.item.is_none() || dim.get("key").and_then(JsValue::as_str).is_none() {
-        return Ok(Err("context-unrecoverable"));
+        return Err("context-unrecoverable");
     }
     let is_code = it.mode == "code";
     if is_code && block.source.is_none() {
-        return Ok(Err("context-unrecoverable"));
+        return Err("context-unrecoverable");
     }
     // The plan-repo commit every show reads at.
     let commit = if is_code {
@@ -1223,7 +1216,7 @@ fn prepare_one(
             .map(str::to_owned)
     };
     let Some(commit) = commit else {
-        return Ok(Err("review-commit-unavailable"));
+        return Err("review-commit-unavailable");
     };
     // The checkout and range.
     let mut key = None;
@@ -1244,10 +1237,10 @@ fn prepare_one(
             )
         };
         let (Some(repo), Some(base), Some(head)) = (repo, base, head) else {
-            return Ok(Err("checkout-unavailable"));
+            return Err("checkout-unavailable");
         };
         if !repo.is_dir() || !has_commit(&repo, &head) || !has_commit(&repo, &base) {
-            return Ok(Err("checkout-unavailable"));
+            return Err("checkout-unavailable");
         }
         let item_ref = src.on.clone().unwrap_or_else(|| block.item_ref.clone());
         let no_code = !is_code && src.no_code;
@@ -1275,9 +1268,9 @@ fn prepare_one(
     };
     let context = pin_context(&block, &it.mode, &pins);
     let finding = item.get("finding").cloned().unwrap_or(JsValue::Null);
-    let prompt = rules.refute_prompt_with_context(&it.mode, &dim, &finding, &context)?;
+    let prompt = recorded::refute_prompt(&it.mode, &dim, &finding, &context);
     let prompt_sha = sha256(&prompt);
-    Ok(Ok(Prepared {
+    Ok(Prepared {
         item: it.clone(),
         context: match (is_code, key.is_some()) {
             (true, _) => "checkout",
@@ -1289,7 +1282,7 @@ fn prepare_one(
         source,
         prompt,
         prompt_sha,
-    }))
+    })
 }
 
 // ---------------------------------------------------------------- the journal
@@ -1587,15 +1580,13 @@ fn ensure_source_report(
 /// # Errors
 ///
 /// A fatal error: bad options, an unreadable corpus or labels file, a replay
-/// file for another corpus, a failed canonical call, a missing `claude`, or
-/// an unwritable replay file. Per-call failures are recorded, never fatal.
+/// file for another corpus, a missing `claude`, or an unwritable replay file. Per-call failures are recorded, never fatal.
 pub fn run(
     o: &ReplayOptions,
-    rules: &mut dyn ReviewRules,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<u8, String> {
-    let world = build_world(o, rules)?;
+    let world = build_world(o)?;
     let records = read_records(&world.out, &world.corpus.sha256)?;
     let plan = plan_calls(&world, &records, o.replicates, o.seed);
     match o.action.clone().unwrap_or(Action::DryRun) {
@@ -2097,8 +2088,7 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
     }
 
     #[test]
-    fn pinned_prompt_is_canonical_refute_prompt_of_the_pinned_context() {
-        use crate::measure::review_rules::NodeReviewRules;
+    fn pinned_prompt_names_only_pinned_commands() {
         let dim = JsValue::parse(r#"{"key":"correctness"}"#).unwrap_or(JsValue::Null);
         let finding = JsValue::parse(
             r#"{"id":"f-1","severity":"concern","confidence":80,"what_fails":"[MARK:x]"}"#,
@@ -2110,18 +2100,12 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
             source_report: Some(PathBuf::from("/w/sources/k.json")),
         };
         let render = |mode: &str, block: &str| {
-            let mut rules = NodeReviewRules::start_default().unwrap_or_else(|e| panic!("{e}"));
             let block = parse_target_block(block).unwrap_or_default();
             let ctx = pin_context(&block, mode, &pins);
-            let p = rules
-                .refute_prompt_with_context(mode, &dim, &finding, &ctx)
-                .unwrap_or_else(|e| panic!("{e}"));
-            let _ = rules.shutdown();
-            p
+            recorded::refute_prompt(mode, &dim, &finding, &ctx)
         };
         for (mode, block, shows) in [("code", CODE_BLOCK, 2), ("plan", PINNED_PLAN_BLOCK, 3)] {
             let prompt = render(mode, block);
-            assert_eq!(prompt, render(mode, block), "byte-identical across runs");
             let show_lines: Vec<&str> = prompt
                 .lines()
                 .filter(|l| l.starts_with("  ") && l.contains(" show "))
@@ -2295,15 +2279,11 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
                 .map(|k| ((*k).to_owned(), f))
                 .collect()
         };
-        let mut above = |_: &JsValue| -> Result<bool, String> { Ok(false) };
-        let run = |f: f64, above: &mut dyn FnMut(&JsValue) -> Result<bool, String>| {
-            select(&items, Some(&labels), &at(f), 1.0, SEED, above)
-                .unwrap_or_else(|e| panic!("{e}"))
-        };
+        let run = |f: f64| select(&items, Some(&labels), &at(f), 1.0, SEED, &|_| false);
 
         // (a) At 0.5 the selection is exactly the ids drawing under 0.5, and
         // each weight is 1 / (πlabel · 0.5).
-        let half = run(0.5, &mut above);
+        let half = run(0.5);
         let expected: BTreeSet<String> = ids
             .iter()
             .filter(|id| draw(SEED, "replay", id) < 0.5)
@@ -2325,15 +2305,15 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
         assert!(half.selected.iter().any(|i| i.class == "addressed"));
 
         // (c) Fraction 0 selects nothing but still counts the population.
-        let none = run(0.0, &mut above);
+        let none = run(0.0);
         assert!(none.selected.is_empty());
         assert_eq!(none.population.get("code:addressed"), Some(&6));
         assert_eq!(none.population.get("code:survived"), Some(&6));
         assert_eq!(none.population.get("plan:addressed"), Some(&0));
 
         // (d) Raising the fraction only adds items.
-        let low = selected_ids(&run(0.3, &mut above));
-        let high = selected_ids(&run(0.6, &mut above));
+        let low = selected_ids(&run(0.3));
+        let high = selected_ids(&run(0.6));
         assert!(low.is_subset(&high), "{low:?} not within {high:?}");
         assert!(low.len() < high.len());
 
@@ -2341,12 +2321,11 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
         // only when it draws under 0.25 and then carries πreplay 0.25; an
         // above-floor item is always kept at πreplay 1.
         let below: BTreeSet<String> = ids.iter().step_by(3).cloned().collect();
-        let mut is_below = |finding: &JsValue| -> Result<bool, String> {
+        let is_below = |finding: &JsValue| {
             let id = finding.get("id").and_then(JsValue::as_str).unwrap_or("");
-            Ok(below.contains(id))
+            below.contains(id)
         };
-        let floored = select(&items, Some(&labels), &at(1.0), 0.25, SEED, &mut is_below)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let floored = select(&items, Some(&labels), &at(1.0), 0.25, SEED, &is_below);
         let expected: BTreeSet<String> = ids
             .iter()
             .filter(|id| !below.contains(*id) || draw(SEED, "replay", id) < 0.25)

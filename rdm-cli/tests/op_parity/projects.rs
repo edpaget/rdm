@@ -32,10 +32,10 @@ write_rows! {
     },
     project_update_clear_source(output): ["project", "update", "fbm", "--clear-source"]
         => "project.update" { "name": "fbm", "clear_source": true },
-    config_set_repo(staged): ["config", "set", "max_refutations", "7"]
-        => "config.set" { "key": "max_refutations", "value": "7" },
-    config_set_project(staged): ["config", "set", "max_refutations", "3", "--project", "fbm"]
-        => "config.set" { "key": "max_refutations", "value": "3", "project": "fbm" },
+    config_set_repo(staged): ["config", "set", "default_branch", "trunk"]
+        => "config.set" { "key": "default_branch", "value": "trunk" },
+    config_set_project(staged): ["config", "set", "default_branch", "trunk", "--project", "fbm"]
+        => "config.set" { "key": "default_branch", "value": "trunk", "project": "fbm" },
 }
 
 refusal_rows! {

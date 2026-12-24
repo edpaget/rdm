@@ -16,9 +16,9 @@ use crate::plan_fixture::{PlanRepo, SourceRepo, commit_file, rev};
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Label, Lib, REVIEW_ENGINE, Reply, bundle_reply, defect, find,
-    ids, infra, listed, merge, observation, parse_label, plant, planted_reply, run_driver,
-    run_real, split, structural, violation,
+    Agent, AgentCall, Failure, Js, Label, Lib, REVIEW_ENGINE, Reply, bundle_reply, contradiction,
+    defect, find, ids, infra, listed, merge, observation, parse_label, plant, planted_reply,
+    run_driver, run_real, split, structural, violation,
 };
 
 const CHECKOUT: &str = "/checkout/under/review";
@@ -66,11 +66,6 @@ fn recording(events: &Events, mut script: impl FnMut(&AgentCall) -> Reply + 'sta
         }
         script(call)
     })
-}
-
-/// A blocking plan finding.
-fn blocker(id: &str) -> Value {
-    json!({ "id": id, "severity": "blocking", "confidence": 95, "what_fails": id })
 }
 
 /// Two defects of two reviewers in two files, so two calls: `c0` for `a`, then
@@ -345,7 +340,7 @@ fn a_review_with_nothing_to_execute_makes_no_worktree() {
             "architecture",
             json!([structural("s", json!({})), observation("o", json!({}))]),
         )]);
-        let plan = plant(&[("scope", json!([blocker("p")]))]);
+        let plan = plant(&[("scope", json!([contradiction("p", json!({}))]))]);
         for (what, mode, findings) in [
             ("nothing but reading", "code", reading),
             ("no findings", "code", json!({})),

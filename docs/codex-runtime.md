@@ -103,19 +103,6 @@ RDM timeout is 1–600000 milliseconds (default 120000). Long rebuilds may requi
 raising the latter explicitly. The JavaScript API also accepts an AbortSignal
 as `signal`; it cannot be represented in a JSON file.
 
-### Refutation budget
-
-Plan review only; a code review checks every claim. For `plan-review`, the runtime
-resolves `maxRefutations` from the spec's `maxRefutations` when present, else from one `rdm config get
-max_refutations --raw --project <project>` for the run's identity project (env,
-then `[projects.<project>]`, then repo, then global config — see
-[`file-formats.md`](file-formats.md) § "`max_refutations` precedence"). Every rdm
-child the runtime spawns has its host `RDM_*` variables stripped, so a non-blank
-`RDM_MAX_REFUTATIONS` in the runtime's own environment is forwarded into that one
-`config get` child explicitly. The journal records the result as a
-`refutation-budget` entry (`layer` `payload`, `config-get` or `default`). A budget
-that leaves a gating unit ungraded makes the run fail as "Review incomplete".
-
 ### Model policy
 
 The runtime resolves `review-find`, `review-verify`, `review-consolidate`, or
@@ -153,6 +140,11 @@ file. The canonical implementation-plan driver reviews a content snapshot,
 and the runtime rejects a changed file before accepting the result. It does
 not perform a high-level roadmap review or persist document review actions.
 Parent-intent coverage follows the canonical driver's reported coverage.
+The result carries the driver's `outcome` and `reason`. The review of a file is not
+persisted, so every run is a first round unless the spec passes `priorReviews`, the
+parsed array `rdm review list --on plan/<slug> --format json` prints for the plan the
+file was written from. With it, an architecture rule broken in two rounds, or one the
+planner disputed, ends the review `escalated`. A value that is not an array is refused.
 Set `roadmap` to supply parent intent and `reviewers` to select review dimensions.
 An optional phase `item` validates the registered checkout and pins source
 context using `base`/`head` (defaulting to current HEAD). A persisted plan is
@@ -183,17 +175,17 @@ finder/refuter orchestration and rechecks checkout and item snapshots.
 An empty selection is rejected. Intentionally omitting the AC reviewer is
 distinct from selecting it and failing to obtain its evidence. Failed selected
 coverage and missing selected AC evidence are incomplete runs, never clean
-approvals; so are refuter errors and refutation overflow in a plan review. In a code
-review, a claim that could hold the work back and that nobody could check ends the run
+approvals. A claim that could hold the work back and that nobody could check ends the run
 normally with the outcome `escalated`, unless something else makes it `rework`, and
 `reason` names the claim and what stood in the way. A normal
 nonzero shell lookup is retained in raw evidence but may be followed by a valid
 completed judgment; interrupted commands, failed tools, and failed Codex turns
 still stop execution.
 
-The runtime also reads the project's review rules at `base`, with `rdm guidance list`,
-because a broken rule holds the work back only when its document is of kind
-`architecture`. When the list cannot be read, no rule has a kind; the journal records
+The runtime also reads the project's rules at `base`, with `rdm guidance list`: those of
+the stage `review` for a code review, where a broken rule holds the work back only when
+its document is of kind `architecture`, and those of the stage `plan` for a plan review,
+where only such a rule can escalate. When the list cannot be read, no rule has a kind; the journal records
 that as `review-rules-unavailable`.
 
 ### Running reproductions

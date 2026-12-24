@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 use crate::plan_fixture::{PlanRepo, Run, review_id, script};
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Js, Lib, Outcome, PLAN_ENGINE, Reply, infra, run_driver, run_real, strings,
+    Agent, Failure, Js, Lib, Outcome, PLAN_ENGINE, Reply, bundle_reply, contradiction, infra,
+    merge, observation, run_driver, run_real, strings,
 };
 
 const PROJECT: &str = "prv";
@@ -145,17 +146,14 @@ fn inert() -> Agent {
     Agent::scripted(|_| Reply::Value(json!({ "findings": [], "ok": true })))
 }
 
-/// Finders return one blocking finding (so a refuter is dispatched too);
-/// refuters refute nothing.
+/// Every finder returns one defect (so a refuter is dispatched too), and the
+/// refuter confirms it.
 fn probe() -> Agent {
     Agent::scripted(|call| {
         if call.label.starts_with("find:") {
-            Reply::Value(
-                json!({ "findings": [{ "id": "f1", "concern": "specification", "severity": "blocking",
-                "confidence": 90, "what_fails": "x", "why": "y", "recommendation": "z" }] }),
-            )
+            Reply::Value(json!({ "findings": [contradiction("f1", json!({}))] }))
         } else {
-            Reply::Value(json!({ "refuted": false, "confidence": 90, "rationale": "r" }))
+            bundle_reply(&json!({}), call)
         }
     })
 }
@@ -206,7 +204,7 @@ fn drive_with(
 /// LIB: every unit's review returns `survivors`.
 fn drive_lib(js: &mut Js, args: Value, survivors: Value) -> Result<Driven, Failure> {
     drive_with(js, args, inert(), move |_| {
-        Ok(json!({ "survivors": survivors, "acTable": null, "budget": null, "coverage": null }))
+        Ok(json!({ "survivors": survivors, "acTable": null, "coverage": null }))
     })
 }
 
@@ -238,8 +236,12 @@ fn judgment_only(labels: &[String]) -> bool {
     })
 }
 
-fn blocking(what: &str) -> Value {
-    json!({ "id": "c1", "concern": "specification", "severity": "blocking", "confidence": 95, "what_fails": what })
+/// A defect that the review's refuter confirmed.
+fn confirmed(what: &str) -> Value {
+    contradiction(
+        "c1",
+        json!({ "concern": "specification", "what_fails": what, "disposition": "confirmed" }),
+    )
 }
 
 fn rejects_with(r: &Result<Value, JsError>, needle: &str) -> bool {
@@ -688,17 +690,17 @@ fn rework_renders_round_note() {
         let d = drive_lib(
             &mut js,
             json!({ "roadmap": "r", "phase": "phase-1-x", "tags": ["needs-plan-review"] }),
-            json!([blocking("ambiguous step")]),
+            json!([confirmed("ambiguous step")]),
         )?;
         let r = d.ok()?;
-        check_eq!(r["outcome"], json!("rework"), "a live blocker");
+        check_eq!(r["outcome"], json!("rework"), "a confirmed defect");
         for key in GATE_KEYS {
             check!(r.get(key).is_none(), "no {key} on a rework either: {r}");
         }
         let note = r["roundNote"].as_str().unwrap_or_default();
         check!(
             note.starts_with("## Plan Review Round 1 — rework")
-                && note.contains("[blocking] specification: ambiguous step"),
+                && note.contains("[defect] specification: ambiguous step"),
             "the round note is rendered from the finding and returned: {note}"
         );
         Ok(())
@@ -722,7 +724,7 @@ fn round_from_caller_prior_reviews() {
         for persist in [false, true] {
             let args = json!({ "roadmap": "r", "phase": "phase-1-x", "tags": ["needs-plan-review"],
                                "priorReviews": prior(2, json!([])), "persist": persist });
-            let d = drive_lib(&mut js, args, json!([blocking("still ambiguous")]))?;
+            let d = drive_lib(&mut js, args, json!([confirmed("still ambiguous")]))?;
             let r = d.ok()?;
             check_eq!(
                 r["units"][0]["round"],
@@ -732,7 +734,7 @@ fn round_from_caller_prior_reviews() {
             check_eq!(
                 r["outcome"],
                 json!("escalated"),
-                "persist={persist}: round 3 with a live blocker escalates"
+                "persist={persist}: round 3 with a confirmed defect escalates"
             );
         }
         Ok(())
@@ -743,7 +745,7 @@ fn round_from_caller_prior_reviews() {
 fn repeat_detection_reads_prior_comments() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let finding = blocking("still ambiguous");
+        let finding = confirmed("still ambiguous");
         // The body a prior pass's persist ladder would have written, built by
         // the real writer.
         let body = js.call("formatCommentBody", vec![finding.clone()])?;
@@ -869,7 +871,7 @@ fn phase_target_persists_by_default() {
                 &axes(),
                 json!({ "roadmap": "r", "phase": "phase-1-x", "tags": [] }),
             ),
-            json!([blocking("the phase is ambiguous")]),
+            json!([confirmed("the phase is ambiguous")]),
         )?;
         let r = d.ok()?;
         let unit = &r["units"][0];
@@ -898,7 +900,7 @@ fn phase_target_persists_by_default() {
                 &axes(),
                 json!({ "roadmap": "r", "phases": [{ "stem": "phase-1-x", "tags": [] }], "tags": [] }),
             ),
-            json!([blocking("the phase is ambiguous")]),
+            json!([confirmed("the phase is ambiguous")]),
         )?;
         let units = swept.ok()?["units"].as_array().cloned().unwrap_or_default();
         check_eq!(units.len(), 2, "the roadmap and its phase");
@@ -917,8 +919,7 @@ fn wont_fix_texts_suppress_matching_finding() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let dismissed = "the plan omits regenerating the checked-in plugin tree entirely";
-        let f = json!({ "id": "af-2", "concern": "architectural-fit", "severity": "blocking", "confidence": 90,
-                        "what_fails": dismissed });
+        let f = confirmed(dismissed);
         let suppressed = drive_lib(
             &mut js,
             json!({ "roadmap": "r", "phase": "phase-1-x", "tags": [], "wontFixedTexts": [dismissed] }),
@@ -1032,8 +1033,10 @@ fn sweep_phase_unit_span_snippet_comes_from_the_phase() {
     run_real(|lib| {
         let repo = plan_repo()?;
         let mut js = Js::open(lib)?;
-        let spanned = json!([{ "id": "s1", "concern": "specification", "severity": "blocking", "confidence": 90,
-                               "what_fails": "line one is wrong", "start_line": 1, "end_line": 1 }]);
+        let spanned = json!([merge(&[
+            confirmed("line one is wrong"),
+            json!({ "start_line": 1, "end_line": 1 }),
+        ])]);
         let d = drive_lib(
             &mut js,
             with(
@@ -1094,17 +1097,18 @@ fn plan_review_persists_line_range_anchors_end_to_end() {
         let agent = Agent::scripted(|call| {
             if call.label.starts_with("find:") {
                 let findings = if call.label.contains(":specification") {
-                    json!([{ "id": "backoff", "concern": "specification", "severity": "blocking", "confidence": 90,
-                             "what_fails": "the backoff is unspecified", "start_line": 4, "end_line": 5 }])
+                    json!([contradiction(
+                        "backoff",
+                        json!({ "start_line": 4, "end_line": 5 })
+                    )])
                 } else if call.label.contains(":scope") {
-                    json!([{ "id": "retry", "concern": "scope", "severity": "concern", "confidence": 85,
-                             "what_fails": "the loop is a separable outcome", "start_line": 3 }])
+                    json!([observation("retry", json!({ "start_line": 3 }))])
                 } else {
                     json!([])
                 };
                 Reply::Value(json!({ "findings": findings }))
             } else if call.label.starts_with("refute:") {
-                Reply::Value(json!({ "refuted": false, "confidence": 90, "lines_ok": true }))
+                bundle_reply(&json!({ "backoff": { "lines_ok": true } }), call)
             } else {
                 Reply::Null
             }
@@ -2315,9 +2319,7 @@ fn failed_unit_named_not_dropped() {
                 {
                     Err("this unit could not be reviewed".to_owned())
                 } else {
-                    Ok(
-                        json!({ "survivors": [], "acTable": null, "budget": null, "coverage": null }),
-                    )
+                    Ok(json!({ "survivors": [], "acTable": null, "coverage": null }))
                 }
             },
         )?;
@@ -2435,9 +2437,7 @@ fn failed_unit_with_persist_records_the_failure() {
                 {
                     Err(PLAN_FAILURE.to_owned())
                 } else {
-                    Ok(
-                        json!({ "survivors": [], "acTable": null, "budget": null, "coverage": null }),
-                    )
+                    Ok(json!({ "survivors": [], "acTable": null, "coverage": null }))
                 }
             },
         )?;

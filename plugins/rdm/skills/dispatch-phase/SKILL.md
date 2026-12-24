@@ -64,11 +64,6 @@ subagent forward on each notification until it converges — never assume the ca
   status, records no change review.
 - `--max-plan-revise N` (default 2) / `--max-code-rework N` (default 2). `0` is legal and distinct
   from unset: terminate on the first blocking review, no revise/rework round at all.
-- `--max-refutations N` — optional. The per-run refutation budget of the **plan review** (step 6): at
-  most N consolidated units (distinct defects) per review unit are graded by a refuter; the rest pass
-  through un-refuted. A code review has no budget: it checks every claim. Parsed exactly like
-  `--max-plan-revise` — a non-negative integer, `0` legal and distinct from unset. When absent, step 4 resolves it from config. The precedence chain is stated
-  once, in `docs/file-formats.md` § `rdm.toml`.
 - `--models <preset>` — optional. The name of a model preset for this run. When given, every
   `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and
   `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the
@@ -314,8 +309,8 @@ silently. That fallback still runs the resolved model.
 
 Then read what this session — and only this session — can supply. **The plan-review engine reads
 nothing:** every reviewer fetches the document it needs from the command its prompt names. What is
-left to gather is the four judgment-site profiles, which are yours to resolve, and the wont-fix
-corpus, which no document records.
+left to gather is the four judgment-site profiles, which are yours to resolve, the list of rules a
+plan is judged by, and the wont-fix corpus, which no document records.
 
 ```bash
 <rdmBin> roadmap show <slug><proj-flag> --format json    # for STEP 5's planner — SKIP in task mode
@@ -323,7 +318,7 @@ corpus, which no document records.
 <rdmBin> model resolve review-verify --item-tier <T><preset-flag> --format json   # T empty/missing, or task mode: no --item-tier
 <rdmBin> model resolve review-consolidate<preset-flag> --format json
 <rdmBin> model resolve review-find-cross<preset-flag> --format json
-<rdmBin> config get max_refutations --raw<proj-flag>     # SKIP when --max-refutations was given
+cd <identity.path> && <rdmBin> guidance list --stage plan --at <identity.base><proj-flag> --format json   # the rules a plan is judged by
 <rdmBin> task list --tag plan-review --status wont-fix<proj-flag> --format json   # record each result's `title`
 ```
 
@@ -332,15 +327,10 @@ Record the four results as `profiles.reviewFind` / `profiles.reviewVerify` /
 unset `review-find-cross` reports `"model": null`, which means the cross-provider finder pass is off
 — and the wont-fix titles as `wontFixedTitles`:
 
-- `maxRefutations` — the `--max-refutations` flag when given. Otherwise the trimmed output of
-  `config get max_refutations --raw<proj-flag>`, which already applies `RDM_MAX_REFUTATIONS`, then
-  `[projects.<project>] max_refutations`, then the repo-wide and then global `max_refutations` key,
-  so this one call covers every config layer — do not read the env var separately, and do not drop
-  `<proj-flag>` (`config --project` is never taken from `RDM_PROJECT`, so without it the project
-  layer is skipped). Empty output means unset: OMIT the `maxRefutations` key from the plan-review call
-  (step 6) entirely, never forward a default the engine applies itself. Pass a value through as-is;
-  the engine validates it and throws before any agent runs on a malformed one.
-
+- `planRules` — each entry of the guidance list's `documents`, as `{ path, kind }`. A plan that breaks
+  a rule goes back to the planner whatever the rule's kind; the kind decides whether breaking it a second
+  time goes to a person, which only an `architecture` rule does. If the command fails, say so and omit
+  the key from the plan-review call (step 6): no broken rule then escalates.
 - The four review `model resolve` calls take **no `--tier`** — review-lane roles, not dispatch
   models — but do carry `<preset-flag>`. The one exception is `review-verify`, which takes
   `--item-tier <T>` when `T` is non-empty: it raises the refuter to at least the implementer's tier
@@ -349,17 +339,17 @@ unset `review-find-cross` reports `"model": null`, which means the cross-provide
   independently optional, and an omitted one makes that judgment agent inherit the session's model
   or effort.
 - The roadmap read is **step 5's**, listed here only because this is where reads are gathered: the
-  planner gets `## Intent` verbatim. Step 6 does not check the plan against it — alignment with the
-  recorded Intent is judged when the item document itself is plan-reviewed, not here.
+  planner gets `## Intent` verbatim. Step 6's reviewers are told the command that prints it and read
+  it themselves; a plan that contradicts it goes to a person.
 - Use `task list`, **not** `rdm search`, for the wont-fix corpus: `search` truncates at its default
   `--limit 20` and its JSON carries no `body` field.
 
 **Self-check before proceeding:** state the pinned `path`, `branch`, `head`, the two resolved
 `profiles.plan` / `profiles.implement` (model, effort and `agent` each), the three resolved
 `profiles.reviewFind` / `profiles.reviewVerify` / `profiles.reviewConsolidate` (model and effort
-each), `profiles.reviewFindCross` (model and effort, or "unset") and the resolved
-`maxRefutations` (or "unset") and the selected preset (the `--models` value, or `none — env/config`),
-and confirm you captured the item's `body`, the roadmap `body` (phase mode) and the wont-fix titles.
+each), `profiles.reviewFindCross` (model and effort, or "unset") and the selected preset (the `--models`
+value, or `none — env/config`), and confirm you captured the item's `body`, the roadmap `body` (phase
+mode), `planRules` and the wont-fix titles.
 If the worktree or identity command failed, or a `model resolve` failed on an unknown preset,
 escalate with rdm's error verbatim — never invent a checkout, and never let a subagent choose one. A failed **read** is
 different and not fatal, but say which one failed and state the consequence — it differs per value,
@@ -369,7 +359,7 @@ consolidator and refuter agents only, with nothing reachable to re-read what you
 - item `body` feeds the planner (step 5) and implementer (step 10), never step 6 directly — if
   unreadable, escalate rather than dispatching a planner with no phase text.
 - roadmap `body` likewise feeds only step 5's planner; if unreadable, the planner loses `## Intent`.
-  Step 6 is unaffected: the plan review does not read it.
+  Step 6 is unaffected: its reviewers run the read themselves.
 - `findModel` / `verifyModel` / `consolidateModel` and `findEffort` / `verifyEffort` /
   `consolidateEffort` — each independently optional; an
   omitted model makes that agent inherit the session model, an omitted effort its effort. One
@@ -436,6 +426,15 @@ have inline-collapsed — stop and dispatch.
 **Skipped under `--interactive`** — go straight to step 7, whose approve must then come from a
 human. Otherwise:
 
+Read the reviews the plan already has, on **every** pass, a pass after a revise included:
+
+```bash
+<rdmBin> review list --on plan/<plan-slug><proj-flag> --format json
+```
+
+Pass the whole array as printed in `priorReviews`; `[]` on a plan's first pass. From it the engine
+knows which rules the round before confirmed and which ones the planner disputed.
+
 Invoke the **`rdm:rdm-wf-plan-review` Workflow** (`rdm:rdm-wf-plan-review`, installed by the `rdm` plugin)
 via the Workflow tool, passing `args` as a JSON object (never a stringified value):
 
@@ -454,7 +453,8 @@ via the Workflow tool, passing `args` as a JSON object (never a stringified valu
   consolidateModel: '<profiles.reviewConsolidate.model>',
   consolidateEffort: '<profiles.reviewConsolidate.effort>',
   wontFixedTexts: [<wontFixedTitles>],
-  maxRefutations: <maxRefutations>,               // OMIT the key when step 4 resolved nothing
+  rules: [{ path: '<path>', kind: '<kind>' }, …], // step 4's planRules
+  priorReviews: [<the reviews read above>],
   rdmBin: '<rdmBin>', project: '<project>',
 }
 ```
@@ -491,9 +491,9 @@ make this call yourself.** It is the one step a subagent physically cannot perfo
 
   | reviewer | what it is for |
   |---|---|
-  | `code-change` | does the plan name what will change in the code, concretely and grounded in the pinned tree? |
-  | `confirmation` | does the plan say how each of the item's acceptance criteria will be confirmed? |
-  | `architectural-fit` | does any step violate a stated project constraint? |
+  | `code-change` | can every step be done, without contradicting another step, the item or the recorded Intent, and does what the plan cites exist in the pinned tree? |
+  | `confirmation` | can the means the plan states for each acceptance criterion confirm it? |
+  | `architectural-fit` | does any step break a written project rule or add a structural problem? |
 
   The unit's `coverage.selected` names the set that ran.
 - `findModel` / `verifyModel` / `consolidateModel` and `findEffort` / `verifyEffort` /
@@ -502,6 +502,8 @@ make this call yourself.** It is the one step a subagent physically cannot perfo
   session model, an omitted effort its effort. An effort the engine does not accept is refused
   before any agent runs. `verifyModel` / `verifyEffort` carry the `review-verify` profile step 4
   resolved with `--item-tier`.
+- `rules` — without the key a broken rule is still a finding that sends the plan back, but none
+  escalates.
 - **No `crossFindModel` / `crossFindEffort` key** here: the plan-review driver does not forward
   them, so the cross-provider finder runs only in step 12's code review.
 - `wontFixedTexts` — the wont-fix titles from step 4. An empty array is a legal, meaningful value
@@ -515,9 +517,17 @@ as the code ladder records the change review. Its comments are line-anchored (`r
 <start>-<end>`, spans the finders read off the numbered plan), and a refused line anchor lands
 whole-document mechanically, counted in `anchorsDegraded=`.
 
-If the plan-review result carries a non-empty `failure`, run its ladder (it records the failure as a
-`request-changes` review on `plan/<plan-slug>`) and park `blocked` with `[plan] plan review failed:
-<failure>` — do not enter step 7's revise loop on it.
+Two results stop here, after their ladder has run, without entering step 7's revise loop:
+
+- A non-empty `failure`: the review did not run. The ladder records the failure as a
+  `request-changes` review on `plan/<plan-slug>`. Park `blocked` with `[plan] plan review failed:
+  <failure>`.
+- `outcome: 'escalated'`: a person has to decide, because the plan contradicts the recorded Intent, breaks
+  an `architecture` rule the round before already confirmed or the planner disputed, or rests on a claim
+  nobody could check. Park `blocked` with the result's `reason`, verbatim; it already starts with `[plan]`.
+
+The return value decides only this parking. It never approves: every other result goes to step 7, which
+reads the plan's status.
 
 ### 7. Wait for the plan approval — ONE origin-blind read
 
@@ -540,7 +550,7 @@ NOT** inspect who authored the review. rdm flips plan status on **any** `review 
 this *same read* sees both. An author or provenance check here would break the human/agent symmetry
 this design depends on.
 
-`approved` is the end of plan review. A pass with no blocking finding is ready to implement, and
+`approved` is the end of plan review. A pass with no confirmed finding is ready to implement, and
 nothing drives the plan further toward a comment-free review: the comments an approving review
 leaves open are **not** triaged or revised here. They stay open on the review, go to the implementer
 in step 10, and are resolved in step 15.
@@ -586,10 +596,13 @@ reviser on its own resolved profile. If `planReviseCount < --max-plan-revise`, i
    plan/<plan-slug>` in place of the item; use `<rdmBin>` for every rdm command and `<proj-flag>` on
    each; edit only plan-repo documents, through the CLI; return each review's final state and the
    plan-repo commit SHAs.
-5. **Self-check:** each named review now reads `addressed`. **You MUST NOT** run `revise` in
+5. **Self-check:** each named review now reads `addressed`, or keeps open only a comment left for a
+   person: then park `blocked` with `[plan]` and its question. **You MUST NOT** run `revise` in
    this session — that is inline-collapse, and it runs the round on this session's model instead of
    the resolved one.
-6. Re-read this same `plan show`.
+6. Go back to step 6 and review the revised plan: a revise writes no verdict and leaves the plan's
+   status as it was. After that pass, re-read this same `plan show`. Under `--interactive`, where no
+   engine reviews, wait for the human's next review instead.
 
 On exhaustion park `blocked` with `[plan] plan-revise budget exhausted; open review(s): <ids>; plan:
 plan/<plan-slug>`.
@@ -902,8 +915,8 @@ gate comment) is one code-rework round. Before that pass's **first** implementer
 Per **open** comment, run this numbered checklist (a `wont-fix` comment whose header's `disposition`
 is `not-reproduced`, `refuted`, `below-floor` or `wont-fixed` was closed by the persist ladder, step 12:
 skip it). What a comment asks for follows from its header's `disposition`. A header that starts with
-`kind:` is of a code review; one that starts with `severity:` is of a plan review, or of a code review
-written before kinds existed. A human's comment has no header:
+`severity:` instead of `kind:` is of a review written before kinds existed. A human's comment has no
+header:
 
 1. **Declare** the decision, the route, and the reply text you intend to record.
 2. **Classify and act:**

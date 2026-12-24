@@ -296,8 +296,8 @@ fn every_command_family_runs_against_a_config_that_still_sets_plan_review() {
             "config list still has a plan_review row under {legacy:?}: {listed}"
         );
         let scoped = fixture.run(&["config", "list", "--project", "acme"]);
-        // A header, then the five project-scopable keys.
-        assert_eq!(scoped.lines().count(), 6, "{legacy:?}: {scoped}");
+        // A header, then the four project-scopable keys.
+        assert_eq!(scoped.lines().count(), 5, "{legacy:?}: {scoped}");
 
         fixture.run(&["config", "get", "default_branch"]);
         fixture.run(&["config", "set", "default_branch", "trunk"]);

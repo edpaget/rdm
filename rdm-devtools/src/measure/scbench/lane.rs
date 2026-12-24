@@ -509,7 +509,6 @@ mod tests {
     fn render_prompt_fills_every_dispatch_flag_in_order_and_the_effective_verify() {
         let mut arm = manifest_arm();
         arm.dispatch = DispatchFlags {
-            max_refutations: Some(0),
             max_plan_revise: Some(1),
             max_code_rework: Some(0),
             models: Some("fable".to_owned()),
@@ -520,7 +519,7 @@ mod tests {
         assert_eq!(
             render_prompt(TEMPLATE, &rdm(), &arm),
             "rdm:dispatch-phase solution N --project bench --max-plan-revise 1 \
-             --max-code-rework 0 --max-refutations 0 --models fable run `pytest -x` {{ spec }}"
+             --max-code-rework 0 --models fable run `pytest -x` {{ spec }}"
         );
         assert_eq!(dispatch_flags(&DispatchFlags::default()), "");
     }
@@ -535,7 +534,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_plan_repo(
             tmp.path(),
-            "max_refutations = 0\n[dispatch]\nverify = \"pytest -q\"\n",
+            "default_branch = \"trunk\"\n[dispatch]\nverify = \"pytest -q\"\n",
         );
         let got = resolved_config(tmp.path(), "bench", &BTreeMap::new()).expect("readable");
         let setting = |value: &str, source: &str| ResolvedSetting {
@@ -545,16 +544,19 @@ mod tests {
         assert_eq!(
             got,
             BTreeMap::from([
+                ("default_branch".to_owned(), setting("trunk", "repo config")),
                 (
                     "dispatch.verify".to_owned(),
                     setting("pytest -q", "repo config")
                 ),
-                ("max_refutations".to_owned(), setting("0", "repo config")),
             ])
         );
-        let env = BTreeMap::from([("RDM_MAX_REFUTATIONS".to_owned(), "3".to_owned())]);
+        let env = BTreeMap::from([("RDM_DEFAULT_BRANCH".to_owned(), "main".to_owned())]);
         let got = resolved_config(tmp.path(), "bench", &env).expect("readable");
-        assert_eq!(got["max_refutations"], setting("3", "environment variable"));
+        assert_eq!(
+            got["default_branch"],
+            setting("main", "environment variable")
+        );
     }
 
     #[test]

@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::corpus::HISTORICAL_ONLY_SEVERITIES;
+use super::extract::unit_ident;
 use crate::measure::jsjson::{JsMap, JsValue, js_str_cmp, obj};
 use crate::measure::jsnum::{is_integer, js_trim};
-use crate::measure::refuter_severity::extract::unit_ident;
 
 /// Minimum group size at which a batched dispatch can exhibit anchoring.
 pub const MIN_BATCH_GROUP_SIZE: usize = 3;

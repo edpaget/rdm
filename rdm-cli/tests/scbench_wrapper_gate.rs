@@ -190,20 +190,20 @@ fn a_later_wrapper_call_keeps_the_plan_repos_gate() {
 #[test]
 fn wrapper_setup_applies_the_arms_config_overrides_beside_the_gate() {
     let s = Container::new();
-    assert_ok(&s.wrapper_with(&[("RDM_SCBENCH_CONFIG", "max_refutations=0")]));
+    assert_ok(&s.wrapper_with(&[("RDM_SCBENCH_CONFIG", "default_branch=trunk")]));
     assert_eq!(
         s.rdm(&[
             "config",
             "get",
-            "max_refutations",
+            "default_branch",
             "--raw",
             "--project",
             "bench"
         ])
         .trim_end_matches('\n'),
-        "0"
+        "trunk"
     );
-    let shown = s.rdm(&["config", "get", "max_refutations", "--project", "bench"]);
+    let shown = s.rdm(&["config", "get", "default_branch", "--project", "bench"]);
     assert!(shown.contains("repo config"), "{shown}");
     assert_eq!(s.resolved_verify(), [s.verify.clone(), s.verify.clone()]);
     let status = s.rdm(&["status"]);
@@ -248,7 +248,6 @@ image = "rdm"
 [[arm]]
 name = "routed"
 base = "full-lane"
-config = {{ max_refutations = 0 }}
 models = {{ plan_floor = "large", escalation = {{ cap = "max" }}, providers = {{ "openai/" = "openai" }} }}
 "#,
         verify = committed_verify()
@@ -256,11 +255,10 @@ models = {{ plan_floor = "large", escalation = {{ cap = "max" }}, providers = {{
     let m = Manifest::parse(&manifest, Path::new("/bench")).expect("valid manifest");
     let arm = m.arms.iter().find(|a| a.name == "routed").expect("arm");
     let models = arm.models_toml().expect("models document");
-    let config = arm.config_lines().expect("config lines");
     let s = Container::new();
     assert_ok(&s.wrapper_with(&[
         ("RDM_SCBENCH_MODELS", &models),
-        ("RDM_SCBENCH_CONFIG", &config),
+        ("RDM_SCBENCH_CONFIG", "default_branch=trunk"),
     ]));
     let written: toml::Table = std::fs::read_to_string(s.plan().join("rdm.toml"))
         .expect("rdm.toml")
@@ -276,8 +274,8 @@ models = {{ plan_floor = "large", escalation = {{ cap = "max" }}, providers = {{
         "the models table is committed: {status}"
     );
     assert_eq!(
-        s.rdm(&["config", "get", "max_refutations", "--raw"])
+        s.rdm(&["config", "get", "default_branch", "--raw"])
             .trim_end_matches('\n'),
-        "0"
+        "trunk"
     );
 }

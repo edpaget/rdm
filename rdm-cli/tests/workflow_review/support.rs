@@ -1,6 +1,6 @@
 //! Review-specific scaffolding for the review workflow tests: where the
 //! review sources live, the review-core host wrapper [`Js`], the planted
-//! finder/refuter agent, the four kinds of code finding, label parsing and
+//! finder/refuter agent, the kinds of finding in both modes, label parsing and
 //! survivor lookups. The generic
 //! half (failure model, the recording scripted agent) is
 //! `rdm-cli/tests/common/workflow_support.rs`, re-exported here.
@@ -128,9 +128,8 @@ impl Js {
 
 impl Agent {
     /// The common fixture: finder `find:<mode>:<dim>` returns
-    /// `{ findings: findings[dim] or [] }`; plan refuter `refute:plan:<id>`
-    /// returns `verdicts[id]` or `{ refuted: false, confidence: 90 }`, and a
-    /// code refuter answers its bundle with [`bundle_reply`].
+    /// `{ findings: findings[dim] or [] }`, and a refuter answers its bundle with
+    /// [`bundle_reply`].
     pub fn planted(findings: Value, verdicts: Value) -> Self {
         Self::scripted(move |call| planted_reply(&findings, &verdicts, call))
     }
@@ -140,7 +139,6 @@ impl Agent {
         self.calls()
             .into_iter()
             .flat_map(|c| match parse_label(&c.label) {
-                Label::Refute { id } if c.label.starts_with("refute:plan:") => vec![id],
                 Label::Refute { .. } => listed(&c)
                     .iter()
                     .map(|f| f["id"].as_str().unwrap_or_default().to_owned())
@@ -157,15 +155,7 @@ pub fn planted_reply(findings: &Value, verdicts: &Value, call: &AgentCall) -> Re
         Label::Find { dim, .. } => Reply::Value(json!({
             "findings": findings.get(&dim).cloned().unwrap_or_else(|| json!([]))
         })),
-        Label::Refute { .. } if call.label.starts_with("refute:code:") => {
-            bundle_reply(verdicts, call)
-        }
-        Label::Refute { id } => Reply::Value(
-            verdicts
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| json!({ "refuted": false, "confidence": 90 })),
-        ),
+        Label::Refute { .. } => bundle_reply(verdicts, call),
         // No consolidator scripted → the pipeline fails open to singletons,
         // i.e. the pre-consolidation behaviour, so every existing scenario
         // keeps its survivors.
@@ -177,7 +167,7 @@ pub fn planted_reply(findings: &Value, verdicts: &Value, call: &AgentCall) -> Re
     }
 }
 
-/// The findings a code refuter is handed: the JSON list in its prompt.
+/// The findings a refuter is handed: the JSON list in its prompt.
 pub fn listed(call: &AgentCall) -> Vec<Value> {
     let list = call.prompt.find("\n[\n").map(|at| &call.prompt[at..]);
     list.and_then(|text| {
@@ -189,8 +179,9 @@ pub fn listed(call: &AgentCall) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-/// A code refuter's reply to its bundle: one verdict for every finding in it,
-/// `confirmed` unless `verdicts` holds fields for the finding's id.
+/// A refuter's reply to its bundle: one verdict for every finding in it,
+/// `confirmed` unless `verdicts` holds fields for the finding's id. A plan
+/// refuter quotes two passages.
 pub fn bundle_reply(verdicts: &Value, call: &AgentCall) -> Reply {
     let rows: Vec<Value> = listed(call)
         .iter()
@@ -198,6 +189,11 @@ pub fn bundle_reply(verdicts: &Value, call: &AgentCall) -> Reply {
             let id = f["id"].as_str().unwrap_or_default();
             merge(&[
                 json!({ "finding": f["finding"], "verdict": "confirmed", "found": format!("checked {id}") }),
+                if call.label.starts_with("refute:plan:") {
+                    json!({ "evidence": [place("plan/p", "one passage"), place("plan/p", "another")] })
+                } else {
+                    json!({})
+                },
                 verdicts.get(id).cloned().unwrap_or_default(),
             ])
         })
@@ -216,6 +212,48 @@ pub fn merge(parts: &[Value]) -> Value {
         }
     }
     Value::Object(out)
+}
+
+/// A quoted place.
+pub fn place(path: &str, quote: &str) -> Value {
+    json!({ "path": path, "quote": quote })
+}
+
+/// A plan `defect` whose two quoted passages cannot both hold, plus `extra`.
+pub fn contradiction(id: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "defect", "concern": "code-change",
+            "location": "Step 1", "what_fails": format!("{id} cannot be done"),
+            "places": [place("plan/p", "delete the file"), place("plan/p", "edit the file")],
+        }),
+        extra,
+    ])
+}
+
+/// A plan `defect` whose one step relies on `missing`, plus `extra`.
+pub fn missing_citation(id: &str, missing: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "defect", "concern": "code-change",
+            "location": "Step 2", "what_fails": format!("{id} is not there"),
+            "missing": missing, "places": [place("plan/p", "call it")],
+        }),
+        extra,
+    ])
+}
+
+/// A plan step that breaks a rule of the document `source`, plus `extra`.
+pub fn broken_step(id: &str, source: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "violation", "concern": "architectural-fit",
+            "location": "Step 3", "what_fails": format!("{id} breaks a rule"),
+            "places": [place("plan/p", "read the file in the CLI")],
+            "rule": { "source": source, "anchor": "RULE-1", "text": "Never do that." },
+        }),
+        extra,
+    ])
 }
 
 /// A `defect` with its reproduction, in a file of its own, plus `extra`.
@@ -285,8 +323,8 @@ pub enum Label {
         /// The dimension key.
         dim: String,
     },
-    /// `refute:plan:<id…>` (a cross finding's id is prefixed `cross:`),
-    /// `refute:code:<reference>[+<reference>…]` or `refute:code:reading`.
+    /// `refute:code:<reference>[+<reference>…]`, or `refute:<mode>:reading` with
+    /// `:retry` on the second attempt.
     Refute {
         /// What follows the mode (may contain `:`).
         id: String,

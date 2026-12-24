@@ -10,7 +10,11 @@
 //! `provenance.historicalVerdict`, with `groundTruth: null`.
 //!
 //! `promptSha256` is the sha256 of the recovered prompt text; mining never
-//! calls `refutePrompt`, so it needs no JavaScript runtime.
+//! renders one.
+//!
+//! Only a refuter that judged one finding makes a record. The lane now hands
+//! every claim of a unit, in a code and in a plan review, to one refuter whose
+//! reply is a `verdicts` array; such a call is skipped as `bundled-verdicts`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,17 +22,16 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::LANE_WORKFLOWS;
 use super::corpus::{CORPUS_SCHEMA_VERSION, sha256};
 use super::prompt::reconstruct_refute_inputs;
 use super::trials::{BatchPower, group_corpus_for_batching};
 use crate::measure::jsjson::{JsMap, JsValue, js_len, js_str_cmp, obj};
-use crate::measure::refuter_severity::LANE_WORKFLOWS;
-use crate::measure::refuter_severity::transcripts::structured_outputs;
 use crate::measure::sidecar::{
     AgentRecord, RunFile, RunFilters, SlugFilter, agent_class_from_label, agent_label,
     build_records, filter_until, find_workflow_run_files, io_message, locate_session_dirs,
     locate_session_dirs_in, read_text, recorded_source, slugify, transcript_entries,
-    transcript_path_for,
+    transcript_path_for, truthy,
 };
 
 /// This repo's own project slugs (their `--worktrees-` variants share the
@@ -56,6 +59,32 @@ pub enum RefuterRecord {
     },
     /// `no-transcript`, `no-prompt` or `bundled-verdicts`.
     Skipped(&'static str),
+}
+
+/// The `input` objects of every `StructuredOutput` tool call on an assistant
+/// line, in order.
+fn structured_outputs(entry: &Value) -> Vec<Value> {
+    if entry.get("type").and_then(Value::as_str) != Some("assistant") {
+        return Vec::new();
+    }
+    let Some(content) = entry
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    content
+        .iter()
+        .filter(|b| {
+            b.get("type").and_then(Value::as_str) == Some("tool_use")
+                && b.get("name").and_then(Value::as_str) == Some("StructuredOutput")
+        })
+        .map(|b| match b.get("input") {
+            Some(v) if truthy(Some(v)) => v.clone(),
+            _ => Value::Object(serde_json::Map::new()),
+        })
+        .collect()
 }
 
 /// Reads one refuter transcript. The prompt is the first string user turn

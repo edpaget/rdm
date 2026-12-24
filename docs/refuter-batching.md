@@ -7,11 +7,12 @@ instrument (`rdm-measure refuter-agreement`, crate `rdm-devtools`; originally
 the same adjudicated finding corpus, and both are gated by
 `cargo nextest run -p rdm-devtools --test measure_refuter_agreement`.
 
-**Code review now bundles, on another axis.** By operator decision, a code review
+**Reviews now bundle, on other axes.** By operator decision, a code review
 hands one refuter all claimed defects of a **file**, and one refuter all broken rules and
-structural problems, with one verdict for each finding. The unit measured here is the
-**dimension**, so this document's decision neither supports nor contradicts that. Plan
-review keeps one refuter for each finding, as described below.
+structural problems. A plan review hands all claims of a **review unit** to one refuter.
+Each finding still gets a verdict of its own. The unit measured here is the
+**dimension**, so this document's decision neither supports nor contradicts that. What
+follows describes the pipeline as it was measured: one refuter for each finding.
 
 ## The question
 
@@ -62,8 +63,8 @@ accepted only if it passes phase 1's plausibility rule (non-empty, contains no
 `--implementation-plan` shape is raw pretty-printed JSON and is **rejected**, its
 item excluded and counted, never bucketed into a fake unit. This is the identical
 policy `refuterFanout.refuterCountsByUnit` used, so the two measurements stay
-comparable. (Both instruments now call the one Rust predicate,
-`rdm_devtools::measure::refuter_severity::extract::unit_ident`, so there is no
+comparable. (Both instruments called the one Rust predicate,
+`rdm_devtools::measure::refuter_agreement::extract::unit_ident`, so there is no
 second copy to drift; `batch_power_under_unit_scoped_key_matches_golden` and
 `json_target_is_not_a_unit_identity` pin its behavior.)
 
@@ -166,7 +167,8 @@ committed corpus is emptiest.
 
 ### The batched shape (built, gated, unexercised on real dispatches)
 
-`buildBatchPrompt` is a **minimal delta** from the real `refutePrompt`: same
+`buildBatchPrompt` is a **minimal delta** from the single-finding refuter prompt
+(`refuter_agreement::recorded::refute_prompt`): same
 READ-ONLY stance, same "NOT a real issue unless the code/plan proves otherwise"
 sentence. The only change is that the dimension's whole gating finding set is
 rendered as one JSON array with an explicit `refute_id` per entry, and the
@@ -174,7 +176,7 @@ closing instruction asks for `{ verdicts: [{ id, refuted, confidence, rationale 
 with one entry per `refute_id`. Any wording change beyond that would be a
 confound — the A/B varies shape, and shape only.
 
-`refutePrompt` and `VERDICT_SCHEMA` are **byte-unchanged**: all 56 recorded
+That prompt and its `VERDICT_SCHEMA` are **byte-unchanged**: all 56 recorded
 `promptSha256` values were taken against the current text, and § 3 of the harness
 fails on drift. The batched prompt is a sibling, never a mutation.
 
@@ -289,13 +291,11 @@ expectation, not a source-grep gate (those were retired).
   0–1 findings and max 3, so a code-mode batch is frequently size 1 and saves
   nothing. Any future write-up must say this rather than quoting a blended
   per-finding saving.
-- **Post-ship runs become unminable.** `rdm-measure refuter-severity` and
-  `rdm-measure mine-refuter-corpus` recover dimension, severity **and** unit
-  identity by parsing a SINGLE-finding prompt header. If batching ever ships,
-  both `nonGatingRefutationSkip` and `refuterFanout` lose their per-finding basis
-  for new runs, and the corpus stops growing from production. Tracked as rdm task
-  `batched-refuters-break-corpus-mining` — a **pre-condition on shipping**, not a
-  bug today.
+- **Runs with a shared refuter call are not mined.** `rdm-measure mine-refuter-corpus`
+  recovers a finding and its verdict from a prompt that holds one finding. Reviews of
+  both modes now hand several to one call, which the miner skips as
+  `bundled-verdicts`, so the corpus stopped growing from production. Tracked as rdm
+  task `batched-refuters-break-corpus-mining`.
 - **The agent-label vocabulary would change** from `refute:<mode>:<findingId>` to
   `refute:<mode>:<dimKey>`. The retired `verify-workflow-dispatch.sh`'s `JUDGMENT_LABELS`
   prefix list still matches, but any downstream analysis keyed on the id suffix

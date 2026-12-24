@@ -1,6 +1,6 @@
 //! The semantic consolidator: one agent between the finder barrier and the
-//! budget cut that clusters duplicate findings, so a duplicate costs one
-//! refuter and one budget slot instead of N.
+//! refuters that clusters duplicate findings, so a duplicate is checked once
+//! instead of N times.
 //!
 //! Every scenario runs the real `buildReviewPipeline` in BOTH modes through
 //! [`Js::review`], with a scripted agent whose consolidator reply is supplied
@@ -16,8 +16,8 @@ use crate::persist::{
 };
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Label, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, defect,
-    find, ids, listed, merge, parse_label, run_driver, run_real,
+    Agent, AgentCall, Failure, Js, Label, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply,
+    contradiction, defect, find, ids, listed, merge, parse_label, run_driver, run_real,
 };
 
 const MODES: [&str; 2] = ["code", "plan"];
@@ -56,8 +56,8 @@ enum Consolidator {
 }
 
 /// A scripted fleet: finder `d` (the `d`-th reviewer) returns `findings[d]`;
-/// a refuter upholds every finding except the ids in `refuted`, or throws for
-/// an id in `crash`; the consolidator answers `consolidator`.
+/// a refuter confirms every finding except the ids in `refuted`, or throws when
+/// its bundle holds an id in `crash`; the consolidator answers `consolidator`.
 fn fleet(
     mode: &'static str,
     findings: [Vec<Value>; 3],
@@ -73,7 +73,7 @@ fn fleet(
             let i = dims.iter().position(|d| *d == dim);
             Reply::Value(json!({ "findings": i.map_or_else(Vec::new, |i| findings[i].clone()) }))
         }
-        Label::Refute { .. } if mode == "code" => {
+        Label::Refute { .. } => {
             let checked: Vec<String> = listed(call)
                 .iter()
                 .map(|f| f["id"].as_str().unwrap_or_default().to_owned())
@@ -86,10 +86,6 @@ fn fleet(
             let verdicts: serde_json::Map<String, Value> =
                 dropped.map(|id| (id.clone(), verdict.clone())).collect();
             bundle_reply(&json!(verdicts), call)
-        }
-        Label::Refute { id } if crash.contains(&id) => Reply::Throw("refuter crashed".into()),
-        Label::Refute { id } => {
-            Reply::Value(json!({ "refuted": refuted.contains(&id), "confidence": 90 }))
         }
         Label::Consolidate { retry } => match &consolidator {
             Consolidator::Reply(v) => Reply::Value(v.clone()),
@@ -107,76 +103,54 @@ fn fleet(
     })
 }
 
-/// A plan finding, plus `extra`.
-fn f(id: &str, severity: &str, confidence: i64, extra: Value) -> Value {
+/// What a finding says, whatever its mode, plus `extra`.
+fn f(id: &str, extra: Value) -> Value {
     merge(&[
-        json!({ "id": id, "severity": severity, "confidence": confidence,
-                "what_fails": format!("{id} fails") }),
+        json!({ "id": id, "what_fails": format!("{id} fails") }),
         extra,
     ])
 }
 
-/// `findings` as reviewers of `mode` report them: a code finding is a defect
-/// in a file of its own, with neither severity nor confidence.
+/// `findings` as the reviewers of `mode` report them: each a defect of its
+/// own, whose concern its reviewer gives it unless the finding names one.
 fn in_mode(mode: &str, findings: [Vec<Value>; 3]) -> [Vec<Value>; 3] {
-    if mode == "plan" {
-        return findings;
-    }
     findings.map(|list| {
         list.into_iter()
-            .map(|mut f| {
-                for key in ["severity", "confidence", "concern"] {
-                    f.as_object_mut().and_then(|o| o.remove(key));
-                }
+            .map(|f| {
                 let id = f["id"].as_str().unwrap_or_default().to_owned();
-                let mut found = defect(&id, f);
-                found.as_object_mut().and_then(|o| o.remove("concern"));
+                let own_concern = f.get("concern").is_some();
+                let mut found = if mode == "code" {
+                    defect(&id, f)
+                } else {
+                    contradiction(&id, f)
+                };
+                if let Some(o) = found.as_object_mut().filter(|_| !own_concern) {
+                    o.remove("concern");
+                }
                 found
             })
             .collect()
     })
 }
 
-/// The member of the duplicates of [`corpus`] that speaks for them: the most
-/// confident plan finding, the first code finding.
-fn lead(mode: &str) -> (&'static str, usize) {
-    if mode == "code" {
-        ("x-a", 0)
-    } else {
-        ("x-c", 2)
-    }
-}
+/// The member of the duplicates of [`corpus`] that speaks for them: the first.
+const LEAD: &str = "x-a";
 
 /// The duplicate corpus. Orders: c0 `x-a`, c1 `solo-1` (dim 0); c2 `x-b`
 /// (dim 1); c3 `x-c`, c4 `solo-2` (dim 2). `x-a`/`x-b`/`x-c` are one defect
-/// seen by three dimensions, with differing severity and confidence; `x-c`
-/// is the highest-confidence member but the least severe.
+/// seen by three dimensions, each in its own words.
 fn corpus(mode: &str) -> [Vec<Value>; 3] {
+    let x = |n: &str| {
+        f(
+            &format!("x-{n}"),
+            json!({ "quote": format!("q{n}"), "path": format!("{n}.rs"),
+                    "why": format!("why-{n}"), "recommendation": format!("rec-{n}") }),
+        )
+    };
     let findings = [
-        vec![
-            f(
-                "x-a",
-                "concern",
-                80,
-                json!({ "quote": "qa", "path": "a.rs", "why": "why-a", "recommendation": "rec-a" }),
-            ),
-            f("solo-1", "blocking", 90, json!({})),
-        ],
-        vec![f(
-            "x-b",
-            "blocking",
-            85,
-            json!({ "quote": "qb", "path": "b.rs", "why": "why-b", "recommendation": "rec-b" }),
-        )],
-        vec![
-            f(
-                "x-c",
-                "suggestion",
-                92,
-                json!({ "quote": "qc", "path": "c.rs", "why": "why-c", "recommendation": "rec-c" }),
-            ),
-            f("solo-2", "concern", 88, json!({})),
-        ],
+        vec![x("a"), f("solo-1", json!({}))],
+        vec![x("b")],
+        vec![x("c"), f("solo-2", json!({}))],
     ];
     in_mode(mode, findings)
 }
@@ -226,7 +200,7 @@ fn fail_open(lib: &Lib, mode: &'static str) -> Outcome {
     );
     let baseline = run(&mut js, mode, &base_agent, json!({}))?;
     check_eq!(
-        baseline["budget"]["clustering"],
+        baseline["consolidation"]["clustering"],
         json!({ "ran": true, "retried": false, "failedOpen": false, "reason": null }),
         "{mode}: an all-singletons partition is a valid, non-fail-open run"
     );
@@ -274,7 +248,7 @@ fn fail_open(lib: &Lib, mode: &'static str) -> Outcome {
             baseline["survivors"],
             "{mode} {why}: falls back to singletons"
         );
-        let b = &out["budget"];
+        let b = &out["consolidation"];
         check_eq!(
             b["clustering"]["failedOpen"],
             json!(true),
@@ -286,7 +260,7 @@ fn fail_open(lib: &Lib, mode: &'static str) -> Outcome {
             "{mode} {why}: reason"
         );
         check_eq!(
-            (b["consolidated"].clone(), b["collapsed"].clone()),
+            (b["units"].clone(), b["collapsed"].clone()),
             (b["produced"].clone(), json!(0)),
             "{mode} {why}: nothing collapsed"
         );
@@ -359,24 +333,24 @@ fn retry_recovers(lib: &Lib, mode: &'static str) -> Outcome {
             want_labels,
             "{mode} {why}: the first call and exactly one retry"
         );
-        let b = &out["budget"];
+        let b = &out["consolidation"];
         check_eq!(
             b["clustering"],
             json!({ "ran": true, "retried": true, "failedOpen": false, "reason": null }),
             "{mode} {why}: the retry's partition is used"
         );
         check_eq!(
-            (b["consolidated"].clone(), b["collapsed"].clone()),
+            (b["units"].clone(), b["collapsed"].clone()),
             (json!(3), json!(2)),
             "{mode} {why}: the three duplicates collapse"
         );
         check_eq!(
-            survivor(&out, lead(mode).0)?,
-            survivor(&merged, lead(mode).0)?,
+            survivor(&out, LEAD)?,
+            survivor(&merged, LEAD)?,
             "{mode} {why}: the merged unit equals a first-try merge's"
         );
         check_eq!(
-            survivor(&out, lead(mode).0)?["mergedFrom"],
+            survivor(&out, LEAD)?["mergedFrom"],
             json!(["c0", "c2", "c3"]),
             "{mode} {why}: the merged unit's members"
         );
@@ -400,7 +374,7 @@ fn retry_recovers(lib: &Lib, mode: &'static str) -> Outcome {
             "{mode} {why}: the first call and exactly one retry"
         );
         check_eq!(
-            out["budget"]["clustering"],
+            out["consolidation"]["clustering"],
             json!({ "ran": true, "retried": true, "failedOpen": true, "reason": "missing-id" }),
             "{mode} {why}: the retry's bad partition fails open with its reason"
         );
@@ -420,13 +394,21 @@ fn consolidator_retry_answer_is_used_or_fails_open() {
     }
 }
 
+/// `finding` without the list of what its refuter call also carried, which
+/// names the units of the run and not the finding.
+fn alone(mut finding: Value) -> Value {
+    if let Some(o) = finding.as_object_mut() {
+        o.remove("checkedWith");
+    }
+    finding
+}
+
 // --- AC: a valid assignment collapses ---------------------------------------------
 
 fn collapses(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
     let dims = reviewers(mode);
-    let (speaks, from) = lead(mode);
-    let units: BTreeSet<String> = ["solo-1", "solo-2", speaks]
+    let units: BTreeSet<String> = ["solo-1", "solo-2", LEAD]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
@@ -446,19 +428,7 @@ fn collapses(lib: &Lib, mode: &'static str) -> Outcome {
         units,
         "{mode}: the three duplicates collapse into one unit"
     );
-    let unit = survivor(&out, speaks)?;
-    if mode == "plan" {
-        check_eq!(
-            unit["severity"],
-            json!("blocking"),
-            "the most severe member's severity"
-        );
-        check_eq!(
-            unit["confidence"],
-            json!(92),
-            "exactly the max confidence: three agreeing dimensions add nothing"
-        );
-    }
+    let unit = survivor(&out, LEAD)?;
     check_eq!(
         unit["concerns"],
         json!([dims[0], dims[1], dims[2]]),
@@ -466,7 +436,7 @@ fn collapses(lib: &Lib, mode: &'static str) -> Outcome {
     );
     check_eq!(
         unit["concern"],
-        json!(dims[from]),
+        json!(dims[0]),
         "{mode}: the representative's dimension"
     );
     check_eq!(
@@ -475,8 +445,8 @@ fn collapses(lib: &Lib, mode: &'static str) -> Outcome {
         "{mode}: the member pipeline ids"
     );
     check_eq!(unit["clusterWhy"], json!(WHY), "{mode}: the reply's why");
-    let spoken = corpus(mode)[from][0].clone();
-    for k in ["what_fails", "why", "recommendation", "quote", "path"] {
+    let spoken = corpus(mode)[0][0].clone();
+    for k in ["what_fails", "why", "recommendation", "places"] {
         check_eq!(
             unit[k],
             spoken[k],
@@ -486,23 +456,23 @@ fn collapses(lib: &Lib, mode: &'static str) -> Outcome {
     for id in ["solo-1", "solo-2"] {
         let s = survivor(&out, id)?;
         check_eq!(
-            s,
-            survivor(&baseline, id)?,
+            alone(s.clone()),
+            alone(survivor(&baseline, id)?),
             "{mode}: singleton {id} equals the unconsolidated run's"
         );
         for k in ["concerns", "mergedFrom", "clusterWhy"] {
             check!(s.get(k).is_none(), "{mode}: singleton {id} carries {k}");
         }
     }
-    let b = &out["budget"];
+    let b = &out["consolidation"];
     check_eq!(
         (
             b["produced"].clone(),
-            b["consolidated"].clone(),
+            b["units"].clone(),
             b["collapsed"].clone()
         ),
         (json!(5), json!(3), json!(2)),
-        "{mode}: produced stays raw; consolidated/collapsed count units"
+        "{mode}: produced stays raw; units/collapsed count units"
     );
     check_eq!(
         b["clustering"],
@@ -512,7 +482,7 @@ fn collapses(lib: &Lib, mode: &'static str) -> Outcome {
     check_eq!(
         agent.refuted_ids().into_iter().collect::<BTreeSet<_>>(),
         units,
-        "{mode}: the cluster costs one refuter"
+        "{mode}: the cluster is checked once"
     );
     Ok(())
 }
@@ -524,11 +494,11 @@ fn valid_assignment_collapses_duplicates() {
     }
 }
 
-fn tie_goes_to_earlier_order(lib: &Lib, mode: &'static str) -> Outcome {
+fn earliest_speaks(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
     let findings = [
-        vec![f("t-a", "blocking", 90, json!({ "quote": "first" }))],
-        vec![f("t-b", "blocking", 90, json!({ "quote": "second" }))],
+        vec![f("t-a", json!({ "why": "first" }))],
+        vec![f("t-b", json!({ "why": "second" }))],
         vec![],
     ];
     let agent = fleet(
@@ -542,10 +512,10 @@ fn tie_goes_to_earlier_order(lib: &Lib, mode: &'static str) -> Outcome {
     check_eq!(
         ids(&out, "survivors"),
         vec!["t-a"],
-        "{mode}: a confidence tie picks the earlier order"
+        "{mode}: the earlier member speaks for the unit"
     );
     check_eq!(
-        survivor(&out, "t-a")?["quote"],
+        survivor(&out, "t-a")?["why"],
         json!("first"),
         "{mode}: the earlier member's narrative"
     );
@@ -558,9 +528,9 @@ fn tie_goes_to_earlier_order(lib: &Lib, mode: &'static str) -> Outcome {
 }
 
 #[test]
-fn confidence_tie_picks_the_earlier_member() {
+fn the_earliest_member_speaks_for_its_unit() {
     for mode in MODES {
-        run_real(|lib| tie_goes_to_earlier_order(lib, mode));
+        run_real(|lib| earliest_speaks(lib, mode));
     }
 }
 
@@ -568,12 +538,11 @@ fn confidence_tie_picks_the_earlier_member() {
 
 fn refuted_and_crashed(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
-    let speaks = lead(mode).0;
     let agent = fleet(
         mode,
         corpus(mode),
         Consolidator::Reply(merge_x()),
-        &[speaks],
+        &[LEAD],
         &[],
     );
     let out = run(&mut js, mode, &agent, json!({}))?;
@@ -591,16 +560,15 @@ fn refuted_and_crashed(lib: &Lib, mode: &'static str) -> Outcome {
         corpus(mode),
         Consolidator::Reply(merge_x()),
         &[],
-        &[speaks],
+        &[LEAD],
     );
     let out = run(&mut js, mode, &agent, json!({}))?;
-    let unit = survivor(&out, speaks)?;
-    let ungraded = if mode == "code" {
-        unit["disposition"] == json!("could-not-run")
-    } else {
-        unit["refuterError"] == json!(true) && out["budget"]["refuterErrors"] == json!(1)
-    };
-    check!(ungraded, "{mode}: it is recorded as not graded: {unit}");
+    let unit = survivor(&out, LEAD)?;
+    check_eq!(
+        unit["disposition"],
+        json!("could-not-run"),
+        "{mode}: it is recorded as not checked"
+    );
     check_eq!(
         unit["mergedFrom"],
         json!(["c0", "c2", "c3"]),
@@ -616,77 +584,11 @@ fn refuted_cluster_drops_all_and_crashed_cluster_is_kept() {
     }
 }
 
-// --- AC: coverage ---------------------------------------------------------------
-
-/// Defect A on three dimensions and B on two, all highest-ranked, plus four
-/// distinct lower-ranked defects: nine gating candidates against a budget of
-/// five. Orders: c0 a-1, c1 b-1, c2 d-1, c3 d-2 | c4 a-2, c5 b-2, c6 d-3 |
-/// c7 a-3, c8 d-4.
-fn coverage_corpus() -> [Vec<Value>; 3] {
-    let x = |id: &str, c| f(id, "blocking", c, json!({}));
-    [
-        vec![x("a-1", 99), x("b-1", 98), x("d-1", 80), x("d-2", 80)],
-        vec![x("a-2", 99), x("b-2", 98), x("d-3", 80)],
-        vec![x("a-3", 99), x("d-4", 80)],
-    ]
-}
-
-fn defect_of(id: &str) -> String {
-    match id.chars().next() {
-        Some('a') => "A".into(),
-        Some('b') => "B".into(),
-        _ => id.to_owned(),
-    }
-}
-
-fn graded_defects(agent: &Agent) -> BTreeSet<String> {
-    agent.refuted_ids().iter().map(|id| defect_of(id)).collect()
-}
-
-fn coverage(lib: &Lib) -> Outcome {
-    let mode = "plan";
-    let mut js = Js::open(lib)?;
-    let partition = json!({ "clusters": [
-        { "ids": ["c0", "c4", "c7"], "why": "A" }, { "ids": ["c1", "c5"], "why": "B" },
-        { "ids": ["c2"], "why": "d" }, { "ids": ["c3"], "why": "d" },
-        { "ids": ["c6"], "why": "d" }, { "ids": ["c8"], "why": "d" }
-    ]});
-    let open = fleet(mode, coverage_corpus(), Consolidator::Null, &[], &[]);
-    let open_out = run(&mut js, mode, &open, json!({}))?;
-    let merged = fleet(
-        mode,
-        coverage_corpus(),
-        Consolidator::Reply(partition),
-        &[],
-        &[],
-    );
-    let merged_out = run(&mut js, mode, &merged, json!({}))?;
-    check_eq!(
-        (
-            open_out["budget"]["hit"].clone(),
-            merged_out["budget"]["hit"].clone()
-        ),
-        (json!(true), json!(true)),
-        "both runs exceed the budget"
-    );
-    let (before, after) = (graded_defects(&open), graded_defects(&merged));
-    check!(
-        after.len() > before.len(),
-        "consolidation grades strictly more distinct defects ({before:?} → {after:?})"
-    );
-    Ok(())
-}
-
-#[test]
-fn consolidation_grades_more_distinct_defects_under_the_budget() {
-    run_real(coverage);
-}
-
 // --- AC: skip below two candidates ------------------------------------------------
 
 fn skip(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
-    let one = f("only", "blocking", 90, json!({}));
+    let one = f("only", json!({}));
     for (why, findings) in [
         ("0 candidates", [vec![], vec![], vec![]]),
         ("1 candidate", [vec![one], vec![], vec![]]),
@@ -699,7 +601,7 @@ fn skip(lib: &Lib, mode: &'static str) -> Outcome {
             agent.labels()
         );
         check_eq!(
-            out["budget"]["clustering"],
+            out["consolidation"]["clustering"],
             json!({ "ran": false, "retried": false, "failedOpen": false, "reason": "skipped" }),
             "{mode} {why}: clustering did not run"
         );
@@ -714,64 +616,14 @@ fn fewer_than_two_candidates_skip_the_consolidator() {
     }
 }
 
-// --- AC: a plan refuter's prompt stays single-finding ------------------------------------
-
-fn refuter_prompt(lib: &Lib) -> Outcome {
-    let mode = "plan";
-    let mut js = Js::open(lib)?;
-    let agent = fleet(mode, corpus(mode), Consolidator::Reply(merge_x()), &[], &[]);
-    let context = ctx(mode);
-    js.review_ok(mode, &agent, context.clone())?;
-    let all_dims = js.get("DIMENSIONS")?[mode].clone();
-    let dims = reviewers(mode);
-    // Each finding's own dimension and raw finder object.
-    let raws: Vec<(&str, Value)> = corpus(mode)
-        .iter()
-        .zip(dims)
-        .flat_map(|(list, d)| list.iter().map(move |f| (d, f.clone())))
-        .collect();
-    let refuters = agent.calls_with("refute:");
-    check_eq!(refuters.len(), 3, "three units graded");
-    for call in refuters {
-        let Label::Refute { id } = parse_label(&call.label) else {
-            return Err(Failure::Check(format!("not a refuter: {}", call.label)));
-        };
-        let (dim_key, raw) = raws
-            .iter()
-            .find(|(_, f)| f["id"] == json!(id))
-            .ok_or_else(|| Failure::Check(format!("unknown refuted id {id}")))?;
-        let dim = all_dims
-            .as_array()
-            .and_then(|a| a.iter().find(|d| d["key"] == json!(dim_key)))
-            .cloned()
-            .ok_or_else(|| Failure::Check(format!("no dimension {dim_key}")))?;
-        let want = js.call(
-            "refutePrompt",
-            vec![json!(mode), dim, raw.clone(), context.clone()],
-        )?;
-        check_eq!(
-            json!(call.prompt),
-            want,
-            "{id}'s refuter prompt is the representative's single-finding prompt"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn refuter_prompt_is_the_representatives_single_finding_prompt() {
-    run_real(refuter_prompt);
-}
-
 // --- AC: what the consolidator is shown ---------------------------------------------
 
 /// The fields a consolidator row carries besides `id`, in the order the pipeline
-/// hands them over. Everything else a finder emits (its own `id`, `confidence`,
+/// hands them over. Everything else a finder emits (its own `id`,
 /// `quote`, `recommendation`) stays out of the consolidator's input.
-const ROW_FIELDS: [&str; 8] = [
+const ROW_FIELDS: [&str; 7] = [
     "concern",
     "kind",
-    "severity",
     "location",
     "path",
     "what_fails",
@@ -788,45 +640,37 @@ fn prompt_corpus(mode: &str) -> [Vec<Value>; 3] {
         vec![
             f(
                 "p-a",
-                "blocking",
-                90,
                 json!({ "location": "src/a.rs:12", "path": "src/a.rs", "why": "why-a",
                         "category": "null-handling", "quote": "qa", "recommendation": "rec-a" }),
             ),
-            f(
-                "p-b",
-                "concern",
-                70,
-                json!({ "category": null, "path": null }),
-            ),
+            f("p-b", json!({ "category": null, "path": null })),
         ],
         vec![f(
             "p-c",
-            "suggestion",
-            60,
             json!({ "concern": "finder-set", "location": "docs/x.md", "category": "docs" }),
         )],
         vec![
-            f("p-d", "concern", 80, json!({ "why": "why-d" })),
-            f(
-                "p-e",
-                "blocking",
-                95,
-                json!({ "path": "src/e.rs", "category": "perf" }),
-            ),
+            f("p-d", json!({ "why": "why-d" })),
+            f("p-e", json!({ "path": "src/e.rs", "category": "perf" })),
         ],
     ];
     in_mode(mode, findings)
 }
 
-/// Each finding of `corpus` with its flattened order and dimension key.
+/// Each finding of `corpus` with its flattened order and dimension key, as the
+/// pipeline takes it in: a plan finding has no place of its own but its lines.
 fn flattened(mode: &str, corpus: &[Vec<Value>; 3]) -> Vec<(usize, &'static str, Value)> {
     corpus
         .iter()
         .zip(reviewers(mode))
         .flat_map(|(list, d)| list.iter().map(move |f| (d, f.clone())))
         .enumerate()
-        .map(|(order, (d, f))| (order, d, f))
+        .map(|(order, (d, mut f))| {
+            if let Some(o) = f.as_object_mut().filter(|_| mode == "plan") {
+                o.remove("path");
+            }
+            (order, d, f)
+        })
         .collect()
 }
 
@@ -1082,7 +926,6 @@ fn persist_cmds(js: &mut Js, mode: &str, survivors: &Value) -> Result<Value, Fai
 fn merged_persists(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
     let dims = reviewers(mode);
-    let (speaks, from) = lead(mode);
     let agent = fleet(mode, corpus(mode), Consolidator::Reply(merge_x()), &[], &[]);
     let out = run(&mut js, mode, &agent, json!({}))?;
     let survivors = unanchored(&out);
@@ -1094,18 +937,18 @@ fn merged_persists(lib: &Lib, mode: &'static str) -> Outcome {
     let mut merged = None;
     for c in persisted_comments(&review) {
         let h = js.call("parseCommentHeader", vec![c["body"].clone()])?;
-        if h["findingId"] == json!(speaks) {
+        if h["findingId"] == json!(LEAD) {
             merged = Some((c, h));
         }
     }
     let (comment, header) = merged.ok_or_else(|| {
         Failure::Check(format!(
-            "{mode}: no persisted comment parses to finding-id {speaks}: {review}"
+            "{mode}: no persisted comment parses to finding-id {LEAD}: {review}"
         ))
     })?;
     check_eq!(
         header["dimension"],
-        json!(dims[from]),
+        json!(dims[0]),
         "{mode}: the header keeps the representative's dimension"
     );
     let body = comment["body"].as_str().unwrap_or_default();
@@ -1155,12 +998,12 @@ fn singletons_unchanged(lib: &Lib, mode: &'static str) -> Outcome {
     let out = run(&mut js, mode, &agent, json!({}))?;
     for id in ["solo-1", "solo-2"] {
         check_eq!(
-            js.call("formatCommentBody", vec![survivor(&out, id)?])?,
-            js.call("formatCommentBody", vec![survivor(&baseline, id)?])?,
+            js.call("formatCommentBody", vec![alone(survivor(&out, id)?)])?,
+            js.call("formatCommentBody", vec![alone(survivor(&baseline, id)?)])?,
             "{mode}: singleton {id}'s body is unchanged beside a merged unit"
         );
     }
-    let unit = survivor(&out, lead(mode).0)?;
+    let unit = survivor(&out, LEAD)?;
     check!(
         js.call("formatCommentBody", vec![unit.clone()])?
             != js.call(
@@ -1202,7 +1045,7 @@ fn engine_fleet(consolidator: Option<Value>) -> Agent {
     })
 }
 
-fn engine_budget(lib: &Lib) -> Outcome {
+fn engine_consolidation(lib: &Lib) -> Outcome {
     let sha = |c: char| std::iter::repeat_n(c, 40).collect::<String>();
     let base = json!({
         "mode": "code", "rdmBin": rdm_bin(), "project": "p",
@@ -1221,44 +1064,38 @@ fn engine_budget(lib: &Lib) -> Outcome {
 
         let agent = engine_fleet(Some(merge_x()));
         let r = run_driver(lib, REVIEW_ENGINE, args.clone(), &agent)?.map_err(Failure::Js)?;
-        let b = &r["reviewBudget"];
+        let b = &r["reviewConsolidation"];
         check_eq!(
-            (b["consolidated"].clone(), b["collapsed"].clone()),
+            (b["units"].clone(), b["collapsed"].clone()),
             (json!(3), json!(2)),
             "{item}: the OUTCOME carries the round's consolidation counts"
         );
         check_eq!(
             b["collapsed"].as_i64(),
-            Some(b["produced"].as_i64().unwrap_or(0) - b["consolidated"].as_i64().unwrap_or(0)),
+            Some(b["produced"].as_i64().unwrap_or(0) - b["units"].as_i64().unwrap_or(0)),
             "{item}: collapsed = produced - consolidated"
         );
         check_eq!(
-            (
-                b["everFailedOpen"].clone(),
-                b["clustering"]["failedOpen"].clone()
-            ),
-            (json!(false), json!(false)),
+            b["clustering"]["failedOpen"],
+            json!(false),
             "{item}: a clean consolidation never reads as failed open"
         );
 
         let agent = engine_fleet(None);
         let r = run_driver(lib, REVIEW_ENGINE, args, &agent)?.map_err(Failure::Js)?;
-        let b = &r["reviewBudget"];
+        let b = &r["reviewConsolidation"];
         check_eq!(
             consolidate_labels(&agent).len(),
             2,
             "{item}: the consolidator failed both attempts"
         );
         check_eq!(
-            (
-                b["everFailedOpen"].clone(),
-                b["clustering"]["failedOpen"].clone()
-            ),
-            (json!(true), json!(true)),
+            b["clustering"]["failedOpen"],
+            json!(true),
             "{item}: a fail-open round is flagged in the OUTCOME"
         );
         check_eq!(
-            (b["consolidated"].clone(), b["collapsed"].clone()),
+            (b["units"].clone(), b["collapsed"].clone()),
             (b["produced"].clone(), json!(0)),
             "{item}: nothing collapsed when the consolidator failed open"
         );
@@ -1267,96 +1104,38 @@ fn engine_budget(lib: &Lib) -> Outcome {
 }
 
 #[test]
-fn engine_outcome_carries_consolidation_in_review_budget() {
-    run_real(engine_budget);
+fn engine_outcome_carries_its_consolidation() {
+    run_real(engine_consolidation);
 }
 
-fn round(produced: i64, consolidated: i64, failed_open: bool) -> Value {
+fn round(produced: i64, units: i64, failed_open: bool) -> Value {
     json!({
-        "max": 5, "produced": produced, "consolidated": consolidated,
-        "collapsed": produced - consolidated, "gating": consolidated, "graded": consolidated,
-        "passedThroughNonGating": 0, "passedThroughBudget": 0, "refuterErrors": 0, "hit": false,
+        "produced": produced, "units": units, "collapsed": produced - units,
         "clustering": { "ran": true, "retried": failed_open, "failedOpen": failed_open,
                         "reason": if failed_open { json!("null") } else { Value::Null } }
     })
 }
 
-fn budget_across_rounds(lib: &Lib) -> Outcome {
-    let mut js = Js::open(lib)?;
-    let failed = round(4, 4, true);
-    let clean = round(5, 3, false);
-    for (why, code, plan) in [
-        (
-            "code fail-open then clean",
-            json!([failed, clean]),
-            Value::Null,
-        ),
-        (
-            "plan fail-open, clean code",
-            json!([clean]),
-            json!([failed]),
-        ),
-    ] {
-        let b = js.call("buildReviewBudget", vec![code, plan])?;
-        check_eq!(
-            b["everFailedOpen"],
-            json!(true),
-            "{why}: an earlier fail-open stays visible"
-        );
-        check_eq!(
-            (
-                b["consolidated"].clone(),
-                b["collapsed"].clone(),
-                b["clustering"].clone()
-            ),
-            (json!(3), json!(2), clean["clustering"].clone()),
-            "{why}: counts come from the last round"
-        );
-    }
-    let legacy =
-        json!({ "max": 5, "produced": 4, "graded": 4, "passedThroughBudget": 0, "hit": false });
-    let b = js.call("buildReviewBudget", vec![json!([legacy]), Value::Null])?;
-    check_eq!(
-        (
-            b["consolidated"].clone(),
-            b["collapsed"].clone(),
-            b["clustering"].clone(),
-            b["everFailedOpen"].clone()
-        ),
-        (json!(4), json!(0), Value::Null, json!(false)),
-        "a pre-consolidation round reports defined, neutral fields"
-    );
-    Ok(())
-}
-
-#[test]
-fn review_budget_carries_consolidation_across_rounds() {
-    run_real(budget_across_rounds);
-}
-
 fn summary_clause(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
-    let mut clause = |rounds: Value| -> Result<String, Failure> {
-        let b = js.call("buildReviewBudget", vec![rounds, Value::Null])?;
-        let c = js.call("consolidationSummaryClause", vec![b])?;
+    let mut clause = |consolidation: Value| -> Result<String, Failure> {
+        let c = js.call("consolidationSummaryClause", vec![consolidation])?;
         Ok(c.as_str().unwrap_or_default().to_owned())
     };
-    let legacy =
-        json!({ "max": 5, "produced": 4, "graded": 4, "passedThroughBudget": 0, "hit": false });
     check_eq!(
-        clause(json!([legacy]))?,
+        clause(Value::Null)?,
         "",
-        "a pre-consolidation round adds nothing"
+        "a review that states nothing adds nothing"
     );
     check_eq!(
-        clause(json!([round(4, 4, false)]))?,
+        clause(round(4, 4, false))?,
         "",
         "a clean run with nothing collapsed adds nothing"
     );
-    let collapsed = clause(json!([round(5, 3, false)]))?;
+    let collapsed = clause(round(5, 3, false))?;
     let mut hostile = round(4, 4, true);
     hostile["clustering"]["reason"] = json!("it's \"$HOME\" `x`");
-    let failed = clause(json!([hostile]))?;
+    let failed = clause(hostile)?;
     check!(!collapsed.is_empty(), "a collapse is named");
     check!(!failed.is_empty(), "a fail-open is named");
     check!(
@@ -1377,192 +1156,60 @@ fn consolidation_summary_clause_names_collapse_and_fail_open() {
     run_real(summary_clause);
 }
 
-// --- A cluster of plan findings with a downgraded member ---------------------------
+// --- A cluster with a member that cites a premise -----------------------------------
 
-/// The `n`-th of three citations of a premise.
-fn citation(n: u8) -> Value {
-    json!({ "document": "docs/guidance/trust.md", "anchor": format!("TRUST-{n}") })
-}
-
-/// A finding's extra keys: the `n`-th citation.
-fn cited(n: u8) -> Value {
-    json!({ "premise": citation(n) })
-}
-
-/// One defect seen by all three reviewers, one cluster.
-fn cited_cluster(lib: &Lib) -> Outcome {
+/// A finding that cites a premise is an observation, so it is no part of a unit
+/// that can gate: it neither takes that power from its duplicate nor lends the
+/// duplicate its citation.
+fn cited_member(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
+    let premise = json!({ "document": "docs/guidance/trust.md", "anchor": "TRUST-1" });
+    let findings = [
+        vec![f("cited", json!({ "premise": premise }))],
+        vec![f("open", json!({}))],
+        vec![f("open-too", json!({}))],
+    ];
     let all =
         Consolidator::Reply(json!({ "clusters": [{ "ids": ["c0", "c1", "c2"], "why": WHY }] }));
-    // The cited member is both the most severe and the most confident.
-    let mut trusted = f("cited", "blocking", 95, cited(1));
-    trusted["assumed_attacker"] = json!("a trusted caller");
-    let mixed = [
-        vec![trusted.clone()],
-        vec![f("minor", "concern", 75, json!({}))],
-        vec![f("minor-too", "suggestion", 80, json!({}))],
-    ];
-    let agent = fleet("plan", mixed, all.clone(), &[], &[]);
-    let out = run(&mut js, "plan", &agent, json!({}))?;
-    check_eq!(ids(&out, "survivors"), vec!["minor-too"], "one unit");
-    let unit = survivor(&out, "minor-too")?;
-    check!(
-        unit.get("premise").is_none(),
-        "one member's citation does not speak for the others: {unit}"
+    let agent = fleet(mode, in_mode(mode, findings), all, &[], &[]);
+    let out = run(&mut js, mode, &agent, json!({}))?;
+    check_eq!(
+        ids(&out, "survivors"),
+        vec!["open", "cited"],
+        "{mode}: two units"
+    );
+    let open = survivor(&out, "open")?;
+    check_eq!(
+        (
+            open["disposition"].clone(),
+            open.get("premise"),
+            open["mergedFrom"].clone()
+        ),
+        (json!("confirmed"), None, json!(["c1", "c2"])),
+        "{mode}: the claims nobody excused are one unit, without the citation"
+    );
+    let cited = survivor(&out, "cited")?;
+    check_eq!(
+        (cited["disposition"].clone(), cited["premise"].clone()),
+        (json!("observation"), premise),
+        "{mode}: the cited one is an observation"
     );
     check_eq!(
-        (unit["severity"].clone(), unit["confidence"].clone()),
-        (json!("concern"), json!(80)),
-        "severity and confidence come from the members that gate"
+        agent.refuted_ids(),
+        vec!["open"],
+        "{mode}: which takes no refuter"
     );
     check_eq!(
-        unit["mergedFrom"],
-        json!(["c0", "c1", "c2"]),
-        "every member is listed"
-    );
-    check_eq!(
-        unit["assumed_attacker"],
-        json!("a trusted caller"),
-        "the one attacker named"
-    );
-    check_eq!(
-        js.call(
-            "hasBlocking",
-            vec![out["survivors"].clone(), json!("large")]
-        )?,
+        js.call("hasBlocking", vec![out["survivors"].clone()])?,
         json!(true),
-        "the unit still gates"
+        "{mode}: the unit still gates"
     );
-    check_eq!(agent.refuted_ids(), vec!["minor-too"], "and is graded");
-
-    let every = [
-        vec![trusted],
-        vec![f("also", "concern", 75, cited(2))],
-        vec![f("third", "blocking", 80, cited(3))],
-    ];
-    let agent = fleet("plan", every, all, &[], &[]);
-    let out = run(&mut js, "plan", &agent, json!({}))?;
-    let unit = survivor(&out, "cited")?;
-    check_eq!(
-        unit["premise"],
-        citation(1),
-        "cited by every member, the unit carries the representative's citation"
-    );
-    check!(agent.refuted_ids().is_empty(), "and takes no refuter");
     Ok(())
 }
 
 #[test]
-fn a_cited_member_has_no_say_while_another_member_can_gate() {
-    run_real(cited_cluster);
-}
-
-/// `findings`, each from a reviewer of its own, as one cluster: the run and
-/// its agent.
-fn clustered(js: &mut Js, findings: [Option<Value>; 3]) -> Result<(Value, Agent), Failure> {
-    let ids: Vec<String> = (0..findings.iter().flatten().count())
-        .map(|n| format!("c{n}"))
-        .collect();
-    let agent = fleet(
-        "plan",
-        findings.map(|f| f.into_iter().collect()),
-        Consolidator::Reply(json!({ "clusters": [{ "ids": ids, "why": WHY }] })),
-        &[],
-        &[],
-    );
-    let out = run(js, "plan", &agent, json!({}))?;
-    Ok((out, agent))
-}
-
-/// The confidence floor reads the finding's own confidence, so a duplicate
-/// below it is dropped whatever its refuter answers (90, in this fleet).
-fn cited_survives(lib: &Lib) -> Outcome {
-    let mut js = Js::open(lib)?;
-    let trusted = f("cited", "blocking", 95, cited(1));
-    for severity in ["suggestion", "concern", "blocking", "unheard-of"] {
-        let weak = f("weak", severity, 55, json!({}));
-        let (alone, _) = clustered(&mut js, [None, Some(weak.clone()), None])?;
-        check_eq!(
-            alone["survivors"],
-            json!([]),
-            "the {severity} alone does not survive"
-        );
-        let (out, _) = clustered(&mut js, [Some(trusted.clone()), Some(weak), None])?;
-        check_eq!(
-            ids(&out, "survivors"),
-            vec!["cited"],
-            "merged with a {severity}, the cited finding survives"
-        );
-        let unit = survivor(&out, "cited")?;
-        check_eq!(
-            (
-                unit["premise"].clone(),
-                unit["severity"].clone(),
-                unit["confidence"].clone(),
-                unit["mergedFrom"].clone()
-            ),
-            (
-                citation(1),
-                json!("blocking"),
-                json!(95),
-                json!(["c0", "c1"])
-            ),
-            "with its citation, naming the {severity} member"
-        );
-        check_eq!(
-            js.call(
-                "hasBlocking",
-                vec![out["survivors"].clone(), json!("large")]
-            )?,
-            json!(false),
-            "and does not gate"
-        );
+fn a_cited_member_has_no_say_in_what_the_others_decide() {
+    for mode in MODES {
+        run_real(|lib| cited_member(lib, mode));
     }
-    Ok(())
-}
-
-#[test]
-fn a_cited_finding_outlives_a_duplicate_that_could_not_survive() {
-    run_real(cited_survives);
-}
-
-/// The two uncited members gate only together: the blocker is below the
-/// confidence floor and the member that reaches it is a suggestion.
-fn gate_kept(lib: &Lib) -> Outcome {
-    let mut js = Js::open(lib)?;
-    let trusted = f("cited", "blocking", 95, cited(1));
-    let blocker = f("blocker", "blocking", 55, json!({}));
-    let sure = f("sure", "suggestion", 80, json!({}));
-    for (what, first) in [("without", None), ("with", Some(trusted))] {
-        let (out, agent) = clustered(&mut js, [first, Some(blocker.clone()), Some(sure.clone())])?;
-        let unit = survivor(&out, "sure")?;
-        check_eq!(
-            (
-                unit["severity"].clone(),
-                unit["confidence"].clone(),
-                unit.get("premise").is_none()
-            ),
-            (json!("blocking"), json!(80), true),
-            "{what} a cited duplicate, the unit of the uncited members"
-        );
-        check_eq!(
-            agent.refuted_ids(),
-            vec!["sure"],
-            "{what} one, it is graded"
-        );
-        check_eq!(
-            js.call(
-                "hasBlocking",
-                vec![out["survivors"].clone(), json!("small")]
-            )?,
-            json!(true),
-            "{what} one, it gates"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_cited_duplicate_takes_no_gating_power_from_the_others() {
-    run_real(gate_kept);
 }

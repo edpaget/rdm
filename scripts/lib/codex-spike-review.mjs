@@ -4,9 +4,8 @@ import {buildReviewPipeline, classifyOutcome} from '../../.claude/workflows/lib/
 import {runPlanReviewDriver} from '../../.claude/workflows/lib/plan-review.mjs';
 
 export function requireCompleteReview(result, code = false) {
-  if (result.coverage?.complete !== true || result.budget?.passedThroughBudget > 0 ||
-      result.budget?.refuterErrors > 0 || (code && !result.acTable?.length)) {
-    throw new Error('Spike evidence incomplete: missing review coverage, AC table, or independent refutation');
+  if (result.coverage?.complete !== true || (code && !result.acTable?.length)) {
+    throw new Error('Spike evidence incomplete: missing review coverage or AC table');
   }
 }
 
@@ -26,7 +25,7 @@ export async function runReviewExperiment({agent, target, planFile, model, paral
     signals: {changesLogic: true, missingTests: true},
   });
   requireCompleteReview(code, true);
-  const codeOutcome = classifyOutcome({codeReviews: [code.survivors], acTable: code.acTable, tier: 'medium'});
+  const codeOutcome = classifyOutcome({codeReviews: [code.survivors], acTable: code.acTable});
   const plan = await runPlanReviewDriver({
     implementationPlan: true,
     planFile,

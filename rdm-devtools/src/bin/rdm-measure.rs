@@ -4,9 +4,6 @@
 //! ```text
 //! rdm-measure lane-tokens [--since ISO] [--workflow NAME]... [--format text|json]
 //!                         [--out PATH] [--root DIR]
-//! rdm-measure refuter-severity [--root DIR] [--until ISO] [--format text|json]
-//!                              [--check DOC | --audit DOC]
-//!                              [--review-lib PATH] [--host-timeout-secs N]
 //! rdm-measure mine-refuter-corpus [--root DIR] [--project-slug P]... [--until ISO]
 //!                                 [--severity S]... [--limit N] [--min-group-size N]
 //!                                 [--exclude-corpus PATH] [--out PATH] [--format jsonl|json]
@@ -22,7 +19,6 @@
 //!                               [--score-only PATH] [--audit DOC [--audit-section S]]
 //!                               [--shape per-finding|batched|both] [--batch-power]
 //!                               [--min-batch-group N] [--allow-underpowered]
-//!                               [--review-lib PATH] [--host-timeout-secs N]
 //! rdm-measure label-refuter-corpus --corpus PATH [--out PATH]
 //!     [--judge-model M] [--judge-effort E] [--fraction STRATUM=F]... [--calibration-size N]
 //!     [--seed N] [--concurrency N] [--claude-bin PATH] [--work-dir DIR] [--dry-run]
@@ -32,7 +28,7 @@
 //!     [--fraction CLASS=F]... [--below-floor F] [--seed N] [--max-items N]
 //!     (--max-calls N | --dry-run | --report [--format markdown|json] [--bootstrap N])
 //!     [--max-consecutive-failures N] [--concurrency N] [--claude-bin PATH]
-//!     --rdm-bin PATH [--rdm-root DIR] [--review-lib PATH] [--work-dir DIR]
+//!     --rdm-bin PATH [--rdm-root DIR] [--work-dir DIR]
 //! rdm-measure mine-estimate-corpus [--root DIR] [--project P] [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--out PATH]
@@ -131,14 +127,10 @@ use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
     self, RunnerOptions, Shape, labels, miner, precision, replay,
 };
-use rdm_devtools::measure::refuter_severity::{
-    self, INSTRUMENT, InstrumentReport, MeasureOptions, doc, render,
-};
-use rdm_devtools::measure::review_rules::{
-    DEFAULT_HOST_TIMEOUT, NodeReviewRules, checkout_root, default_review_lib,
-};
 use rdm_devtools::measure::sidecar::{RunFilters, default_projects_root};
-use rdm_devtools::measure::{archive, history_index, jsdate, lane_tokens, scbench, task_page};
+use rdm_devtools::measure::{
+    DEFAULT_HOST_TIMEOUT, archive, checkout_root, history_index, lane_tokens, scbench, task_page,
+};
 
 #[derive(Parser)]
 #[command(
@@ -162,10 +154,6 @@ enum Cmd {
     /// Token usage across Workflow runs by token class, grouped by agent class,
     /// label, model and workflow, with the never-reconciled sidecar discrepancy.
     LaneTokens(LaneTokensArgs),
-    /// Refuter spend by graded finding severity, the review fan-out
-    /// distributions and the determining-finding rank (needs Node, except
-    /// --audit).
-    RefuterSeverity(RefuterSeverityArgs),
     /// Mine historical refuter findings verbatim from agent transcripts as
     /// candidate corpus records (groundTruth: null; no JavaScript runtime).
     MineRefuterCorpus(MineArgs),
@@ -173,7 +161,7 @@ enum Cmd {
     /// add-only archive root (never rewriting or removing an archived file),
     /// keeping the project-slug layout so the archive is a valid --root.
     ArchiveTranscripts(ArchiveArgs),
-    /// Replay the adjudicated corpus through the real refutePrompt on model
+    /// Replay the adjudicated corpus through its recorded prompts on model
     /// tiers and score FN/FP separately. COST WARNING: a run with --tiers and
     /// without --dry-run dispatches paid agents.
     RefuterAgreement(AgreementArgs),
@@ -185,7 +173,7 @@ enum Cmd {
     LabelRefuterCorpus(LabelArgs),
     /// Replay the refuter-precision corpus through the refuter at two
     /// {model, effort} profiles with replicates, pinned to each item's
-    /// recorded context, and score the paired decisions (needs Node). COST
+    /// recorded context, and score the paired decisions. COST
     /// WARNING: a run with --max-calls N dispatches up to N paid agents.
     ReplayRefuterCorpus(ReplayArgs),
     /// Mine every finished phase and task of a plan repo (read through
@@ -353,12 +341,6 @@ struct ReplayArgs {
     /// The plan repo (default: $RDM_ROOT).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     rdm_root: Option<String>,
-    /// Canonical review.mjs the prompt, schema and floor come from.
-    #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    review_lib: Option<String>,
-    /// Review host deadline in seconds.
-    #[arg(long, value_name = "N", value_parser = positive_int)]
-    host_timeout_secs: Option<u64>,
     /// Where clones and source reports live (default: the replay file's
     /// path with `.jsonl` replaced by `.work`).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
@@ -957,12 +939,6 @@ struct AgreementArgs {
     /// MEASUREMENT; never carries a decision).
     #[arg(long)]
     allow_underpowered: bool,
-    /// The canonical review source (default: the checkout's review.mjs).
-    #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    review_lib: Option<String>,
-    /// Overall deadline for the Node review host.
-    #[arg(long, value_name = "N", value_parser = positive_int)]
-    host_timeout_secs: Option<u64>,
 }
 
 #[derive(clap::Args)]
@@ -983,34 +959,6 @@ struct LaneTokensArgs {
     /// Session-sidecar root (default: ~/.claude/projects).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     root: Option<String>,
-}
-
-#[derive(clap::Args)]
-struct RefuterSeverityArgs {
-    /// Session-sidecar root (default: ~/.claude/projects).
-    #[arg(long, value_name = "DIR", value_parser = flag_value)]
-    root: Option<String>,
-    /// Ignore runs starting after this instant.
-    #[arg(long, value_name = "ISO", value_parser = flag_value)]
-    until: Option<String>,
-    /// Output format.
-    #[arg(long, value_enum, default_value = "text")]
-    format: TextOrJson,
-    /// Recompute over the corpus and assert DOC's nonGatingRefutationSkip,
-    /// refuterFanout and determiningFindingRank figures match exactly (applies
-    /// the doc's measurementWindow.until unless --until overrides it).
-    #[arg(long, value_name = "DOC", value_parser = flag_value)]
-    check: Option<String>,
-    /// Corpus-free arithmetic audit of DOC's own figures (no JavaScript runtime).
-    #[arg(long, value_name = "DOC", value_parser = flag_value)]
-    audit: Option<String>,
-    /// The canonical review source (default: the checkout's
-    /// .claude/workflows/lib/review.mjs).
-    #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    review_lib: Option<String>,
-    /// Overall deadline for the Node review host.
-    #[arg(long, value_name = "N", value_parser = positive_int)]
-    host_timeout_secs: Option<u64>,
 }
 
 /// Writes to stdout ignoring a closed pipe.
@@ -1058,108 +1006,6 @@ fn lane_tokens(a: &LaneTokensArgs) -> Result<(), String> {
             Ok(())
         }
     }
-}
-
-fn start_rules(a: &RefuterSeverityArgs) -> Result<NodeReviewRules, String> {
-    let lib = a
-        .review_lib
-        .as_ref()
-        .map_or_else(default_review_lib, PathBuf::from);
-    let timeout = a
-        .host_timeout_secs
-        .map_or(DEFAULT_HOST_TIMEOUT, Duration::from_secs);
-    NodeReviewRules::start(&lib, timeout)
-}
-
-fn refuter_severity_cmd(a: &RefuterSeverityArgs) -> Result<ExitCode, String> {
-    let repo = checkout_root();
-    // Validate the window before anything starts a JavaScript runtime.
-    if let Some(until) = a.until.as_deref().filter(|u| !u.is_empty())
-        && jsdate::parse(until).is_none()
-    {
-        return Err(format!(
-            "--until value is not a parseable date: \"{until}\""
-        ));
-    }
-    if let Some(doc_arg) = &a.audit {
-        let doc = doc::read_doc(doc_arg, &repo)?;
-        let problems = doc::audit_all(&doc, &refuter_severity::rank::CAP_VERDICT_RULE);
-        if problems.is_empty() {
-            out(&format!(
-                "measure-refuter-severity --audit OK: {doc_arg}'s figures are internally consistent"
-            ));
-            return Ok(ExitCode::SUCCESS);
-        }
-        err(&format!(
-            "measure-refuter-severity --audit FAILED against {doc_arg}:"
-        ));
-        for p in problems {
-            err(&format!("  {p}"));
-        }
-        return Ok(ExitCode::from(1));
-    }
-    let (root, shown) = root_of(a.root.as_deref());
-    if let Some(doc_arg) = &a.check {
-        let doc = doc::read_doc(doc_arg, &repo)?;
-        let until = a.until.clone().or_else(|| {
-            doc.section
-                .get("measurementWindow")
-                .and_then(|w| w.get("until"))
-                .and_then(serde_json::Value::as_str)
-                .filter(|u| !u.is_empty())
-                .map(str::to_owned)
-        });
-        let mut rules = start_rules(a)?;
-        let report = refuter_severity::measure(
-            &MeasureOptions {
-                root,
-                root_display: shown,
-                until,
-            },
-            &mut rules,
-        )?;
-        let _ = rules.shutdown();
-        let value = serde_json::to_value(&report).map_err(|e| e.to_string())?;
-        let missing = doc::check_all(&value, &doc);
-        if missing.is_empty() {
-            out(&format!(
-                "measure-refuter-severity --check OK: {doc_arg} matches the measured corpus"
-            ));
-            return Ok(ExitCode::SUCCESS);
-        }
-        err(&format!(
-            "measure-refuter-severity --check FAILED against {doc_arg}:"
-        ));
-        for m in missing {
-            err(&format!("  {m}"));
-        }
-        err(
-            "\nRe-run `cargo run -q -p rdm-devtools --bin rdm-measure -- refuter-severity --format json` and update the doc.",
-        );
-        return Ok(ExitCode::from(1));
-    }
-    let mut rules = start_rules(a)?;
-    let report = refuter_severity::measure(
-        &MeasureOptions {
-            root,
-            root_display: shown,
-            until: a.until.clone(),
-        },
-        &mut rules,
-    )?;
-    let _ = rules.shutdown();
-    match a.format {
-        TextOrJson::Json => {
-            let body = serde_json::to_string_pretty(&InstrumentReport {
-                instrument: INSTRUMENT,
-                report: &report,
-            })
-            .map_err(|e| e.to_string())?;
-            out(&body);
-        }
-        TextOrJson::Text => out(&render::render_text(&report)),
-    }
-    Ok(ExitCode::SUCCESS)
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -1299,21 +1145,9 @@ fn agreement_cmd(a: &AgreementArgs) -> Result<ExitCode, String> {
         min_batch_group: a.min_batch_group as usize,
         allow_underpowered: a.allow_underpowered,
     };
-    let lib = a
-        .review_lib
-        .as_ref()
-        .map_or_else(default_review_lib, PathBuf::from);
-    let timeout = a
-        .host_timeout_secs
-        .map_or(DEFAULT_HOST_TIMEOUT, Duration::from_secs);
-    let mut start =
-        || -> Result<Box<dyn rdm_devtools::measure::review_rules::ReviewRules>, String> {
-            Ok(Box::new(NodeReviewRules::start(&lib, timeout)?))
-        };
     let code = refuter_agreement::run(
         &options,
         &checkout_root(),
-        &mut start,
         &mut std::io::stdout(),
         &mut std::io::stderr(),
     )?;
@@ -1431,24 +1265,8 @@ fn replay_cmd(a: &ReplayArgs) -> Result<ExitCode, String> {
         work_dir: a.work_dir.as_ref().map(PathBuf::from),
     };
     replay::validate(&options)?;
-    let lib = a
-        .review_lib
-        .as_ref()
-        .map_or_else(default_review_lib, PathBuf::from);
-    let timeout = a
-        .host_timeout_secs
-        .map_or(DEFAULT_HOST_TIMEOUT, Duration::from_secs);
-    let mut rules = NodeReviewRules::start(&lib, timeout)?;
-    let code = replay::run(
-        &options,
-        &mut rules,
-        &mut std::io::stdout(),
-        &mut std::io::stderr(),
-    );
-    // The host is only used before the first dispatch; its deadline may have
-    // passed during a long run.
-    let _ = rules.shutdown();
-    Ok(ExitCode::from(code?))
+    let code = replay::run(&options, &mut std::io::stdout(), &mut std::io::stderr())?;
+    Ok(ExitCode::from(code))
 }
 
 fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
@@ -1718,7 +1536,6 @@ fn main() -> ExitCode {
     };
     let result = match &cli.command {
         Cmd::LaneTokens(a) => lane_tokens(a).map(|()| ExitCode::SUCCESS),
-        Cmd::RefuterSeverity(a) => refuter_severity_cmd(a),
         Cmd::MineRefuterCorpus(a) => mine_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::ArchiveTranscripts(a) => archive_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::RefuterAgreement(a) => agreement_cmd(a),

@@ -43,7 +43,7 @@ parser (then `scripts/lib/token-report.mjs`, now
 filters to `agentClass === 'refute'` over the same six lane workflows
 `docs/token-baseline.json`'s `runSet` uses, and reads each refuter's
 **full-fidelity `subagents/workflows/<runId>/agent-*.jsonl` transcript**. The
-initiating user turn carries the complete `refutePrompt`; the assistant turns
+initiating user turn carries the complete refuter prompt; the assistant turns
 carry the complete `StructuredOutput` verdict. Historical findings are therefore
 replayable **verbatim**.
 
@@ -58,17 +58,15 @@ had no readable transcript and 8 returned no recoverable verdict. Those 34 are
 bucketed with counts and contribute to nothing.
 
 Recovery reuses the brace-matched, sentinel-anchored `match_brace` /
-`extract_finding` of the refuter-severity instrument
-(`rdm_devtools::measure::refuter_severity::extract`) rather than re-implementing
-them, so the two instruments cannot drift. This
-matters: `refutePrompt` interpolates the target **inline** on the header line,
+`extract_finding` of `rdm_devtools::measure::refuter_agreement::extract`. This
+matters: the prompt interpolates the target **inline** on the header line,
 and the `--implementation-plan` plan-review target is itself a pretty-printed
 JSON document — so a naive `indexOf('{')` finds the *target*, and reading "the
 rest of the first line" *truncates* a multi-line target. Both hazards are
 covered by fixtures in §4 of the harness.
 
-All 953 recovered candidates regenerate **byte-identically** through the real
-`refutePrompt` imported from `.claude/workflows/lib/review.mjs`.
+All 953 recovered candidates regenerated **byte-identically** through the
+`refutePrompt` the review engine had when they were mined.
 
 **Constructed items (12, 21.4 %) top up only under-covered classes.** Real
 production history under-covers three classes: `misread-scope` and
@@ -151,13 +149,12 @@ again and no tiering decision can affect them.
 
 ### Replay
 
-`rdm-measure refuter-agreement` regenerates every prompt through the **real**
-`refutePrompt` in `.claude/workflows/lib/review.mjs` (called through the workflow
-binding, never copied) and compares the
+`rdm-measure refuter-agreement` regenerates every prompt with
+`rdm_devtools::measure::refuter_agreement::recorded::refute_prompt` and compares the
 result against the item's recorded `promptSha256`. A mismatch sets
-`promptDrift` and is reported rather than silently accepted — that is what
-catches a later `refutePrompt` edit invalidating the corpus. At the recorded
-commit, zero items drift.
+`promptDrift` and is reported rather than silently accepted. The review engine no longer
+judges one finding per call, so the prompt the corpus was built with lives only in that
+module: it was moved there byte for byte, and a change to it invalidates the corpus.
 
 Each trial is one dispatch of `claude -p --model <tier> --output-format json`
 with the regenerated prompt on stdin, run from the repo root so the refuter can
@@ -308,26 +305,18 @@ What that does and does not invalidate:
 - A re-run of `rdm-measure refuter-agreement` under the current prompt would settle
   it; that has not been done.
 
-**Maintenance gap this exposed.** There is no supported command to re-baseline
-the corpus after a deliberate `refutePrompt` change. `mine-refuter-corpus`
+**The corpus cannot be re-baselined.** `mine-refuter-corpus`
 only mines NEW candidates from session sidecars, and the
 `corpus_prompts_regenerate_as_recorded` test asserts each recorded
-`promptSha256` still regenerates — so any edit to `refutePrompt` turns that gate
-red with no documented way to clear it. Flipping `promptDrift` to `true`
-wholesale is NOT that way: the same test plants a corrupted `promptSha256` and
-asserts it is reported as drift, and an all-drifted corpus makes that check
-vacuous. The re-baseline above was therefore done directly through
-the module's own `checkPromptFidelity`. A first-class re-baseline path is worth
-adding.
+`promptSha256` still regenerates, so any edit to `recorded::refute_prompt` fails it.
+That is intended: the recorded prompt is a record, and the review engine's own prompts
+can change without touching it.
 
-**The quote-verification clause is conditional for exactly this reason.** The
-`quote` field added to the finding contract (see `docs/workflow-schemas.md`
-§ `FINDING`) is verified by the refuter, but `refutePrompt` appends that clause
-ONLY when the finding it is grading actually carries a `quote`. No corpus finding
-does, so all 56 recorded `promptSha256` values still regenerate byte-for-byte and
-§ 3 stays green with no re-baseline. Making the clause unconditional would move
-every one of those prompts and demand the re-baseline command that does not
-exist.
+**The quote-verification clause is conditional for exactly this reason.** The recorded
+prompt appends that clause ONLY when the finding it is grading actually carries a
+`quote`. No corpus finding does, so all 56 recorded `promptSha256` values still
+regenerate byte-for-byte. Making the clause unconditional would move
+every one of those prompts.
 
 
 - **The corpus is deliberately weighted.** `mechanically-true-not-a-defect` is
@@ -387,10 +376,7 @@ exist.
 
 `.claude/workflows/lib/plan-review.mjs` calls `runPlanReview({ target, ... })`
 at **both** call sites — the persisted-unit path and the `--implementation-plan`
-path — with no `findModel` and no `verifyModel` in the context object. (The
-context object carries non-model keys such as `maxRefutations`; what matters to
-this section is only that neither model key is present.)
-`buildReviewPipeline` in `.claude/workflows/lib/review.mjs` reads
+path — with no `findModel` and no `verifyModel` in the context object. `buildReviewPipeline` in `.claude/workflows/lib/review.mjs` reads
 `ctx.findModel` / `ctx.verifyModel` and passes them straight to the finder and
 refuter `agent()` calls as `model:`. With the keys absent, both resolve to
 `undefined`.
@@ -581,9 +567,8 @@ test checks.
 ## Refuter-agreement harness
 
 The harness is **on-demand only**. It lives in the repository-only crate
-`rdm-devtools` (binary `rdm-measure`, never shipped) and `tests/fixtures/`; it
-calls *into* `.claude/workflows/lib/review.mjs` (for `refutePrompt` only, through
-the workflow binding) and nothing under `.claude/workflows/` depends on it, so it
+`rdm-devtools` (binary `rdm-measure`, never shipped) and `tests/fixtures/`. It uses
+nothing under `.claude/workflows/`, and nothing there depends on it, so it
 can never be wired into the lane's hot path.
 
 > **Cost warning.** A real run dispatches **paid agents** — one per corpus item
@@ -596,9 +581,9 @@ can never be wired into the lane's hot path.
 
 | subcommand / module | role |
 |---|---|
-| `rdm_devtools::measure::refuter_agreement` (`corpus`, `prompt`, `trials`, `score`, `report`, `audit`, `dispatch`) | corpus schema and validation, prompt reconstruction, trial construction and batch power, the scorer, the renderer, the `--audit` arithmetic, and the bounded `claude -p` dispatch pool |
+| `rdm_devtools::measure::refuter_agreement` (`corpus`, `extract`, `recorded`, `prompt`, `trials`, `score`, `report`, `audit`, `dispatch`) | corpus schema and validation, prompt reconstruction, trial construction and batch power, the scorer, the renderer, the `--audit` arithmetic, and the bounded `claude -p` dispatch pool |
 | `rdm-measure mine-refuter-corpus` (`refuter_agreement::miner`) | mines real historical findings verbatim from `agent-*.jsonl` transcripts; emits `groundTruth: null` always; needs no JavaScript runtime |
-| `rdm-measure refuter-agreement` | regenerates prompts through the real `refutePrompt` (Node, via the workflow binding), dispatches trials per tier, scores, renders, and audits |
+| `rdm-measure refuter-agreement` | regenerates the recorded prompts, dispatches trials per tier, scores, renders, and audits |
 
 These replace `scripts/lib/refuter-agreement.mjs`, `scripts/mine-refuter-corpus.mjs`
 and `scripts/run-refuter-agreement.mjs`; flags are unchanged except
@@ -646,7 +631,7 @@ so a typo'd hand edit cannot pass silently.
 | `target` | the refuter prompt's target, recovered whole (may be multi-line) |
 | `finding` | `id`, `concern`, `location`, `severity`, `confidence`, `what_fails` (+ optional `why`, `recommendation`) |
 | `promptSha256` | sha256 of the original prompt; the runner regenerates and compares |
-| `promptDrift` | true once `refutePrompt` no longer reproduces it byte-identically |
+| `promptDrift` | true once `recorded::refute_prompt` no longer reproduces it byte-identically |
 | `provenance` | `{kind: 'mined', projectSlug, sessionId, runId, agentId, workflow, historicalVerdict, historicalModel}` or `{kind: 'constructed', builtAgainstCommit, rationale}` |
 | `groundTruth` | `{defect, class, authority, evidence, adjudicatedAgainstCommit}` |
 

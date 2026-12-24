@@ -30,23 +30,18 @@ table:
 | Recorded command | Current equivalent |
 |---|---|
 | `node scripts/measure-lane-tokens.mjs …` | `cargo run -q -p rdm-devtools --bin rdm-measure -- lane-tokens …` |
-| `node scripts/measure-refuter-severity.mjs …` (incl. `--check`/`--audit`) | `cargo run -q -p rdm-devtools --bin rdm-measure -- refuter-severity …` |
+| `node scripts/measure-refuter-severity.mjs …` (incl. `--check`/`--audit`) | retired: it asked what severity, confidence, tier or budget would have decided, and nothing decides by them any more |
 | `node scripts/mine-refuter-corpus.mjs …` | `cargo run -q -p rdm-devtools --bin rdm-measure -- mine-refuter-corpus …` |
 | `node scripts/run-refuter-agreement.mjs …` | `cargo run -q -p rdm-devtools --bin rdm-measure -- refuter-agreement …` |
-| `scripts/verify-token-report.sh` | `cargo nextest run -p rdm-devtools --test measure_lane_tokens --test measure_refuter_severity` (plus the in-crate `measure::` unit tests) |
+| `scripts/verify-token-report.sh` | `cargo nextest run -p rdm-devtools --test measure_lane_tokens` (plus the in-crate `measure::` unit tests) |
 | `scripts/verify-refuter-agreement.sh` | `cargo nextest run -p rdm-devtools --test measure_refuter_agreement` |
 
-`--audit`, `--score-only`, `--batch-power` and `mine-refuter-corpus` need no
-JavaScript runtime; measuring (`refuter-severity` without `--audit`) and
-`refuter-agreement --dry-run`/real runs call the canonical `review.mjs` decisions
-through the workflow binding and need Node.
+None of them needs a JavaScript runtime.
 
 The JSON's recorded commands (`regenerateCommand`, `checkGatedBy` and the like)
 are left as they were run and read through the table above, with one exception:
-the three `auditGatedBy` fields claimed a live gate, so they now name the
-current one — `rdm-measure refuter-severity --audit`, run under nextest by
-`measure_refuter_severity::audit_committed_baseline_ok`. No test compares the
-file's bytes; the audits and tests parse it and read only its figures.
+the three `auditGatedBy` fields claimed a live gate, so they say that the tool behind it
+is retired. The figures it measured stay as a record.
 
 ## Methodology
 

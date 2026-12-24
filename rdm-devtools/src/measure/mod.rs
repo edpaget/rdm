@@ -8,7 +8,6 @@
 //! | Subcommand | Replaces | Module |
 //! |---|---|---|
 //! | `lane-tokens` | the lane-token script and its token-report library | [`lane_tokens`], [`sidecar`] |
-//! | `refuter-severity` | the refuter-severity script | [`refuter_severity`] |
 //! | `mine-refuter-corpus` | the refuter-corpus miner script | [`refuter_agreement::miner`] |
 //! | `refuter-agreement` | the refuter-agreement runner script and its library | [`refuter_agreement`] |
 //! | `archive-transcripts` | — (new) | [`archive`] |
@@ -24,10 +23,10 @@
 //! | `history-index` | — (new) | [`history_index`] |
 //!
 //! Measurement orchestration, parsing, scoring and reporting are Rust. The
-//! few canonical workflow decisions a measurement replays (ranking, gating,
-//! the refuter prompt, the dimension table, the non-gating severity set) are
-//! called in the real `.claude/workflows/lib/review.mjs` through
-//! [`review_rules`], never copied; only those paths need Node.
+//! refuter tools replay the one-finding refuter call their corpora were
+//! recorded with, which only [`refuter_agreement::recorded`] still has.
+//! `estimate-eval prompts` calls the live estimator module, and is the one
+//! path that needs Node.
 //!
 //! [`jsnum`], [`jsjson`] and [`jsdate`] reproduce the JavaScript number
 //! formatting, JSON key order and `Date.parse` the committed figures were
@@ -43,8 +42,20 @@ pub mod jsjson;
 pub mod jsnum;
 pub mod lane_tokens;
 pub mod refuter_agreement;
-pub mod refuter_severity;
-pub mod review_rules;
 pub mod scbench;
 pub mod sidecar;
 pub mod task_page;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Default overall deadline of a measurement's Node host (a real corpus makes
+/// a few thousand calls).
+pub const DEFAULT_HOST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The repository checkout this crate was built from.
+pub fn checkout_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}

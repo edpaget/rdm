@@ -18,7 +18,6 @@ pub const KNOWN_KEYS: &[&str] = &[
     "root",
     "default_branch",
     "server.quick_filters",
-    "max_refutations",
     "dispatch.verify",
     "gates.reviewed",
     "guidance.documents",
@@ -83,7 +82,6 @@ pub const PROJECT_SCOPABLE_KEYS: &[&str] = &[
     "dispatch.verify",
     "gates.reviewed",
     "default_branch",
-    "max_refutations",
     "guidance.documents",
 ];
 
@@ -227,9 +225,6 @@ pub struct ProjectOverrides {
     /// Per-project override of [`Config::gates`] (`[projects.<name>.gates]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gates: Option<GatesConfig>,
-    /// Per-project override of [`Config::max_refutations`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_refutations: Option<u64>,
     /// Per-project override of [`Config::guidance`] (`[projects.<name>.guidance]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<GuidanceConfig>,
@@ -249,7 +244,6 @@ impl ProjectOverrides {
                 default_branch: &self.default_branch,
                 dispatch: &self.dispatch,
                 gates: &self.gates,
-                max_refutations: self.max_refutations,
                 guidance: &self.guidance,
             },
         )
@@ -261,14 +255,11 @@ struct ScopableFields<'a> {
     default_branch: &'a Option<String>,
     dispatch: &'a Option<DispatchConfig>,
     gates: &'a Option<GatesConfig>,
-    max_refutations: Option<u64>,
     guidance: &'a Option<GuidanceConfig>,
 }
 
 /// Reads one project-scopable key out of the fields [`Config`] and
 /// [`ProjectOverrides`] share, so both accessors print identical forms.
-///
-/// `max_refutations` prints as a decimal number; `0` is a value, not unset.
 fn scopable_field(key: &str, fields: ScopableFields<'_>) -> Option<String> {
     match key {
         "default_branch" => fields.default_branch.clone(),
@@ -278,7 +269,6 @@ fn scopable_field(key: &str, fields: ScopableFields<'_>) -> Option<String> {
             .as_ref()
             .and_then(|g| g.reviewed)
             .map(|b| b.to_string()),
-        "max_refutations" => fields.max_refutations.map(|n| n.to_string()),
         "guidance.documents" => fields.guidance.as_ref().and_then(|g| g.documents.clone()),
         _ => None,
     }
@@ -316,12 +306,6 @@ pub struct GlobalConfig {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<toml::Value>,
-
-    /// Per-run refutation budget for the review engines. See
-    /// [`Config::max_refutations`] for the repo-level counterpart and
-    /// [`resolve_max_refutations`] for the full resolution rule.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_refutations: Option<u64>,
 
     /// The executable extensions this user trusts (`[extensions.trusted]`).
     ///
@@ -842,17 +826,6 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<toml::Value>,
 
-    /// Per-run refutation budget for the review engines: at most this many
-    /// consolidated review units (distinct defects) are graded by a refuter
-    /// per review run; the rest pass through un-refuted.
-    ///
-    /// Unset means the engine's built-in default (`DEFAULT_MAX_REFUTATIONS`)
-    /// applies. `0` is a legal, meaningful value — "grade nothing" — and is
-    /// NOT treated as unset. See [`resolve_max_refutations`] for the env and
-    /// per-project overrides.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_refutations: Option<u64>,
-
     /// Autonomous dispatch-lane configuration (`[dispatch]` table).
     ///
     /// Repo-only — deliberately absent from [`GlobalConfig`], and carried
@@ -978,8 +951,6 @@ impl Config {
             // The models extension merges `[models]` from the two files
             // itself; core keeps the repo's table as written.
             models: self.models.clone(),
-            // A repo `Some(0)` wins: `0` is a deliberate value, not "unset".
-            max_refutations: self.max_refutations.or(global.max_refutations),
             // Repo-only: no global fallback exists to fall back TO.
             dispatch: self.dispatch.clone(),
             gates: self.gates.clone(),
@@ -1006,7 +977,6 @@ impl Config {
                 default_branch: &self.default_branch,
                 dispatch: &self.dispatch,
                 gates: &self.gates,
-                max_refutations: self.max_refutations,
                 guidance: &self.guidance,
             },
         )
@@ -1027,9 +997,7 @@ impl Config {
 ///    then the
 ///    generic `RDM_<KEY>` (dots become underscores, e.g.
 ///    `RDM_DISPATCH_VERIFY`). Every value of the boolean key
-///    (`gates.reviewed`) must be the literal `"true"` or `"false"`; a
-///    `max_refutations` value must parse under [`parse_max_refutations`] and
-///    is returned as its canonical number (`" +4 "` becomes `"4"`); other
+///    (`gates.reviewed`) must be the literal `"true"` or `"false"`; other
 ///    keys' values are returned raw.
 /// 2. `repo.projects[project]`, when `project` is `Some`.
 /// 3. The plan-repo-wide value in `repo`.
@@ -1039,8 +1007,7 @@ impl Config {
 /// `dispatch.verify` and `guidance.documents` are trimmed at every layer
 /// (environment, project, repo), and a blank value at any layer counts as
 /// unset, so resolution falls through to the next layer; blank everywhere
-/// resolves to `None`. A blank `RDM_MAX_REFUTATIONS` is likewise unset. A
-/// `max_refutations` of `0` is a value, not unset.
+/// resolves to `None`.
 ///
 /// `repo` must be the repo config as read from `rdm.toml`, not one already
 /// merged with the global config, or step 4's repo-only rule is bypassed.
@@ -1052,8 +1019,7 @@ impl Config {
 /// Returns [`Error::KeyNotProjectScopable`] if `key` is not one of
 /// [`PROJECT_SCOPABLE_KEYS`], and [`Error::InvalidConfigValue`] (naming the
 /// variable) if an environment override of a boolean key is anything other
-/// than the literal `"true"` or `"false"`, or if `RDM_MAX_REFUTATIONS` is not
-/// a non-negative integer.
+/// than the literal `"true"` or `"false"`.
 pub fn resolve_scoped_value(
     key: &str,
     project: Option<&str>,
@@ -1077,21 +1043,18 @@ pub fn resolve_scoped_value(
     // Every layer's value passes through `present`: a blank `dispatch.verify`
     // at any layer is unset, so it falls through to the next layer instead of
     // letting a verification gate pass without running anything, and a blank
-    // `guidance.documents` likewise, since it could match nothing. A blank
-    // `max_refutations` (only the env layer can be blank) is unset too.
+    // `guidance.documents` likewise, since it could match nothing.
     let present = |v: String| match key {
         "dispatch.verify" | "guidance.documents" => {
             let t = v.trim();
             (!t.is_empty()).then(|| t.to_string())
         }
-        "max_refutations" => (!v.trim().is_empty()).then_some(v),
         _ => Some(v),
     };
     let generic = env(&generic_env).and_then(present);
     if let Some(v) = generic {
         let v = match key {
             "gates.reviewed" => parse_bool_env(&generic_env, &v)?.to_string(),
-            "max_refutations" => parse_max_refutations(&generic_env, &v)?.to_string(),
             _ => v,
         };
         return found(v, ConfigSource::Env);
@@ -1109,7 +1072,6 @@ pub fn resolve_scoped_value(
     if !REPO_ONLY_KEYS.contains(&key) {
         let global_value = match key {
             "default_branch" => global.default_branch.clone(),
-            "max_refutations" => global.max_refutations.map(|n| n.to_string()),
             _ => None,
         };
         if let Some(v) = global_value {
@@ -1481,35 +1443,6 @@ fn resolve_scoped_bool(
         .is_some_and(|resolved| resolved.value == "true"))
 }
 
-/// The environment variable that overrides the `max_refutations` config key.
-pub const MAX_REFUTATIONS_ENV: &str = "RDM_MAX_REFUTATIONS";
-
-/// Parses one `max_refutations` value with exactly the grammar the review
-/// engine's `resolveRefutationBudget` accepts for a string: surrounding
-/// whitespace is trimmed, a single leading `+` is allowed, and the rest must
-/// be ASCII digits forming a non-negative integer. A leading `-` is rejected
-/// (the engine rejects `-0` too), as is anything else.
-///
-/// `key` names the source in the error so a malformed override is actionable.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidConfigValue`] if `value` is not in that grammar or
-/// does not fit in a `u64`.
-pub fn parse_max_refutations(key: &str, value: &str) -> Result<u64> {
-    let trimmed = value.trim();
-    let digits = trimmed.strip_prefix('+').unwrap_or(trimmed);
-    let invalid = || Error::InvalidConfigValue {
-        key: key.to_string(),
-        value: value.to_string(),
-        valid: "a non-negative integer (0 means grade nothing)".to_string(),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    digits.parse::<u64>().map_err(|_| invalid())
-}
-
 /// Parses `value` as a setting of `rdm serve` that is on or off: `1` or
 /// `true`, `0` or `false`. `key` names the source in the error.
 ///
@@ -1590,62 +1523,6 @@ fn parse_seconds(key: &str, value: &str, most: u64) -> Result<u64> {
             value: without_url(value),
             valid: format!("a number of seconds from 1 to {most}"),
         })
-}
-
-/// Resolves the per-run refutation budget for `project`, with its source.
-///
-/// A projection of [`resolve_scoped_value`] for `max_refutations`, so the
-/// precedence is that function's: `RDM_MAX_REFUTATIONS` →
-/// `[projects.<project>] max_refutations` → the plan-repo-wide
-/// `max_refutations` → the global `max_refutations` → `None`. `None` means
-/// unset: the caller omits the value and the review engine applies its own
-/// `DEFAULT_MAX_REFUTATIONS`. A `None` project skips the project table.
-///
-/// A set-but-blank env value counts as unset. Any other env value must parse
-/// under [`parse_max_refutations`], the same grammar the engine's
-/// `resolveRefutationBudget` accepts.
-///
-/// `0` is a meaningful value ("grade nothing, pass every unit through
-/// un-refuted"), not unset, and resolves to `0` from any layer.
-///
-/// `repo` must be the repo config as read from `rdm.toml`, not one already
-/// merged with `global`. `env` is injected so the rule stays a pure function;
-/// pass `|k| std::env::var(k).ok()` for the process environment.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::config::{resolve_max_refutations, Config, ConfigSource, GlobalConfig};
-///
-/// let repo = Config::from_toml("max_refutations = 5\n\n[projects.a]\nmax_refutations = 0\n")
-///     .unwrap();
-/// let global = GlobalConfig::default();
-///
-/// let a = resolve_max_refutations(Some("a"), &repo, &global, |_| None).unwrap().unwrap();
-/// assert_eq!((a.value, a.source), (0, ConfigSource::Project));
-///
-/// let b = resolve_max_refutations(Some("b"), &repo, &global, |_| None).unwrap().unwrap();
-/// assert_eq!((b.value, b.source), (5, ConfigSource::Repo));
-/// ```
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidConfigValue`] naming `RDM_MAX_REFUTATIONS` if the
-/// env value is set, non-blank, and not a non-negative integer.
-pub fn resolve_max_refutations(
-    project: Option<&str>,
-    repo: &Config,
-    global: &GlobalConfig,
-    env: impl Fn(&str) -> Option<String>,
-) -> Result<Option<ResolvedValue<u64>>> {
-    resolve_scoped_value("max_refutations", project, repo, global, env)?
-        .map(|resolved| {
-            Ok(ResolvedValue {
-                value: parse_max_refutations("max_refutations", &resolved.value)?,
-                source: resolved.source,
-            })
-        })
-        .transpose()
 }
 
 /// Loads `<plan_root>/rdm.toml` and resolves the `reviewed`-gate flag for
@@ -1908,7 +1785,7 @@ fn check_min_rdm_version_against(rdm_toml: &str, running: &semver::Version) -> R
 /// Config keys rdm once read and no longer does. A config file that still
 /// sets one loads, because unknown keys are ignored; [`validate_key`] names
 /// it as retired rather than as a typo.
-pub const RETIRED_KEYS: &[&str] = &["plan_review", "hook_timeout_secs"];
+pub const RETIRED_KEYS: &[&str] = &["plan_review", "hook_timeout_secs", "max_refutations"];
 
 /// Validates that `key` is one of [`KNOWN_KEYS`].
 ///
@@ -1957,8 +1834,9 @@ pub fn repo_value(config: &Config, key: &str) -> Option<String> {
         "default_project" => config.default_project.clone(),
         "default_format" => config.default_format.clone(),
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
-        "default_branch" | "dispatch.verify" | "gates.reviewed" | "max_refutations"
-        | "guidance.documents" => config.scopable_value(key),
+        "default_branch" | "dispatch.verify" | "gates.reviewed" | "guidance.documents" => {
+            config.scopable_value(key)
+        }
         // NOTE: a malformed RDM_SERVER_QUICK_FILTERS env value is echoed
         // back raw with "(source: environment variable)" by the generic
         // resolution chain in [`resolve_key`] — a pre-existing quirk of how
@@ -1983,7 +1861,6 @@ pub fn global_value(config: &GlobalConfig, key: &str) -> Option<String> {
         "default_format" => config.default_format.clone(),
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
         "default_branch" => config.default_branch.clone(),
-        "max_refutations" => config.max_refutations.map(|n| n.to_string()),
         "server.allow_sync" => config.server.as_ref()?.allow_sync.map(|on| on.to_string()),
         "server.sync_timeout" => config.server.as_ref()?.sync_timeout.map(|n| n.to_string()),
         _ => {
@@ -2161,9 +2038,6 @@ fn set_repo_field(config: &mut Config, key: &str, value: &str) -> Result<()> {
             config.remote.get_or_insert_with(Default::default).default = Some(value.to_string());
         }
         "default_branch" => config.default_branch = Some(value.to_string()),
-        "max_refutations" => {
-            config.max_refutations = Some(parse_max_refutations(key, value)?);
-        }
         "min_rdm_version" => {
             parse_min_rdm_version(value)?;
             // Refuse a minimum this binary would itself fail, so the write cannot
@@ -2230,9 +2104,6 @@ fn set_project_field(overrides: &mut ProjectOverrides, key: &str, value: &str) -
                 .gates
                 .get_or_insert_with(Default::default)
                 .reviewed = Some(parse_bool(value)?);
-        }
-        "max_refutations" => {
-            overrides.max_refutations = Some(parse_max_refutations(key, value)?);
         }
         "guidance.documents" => {
             let documents = check_guidance_documents(value)?;
@@ -2897,7 +2768,7 @@ plan_review = true
 
 [projects.a]
 plan_review = false
-max_refutations = 3
+default_branch = "a-trunk"
 
 [projects.b]
 plan_review = "not even a boolean"
@@ -2905,13 +2776,52 @@ plan_review = "not even a boolean"
         )
         .expect("a repo config that sets plan_review parses");
         assert_eq!(repo.default_branch.as_deref(), Some("trunk"));
-        assert_eq!(repo.projects["a"].max_refutations, Some(3));
+        assert_eq!(
+            repo.projects["a"].default_branch.as_deref(),
+            Some("a-trunk")
+        );
         assert_eq!(repo.projects["b"], ProjectOverrides::default());
 
         // The retired key is dropped when the typed config is written back.
         let rewritten = repo.to_toml().unwrap();
         assert!(!rewritten.contains("plan_review"), "{rewritten}");
         assert!(!KNOWN_KEYS.contains(&"plan_review"));
+    }
+
+    #[test]
+    fn config_files_tolerate_the_retired_max_refutations_key() {
+        // `max_refutations` bounded how many review findings were checked.
+        // Every file that could hold it must parse with every other key intact,
+        // whatever value it has.
+        let global = GlobalConfig::from_toml("root = \"/some/path\"\nmax_refutations = 5\n")
+            .expect("a global config that sets max_refutations parses");
+        assert_eq!(global.root, Some(PathBuf::from("/some/path")));
+
+        let repo = Config::from_toml(
+            r#"
+default_branch = "trunk"
+max_refutations = 0
+
+[projects.a]
+default_branch = "a-trunk"
+max_refutations = 3
+
+[projects.b]
+max_refutations = "not even a number"
+"#,
+        )
+        .expect("a repo config that sets max_refutations parses");
+        assert_eq!(repo.default_branch.as_deref(), Some("trunk"));
+        assert_eq!(
+            repo.projects["a"].default_branch.as_deref(),
+            Some("a-trunk")
+        );
+        assert_eq!(repo.projects["b"], ProjectOverrides::default());
+
+        // The retired key is dropped when the typed config is written back.
+        for rewritten in [repo.to_toml().unwrap(), global.to_toml().unwrap()] {
+            assert!(!rewritten.contains("max_refutations"), "{rewritten}");
+        }
     }
 
     #[test]
@@ -2927,12 +2837,12 @@ plan_review = "not even a boolean"
             r#"
 default_branch = "trunk"
 hook_timeout_secs = 45
-max_refutations = 3
+default_format = "json"
 "#,
         )
         .expect("a repo config that sets hook_timeout_secs parses");
         assert_eq!(repo.default_branch.as_deref(), Some("trunk"));
-        assert_eq!(repo.max_refutations, Some(3));
+        assert_eq!(repo.default_format.as_deref(), Some("json"));
 
         // The retired key is dropped when the typed config is written back.
         let rewritten = repo.to_toml().unwrap();
@@ -3120,272 +3030,6 @@ max_refutations = 3
         assert_eq!(ConfigSource::Project.to_string(), "project config");
     }
 
-    // --- max_refutations tests ---
-
-    /// One table, shared by every grammar test below, of what the review
-    /// engine's `resolveRefutationBudget` does with each string: `Some(n)` it
-    /// accepts as `n`, `None` it rejects.
-    const REFUTATION_BUDGET_GRAMMAR: &[(&str, Option<u64>)] = &[
-        ("5", Some(5)),
-        (" 5 ", Some(5)),
-        ("+5", Some(5)),
-        ("0", Some(0)),
-        ("+0", Some(0)),
-        ("007", Some(7)),
-        ("-1", None),
-        ("-0", None),
-        ("5abc", None),
-        ("abc", None),
-        ("1.5", None),
-        ("1e3", None),
-        ("++5", None),
-        ("+", None),
-    ];
-
-    #[test]
-    fn parse_max_refutations_matches_the_engine_grammar() {
-        for (input, expected) in REFUTATION_BUDGET_GRAMMAR {
-            let got = parse_max_refutations("max_refutations", input).ok();
-            assert_eq!(got, *expected, "input {input:?}");
-        }
-    }
-
-    /// `resolve_max_refutations` with `project` and an env holding only
-    /// `RDM_MAX_REFUTATIONS = env_value`, returned as `(value, source)`.
-    fn budget(
-        project: Option<&str>,
-        repo: &Config,
-        global: &GlobalConfig,
-        env_value: Option<&str>,
-    ) -> Result<Option<(u64, ConfigSource)>> {
-        let env = |k: &str| {
-            (k == MAX_REFUTATIONS_ENV)
-                .then(|| env_value.map(str::to_string))
-                .flatten()
-        };
-        Ok(resolve_max_refutations(project, repo, global, env)?.map(|r| (r.value, r.source)))
-    }
-
-    #[test]
-    fn resolve_max_refutations_env_matches_the_engine_grammar() {
-        let config = Config {
-            max_refutations: Some(9),
-            ..Default::default()
-        };
-        let global = GlobalConfig::default();
-        for (input, expected) in REFUTATION_BUDGET_GRAMMAR {
-            match (budget(None, &config, &global, Some(input)), expected) {
-                (Ok(got), Some(n)) => {
-                    assert_eq!(got, Some((*n, ConfigSource::Env)), "input {input:?}")
-                }
-                (Err(Error::InvalidConfigValue { key, .. }), None) => {
-                    assert_eq!(key, "RDM_MAX_REFUTATIONS", "input {input:?}")
-                }
-                (other, _) => panic!("input {input:?}: unexpected {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn resolve_max_refutations_env_is_reported_as_its_canonical_number() {
-        let got = resolve_scoped_value(
-            "max_refutations",
-            None,
-            &Config::default(),
-            &GlobalConfig::default(),
-            env_of(&[("RDM_MAX_REFUTATIONS", " +4 ")]),
-        )
-        .unwrap();
-        assert_eq!(got, resolved("4", ConfigSource::Env));
-    }
-
-    #[test]
-    fn resolve_max_refutations_blank_env_falls_through_to_config() {
-        let config = Config {
-            max_refutations: Some(3),
-            ..Default::default()
-        };
-        let global = GlobalConfig::default();
-        for blank in ["", "   ", "\t"] {
-            assert_eq!(
-                budget(None, &config, &global, Some(blank)).unwrap(),
-                Some((3, ConfigSource::Repo)),
-                "env {blank:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn max_refutations_repo_wins_over_global() {
-        let repo = Config {
-            max_refutations: Some(2),
-            ..Default::default()
-        };
-        let global = GlobalConfig {
-            max_refutations: Some(8),
-            ..Default::default()
-        };
-        assert_eq!(
-            budget(None, &repo, &global, None).unwrap(),
-            Some((2, ConfigSource::Repo))
-        );
-        assert_eq!(
-            budget(None, &Config::default(), &global, None).unwrap(),
-            Some((8, ConfigSource::Global))
-        );
-        // The merge other readers use agrees.
-        assert_eq!(repo.with_global_defaults(&global).max_refutations, Some(2));
-    }
-
-    #[test]
-    fn max_refutations_env_wins_over_config() {
-        let repo = Config {
-            max_refutations: Some(2),
-            ..Default::default()
-        };
-        let global = GlobalConfig {
-            max_refutations: Some(8),
-            ..Default::default()
-        };
-        assert_eq!(
-            budget(None, &repo, &global, Some("4")).unwrap(),
-            Some((4, ConfigSource::Env))
-        );
-    }
-
-    #[test]
-    fn max_refutations_resolves_env_then_project_then_repo_then_global() {
-        let global = GlobalConfig {
-            max_refutations: Some(8),
-            ..Default::default()
-        };
-        let full = Config::from_toml("max_refutations = 5\n\n[projects.p]\nmax_refutations = 2\n")
-            .unwrap();
-        assert_eq!(
-            budget(Some("p"), &full, &global, Some("4")).unwrap(),
-            Some((4, ConfigSource::Env))
-        );
-        assert_eq!(
-            budget(Some("p"), &full, &global, None).unwrap(),
-            Some((2, ConfigSource::Project))
-        );
-        let repo_only = Config::from_toml("max_refutations = 5\n").unwrap();
-        assert_eq!(
-            budget(Some("p"), &repo_only, &global, None).unwrap(),
-            Some((5, ConfigSource::Repo))
-        );
-        assert_eq!(
-            budget(Some("p"), &Config::default(), &global, None).unwrap(),
-            Some((8, ConfigSource::Global))
-        );
-        assert_eq!(
-            budget(
-                Some("p"),
-                &Config::default(),
-                &GlobalConfig::default(),
-                None
-            )
-            .unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn max_refutations_project_zero_is_a_value_not_a_fall_through() {
-        let repo = Config::from_toml("max_refutations = 5\n\n[projects.p]\nmax_refutations = 0\n")
-            .unwrap();
-        let global = GlobalConfig {
-            max_refutations: Some(8),
-            ..Default::default()
-        };
-        assert_eq!(
-            budget(Some("p"), &repo, &global, None).unwrap(),
-            Some((0, ConfigSource::Project))
-        );
-        assert_eq!(
-            budget(Some("q"), &repo, &global, None).unwrap(),
-            Some((5, ConfigSource::Repo))
-        );
-        assert_eq!(
-            budget(None, &repo, &global, None).unwrap(),
-            Some((5, ConfigSource::Repo))
-        );
-    }
-
-    #[test]
-    fn max_refutations_blank_env_falls_to_project_and_malformed_env_is_an_error() {
-        let repo = Config::from_toml("max_refutations = 5\n\n[projects.p]\nmax_refutations = 1\n")
-            .unwrap();
-        let global = GlobalConfig::default();
-        assert_eq!(
-            budget(Some("p"), &repo, &global, Some("  ")).unwrap(),
-            Some((1, ConfigSource::Project))
-        );
-        let err = budget(Some("p"), &repo, &global, Some("5x")).unwrap_err();
-        assert!(
-            matches!(&err, Error::InvalidConfigValue { key, .. } if key == "RDM_MAX_REFUTATIONS"),
-            "got {err:?}"
-        );
-    }
-
-    #[test]
-    fn max_refutations_zero_is_not_unset() {
-        let repo_zero = Config {
-            max_refutations: Some(0),
-            ..Default::default()
-        };
-        let global_eight = GlobalConfig {
-            max_refutations: Some(8),
-            ..Default::default()
-        };
-        assert_eq!(
-            budget(None, &repo_zero, &global_eight, None).unwrap(),
-            Some((0, ConfigSource::Repo))
-        );
-
-        let global_zero = GlobalConfig {
-            max_refutations: Some(0),
-            ..Default::default()
-        };
-        assert_eq!(
-            budget(None, &Config::default(), &global_zero, None).unwrap(),
-            Some((0, ConfigSource::Global))
-        );
-
-        let repo_five = Config {
-            max_refutations: Some(5),
-            ..Default::default()
-        };
-        assert_eq!(
-            budget(None, &repo_five, &global_eight, Some("0")).unwrap(),
-            Some((0, ConfigSource::Env))
-        );
-    }
-
-    #[test]
-    fn max_refutations_unset_resolves_to_none() {
-        assert_eq!(
-            budget(None, &Config::default(), &GlobalConfig::default(), None).unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn max_refutations_round_trips_through_toml() {
-        let config = Config {
-            max_refutations: Some(0),
-            ..Default::default()
-        };
-        let parsed = Config::from_toml(&config.to_toml().unwrap()).unwrap();
-        assert_eq!(parsed.max_refutations, Some(0));
-        let global = GlobalConfig {
-            max_refutations: Some(7),
-            ..Default::default()
-        };
-        let parsed = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
-        assert_eq!(parsed.max_refutations, Some(7));
-        assert!(KNOWN_KEYS.contains(&"max_refutations"));
-    }
     #[test]
     fn dispatch_verify_toml_roundtrip() {
         let toml_str = "[dispatch]\nverify = \"bash scripts/ci.sh\"\n";
@@ -3726,7 +3370,6 @@ max_refutations = 3
             r#"
 default_branch = "repo-branch"
 plan_review = false
-max_refutations = 5
 
 [dispatch]
 verify = "repo-verify"
@@ -3740,7 +3383,6 @@ documents = "repo/*.md"
 [projects.a]
 default_branch = "a-branch"
 plan_review = true
-max_refutations = 0
 
 [projects.a.dispatch]
 verify = "a-verify"
@@ -3758,7 +3400,6 @@ documents = "a/*.md"
     fn global_with_scopables() -> GlobalConfig {
         GlobalConfig {
             default_branch: Some("global-branch".to_string()),
-            max_refutations: Some(8),
             ..Default::default()
         }
     }
@@ -3778,7 +3419,6 @@ documents = "a/*.md"
                 "dispatch.verify",
                 "gates.reviewed",
                 "default_branch",
-                "max_refutations",
                 "guidance.documents"
             ]
         );
@@ -3835,10 +3475,6 @@ documents = "a/*.md"
             Some("repo-branch")
         );
         assert_eq!(
-            config.scopable_value("max_refutations").as_deref(),
-            Some("5")
-        );
-        assert_eq!(
             config.scopable_value("guidance.documents").as_deref(),
             Some("repo/*.md")
         );
@@ -3849,7 +3485,6 @@ documents = "a/*.md"
         assert_eq!(a.value("gates.reviewed").as_deref(), Some("true"));
         assert_eq!(a.value("plan_review"), None);
         assert_eq!(a.value("default_branch").as_deref(), Some("a-branch"));
-        assert_eq!(a.value("max_refutations").as_deref(), Some("0"));
         assert_eq!(a.value("guidance.documents").as_deref(), Some("a/*.md"));
         assert_eq!(ProjectOverrides::default().value("default_branch"), None);
     }
@@ -3862,14 +3497,12 @@ documents = "a/*.md"
             ("RDM_DISPATCH_VERIFY", "env-verify"),
             ("RDM_GATES_REVIEWED", "false"),
             ("RDM_DEFAULT_BRANCH", "env-branch"),
-            ("RDM_MAX_REFUTATIONS", "7"),
             ("RDM_GUIDANCE_DOCUMENTS", "env/*.md"),
         ]);
         for (key, want) in [
             ("dispatch.verify", "env-verify"),
             ("gates.reviewed", "false"),
             ("default_branch", "env-branch"),
-            ("max_refutations", "7"),
             ("guidance.documents", "env/*.md"),
         ] {
             assert_eq!(
@@ -3935,7 +3568,6 @@ documents = "a/*.md"
             ("dispatch.verify", "a-verify"),
             ("gates.reviewed", "true"),
             ("default_branch", "a-branch"),
-            ("max_refutations", "0"),
             ("guidance.documents", "a/*.md"),
         ] {
             assert_eq!(
@@ -3955,7 +3587,6 @@ documents = "a/*.md"
                 ("dispatch.verify", "repo-verify"),
                 ("gates.reviewed", "false"),
                 ("default_branch", "repo-branch"),
-                ("max_refutations", "5"),
                 ("guidance.documents", "repo/*.md"),
             ] {
                 assert_eq!(
@@ -3974,10 +3605,6 @@ documents = "a/*.md"
         assert_eq!(
             resolve_scoped_value("default_branch", Some("a"), &config, &global, no_env).unwrap(),
             resolved("global-branch", ConfigSource::Global)
-        );
-        assert_eq!(
-            resolve_scoped_value("max_refutations", Some("a"), &config, &global, no_env).unwrap(),
-            resolved("8", ConfigSource::Global)
         );
         for key in ["dispatch.verify", "gates.reviewed", "guidance.documents"] {
             assert_eq!(

@@ -197,8 +197,8 @@ fn rust_rejections_and_js_throws_propagate() {
         "a rejected finder is not retried"
     );
     // The host stays usable after a JavaScript error.
-    let floor = host.export(&module, "CONFIDENCE_FLOOR").unwrap();
-    assert!(floor.is_number());
+    let rounds = host.export(&module, "DEFAULT_MAX_CODE_REWORK").unwrap();
+    assert!(rounds.is_number());
     host.shutdown().unwrap();
 }
 

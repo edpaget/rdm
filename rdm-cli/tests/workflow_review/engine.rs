@@ -22,7 +22,7 @@ fn clean_agent() -> Agent {
         } else if call.label.starts_with("find:") {
             Reply::Value(json!({ "findings": [] }))
         } else {
-            Reply::Value(json!({ "refuted": false, "confidence": 90 }))
+            Reply::Throw(format!("a clean review calls no {}", call.label))
         }
     })
 }
@@ -59,8 +59,8 @@ fn legacy_shape(lib: &Lib, mode: &str) -> crate::support::Outcome {
         "a legacy report carries no outcome (it never approves)"
     );
     check!(
-        out["budget"].is_object() && out["coverage"].is_object(),
-        "budget and coverage are reported: {out}"
+        out["consolidation"].is_object() && out["coverage"].is_object(),
+        "consolidation and coverage are reported: {out}"
     );
     check!(
         !agent.calls_with(&format!("find:{mode}:")).is_empty(),

@@ -22,7 +22,6 @@ mod sandbox;
 #[path = "../common/plan_fixture.rs"]
 mod plan_fixture;
 
-mod budget;
 mod consolidate;
 mod contract;
 mod coverage;
@@ -37,6 +36,7 @@ mod outcome;
 mod persist;
 mod pipeline;
 mod plan;
+mod plan_contract;
 mod plan_driver;
 mod settled;
 mod worktree;

@@ -3,18 +3,7 @@
 //! `tests/fixtures/refuter-agreement` corpus, sidecars and trial files, plus
 //! the goldens captured from the JavaScript tools before they were deleted.
 //!
-//! Workflow-dependent (need Node; they reach the canonical `refutePrompt` in
-//! `.claude/workflows/lib/review.mjs` only through the phase-2 binding via
-//! `NodeReviewRules`): `corpus_prompts_regenerate_as_recorded`,
-//! `mined_prompts_exceed_sidecar_preview_length`,
-//! `refute_prompt_edit_is_reported_as_drift`,
-//! `dry_run_matches_golden_and_dispatches_nothing`, `fake_claude_drives_full_path`,
-//! `concurrency_does_not_change_output_order`, and the final CLI arm of
-//! `claude_dispatch_ok_fail_garbage_empty_enoent` (a real run that stops at the
-//! missing binary). Node resolves from
-//! `RDM_TEST_NODE` or `PATH`; a missing runtime fails them.
-//!
-//! Every other test needs no JavaScript runtime (several run the binary with an
+//! No test needs a JavaScript runtime (several run the binary with an
 //! empty `PATH` to prove it). No test dispatches a real agent: `claude` is
 //! always the `rdm-devtools-fixture` fake, reached through `--claude-bin`.
 
@@ -47,8 +36,6 @@ use rdm_devtools::measure::refuter_agreement::trials::{
     batch_group_key_for, build_batch_trials, expand_batch_results, format_batch_power,
     group_corpus_for_batching, unit_ident_of,
 };
-use rdm_devtools::measure::review_rules::NodeReviewRules;
-use rdm_devtools::workflow::MutantTree;
 use serde_json::{Value, json as j};
 
 fn dir() -> PathBuf {
@@ -101,10 +88,6 @@ fn run_no_js(args: &[&str]) -> std::process::Output {
     let env = no_js();
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     run_with(args, &pairs)
-}
-
-fn rules() -> NodeReviewRules {
-    NodeReviewRules::start_default().unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// A fake `claude` (the fixture binary under that name) with its scenario
@@ -325,9 +308,8 @@ fn invalid_corpus_items_rejected_with_named_errors() {
 #[test]
 fn corpus_prompts_regenerate_as_recorded() {
     let items = corpus_items();
-    let mut rules = rules();
     for i in &items {
-        let f = check_prompt_fidelity(i, &mut rules).expect("fidelity");
+        let f = check_prompt_fidelity(i);
         assert_eq!(
             f.drifted,
             i.prompt_drift(),
@@ -343,23 +325,17 @@ fn corpus_prompts_regenerate_as_recorded() {
         .stringify()
         .replace(items[0].prompt_sha256(), &"0".repeat(64));
     let mutated = CorpusItem(JsValue::parse(&text).expect("json"));
-    assert!(
-        check_prompt_fidelity(&mutated, &mut rules)
-            .expect("fidelity")
-            .drifted
-    );
-    let _ = rules.shutdown();
+    assert!(check_prompt_fidelity(&mutated).drifted);
 }
 
 #[test]
 fn mined_prompts_exceed_sidecar_preview_length() {
-    let mut rules = rules();
     let mut checked = 0;
     for i in corpus_items()
         .iter()
         .filter(|i| i.provenance_kind() == "mined")
     {
-        let p = regenerate_prompt(i, &mut rules).expect("prompt");
+        let p = regenerate_prompt(i);
         assert!(
             p.encode_utf16().count() > 401,
             "{}: a sidecar-preview-length prompt",
@@ -368,47 +344,6 @@ fn mined_prompts_exceed_sidecar_preview_length() {
         checked += 1;
     }
     assert!(checked > 0);
-    let _ = rules.shutdown();
-}
-
-#[test]
-fn refute_prompt_edit_is_reported_as_drift() {
-    let tree = MutantTree::copy(&repo_root(), &[".claude/workflows/lib/review.mjs"]).expect("copy");
-    tree.replace_once(
-        ".claude/workflows/lib/review.mjs",
-        "reworded-stance",
-        "'Start from the stance: this is NOT a real issue unless the ' +",
-        "'Start from the stance: this is NOT a genuine issue unless the ' +",
-    )
-    .expect("plant mutant");
-    let lib = tree.root().join(".claude/workflows/lib/review.mjs");
-    let items = corpus_items();
-    let mut mutant =
-        NodeReviewRules::start(&lib, std::time::Duration::from_secs(120)).expect("start");
-    for i in &items {
-        assert!(
-            check_prompt_fidelity(i, &mut mutant)
-                .expect("fidelity")
-                .drifted,
-            "{}",
-            i.id()
-        );
-    }
-    let _ = mutant.shutdown();
-    let out = run(&[
-        "refuter-agreement",
-        "--tiers",
-        "opus",
-        "--dry-run",
-        "--review-lib",
-        s(&lib),
-    ]);
-    let err = stderr(&out);
-    assert!(out.status.success(), "{err}");
-    assert!(
-        err.contains(&format!("WARNING: {} corpus item(s) no longer regenerate byte-identically through refutePrompt (promptDrift)", items.len())),
-        "{err}"
-    );
 }
 
 // --- batch power -----------------------------------------------------------

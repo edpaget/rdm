@@ -16,7 +16,8 @@
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Lib, Outcome, Reply, bundle_reply, defect, run_real, violation,
+    Agent, AgentCall, Failure, Js, Lib, Outcome, Reply, bundle_reply, contradiction, defect,
+    run_real, violation,
 };
 
 /// Each mode's dimensions, in declaration order.
@@ -46,17 +47,14 @@ fn dims(mode: &str) -> &'static [&'static str] {
 /// Every finder returns one finding that a refuter checks (in code mode a
 /// defect in a file of its own, from `tests` a violation), every refuter
 /// upholds it, the consolidator returns `null` (so it is retried once and then
-/// fails open to singletons, leaving one refuter per finding), and the first dimension's first finder call returns `null` so
+/// fails open to singletons), and the first dimension's first finder call returns `null` so
 /// the pipeline's single finder retry runs too.
 fn recording(mode: &'static str) -> Agent {
     let first = format!("find:{mode}:{}", dims(mode)[0]);
     let mut nulled = false;
     Agent::scripted(move |call: &AgentCall| {
-        if call.label.starts_with("refute:code:") {
-            return bundle_reply(&json!({}), call);
-        }
         if call.label.starts_with("refute:") {
-            return Reply::Value(json!({ "refuted": false, "confidence": 95 }));
+            return bundle_reply(&json!({}), call);
         }
         if call.label.starts_with("consolidate:") {
             return Reply::Null;
@@ -68,10 +66,7 @@ fn recording(mode: &'static str) -> Agent {
         let dim = call.label.split(':').nth(2).unwrap_or_default().to_owned();
         let id = format!("{dim}-1");
         let finding = match (mode, dim.as_str()) {
-            ("plan", _) => json!({
-                "id": id, "concern": dim, "severity": "blocking",
-                "confidence": 90, "what_fails": format!("something in {dim}"),
-            }),
+            ("plan", _) => contradiction(&id, json!({ "concern": dim })),
             (_, "tests") => violation(&id, "docs/rules.md", json!({})),
             _ => defect(&id, json!({})),
         };
@@ -110,7 +105,6 @@ fn supplied_effort_reaches_every_call(lib: &Lib, mode: &'static str) -> Outcome 
             "target": "x", "findModel": "m-find", "findEffort": "low",
             "verifyModel": "m-verify", "verifyEffort": "xhigh",
             "consolidateModel": "m-consolidate", "consolidateEffort": "high",
-            "maxRefutations": 50,
         }),
     )?;
     let mut expected: Vec<String> = dims(mode)
@@ -130,13 +124,13 @@ fn supplied_effort_reaches_every_call(lib: &Lib, mode: &'static str) -> Outcome 
     let refuters = agent.calls_with("refute:");
     check_eq!(
         refuters.len(),
-        dims(mode).len(),
-        "one refuter per plan finding, or per file with a defect and one that reads"
+        if mode == "code" { dims(mode).len() } else { 1 },
+        "one per file with a defect and one that reads, or one for a whole plan"
     );
     check_eq!(
-        agent.calls_with("refute:code:reading").len(),
-        usize::from(mode == "code"),
-        "the violation is read, not run"
+        agent.calls_with(&format!("refute:{mode}:reading")).len(),
+        1,
+        "the claims that are read share one call"
     );
     for c in &finders {
         check_eq!(
@@ -170,8 +164,8 @@ fn supplied_effort_reaches_every_call(lib: &Lib, mode: &'static str) -> Outcome 
 fn absent_effort_adds_no_key(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
     for ctx in [
-        json!({ "target": "x", "maxRefutations": 50 }),
-        json!({ "target": "x", "findEffort": "", "verifyEffort": null, "consolidateEffort": "", "maxRefutations": 50 }),
+        json!({ "target": "x" }),
+        json!({ "target": "x", "findEffort": "", "verifyEffort": null, "consolidateEffort": "" }),
     ] {
         let agent = recording(mode);
         review(&mut js, mode, &agent, ctx.clone())?;
@@ -292,10 +286,9 @@ fn plan_driver_effort_args_reach_real_finders_and_refuters() {
         drive_plan(
             &mut js,
             json!({
-                "task": "t", "tags": [], "findModel": "m-find", "findEffort": "medium",
-                "verifyModel": "m-verify", "verifyEffort": "high",
-                "consolidateModel": "m-consolidate", "consolidateEffort": "low",
-                "maxRefutations": 50,
+            "task": "t", "tags": [], "findModel": "m-find", "findEffort": "medium",
+            "verifyModel": "m-verify", "verifyEffort": "high",
+            "consolidateModel": "m-consolidate", "consolidateEffort": "low",
             }),
             &agent,
         )?;

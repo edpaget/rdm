@@ -202,7 +202,7 @@ with a variant arm rather than a new rung: see [`README.md`](README.md)
 - **Stage switches.** No shipped knob turns code review off (and, as
   above, none turns plan review off). `--max-code-rework 0` ends the phase
   on the first blocking review instead of skipping it, and
-  `--max-refutations 0` only stops refuting findings, so neither removes
+  `--max-plan-revise 0` does the same for the plan, so neither removes
   the stage. Both are expressible variants, the nearest ablations the
   shipped lane offers (see [`README.md`](README.md) § "Variants and
   sweeps"). A "skip code review" knob would weaken the lane's gate for

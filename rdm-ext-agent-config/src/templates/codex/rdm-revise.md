@@ -12,7 +12,18 @@ This edits roadmap, phase, or task documents, not implementation code review. Us
 "${RDM_BIN:-rdm}" review show <review-id> --format json {proj_flag}
 ```
 
-Work only the requested review(s). Read the summary first, then each open comment and the complete target document. For roadmap comments, honor a comment's `doc` phase. Interpret anchors as follows:
+Work only the requested review(s). Read the summary first, then each open comment and the complete target document. For roadmap comments, honor a comment's `doc` phase.
+
+A comment written by a plan review starts with header lines, and its `disposition:` line says what to do:
+
+- `confirmed`: a refuter checked it and quotes the passages under `Evidence:`. Fix the document. If you hold that the rule it cites is wrong or does not apply, resolve the comment `wont-fix` with your reason; the next review reads that as a dispute, and a person decides if the rule is still broken.
+- `could-not-run`: nobody could check it. Check it by reading, then fix the document or answer with what you found.
+- `observation` or `correction`: it holds nothing back. Apply it when the change is small and improves the document; otherwise resolve it `wont-fix` with the reason.
+- `gate`: it says why the review escalated or failed. Leave it open for a person.
+
+Leave a comment with a line `Contradicts: the recorded Intent` open, with the question as your reply, unless a person's reply on it already decides it. Do what a comment without such a header asks: a person wrote it. Read one whose header starts with `severity:`, from an older review, the same way.
+
+Interpret anchors as follows:
 
 - Resolved text quote: use the body named by `resolution.body`; `original` refers to `created_commit`, readable with the document's `show --at <sha>`.
 - Drifted text quote: ranges index the original body, not current text. Map the intent only when unambiguous.

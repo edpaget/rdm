@@ -3526,7 +3526,10 @@ mod tests {
         // plan revision into a dispatched plan-reviser agent, naming
         // `rdm-revise` three more times (its delegation-table row, and step
         // 7's plan-reviser brief and in-session prohibition).
-        let expected = 61;
+        // 61 -> 58: `outcome-based-review-bar` phase 5 removed the autopilot
+        // `--max-refutations` flag, which had named `rdm-dispatch-phase`
+        // three times.
+        let expected = 58;
         assert_eq!(
             renamed_total, expected,
             "expected {expected} skill-name occurrences per surface"

@@ -622,7 +622,7 @@ fn without_a_verify_command_the_wrapper_only_inits_and_commits() {
 fn first_call_applies_each_config_override_after_the_gate_and_before_the_commit() {
     let s = Scenario {
         after_call: vec![Some(vec![(1, "done")])],
-        env: vec![("RDM_SCBENCH_CONFIG", "max_refutations=0")],
+        env: vec![("RDM_SCBENCH_CONFIG", "default_branch=0")],
         ..Scenario::default()
     };
     let h = Harness::new(&s);
@@ -632,7 +632,7 @@ fn first_call_applies_each_config_override_after_the_gate_and_before_the_commit(
         [
             rdm_argv(&h, &["init", "--default-project", "bench"]),
             rdm_argv(&h, &["config", "set", "dispatch.verify", VERIFY]),
-            rdm_argv(&h, &["config", "set", "max_refutations", "0"]),
+            rdm_argv(&h, &["config", "set", "default_branch", "0"]),
             rdm_argv(&h, &["commit", "-m", "chore(bench): initialize plan repo"]),
         ]
     );
@@ -643,7 +643,7 @@ fn first_call_applies_each_config_override_after_the_gate_and_before_the_commit(
 fn a_config_value_holding_an_equals_sign_is_passed_whole_and_blank_lines_are_skipped() {
     let s = Scenario {
         after_call: vec![Some(vec![(1, "done")])],
-        env: vec![("RDM_SCBENCH_CONFIG", "a.b=x=y z\n\nmax_refutations=2\n")],
+        env: vec![("RDM_SCBENCH_CONFIG", "a.b=x=y z\n\ndefault_branch=2\n")],
         unset: vec!["RDM_SCBENCH_VERIFY"],
         ..Scenario::default()
     };
@@ -654,7 +654,7 @@ fn a_config_value_holding_an_equals_sign_is_passed_whole_and_blank_lines_are_ski
         [
             rdm_argv(&h, &["init", "--default-project", "bench"]),
             rdm_argv(&h, &["config", "set", "a.b", "x=y z"]),
-            rdm_argv(&h, &["config", "set", "max_refutations", "2"]),
+            rdm_argv(&h, &["config", "set", "default_branch", "2"]),
             rdm_argv(&h, &["commit", "-m", "chore(bench): initialize plan repo"]),
         ]
     );
@@ -664,7 +664,7 @@ fn a_config_value_holding_an_equals_sign_is_passed_whole_and_blank_lines_are_ski
 fn a_malformed_config_line_stops_the_wrapper_before_init_and_claude() {
     let s = Scenario {
         after_call: vec![Some(vec![(1, "done")])],
-        env: vec![("RDM_SCBENCH_CONFIG", "max_refutations=1\nbogus")],
+        env: vec![("RDM_SCBENCH_CONFIG", "default_branch=1\nbogus")],
         ..Scenario::default()
     };
     let h = Harness::new(&s);
@@ -689,7 +689,7 @@ fn a_later_call_applies_no_config_override() {
         initial: Some(vec![(1, "done")]),
         after_call: vec![Some(vec![(1, "done"), (2, "done")])],
         initialized: true,
-        env: vec![("RDM_SCBENCH_CONFIG", "max_refutations=0")],
+        env: vec![("RDM_SCBENCH_CONFIG", "default_branch=0")],
         ..Scenario::default()
     };
     let h = Harness::new(&s);
@@ -706,7 +706,7 @@ fn first_call_appends_the_models_document_after_init_and_before_the_first_config
         after_call: vec![Some(vec![(1, "done")])],
         env: vec![
             ("RDM_SCBENCH_MODELS", MODELS),
-            ("RDM_SCBENCH_CONFIG", "max_refutations=0"),
+            ("RDM_SCBENCH_CONFIG", "default_branch=0"),
         ],
         ..Scenario::default()
     };
@@ -717,7 +717,7 @@ fn first_call_appends_the_models_document_after_init_and_before_the_first_config
         [
             rdm_argv(&h, &["init", "--default-project", "bench"]),
             rdm_argv(&h, &["config", "set", "dispatch.verify", VERIFY]),
-            rdm_argv(&h, &["config", "set", "max_refutations", "0"]),
+            rdm_argv(&h, &["config", "set", "default_branch", "0"]),
             rdm_argv(&h, &["commit", "-m", "chore(bench): initialize plan repo"]),
         ]
     );

@@ -74,7 +74,25 @@ impl Fixture {
         bridge::invoke(
             RUNTIME,
             "reviewCode",
-            json!([self.ctx(), spec, deps, {}, "medium"]),
+            json!([self.ctx(), spec, deps, {}]),
+            |name, args| {
+                if name == "rdm" && args[0][0] == "guidance" {
+                    return Ok(json!({"documents":[]}));
+                }
+                callback(name, args)
+            },
+        )
+    }
+    /// `reviewPlan` over `spec`, in a project that has no rules.
+    fn review_plan(
+        &self,
+        spec: Value,
+        mut callback: impl FnMut(&str, Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        bridge::invoke(
+            RUNTIME,
+            "reviewPlan",
+            json!([self.ctx(), spec, deps(), {}]),
             |name, args| {
                 if name == "rdm" && args[0][0] == "guidance" {
                     return Ok(json!({"documents":[]}));
@@ -269,7 +287,7 @@ fn code_review_takes_the_kind_of_a_rule_from_the_guidance_at_the_base() {
         let result = bridge::invoke(
             RUNTIME,
             "reviewCode",
-            json!([fixture.ctx(), fixture.spec(), deps(), {}, "medium"]),
+            json!([fixture.ctx(), fixture.spec(), deps(), {}]),
             |name, args| {
                 if name == "rdm" {
                     let asked: Vec<&str> = args[0]
@@ -298,17 +316,80 @@ fn plan_review_pins_content_and_detects_drift() {
     let fixture = Fixture::new();
     let plan = fixture.root.join("plan.md");
     fs::write(&plan, "Implement a = 2 and test it.").unwrap();
-    let args = json!([fixture.ctx(),{"planFile":plan},deps(),{}]);
+    let spec = json!({ "planFile": plan });
     assert_eq!(
-        bridge::invoke(RUNTIME, "reviewPlan", args.clone(), reply).unwrap()["coverage"]["complete"],
+        fixture.review_plan(spec.clone(), reply).unwrap()["coverage"]["complete"],
         true
     );
-    let error = bridge::invoke(RUNTIME, "reviewPlan", args, |name, args| {
-        fs::write(&plan, "changed").unwrap();
-        reply(name, args)
-    })
-    .unwrap_err();
+    let error = fixture
+        .review_plan(spec, |name, args| {
+            fs::write(&plan, "changed").unwrap();
+            reply(name, args)
+        })
+        .unwrap_err();
     assert!(error.contains("changed"), "{error}");
+}
+
+/// A plan review reads the kind of a broken rule from the plan-stage guidance,
+/// and the round before from the reviews its caller hands over: an
+/// architecture rule that both confirm needs a person.
+#[test]
+fn plan_review_takes_the_rules_and_the_prior_round_from_its_caller() {
+    let fixture = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let plan = dir.path().canonicalize().unwrap().join("plan.md");
+    fs::write(&plan, "Implement a = 2.").unwrap();
+    let step = json!({"path":"plan.md","quote":"Implement a = 2."});
+    let violation = json!({"id":"broken","kind":"violation","concern":"architectural-fit","what_fails":"it does what the rule forbids","location":"Step 1",
+        "places":[step],"rule":{"source":"docs/layers.md","anchor":"L-1","text":"Never."}});
+    let prior = json!([{"id":"r1","state":"addressed","verdict":"request-changes","created":"2026-01-01T00:00:00Z",
+        "body":"Finder outputs: 1 (3 of 3 reviewers ran) - confirmed 1",
+        "comments":[{"id":1,"status":"addressed","body":"kind: violation\nverdict: confirmed\ndimension: architectural-fit\nfinding-id: broken\nanchor: no-lines\ndisposition: confirmed\n\nIt broke.\n\nRule: docs/layers.md#L-1 (kind: architecture): Never."}]}]);
+    for (kind, prior, outcome) in [
+        ("architecture", Value::Null, "rework"),
+        ("architecture", json!([]), "rework"),
+        ("architecture", prior.clone(), "escalated"),
+        ("practice", prior, "rework"),
+    ] {
+        let mut spec = json!({ "planFile": plan });
+        if !prior.is_null() {
+            spec["priorReviews"] = prior.clone();
+        }
+        let result = bridge::invoke(
+            RUNTIME,
+            "reviewPlan",
+            json!([fixture.ctx(), spec, deps(), {}]),
+            |name, args| {
+                if name == "rdm" {
+                    assert_eq!(args[0][0], "guidance");
+                    assert_eq!(args[0][3], "plan", "{args}");
+                    return Ok(
+                        json!({"documents":[{"path":"docs/layers.md","kind":kind,"title":"T"}]}),
+                    );
+                }
+                Ok(match args[1]["label"].as_str().unwrap() {
+                    "find:plan:architectural-fit" => json!({"findings":[violation]}),
+                    label if label.starts_with("refute:") => {
+                        let mut reply = verdict("confirmed");
+                        reply["verdicts"][0]["evidence"] =
+                            json!([{"path":"docs/layers.md","quote":"Never."}, step]);
+                        reply
+                    }
+                    _ => json!({"findings":[]}),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(result["outcome"], outcome, "{kind} after {prior}");
+        assert_eq!(
+            result["reason"]
+                .as_str()
+                .unwrap()
+                .contains("docs/layers.md#L-1"),
+            outcome == "escalated",
+            "{result}"
+        );
+    }
 }
 
 fn spike(blocking: bool) {
@@ -337,7 +418,7 @@ fn spike(blocking: bool) {
             .position(|s| s.starts_with("refute:"))
             .unwrap();
         assert!(labels[..first].iter().any(|s| s == "find:code:tests"));
-        assert_eq!(result["code"]["budget"]["graded"], 1);
+        assert_eq!(result["code"]["consolidation"]["units"], 1);
     }
 }
 #[test]
@@ -366,11 +447,10 @@ fn spike_missing_ac_cannot_report_acceptance() {
     assert!(error.contains("incomplete"), "{error}");
 }
 #[test]
-fn spike_rejects_budget_errors_and_empty_ac() {
+fn spike_rejects_missing_coverage_and_empty_ac() {
     for result in [
-        json!({"coverage":{"complete":true},"budget":{"passedThroughBudget":1},"acTable":[{"status":"PASS"}]}),
-        json!({"coverage":{"complete":true},"budget":{"refuterErrors":1},"acTable":[{"status":"PASS"}]}),
-        json!({"coverage":{"complete":true},"budget":{},"acTable":[]}),
+        json!({"coverage":{"complete":false},"acTable":[{"status":"PASS"}]}),
+        json!({"coverage":{"complete":true},"acTable":[]}),
     ] {
         let error = bridge::invoke(
             SPIKE,
@@ -617,14 +697,7 @@ fn phase_review_rejects_policy_drift_before_judgment() {
     let error = bridge::invoke(
         RUNTIME,
         "reviewCode",
-        json!([
-            fixture.ctx(),
-            phase_spec(&fixture),
-            deps(),
-            {},
-            "small",
-            initial
-        ]),
+        json!([fixture.ctx(), phase_spec(&fixture), deps(), {}, initial]),
         |name, args| {
             assert_eq!(name, "rdm", "policy drift must reject before judgment");
             Ok(if args[0][0] == "phase" {
@@ -643,9 +716,19 @@ fn plan_review_forwards_selected_reviewers_and_parent_intent() {
     let plan = fixture.root.join("plan.md");
     fs::write(&plan, "Implement a = 2.").unwrap();
     let mut labels = Vec::new();
-    let result=bridge::invoke(RUNTIME,"reviewPlan",json!([fixture.ctx(),{"planFile":plan,"roadmap":"example","reviewers":["intent-alignment"]},deps(),{}]),|name,args|{
-        labels.push(args[1]["label"].as_str().unwrap().to_owned());let prompt=args[0].as_str().unwrap();assert!(prompt.contains("roadmap show example"),"{prompt}");assert!(prompt.contains(env!("CARGO_BIN_EXE_rdm")),"{prompt}");assert!(prompt.contains("fixture"),"{prompt}");reply(name,args)
-    }).unwrap();
+    let result = fixture
+        .review_plan(
+            json!({"planFile":plan,"roadmap":"example","reviewers":["intent-alignment"]}),
+            |name, args| {
+                labels.push(args[1]["label"].as_str().unwrap().to_owned());
+                let prompt = args[0].as_str().unwrap();
+                assert!(prompt.contains("roadmap show example"), "{prompt}");
+                assert!(prompt.contains(env!("CARGO_BIN_EXE_rdm")), "{prompt}");
+                assert!(prompt.contains("fixture"), "{prompt}");
+                reply(name, args)
+            },
+        )
+        .unwrap();
     assert_eq!(result["coverage"]["complete"], true);
     assert_eq!(labels, vec!["find:plan:intent-alignment"]);
 }
@@ -1080,7 +1163,7 @@ fn plan_review_phase_context_pins_source_range_and_checkout() {
     fs::write(&plan, "Implement a = 2.").unwrap();
     let branch = git(&fixture.root, &["symbolic-ref", "--short", "HEAD"]);
     let mut prompts = Vec::new();
-    let result=bridge::invoke(RUNTIME,"reviewPlan",json!([fixture.ctx(),{"planFile":plan,"item":{"type":"phase","roadmap":"example","phase":"phase-3-runtime"},"base":fixture.base,"head":fixture.head,"reviewers":["code-change"]},deps(),{}]),|name,args|{
+    let result=fixture.review_plan(json!({"planFile":plan,"item":{"type":"phase","roadmap":"example","phase":"phase-3-runtime"},"base":fixture.base,"head":fixture.head,"reviewers":["code-change"]}),|name,args|{
         if name=="rdm" {return Ok(if args[0][0]=="phase" {phase_item()}else{json!([{"item":"example","path":fixture.root,"branch":branch}])});}
         prompts.push(args[0].as_str().unwrap().to_owned());reply(name,args)
     }).unwrap();
@@ -1101,12 +1184,11 @@ fn plan_review_rejects_source_revisions_without_item() {
     let plan_dir = tempfile::tempdir().unwrap();
     let plan = plan_dir.path().canonicalize().unwrap().join("plan.md");
     fs::write(&plan, "Implement a = 2.").unwrap();
-    let error = bridge::invoke(
-        RUNTIME,
-        "reviewPlan",
-        json!([fixture.ctx(), {"planFile": plan, "base": fixture.base, "head": fixture.head}, deps(), {}]),
-        |_, _| panic!("an unbound source pin must fail before judgment"),
-    )
-    .unwrap_err();
+    let error = fixture
+        .review_plan(
+            json!({"planFile": plan, "base": fixture.base, "head": fixture.head}),
+            |_, _| panic!("an unbound source pin must fail before judgment"),
+        )
+        .unwrap_err();
     assert!(error.contains("require an explicit item"), "{error}");
 }

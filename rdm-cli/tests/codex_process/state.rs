@@ -386,7 +386,7 @@ fn per_call_env_forwards_rdm_values_but_identity_wins() {
                 "RDM_SESSION": "x",
                 "RDM_BIN": "/elsewhere/rdm",
                 "RDM_PROJECT": "other",
-                "RDM_MAX_REFUTATIONS": "3",
+                "RDM_DEFAULT_BRANCH": "3",
             }}),
         ),
         "rdm show",
@@ -397,7 +397,7 @@ fn per_call_env_forwards_rdm_values_but_identity_wins() {
     assert_eq!(env("RDM_SESSION"), Some(session.as_str()));
     assert_eq!(env("RDM_BIN"), s.bin.to_str());
     assert_eq!(env("RDM_PROJECT"), Some("fixture"));
-    assert_eq!(env("RDM_MAX_REFUTATIONS"), Some("3"));
+    assert_eq!(env("RDM_DEFAULT_BRANCH"), Some("3"));
     js_ok(s.method(&ctx, "finish", vec![json!({})]), "finish");
 }
 

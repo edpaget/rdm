@@ -58,10 +58,11 @@ the block and pins it.
   report the replay writes in the same shape that command prints: the clone's
   path, base, head, changed files and diff.
 - A plan item without a source pin runs in an empty directory.
-- The prompt is rendered by the canonical `refutePrompt(mode, dim, finding,
-  context)` in `.claude/workflows/lib/review.mjs`, and the verdict schema is the
-  canonical `VERDICT_SCHEMA`. Each prompt's sha256 is recorded, so a later
-  canonical edit supersedes the calls it changes instead of mixing them in.
+- The prompt is the one the corpus was recorded with: a refuter that judges one
+  finding. The review engine no longer makes that call, so the prompt and its verdict
+  schema live in `rdm_devtools::measure::refuter_agreement::recorded`. Each prompt's
+  sha256 is recorded, so an edit there supersedes the calls it changes instead of
+  mixing them in.
 
 Items whose block cannot be parsed, whose review commit cannot be read, or whose
 repository or head is unavailable are skipped before any dispatch, and each skip
@@ -180,13 +181,11 @@ so pass it to all three.
   of Y planned", in total and per mode, and a `Sample` column beside
   `Selected`.
 
-**Pin `--rdm-bin` and `--review-lib` for a whole sweep.** Every pinned `show`
-command embeds the `--rdm-bin` path, and the prompt comes from `--review-lib`
-(default: the build checkout's `.claude/workflows/lib/review.mjs`). If either
+**Pin `--rdm-bin` for a whole sweep.** Every pinned `show`
+command embeds the `--rdm-bin` path. If it
 changes between invocations, every earlier call is `superseded`. For a sweep
-spanning several usage windows, copy both once to fixed paths (for example
-`~/rdm-bench/pinned/rdm` and `~/rdm-bench/pinned/review.mjs`; `review.mjs` has
-no imports, so one file is enough), pass those paths to every invocation, and
+spanning several usage windows, copy the binary once to a fixed path (for example
+`~/rdm-bench/pinned/rdm`), pass that path to every invocation, and
 check that the dry run's `superseded` count stays 0.
 
 ## Running it

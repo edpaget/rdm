@@ -376,7 +376,7 @@ impl std::fmt::Display for Error {
             ),
             Error::RetiredConfigKey { key } => write!(
                 f,
-                "config key '{key}' is retired: it no longer has any effect, so there \
+                "unknown config key '{key}': it is retired and no longer has any effect, so there \
                  is nothing to get or set. A config file that still sets it loads \
                  normally; the line can be deleted from rdm.toml and the global config."
             ),

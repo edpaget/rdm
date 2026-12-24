@@ -29,8 +29,8 @@ use crate::plan_fixture::{
 };
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, defect, infra, merge,
-    observation, run_driver, run_real, structural,
+    Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, contradiction, defect,
+    infra, merge, observation, run_driver, run_real, structural,
 };
 
 pub(crate) const PROJECT: &str = "rev-verify";
@@ -1645,7 +1645,7 @@ fn a_ref_to_a_missing_document_falls_back_to_whole_document() {
             "the-real-roadmap",
             "observation",
             json!({ "concern": "tests", "location": "the roadmap summary",
-                    "path": format!("roadmap/{ROADMAP}"), "confidence": 85 }),
+                    "path": format!("roadmap/{ROADMAP}") }),
         ));
         let (r, _) = drive(lib, persist_args(&fx.roadmap_pin), findings)?;
         // `land` runs the ladder under a strict shell and asserts exit 0.
@@ -2973,91 +2973,35 @@ fn persist_anchor_empty_range_keeps_the_intended_path() {
     });
 }
 
+/// The approved plan's command reaches the refuters of both modes, and an
+/// absent one is absent however it is spelled.
 #[test]
-fn has_blocking_in_scope_matrix() {
+fn the_plan_command_reaches_the_refuter() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let tiers: [(&str, Value, &[&str]); 2] = [
-            ("default", Host::undefined(), &["blocking"]),
-            ("large", json!("large"), &["blocking", "concern"]),
-        ];
-        for (tier_name, tier, severities) in tiers {
-            for sev in severities {
-                for (scope, gates) in [
-                    (json!({ "inScope": false }), false),
-                    (json!({ "inScope": true }), true),
-                    (json!({}), true),
-                ] {
-                    let f = merge(&[json!({ "severity": sev, "confidence": 90 }), scope.clone()]);
-                    check_eq!(
-                        js.call("hasBlocking", vec![json!([f]), tier.clone()])?,
-                        json!(gates),
-                        "{tier_name} tier, {sev}, {scope}"
-                    );
-                }
-            }
-        }
-        Ok(())
-    });
-}
-
-#[test]
-fn refute_prompt_plan_command_follows_mode() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let dim = json!({ "key": "correctness" });
-        let f = json!({ "id": "f1", "concern": "correctness", "severity": "blocking", "confidence": 90,
-                        "what_fails": "it drops a write" });
         let sentinel = "rdm plan show sentinel-plan-7f3a --format json";
-        let mut prompt = |mode: &str, ctx: Value| -> Result<String, Failure> {
-            Ok(js
-                .call(
-                    "refutePrompt",
-                    vec![json!(mode), dim.clone(), f.clone(), ctx],
-                )?
-                .as_str()
-                .unwrap_or_default()
-                .to_owned())
-        };
-        let code_with = prompt("code", json!({ "target": "T", "planCommand": sentinel }))?;
-        let code_none = prompt("code", json!({ "target": "T" }))?;
-        let code_undef = prompt(
-            "code",
-            json!({ "target": "T", "planCommand": Host::undefined() }),
-        )?;
-        let code_empty = prompt("code", json!({ "target": "T", "planCommand": "" }))?;
-        let plan_with = prompt("plan", json!({ "target": "T", "planCommand": sentinel }))?;
-        let plan_none = prompt("plan", json!({ "target": "T" }))?;
-        check!(
-            code_with.contains(sentinel),
-            "the injected plan command reaches the code refuter"
-        );
-        check!(!code_none.contains(sentinel), "no plan, no plan command");
-        check_eq!(
-            code_none,
-            code_undef,
-            "absent and undefined are one spelling"
-        );
-        check_eq!(code_none, code_empty, "absent and '' are one spelling");
-        // Supplying a plan adds lines in both modes (the plan-read line); in
-        // code mode it also adds a clause plan mode never gets.
-        let added = |with: &str, without: &str| -> Vec<String> {
-            let base: std::collections::HashSet<&str> = without.lines().collect();
-            with.lines()
-                .filter(|l| !base.contains(l))
-                .map(str::to_owned)
-                .collect()
-        };
-        let code_added = added(&code_with, &code_none);
-        let plan_added = added(&plan_with, &plan_none);
-        check!(
-            !plan_added.is_empty() && plan_added.iter().all(|l| code_added.contains(l)),
-            "plan mode adds only what code mode also adds: {plan_added:?} vs {code_added:?}"
-        );
-        check!(
-            code_added.len() > plan_added.len(),
-            "code mode adds a clause plan mode does not: {code_added:?}"
-        );
+        for (mode, dim, claim) in [
+            ("code", "correctness", defect("f1", json!({}))),
+            ("plan", "code-change", contradiction("f1", json!({}))),
+        ] {
+            let mut prompt = |command: Value| -> Result<String, Failure> {
+                let agent = Agent::planted(json!({ dim: [claim] }), json!({}));
+                let ctx = json!({ "target": "T", "planCommand": command });
+                if mode == "code" {
+                    js.code_review(&agent, ctx)?;
+                } else {
+                    js.review_ok(mode, &agent, ctx)?;
+                }
+                let calls = agent.calls_with("refute:");
+                check_eq!(calls.len(), 1, "{mode}: one refuter: {:?}", agent.labels());
+                Ok(calls[0].prompt.clone())
+            };
+            let with = prompt(json!(sentinel))?;
+            let none = prompt(Host::undefined())?;
+            check!(with.contains(sentinel), "{mode}: the plan command");
+            check!(!none.contains(sentinel), "{mode}: no plan, no command");
+            check_eq!(prompt(json!(""))?, none, "{mode}: '' is absent");
+        }
         Ok(())
     });
 }
@@ -3114,33 +3058,9 @@ fn out_of_scope_blocker_reviewed_in_scope_reworks() {
     });
 }
 
-#[test]
-fn comment_header_in_scope_round_trip() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let base = json!({ "id": "f1", "concern": "correctness", "severity": "blocking", "confidence": 90,
-                           "what_fails": "it drops a write" });
-        for (scope, want) in [
-            (json!({ "inScope": true }), json!(true)),
-            (json!({ "inScope": false }), json!(false)),
-            (json!({}), Value::Null),
-        ] {
-            let body = js.call(
-                "formatCommentBody",
-                vec![merge(&[base.clone(), scope.clone()])],
-            )?;
-            let h = js.call("parseCommentHeader", vec![body])?;
-            check_eq!(
-                h["inScope"],
-                want,
-                "{scope}: inScope round-trips (never graded parses back null)"
-            );
-        }
-        Ok(())
-    });
-}
-
-fn legacy_body(newer_keys: &[&'static str]) -> String {
+/// A comment body as the reviews of an earlier rdm wrote it, with `newer_keys`
+/// after the first six.
+pub(crate) fn legacy_body(newer_keys: &[&'static str]) -> String {
     let mut lines = vec![
         "severity: blocking",
         "confidence: 90",
@@ -3154,70 +3074,56 @@ fn legacy_body(newer_keys: &[&'static str]) -> String {
     lines.join("\n")
 }
 
-fn assert_legacy(js: &mut Js, body: String, anchor: Option<&str>) -> Outcome {
-    let h = js.call("parseCommentHeader", vec![json!(body)])?;
-    check!(!h.is_null(), "a legacy body is still machine-written: {h}");
-    check_eq!(h["severity"], json!("blocking"), "severity");
-    check_eq!(h["confidence"], json!(90), "confidence");
-    check_eq!(h["refuted"], json!(false), "refuted");
-    check_eq!(h["unrefutedReason"], json!("none"), "unrefutedReason");
-    check_eq!(h["dimension"], json!("correctness"), "dimension");
-    check_eq!(h["findingId"], json!("f1"), "finding id");
-    check_eq!(h["inScope"], Value::Null, "inScope unknown, not guessed");
-    let member = |key: &str| rdm_devtools::workflow::member(&h, key).cloned();
-    check_eq!(
-        member("anchor"),
-        anchor.map(|a| json!(a)),
-        "anchor unknown where the body has none, not guessed: {h}"
-    );
-    check!(
-        member("disposition").is_none(),
-        "disposition unknown, not guessed: {h}"
-    );
-    check_eq!(h["whatFails"], json!("it drops a write"), "whatFails");
-    Ok(())
-}
+/// What the first six keys were followed by, for each shape.
+pub(crate) const LEGACY_SHAPES: [&[&str]; 4] = [
+    &[],
+    &["inScope: n/a"],
+    &["inScope: n/a", "anchor: quote"],
+    &["inScope: n/a", "anchor: quote", "disposition: survived"],
+];
 
+/// The comment of a review written while findings had a severity still parses,
+/// in every shape it had, and what the shape lacks is unknown, not guessed.
 #[test]
-fn parse_comment_header_legacy_eight_key() {
+fn parse_comment_header_legacy_shapes() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        assert_legacy(
-            &mut js,
-            legacy_body(&["inScope: n/a", "anchor: quote"]),
-            Some("quote"),
-        )
-    });
-}
-
-#[test]
-fn parse_comment_header_legacy_seven_key() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        assert_legacy(&mut js, legacy_body(&["inScope: n/a"]), None)?;
-        // The current shape is still preferred.
-        let current = js.call(
-            "formatCommentBody",
-            vec![
-                json!({ "id": "f1", "concern": "correctness", "severity": "blocking", "confidence": 90,
-                        "what_fails": "it drops a write" }),
-                json!("path"),
-            ],
-        )?;
-        check_eq!(
-            js.call("parseCommentHeader", vec![current])?["anchor"],
-            json!("path"),
-            "the current shape parses its anchor"
-        );
+        for shape in LEGACY_SHAPES {
+            let h = js.call("parseCommentHeader", vec![json!(legacy_body(shape))])?;
+            check!(!h.is_null(), "{shape:?} is still machine-written");
+            for (key, want) in [
+                ("severity", json!("blocking")),
+                ("confidence", json!(90)),
+                ("refuted", json!(false)),
+                ("unrefutedReason", json!("none")),
+                ("dimension", json!("correctness")),
+                ("findingId", json!("f1")),
+                ("inScope", Value::Null),
+                ("whatFails", json!("it drops a write")),
+            ] {
+                check_eq!(h[key], want, "{shape:?}: {key}");
+            }
+            let member = |key: &str| rdm_devtools::workflow::member(&h, key).cloned();
+            check_eq!(
+                member("anchor"),
+                (shape.len() > 1).then(|| json!("quote")),
+                "{shape:?}: anchor"
+            );
+            check_eq!(
+                member("disposition"),
+                (shape.len() > 2).then(|| json!("survived")),
+                "{shape:?}: disposition"
+            );
+            for key in ["kind", "verdict", "rule"] {
+                check!(member(key).is_none(), "{shape:?}: {key} is unknown: {h}");
+            }
+        }
+        for (written, want) in [("true", true), ("false", false)] {
+            let body = legacy_body(&["inScope: n/a"]).replace("n/a", written);
+            let h = js.call("parseCommentHeader", vec![json!(body)])?;
+            check_eq!(h["inScope"], json!(want), "inScope: {written}");
+        }
         Ok(())
-    });
-}
-
-#[test]
-fn parse_comment_header_legacy_six_key() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        assert_legacy(&mut js, legacy_body(&[]), None)
     });
 }
 

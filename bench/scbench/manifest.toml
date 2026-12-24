@@ -121,8 +121,8 @@ net_cost_limit = 0
 
 # The plan-floor arms (opt_in: not ladder rungs; they run only when --arms
 # names them). Three variants of full-lane that differ only in [models]: no
-# dispatch flags, so every arm keeps full-lane's revise, rework and
-# refutation budgets, and [agent] thinking is untouched. A low-plan arm needs
+# dispatch flags, so every arm keeps full-lane's revise and rework
+# budgets, and [agent] thinking is untouched. A low-plan arm needs
 # both plan_floor = "small" and steps.plan = "small": full-lane creates its
 # phases without --model, so planning resolves the plan step's default
 # (medium) clamped up to plan_floor; plan-revise inherits steps.plan.
@@ -150,11 +150,11 @@ opt_in = true
 models = { plan_floor = "small", steps = { plan = "small" }, escalation = { enabled = false } }
 
 # An ablation sweep (README.md § "Variants and sweeps"): one full-lane variant
-# per max_refutations value, named full-lane.max_refutations-<n>. Not part of
+# per --max-plan-revise value, named full-lane.max_plan_revise-<n>. Not part of
 # the ladder; uncomment to run it (cost grows by one arm per value).
 # [[arm]]
 # base = "full-lane"
-# sweep = { setting = "config.max_refutations", values = [0, 2, 5] }
+# sweep = { setting = "dispatch.max_plan_revise", values = [0, 2, 5] }
 
 # The rdm-equipped agent image (README.md § "rdm-equipped image"). An arm runs
 # in it with `image = "rdm"`; `scbench image build|check` read this table.

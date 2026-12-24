@@ -18,30 +18,24 @@ use crate::plan_fixture::{PlanRepo, Run, review_id};
 use crate::sandbox::rdm_bin;
 use crate::settled::settled;
 use crate::support::{
-    Agent, Failure, Js, Outcome, PLAN_ENGINE, Reply, bundle_reply, ids, listed, merge, run_driver,
-    run_real, violation,
+    Agent, Failure, Js, Outcome, PLAN_ENGINE, Reply, bundle_reply, contradiction, ids, listed,
+    merge, run_driver, run_real, violation,
 };
 
 /// The phase [`persist_args`] reviews.
 const PHASE: &str = "phase/rm-rev/phase-2-dirty";
 
-/// A plan refuter's verdict that refutes the finding.
-fn refuted(rationale: &str) -> Value {
-    json!({ "refuted": true, "confidence": 90, "rationale": rationale })
-}
-
-/// A code refuter's verdict that the finding does not reproduce.
+/// A refuter's verdict that the finding does not hold.
 fn not_reproduced(found: &str) -> Value {
     json!({ "verdict": "not-reproduced", "found": found })
 }
 
-/// A blocking plan finding, plus `extra`.
+/// A plan defect, plus `extra`.
 fn plan_finding(id: &str, extra: Value) -> Value {
-    merge(&[
-        json!({ "id": id, "severity": "blocking", "confidence": 90, "concern": "code-change",
-                "what_fails": format!("{id} fails") }),
-        extra,
-    ])
+    contradiction(
+        id,
+        merge(&[json!({ "what_fails": format!("{id} fails") }), extra]),
+    )
 }
 
 /// A fleet whose finder for dimension `d` reports `found[d]`, whose refuter of
@@ -74,7 +68,7 @@ pub(crate) fn panel_with_ac(
             }
             return Reply::Value(json!({ "findings": findings }));
         }
-        if label.starts_with("refute:code:") {
+        if label.starts_with("refute:") {
             let crash = listed(call)
                 .iter()
                 .any(|f| verdicts[f["id"].as_str().unwrap_or_default()] == json!("throw"));
@@ -82,13 +76,6 @@ pub(crate) fn panel_with_ac(
                 Reply::Throw("refuter down".into())
             } else {
                 bundle_reply(&verdicts, call)
-            };
-        }
-        if let Some(rest) = label.strip_prefix("refute:") {
-            let id = rest.split_once(':').map_or("", |(_, id)| id);
-            return match verdicts.get(id) {
-                Some(verdict) => Reply::Value(verdict.clone()),
-                None => Reply::Value(json!({ "refuted": false, "confidence": 95 })),
             };
         }
         match &cluster {
@@ -101,13 +88,13 @@ pub(crate) fn panel_with_ac(
 }
 
 /// A persisted comment: its parsed header and the comment itself.
-struct Recorded {
-    header: Value,
-    comment: Value,
+pub(crate) struct Recorded {
+    pub(crate) header: Value,
+    pub(crate) comment: Value,
 }
 
 impl Recorded {
-    fn body(&self) -> &str {
+    pub(crate) fn body(&self) -> &str {
         self.comment["body"].as_str().unwrap_or_default()
     }
     fn is(&self, disposition: &str) -> bool {
@@ -117,7 +104,7 @@ impl Recorded {
 
 /// Every comment of `review`, by finding id, its header parsed by the
 /// writer's own inverse.
-fn recorded(js: &mut Js, review: &Value) -> Result<BTreeMap<String, Recorded>, Failure> {
+pub(crate) fn recorded(js: &mut Js, review: &Value) -> Result<BTreeMap<String, Recorded>, Failure> {
     let mut out = BTreeMap::new();
     for comment in review["comments"].as_array().into_iter().flatten() {
         let header = js.call("parseCommentHeader", vec![comment["body"].clone()])?;
@@ -136,7 +123,7 @@ fn recorded(js: &mut Js, review: &Value) -> Result<BTreeMap<String, Recorded>, F
 }
 
 /// `{ id: [disposition, comment status] }` of `comments`.
-fn fates(comments: &BTreeMap<String, Recorded>) -> Value {
+pub(crate) fn fates(comments: &BTreeMap<String, Recorded>) -> Value {
     json!(
         comments
             .iter()
@@ -414,7 +401,7 @@ fn a_merged_unit_accounts_for_every_member() {
 }
 
 /// The arguments of a persisted review of plan `p` in [`plan_repo`].
-fn plan_args(extra: Value) -> Value {
+pub(crate) fn plan_args(extra: Value) -> Value {
     merge(&[
         json!({ "rdmBin": rdm_bin(), "project": "prv", "implementationPlan": true,
                 "planSlug": "p", "persist": true }),
@@ -423,7 +410,7 @@ fn plan_args(extra: Value) -> Value {
 }
 
 /// Runs the plan engine's persist script; the review it created.
-fn land_plan(repo: &PlanRepo, result: &Value) -> Result<Value, Failure> {
+pub(crate) fn land_plan(repo: &PlanRepo, result: &Value) -> Result<Value, Failure> {
     let out = repo.run_ok(
         &Run::bare(),
         result["persistScript"].as_str().unwrap_or_default(),
@@ -448,7 +435,7 @@ fn a_finding_matching_a_wont_fix_task_is_recorded() {
         let mut js = Js::open(lib)?;
         let agent = panel(
             json!({ "code-change": [dismissed()] }),
-            json!({ "known": { "refuted": false, "confidence": 90, "correction": "only the skills are missed" } }),
+            json!({ "known": { "correction": "only the skills are missed" } }),
             None,
         );
         let args = plan_args(json!({ "wontFixedTexts": [dismissed()["what_fails"]] }));
@@ -458,9 +445,9 @@ fn a_finding_matching_a_wont_fix_task_is_recorded() {
         let review = land_plan(&repo, &r)?;
         assert_summary_line(
             &review,
-            "Finder outputs: 1 (3 of 3 reviewers ran) - survived 0, refuted 0, below the \
-             confidence floor 0, non-gating 0, passed through for budget 0, refuter crashed 0, \
-             already closed wont-fix 1; corrections kept 1.",
+            "Finder outputs: 1 (3 of 3 reviewers ran) - confirmed 0, could not be run 0, out of \
+             scope 0, advisory 0, observations 0, not reproduced 0, already closed wont-fix 1; \
+             corrections kept 1.",
         )?;
         let comments = recorded(&mut js, &review)?;
         check_eq!(
@@ -484,7 +471,7 @@ fn a_plan_review_that_persists_nothing_returns_the_record() {
     run_real(|lib| {
         let agent = panel(
             json!({ "code-change": [plan_finding("gone", json!({})), dismissed()] }),
-            json!({ "gone": merge(&[refuted("no"), json!({ "correction": "a narrower claim" })]) }),
+            json!({ "gone": merge(&[not_reproduced("no"), json!({ "correction": "a narrower claim" })]) }),
             None,
         );
         let args = json!({ "implementationPlan": true, "planFile": "/tmp/plan.md",
@@ -505,7 +492,7 @@ fn a_plan_review_that_persists_nothing_returns_the_record() {
         // An item's review reports it on the unit and on the flattened result.
         let agent = panel(
             json!({ "scope": [plan_finding("gone", json!({ "concern": "scope" }))] }),
-            json!({ "gone": refuted("no") }),
+            json!({ "gone": not_reproduced("no") }),
             None,
         );
         let args = json!({ "task": "t", "persist": false });
@@ -527,14 +514,14 @@ fn decided(result: &Value) -> Value {
     ])
 }
 
-/// `review` holds the dropped finding `claim` with `disposition`, and its
+/// `review` holds the dropped finding `claim`, and its
 /// refuter's correction as an open, non-gating comment naming it; its summary
 /// has the line `counts`.
-fn assert_correction(js: &mut Js, review: &Value, disposition: &str, counts: &str) -> Outcome {
+fn assert_correction(js: &mut Js, review: &Value, counts: &str) -> Outcome {
     let comments = recorded(js, review)?;
     check_eq!(
         fates(&comments),
-        json!({ "claim": [disposition, "wont-fix"], "claim.correction": ["correction", "open"] }),
+        json!({ "claim": ["not-reproduced", "wont-fix"], "claim.correction": ["correction", "open"] }),
         "the finding is closed and its correction is open"
     );
     let kept = &comments["claim.correction"];
@@ -545,24 +532,26 @@ fn assert_correction(js: &mut Js, review: &Value, disposition: &str, counts: &st
         "the correction is what the comment claims"
     );
     check!(
-        kept.header["severity"] == json!("suggestion")
-            || kept.header["kind"] == json!("observation"),
-        "it is of a sort that never gates: {}",
+        kept.header["kind"] == json!("observation"),
+        "it is of the kind that never gates: {}",
         kept.header
     );
     check!(
-        kept.body().contains(&format!("claim ({disposition})"))
-            && kept.body().contains("claim fails"),
+        kept.body().contains("claim (not-reproduced)") && kept.body().contains("claim fails"),
         "it names the finding it came from: {}",
         kept.body()
     );
     assert_summary_line(review, counts)
 }
 
-/// The summary of a plan review whose one finding was refuted and corrected.
-const CORRECTED_PLAN: &str = "Finder outputs: 1 (3 of 3 reviewers ran) - survived 0, refuted 1, \
-                              below the confidence floor 0, non-gating 0, passed through for \
-                              budget 0, refuter crashed 0; corrections kept 1.";
+/// The summary of a review whose one finding did not hold and was corrected, of
+/// which every one of `reviewers` ran.
+fn corrected(reviewers: usize) -> String {
+    format!(
+        "Finder outputs: 1 ({reviewers} of {reviewers} reviewers ran) - confirmed 0, could not be \
+         run 0, out of scope 0, advisory 0, observations 0, not reproduced 1; corrections kept 1."
+    )
+}
 
 #[test]
 fn a_refuters_correction_is_kept_and_does_not_gate() {
@@ -587,13 +576,7 @@ fn a_refuters_correction_is_kept_and_does_not_gate() {
             decided(&without),
             "code: nothing it decides"
         );
-        assert_correction(
-            &mut js,
-            &land(&fx, &with)?.0,
-            "not-reproduced",
-            "Finder outputs: 1 (7 of 7 reviewers ran) - confirmed 0, could not be run 0, out of \
-             scope 0, advisory 0, observations 0, not reproduced 1; corrections kept 1.",
-        )?;
+        assert_correction(&mut js, &land(&fx, &with)?.0, &corrected(7))?;
 
         let repo = plan_repo()?;
         let run = |verdict: &Value| {
@@ -604,7 +587,7 @@ fn a_refuters_correction_is_kept_and_does_not_gate() {
             );
             run_driver(lib, PLAN_ENGINE, plan_args(json!({})), &agent)?.map_err(Failure::Js)
         };
-        let plain = refuted("the main path is fine");
+        let plain = not_reproduced("the main path is fine");
         let (without, with) = (run(&plain)?, run(&merge(&[plain, correction]))?);
         check_eq!(with["outcome"], json!("reviewed"), "plan: the outcome");
         check_eq!(
@@ -612,12 +595,7 @@ fn a_refuters_correction_is_kept_and_does_not_gate() {
             decided(&without),
             "plan: nothing it decides"
         );
-        assert_correction(
-            &mut js,
-            &land_plan(&repo, &with)?,
-            "refuted",
-            CORRECTED_PLAN,
-        )
+        assert_correction(&mut js, &land_plan(&repo, &with)?, &corrected(3))
     });
 }
 
@@ -629,7 +607,7 @@ fn an_items_plan_review_records_what_it_dropped() {
         let repo = plan_repo()?;
         let mut js = Js::open(lib)?;
         let verdict = merge(&[
-            refuted("the main path is fine"),
+            not_reproduced("the main path is fine"),
             json!({ "correction": "only the retry path is affected" }),
         ]);
         let agent = panel(
@@ -643,7 +621,7 @@ fn an_items_plan_review_records_what_it_dropped() {
         check_eq!(r["outcome"], json!("reviewed"), "the outcome");
         let review = land_plan(&repo, &r["units"][0])?;
         check_eq!(review["verdict"], json!("approve"), "the verdict");
-        assert_correction(&mut js, &review, "refuted", CORRECTED_PLAN)
+        assert_correction(&mut js, &review, &corrected(3))
     });
 }
 

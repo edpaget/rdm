@@ -135,7 +135,7 @@ both generators and ~96 harness assertions for zero listing benefit:
 |---|---|
 | `>>> review-refute-fix:begin` / `:end`, `review-spec`, `estimate-core`, `dispatch-outcome`, `plan-review-driver`, `backlog-groom`, `document-core` | **Region marker names.** Internal identifiers naming a stamped or byte-copied block, consumed by the generators and their drift gates. |
 | `'review-refute-fix: …'` runtime error prefixes in `lib/review.mjs` | **Module-scoped error prefixes**, identifying which module raised — not a file path. |
-| `docs/token-baseline.json`'s bare per-engine record keys, and `docs/token-baseline.md`'s lane tables | **A frozen measurement corpus.** The figures are keyed to those names as recorded; rewriting them would invalidate `rdm-measure refuter-severity --audit` (gated by the `audit_committed_baseline_ok` test). |
+| `docs/token-baseline.json`'s bare per-engine record keys, and `docs/token-baseline.md`'s lane tables | **A frozen measurement corpus.** The figures are keyed to those names as recorded; rewriting them would cut them off from the runs they describe. The tool that computed them is retired. |
 | `autopilot.js`, `lib/autopilot.mjs`, and the `autopilot` Workflow name | **Retired, with no successor.** `rdm-autopilot` survives as a prose skill with no engine behind it, so `autopilot` must never be prefixed — doing so would corrupt the one front door the rename must leave untouched. (The `scripts/verify-agent-config-distribution.sh` self-test that relied on `autopilot` naming a Workflow that does not resolve was a prose grep; it was retired with that script in `rust-test-suite-consolidation` phase 5.) |
 | Historical `CHANGELOG.md` entries | Descriptions of the pre-rename world; correct as written. |
 
@@ -1287,88 +1287,32 @@ created no workflow runs, which is itself the Q1 evidence.
 
 Workflow stages exchange schema-typed values. When an `agent()` call passes a
 `schema`, the subagent is forced to return a matching object. The canonical
-shapes below are defined as JSON Schema in `lib/review.mjs`
-(`FINDINGS_SCHEMA`, `VERDICT_SCHEMA`); `OUTCOME` is the pipeline's return value.
-
-The two review modes have different finding contracts. A **code** finding has a
-`kind` and the evidence a second agent needs to check it, and no severity or
-confidence. A **plan** finding has a severity and a confidence. The next section is
-about code; `FINDING` and `VERDICT` after it are about plans, and about the code
-findings recorded before kinds existed. `hasKind(finding)` tells the two apart
-wherever one function serves both.
-
-### Code findings
-
-A code finding gates when it is one of three things, and when a refuter confirmed
-it. Everything else is an observation, which is recorded and never gates.
-
-| `kind` | Evidence the finder must give | Checked by | Gates when |
-|---|---|---|---|
-| `defect` | `reproduction: { command, expected, observed }`, all three non-blank | a refuter that runs it | `confirmed`, and in scope |
-| `violation` | `rule: { source, anchor, text }`, with `path` and `quote`: the hunk of the diff that breaks it | a refuter that reads it | `confirmed`, and the rule's document is of kind `architecture` |
-| `structural` | `problem`, one of `duplicated-logic`, `wrong-direction-dependency`, `second-mechanism`, `bypassed-boundary`, and `places`: two or more `{ path, quote }`. Only the `architecture` reviewer and the follow-up reviewer may raise one | a refuter that reads it | `confirmed` |
-| `observation` | nothing more | nobody | never |
-
-Every finding also has `id`, `concern`, `location` and `what_fails`, and may have
-`category`, `path`, `quote`, `why`, `recommendation`, `premise`, `repeats` and
-`assumed_attacker` (required of the `security` reviewer), as in the table under
-`FINDING`.
-
-The schema (`CODE_FINDING_SCHEMA`) is one flat object, because the Codex transport
-sends only the first branch of an `anyOf`. It cannot say what each kind needs, so
-`codeFinding` checks that on receipt. It drops no finding: one whose kind is unknown,
-is not that reviewer's to raise, or lacks its evidence becomes an observation with
-`claimedKind`. So does a finding that cites a premise, or a settled comment the
-caller listed. Fields outside the contract are removed, so a finder cannot set a
-marker that is the pipeline's.
-
-**A rule's kind is looked up, not claimed.** `context.rules` is `[{ path, kind }]`,
-the documents `rdm guidance list --stage review --format json` prints at the revision
-the finders read them at. `ruleKind` finds the rule's `source` in it. A document that
-is not in the list, a list nobody passed, and a `premise` document all give no kind,
-and a broken rule without one is advisory.
-
-**The verdicts.** A refuter's reply is `{ verdicts: [...] }` with exactly one entry for
-each finding of its call; any other reply is a failed call. An entry is `{ finding,
-verdict, found }`: the pipeline's id, the verdict, and what the refuter saw. It may
-carry `quote_ok`, `premise`, `repeats` and `correction`, with the meaning they have
-under `VERDICT`, and for a defect `inScope`, which is asked for only when there is an
-approved plan or a follow-up range to judge by.
-
-| `verdict` | For | `disposition` |
-|---|---|---|
-| `confirmed` | every claim | `confirmed`; `out-of-scope` for a defect with `inScope: false`; `advisory` for a broken rule that is not of kind `architecture` |
-| `not-reproduced` | every claim | `not-reproduced`: the finding leaves the survivors, and stays on the record |
-| `not-behavioral` | `defect` | `observation`: the reproduction only reads text |
-| `pre-existing` | `violation`, `structural` | `observation`: true, and there before the change |
-| `could-not-run` | `defect` | `could-not-run` |
-
-A verdict that cites a premise or a settled comment makes the finding an
-observation, whatever else it says. A finding whose call failed twice is
-`could-not-run`, with the text of the failure as `found`. A graded finding also has
-`verdict`, `found` and, when it shared its call, `checkedWith`: the ids of the others.
-
-**Who checks what** (`checkClaims`). There is no budget: every claim is checked.
-The defects of one file go to one refuter (`refute:code:c0+c3`), the calls one after
-another in the review's worktree. All violations and structural problems go to one
-read-only refuter beside them (`refute:code:reading`). A failed call is made once more
-(`:retry`) and costs only its own findings.
-
-**The outcome** (`classifyOutcome`), in this order: missing coverage or
-acceptance table gives `escalated`; an unmet criterion or a `confirmed` finding gives
-`rework`; a claim that could have gated and is `could-not-run` gives `escalated`
-(`couldHaveGated`: not a broken rule that is only advice); else `reviewed`. `rework`
-comes before the unchecked claim because the review after it is a full one and raises
-the claim again. The tier plays no part.
+shapes below are defined as JSON Schema in `lib/review.mjs`; `OUTCOME` is the
+pipeline's return value.
 
 ### `FINDING`
 
-One issue raised by a finder agent of a plan review. A code finding is described
-above and shares the fields its section names; what this section says of severity,
-confidence and the markers `unrefuted`, `unrefutedReason`, `refuterError` and
-`inScope` does not hold for it.
+One issue raised by a finder agent, in either mode. It has a `kind` and the evidence
+a second agent needs to check it, and no severity or confidence. A finding gates when
+a refuter confirmed it, whatever its kind (one broken rule excepted, in a code review:
+see the table). Everything nobody has to check is an observation, which is recorded
+and never gates.
 
-Finders return `{ findings: FINDING[] }`.
+| `kind` | Evidence in a code review | Evidence in a plan review |
+|---|---|---|
+| `defect` | `reproduction: { command, expected, observed }`, all three non-blank | a contradiction: `places`, two or more passages that cannot both hold. A missing citation: `missing`, the file, symbol or behaviour that does not exist, and one place, the step that relies on it |
+| `violation` | `rule: { source, anchor, text }`, with `path` and `quote`: the hunk of the diff that breaks it | `rule: { source, anchor, text }` and one place, the step that breaks it |
+| `structural` | `problem`, one of `duplicated-logic`, `wrong-direction-dependency`, `second-mechanism`, `bypassed-boundary`, and two or more `places` | the same: the step that would introduce it, and the existing code that proves it |
+| `observation` | nothing more | nothing more |
+
+A place is `{ path, quote }`. In a plan review `path` is a document ref (`plan/<slug>`,
+`phase/<roadmap>/<stem>`, `roadmap/<slug>`) or a repo-relative file. Only the
+`architecture`, `architectural-fit` and follow-up reviewers may raise a `structural`
+finding.
+
+Finders return `{ findings: FINDING[] }`. The schema (`findingSchema(mode, dim)`) is
+one flat object, because the Codex transport sends only the first branch of an
+`anyOf`.
 
 The schema also accepts the list nested one level too deep,
 `{ findings: { findings: FINDING[] } }`, because some models return it and a
@@ -1382,46 +1326,65 @@ required field.
 | field           | type                                     | notes                                             |
 | --------------- | ---------------------------------------- | ------------------------------------------------- |
 | `id`            | string (required)                        | short stable slug, unique within the finder       |
+| `kind`          | string (required)                        | one of the four above                             |
 | `concern`       | string (required)                        | the dimension key (`ac`, `correctness`, …)        |
-| `category`      | string                                   | **optional**; security-style slug (injection / authorization / memory / crypto / exposure) |
-| `location`      | string                                   | `file:line`, section heading, or phase stem — free-text, may carry extra human-readable detail |
-| `path`          | string                                   | **optional, code mode**; a STRUCTURED repo-relative source path the `quote` was taken from, distinct from `location`. Required alongside `quote` by prompt convention (not schema-enforced), and the prompt asks for a BARE path with no `:line` suffix — but `persistAnchorFor` tolerates one anyway, stripping it via `stripPathLineSuffix` before validating (see below); a finding that carries `quote` with no usable `path` still falls back to the `location`-parsing heuristic (see `pathFromLocation`). For a finding about any plan-repo document — the item document, the implementation plan, the parent roadmap, a sibling phase, another task — `path` is that document's ref (`roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>`, or `plan/<slug>`) and `quote` is omitted — see "Findings about plan-repo documents" under § "Persisting a review" |
-| `quote`         | string                                   | **optional**; a VERBATIM excerpt of the reviewed text this finding is about — what makes a code-mode persisted comment anchorable. Plan-mode finders are told not to report it |
-| `start_line` / `end_line` | integer ≥ 1                    | **optional, plan mode**; the first and last line of the span the finding is about, copied from the line numbers printed beside the document under review (`show --numbered`, `cat -n` for a free-form plan). A missing `end_line` means one line; `end_line < start_line` means no span (`findingLineSpan`) |
-| `severity`      | `blocking` \| `concern` \| `suggestion`  | required; drives ranking and the overall verdict  |
-| `confidence`    | integer 0–100 (required)                 | the finder's confidence **in the finding**        |
+| `location`      | string (required)                        | `file:line`, section heading, or phase stem — free-text, may carry extra human-readable detail |
 | `what_fails`    | string (required)                        | the specific problem                              |
+| `category`      | string                                   | **optional**; security-style slug (injection / authorization / memory / crypto / exposure) |
+| `reproduction`, `rule`, `problem`, `places`, `missing` | see above | the evidence of the kind |
+| `path`          | string                                   | **optional, code mode**; a STRUCTURED repo-relative source path the `quote` was taken from, distinct from `location`. Required alongside `quote` by prompt convention (not schema-enforced), and the prompt asks for a BARE path with no `:line` suffix — but `persistAnchorFor` tolerates one anyway, stripping it via `stripPathLineSuffix` before validating (see below); a finding that carries `quote` with no usable `path` still falls back to the `location`-parsing heuristic (see `pathFromLocation`). For a finding about any plan-repo document — the item document, the implementation plan, the parent roadmap, a sibling phase, another task — `path` is that document's ref (`roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>`, or `plan/<slug>`) and `quote` is omitted — see "Findings about plan-repo documents" under § "Persisting a review" |
+| `quote`         | string                                   | **optional, code mode**; a VERBATIM excerpt of the reviewed text this finding is about — what makes a persisted comment anchorable. The intake removes a top-level `path` and `quote` from a plan finding, whose anchor is its lines |
+| `start_line` / `end_line` | integer ≥ 1                    | **optional, plan mode**; the first and last line of the span the finding is about, copied from the line numbers printed beside the document under review (`show --numbered`, `cat -n` for a free-form plan). A missing `end_line` means one line; `end_line < start_line` means no span (`findingLineSpan`) |
 | `why`           | string                                   | root cause / which rule, AC, or principle         |
 | `recommendation`| string                                   | concrete fix                                      |
-| `premise`       | `{ document, anchor }` (both non-empty strings) | **optional**; the premise of the project's guidance that removes the finding's basis: the document's path in the source repository and the anchor in it. Set by the finder, or folded from the refuter's `VERDICT.premise`. **Effect: the finding is reported at its own severity and does not gate** — see "A premise downgrades" below |
-| `repeats`       | string, `rdm:review/<id>#c<n>`           | **optional**, code mode; the comment already settled on the item that the finding repeats. Set by the finder, or folded from the refuter's `VERDICT.repeats`, and kept only when the caller listed that comment as settled. **Effect: as `premise`** — see "A settled finding does not gate again" below |
+| `premise`       | `{ document, anchor }` (both non-empty strings) | **optional**; the premise of the project's guidance that removes the finding's basis: the document's path in the source repository and the anchor in it. Set by the finder, or folded from the refuter's verdict. **Effect: the finding is an observation** — see "A premise downgrades" below |
+| `repeats`       | string, `rdm:review/<id>#c<n>`           | **optional**, code mode; the comment already settled on the item that the finding repeats. Set by the finder, or folded from the refuter's verdict, and kept only when the caller listed that comment as settled. **Effect: as `premise`** — see "A settled finding does not gate again" below |
 | `assumed_attacker` | string                                | who a claimed security weakness would be exploited by, and the access they already have. Set by the finder: **required** of every finding of the `security` reviewer (`finderSchema`), optional for every other reviewer, whose prompt asks for it on a finding that claims a security weakness. Read by the refuter and by triage; no code branches on it |
-| `unrefuted`     | `true` (post-pipeline only)              | set by `buildReviewPipeline`, never by a finder    |
-| `unrefutedReason` | `'non-gating'` \| `'budget'` (post-pipeline only) | present iff `unrefuted` is; WHY it went ungraded |
-| `refuterError`  | `true` (post-pipeline only)              | a refuter was dispatched and CRASHED; never combined with `unrefuted` |
-| `inScope`       | boolean (post-pipeline only)             | folded from the refuter's `VERDICT.inScope` when it graded one; absent on every finding never graded for scope (plan mode, no associated plan, non-gating, over-budget, or refuter-crashed) |
-| `concerns`      | string[] (post-pipeline only)            | present only on a MERGED unit (see § Consolidation): the ordered union of every member's dimension |
-| `mergedFrom`    | string[] (post-pipeline only)            | present only on a merged unit: the member pipeline ids (`c<order>`), in flattened order |
-| `clusterWhy`    | string (post-pipeline only)              | present only on a merged unit: the consolidator's one-line reason for the cluster |
-| `mergedMembers` | `FINDING`[] (post-pipeline only)         | present only on a merged unit: the untouched findings of every member but the representative, whose text the unit does not carry otherwise |
+
+The pipeline adds these; a finder that sets one has it removed:
+
+| field           | type                                     | notes                                             |
+| --------------- | ---------------------------------------- | ------------------------------------------------- |
+| `disposition`   | string                                   | what became of the finding: see "The verdicts" below |
+| `claimedKind`   | string                                   | the kind the finder gave, on a claim the intake made an observation |
+| `rule.kind`     | `architecture` \| `practice`             | the kind of the broken rule's document, when it is known |
+| `verdict`, `found`, `evidence` | string, string, places    | the refuter's verdict, what it saw, and, in a plan review, the passages it copied |
+| `checkedWith`   | string[]                                 | the ids of the findings that shared the refuter's call |
+| `contradictsIntent` | `true`                               | a confirmed plan defect of which one quoted passage stands in the recorded Intent |
+| `crossFind`     | `true`                                   | raised by the cross-provider finder pass          |
+| `concerns`      | string[]                                 | present only on a MERGED unit (see § Consolidation): the ordered union of every member's dimension |
+| `mergedFrom`    | string[]                                 | present only on a merged unit: the member pipeline ids (`c<order>`), in flattened order |
+| `reproductions` | reproduction[]                           | present only on a merged code defect: one per member. One that shows the failure confirms the unit |
+| `clusterWhy`    | string                                   | present only on a merged unit: the consolidator's one-line reason for the cluster |
+| `mergedMembers` | `FINDING`[]                              | present only on a merged unit: the untouched findings of every member but the representative, whose text the unit does not carry otherwise |
+
+**The intake checks the evidence.** The schema cannot say what each kind needs, so
+`intakeFinding` checks that on receipt. It drops no finding: one whose kind is unknown,
+is not that reviewer's to raise, or lacks its evidence becomes an observation with
+`claimedKind`. So does a finding that cites a premise, or a settled comment the
+caller listed. Fields outside the contract are removed.
+
+**A rule's kind is looked up, not claimed.** `context.rules` is `[{ path, kind }]`,
+the documents `rdm guidance list --stage <review|plan> --format json` prints at the
+revision the finders read them at. `ruleKind` finds the rule's `source` in it. A
+document that is not in the list, a list nobody passed, and a `premise` document all
+give no kind. In a code review a broken rule without a kind is advisory, as one of
+kind `practice` is. In a plan review it gates, and only never escalates.
 
 **A premise downgrades; it never refutes.** Every project-stated fact that
 makes a finding moot ("other processes of the same user are trusted") reaches
 the outcome one way: the finding carries `premise`, and `isDowngraded` is the
-one predicate every consumer asks. A downgraded finding
+one predicate every consumer asks. A downgraded finding is an observation. It
 
-- gets no refuter if it arrives with the citation (`needsRefutation`), so it
-  carries `unrefutedReason: 'non-gating'`;
-- counts in neither `hasBlocking` nor `classifyPlanOutcome`, at any tier;
-- keeps its reported `severity`, sorts after every other survivor, and is
-  persisted with a `Premise:` line;
-- loses its say in a merged unit while a member that is not downgraded reaches
-  the confidence floor (see § Consolidation).
+- gets no refuter if it arrives with the citation;
+- never gates;
+- is persisted with a `Premise:` line;
+- loses its say in a merged unit while a member is not downgraded (see
+  § Consolidation).
 
 A citation missing its `document` or its `anchor` is no citation, and the finding
-gates as usual. When the refuter cites a premise, the pipeline copies the
-citation onto the finding and treats the verdict as `refuted: false`, even if it
-said otherwise.
+is judged as usual. When the refuter cites a premise, the pipeline copies the
+citation onto the finding, which is then an observation whatever the verdict said.
 
 **A settled finding does not gate again.** `repeats` is the second reason
 `isDowngraded` accepts, and everything in the list above holds for it, with a
@@ -1433,32 +1396,28 @@ from a finding before consolidation, so no refuter sees it, and ignores it on a
 verdict. An invented link, a comment that is open or `addressed`, another item's
 comment, and any citation in a review that was handed no list therefore change
 nothing, and the finding gates as usual. The finding is marked and never
-dropped, even by a verdict that says `refuted: true` beside the citation.
+dropped, even by a `not-reproduced` verdict beside the citation.
 
-**`category` is additive, optional, and read by nobody.** It exists because
-`FINDINGS_SCHEMA` is `additionalProperties: false`: the `security` dimension's
+**`category` is additive, optional, and read by nobody.** It exists because the
+schema is `additionalProperties: false`: the `security` dimension's
 prose asks a finder for a threat-category slug (`command-injection`,
 `path-traversal`, `unsafe-ffi`, `hardcoded-secret`, `info-disclosure`, …), and
 without a declared field the runtime would **reject** that output and silently
 discard every security finding. It is deliberately NOT folded into `concern`,
-which is the DIMENSION identity three consumers match on
-(`classifyPlanOutcome` and `buildReviewPipeline`'s
-`concern: f.concern || dim.key` backfill). The reference agent's
-`(file, line, category)` **dedupe key is NOT implemented** in this pipeline — the
-field is a carrier, not a half-built dedupe, and no consumer reads it today.
+which is the DIMENSION identity consumers match on
+(`buildReviewPipeline`'s `concern: f.concern || dim.key` backfill). The reference
+agent's `(file, line, category)` **dedupe key is NOT implemented** in this pipeline —
+the field is a carrier, not a half-built dedupe, and no consumer reads it today.
 
-**`quote` is what makes a finding anchorable.** `location` is free-form prose —
+**`quote` is what makes a code finding anchorable.** `location` is free-form prose —
 `rdm review comment --quote` needs text that matches the reviewed document
 EXACTLY, so the finder is asked for a verbatim excerpt instead, short enough to
-be unique and never paraphrased. A finding about the document as a whole simply
-omits it. The refuter VERIFIES it: `refutePrompt` appends a quote-verification
-clause **only when the finding carries a quote** (a conditional that keeps the
-56-item refuter-agreement corpus's recorded `promptSha256` values regenerating —
-see `docs/refuter-model-tiering.md` § Maintenance gap), and an explicit
-`quote_ok: false` verdict makes the pipeline `stripQuote` the finding: the
+be unique and never paraphrased. A finding about the change as a whole simply
+omits it. The refuter VERIFIES it, and an explicit
+`quote_ok: false` makes the pipeline `stripQuote` the finding: the
 finding survives on its own merits and simply loses an excerpt that would not
-have anchored. `quote_ok` is independent of `refuted`. A finding that was never
-graded (`unrefuted` / `refuterError`) keeps an UNVERIFIED quote — the writer's
+have anchored. `quote_ok` is independent of the verdict. An observation, which nobody
+grades, keeps an UNVERIFIED quote — the writer's
 runtime whole-document fallback is what protects those.
 
 **In plan mode a line span is what makes a finding anchorable.** A verbatim
@@ -1469,13 +1428,11 @@ and report `start_line`/`end_line` copied from those printed numbers instead of
 a `quote`. Only the document under review is numbered: the parent roadmap
 (`roadmapCommand`), the item an implementation plan implements
 (`implementsCommand`) and pinned-source reads stay un-numbered, so a span can only
-name lines of the document the review is persisted on. The refuter checks a
-span the way it checks a quote: `refutePrompt` appends a span clause only for a
-plan-mode finding that carries a usable span (the same corpus-safety
-conditional), and an explicit `lines_ok: false` makes the pipeline `stripSpan`
-the finding, which then lands whole-document. On a plan-repo document target
-the writer emits `review comment --line <start>-<end>`, and rdm captures the
-snippet itself; a span beats a `quote` the finding also carries.
+name lines of the document the review is persisted on. The refuter checks a span
+the way it checks a quote, and an explicit `lines_ok: false` makes the pipeline
+`stripSpan` the finding, which then lands whole-document. On a plan-repo document
+target the writer emits `review comment --line <start>-<end>`, and rdm captures the
+snippet itself.
 
 **`path` is what makes a `code`-mode finding's `quote` land at BUILD time,
 rather than depend on parsing `location`.** A code finding's `location`
@@ -1485,8 +1442,7 @@ at ...)"`) that defeats `pathFromLocation`'s end-anchored suffix-stripping
 heuristic. `path` is the structured escape hatch: the code-mode finder prompt
 asks for it explicitly whenever `quote` is given, and `persistAnchorFor` tries
 it FIRST, ahead of the `location`-parsing fallback (see § "Persisting a
-review" below). `plan` mode has no `path` field in its prompt — a plan review
-targets the document itself, where a bare `--quote` is always the anchor.
+review" below).
 
 **`path` itself must be BARE, with no `:line` suffix — but a suffixed one is
 tolerated, not refused.** The prompt for `path` is explicit that it takes no
@@ -1506,7 +1462,7 @@ self-inflicted formatting slip.
 
 The code-mode `ac` dimension's prompt does not ask for a source `quote`. It
 returns early from its own `AC_REVIEW_SCHEMA` branch and never reaches the
-shared FINDINGS-schema prompt lines, and its `findings` array is narrative-only.
+shared prompt lines, and its `findings` array is narrative-only.
 Structurally `quote` is still accepted there, because
 `AC_REVIEW_SCHEMA.properties.findings` aliases the same sub-schema. The one
 thing it does say about `path` is the sentence every code-mode finder carries
@@ -1515,54 +1471,122 @@ document, the implementation plan, the parent roadmap, a sibling phase, another
 task — sets `path` to that document's ref and omits `quote`. The `ac` reviewer is where most such findings come from. See
 § "Persisted review comment body" and § "Persisting a review" below.
 
-**Security severity mapped onto the three-value ladder.** This held for code
-reviews until findings had kinds; now a demonstrated path from an attacker to the
-effect is a `defect` and anything less an `observation`. The `security`
-dimension's impact scale is expressed directly in `blocking` / `concern` /
-`suggestion` rather than as a parallel HIGH/MEDIUM/LOW enum: HIGH → `blocking`
-(control of the system, or access to many users' data), MEDIUM → `concern` (real
-but bounded — needs an authenticated account, a non-default configuration, or
-victim interaction), LOW → `suggestion` (defense in depth and hygiene).
-Uncertainty stays in `confidence`, never in `severity`.
+### The verdicts
 
-**Four states, four markers.** Every survivor a consumer receives is in exactly
-one of these, and they are distinguishable by markers alone — this is the single
-documented contract:
+A **fresh** refuter checks the findings; a finder never grades its own work. Its reply
+is `{ verdicts: [...] }` with exactly one entry for each finding of its call. An entry
+is `{ finding, verdict, found }`: the pipeline's own reference, the verdict, and what the
+refuter saw.
 
-| state | markers |
-| --- | --- |
-| graded and survived | no `unrefuted`, no `refuterError` |
-| skipped as non-gating | `unrefuted: true`, `unrefutedReason: 'non-gating'` |
-| passed over for budget | `unrefuted: true`, `unrefutedReason: 'budget'` |
-| grading crashed | `refuterError: true`, and never `unrefuted` |
+| `verdict` | For | `disposition` |
+|---|---|---|
+| `confirmed` | every claim | `confirmed`. In a code review `out-of-scope` for a defect with `inScope: false`, and `advisory` for a broken rule that is not of kind `architecture` |
+| `not-reproduced` | every claim | `not-reproduced`: the finding leaves the survivors, and stays on the record |
+| `not-behavioral` | code `defect` | `observation`: the reproduction only reads text |
+| `pre-existing` | code `violation`, `structural` | `observation`: true, and there before the change |
+| `declared` | plan `defect` with `missing` | `observation`: the document says what introduces the thing |
+| `could-not-run` | code `defect`, every plan claim | `could-not-run` |
 
-`unrefuted` is added by the pipeline, not returned by a finder: a finding whose
-severity is in `NON_GATING_SEVERITIES` (`['suggestion']`) gets **no refuter at
-all** — its verdict could not change the outcome at any tier, since
-`hasBlocking`'s blocker set is `['blocking']` (widened to
-`['blocking','concern']` at the `large` tier) and the AC table never reads
-finding severity — so it passes straight through carrying `unrefuted: true`.
-A finding of any severity that arrives citing a `premise`, or a settled comment
-it `repeats`, takes the same pass-through, for the same reason: it cannot gate.
-The confidence floor still applies to it (`survives(finding, null)`), and the
-rule is fail-safe: a finding whose severity is missing or unrecognized is
-refuted like a gating one. A refuter that *crashes* also yields a null verdict,
-but such a finding is **not** marked `unrefuted` — the marker means
-"deliberately never graded", not "grading failed"; it carries `refuterError:
-true` instead. The SECOND reason a finding can be deliberately ungraded is the
-per-unit **refutation budget** (see § Refutation budget below): an over-budget
-finding takes the same pass-through path with `unrefutedReason: 'budget'`, and
-is likewise still subject to the confidence floor. Consumers must treat an
-`unrefuted` finding as an observation, never a confirmed defect (see
-`UNREFUTED_DISPOSITION`, single-sourced in the stamped block and appended to
-both act prompts). Measured evidence for the set's membership —
-per-severity refutation rates and the token cost of the skipped refuters — is in
-`docs/token-baseline.json` § `nonGatingRefutationSkip`.
+A verdict that cites a premise or a settled comment makes the finding an observation,
+whatever else it says.
+
+An entry may also carry:
+
+| field | mode | meaning |
+|---|---|---|
+| `evidence` | plan | `[{ path, quote }]`, copied by the refuter itself. **Needed** for `confirmed`: two passages, or for a missing citation the step alone. Needed for `declared`: the declaration |
+| `contradicts_intent` | plan | `true` only when one of the quoted passages stands in the recorded `## Intent` of the parent roadmap, or of the roadmap under review |
+| `lines_ok` | plan | `false` when `start_line`/`end_line` are not the lines the finding is about. Strips the span, never the finding |
+| `quote_ok` | code | `false` when the finding's `quote` is not in the reviewed text verbatim. Strips the quote, never the finding |
+| `inScope` | code | for a defect, asked for only when there is an approved plan or a follow-up range to judge by. Only an explicit `false` takes the finding out |
+| `premise`, `repeats` | both, code | as on a finding |
+| `correction` | both | a narrower claim the refuter verified while rejecting the finding's central one, with the evidence it checked. It never changes the finding's grade and never gates. It is kept in `record.corrections` and persisted as an open comment of its own |
+
+**Scope follows the defect, not the evidence.** The refuter grades `inScope`
+by where the DEFECT is, not where its evidence or quote sits. A defect in
+code or behaviour the plan changed stays in scope when the proof lives in code
+the plan did not change: new behaviour with no test (shown by an unchanged
+test file), an untouched caller the change breaks or should have updated, or a
+file the change should also have edited. Evidence located outside the diff
+does not by itself make a finding out of scope. Two cases remain out of scope:
+a genuinely pre-existing defect, already present before the change in
+behaviour the plan did not change; and a real defect whose only adequate fix
+adds new surface outside the plan (a new flag, public API or mechanism).
+Adding a missing test or editing an existing file the change missed is not
+new surface.
+
+**A declared absence is no defect.** A plan may rely on something an earlier change
+will bring. The refuter decides whether the document says so, and the pipeline only
+checks that the declaration is quoted. An absence is declared when the item under
+review, or the item the plan implements, carries the tag `depends-unlanded` (the prompt
+names the `show --no-body` command that prints it), when the document names the phase,
+roadmap, task or plan that introduces the thing and that item does introduce it, or when
+an earlier step of the same plan adds it. "A later change adds this", with no item named,
+declares nothing.
+
+**Who checks what** (`checkClaims`). Every claim is checked; there is no budget. An
+observation is never handed to a refuter.
+
+| Mode | Calls |
+|---|---|
+| code | The defects of one file go to one refuter (`refute:code:c0+c3`), the calls one after another in the review's worktree. All violations and structural problems go to one read-only refuter beside them (`refute:code:reading`) |
+| plan | One call for each review unit (`refute:plan:reading`), which reads only: no worktree, and its prompt forbids editing and running the project's code |
+
+A call fails when it throws, resolves `null`, does not have exactly one verdict for each
+finding, or gives a plan verdict without the evidence it needs. It is made once more
+(`:retry`). After that its own findings are `could-not-run`, with the text of the failure
+as `found`; the findings of the other calls keep their verdicts.
+
+`rdm-measure refuter-agreement` and `replay-refuter-corpus` replay prompts recorded when
+each finding had a refuter of its own. They keep that contract, `refuted` and
+`confidence`, in `rdm_devtools::measure::refuter_agreement::recorded`; no review uses it.
+Whether to batch it was measured in [`refuter-batching.md`](refuter-batching.md).
+
+### What decides an outcome
+
+**A code review** (`classifyOutcome`), in this order: missing coverage or
+acceptance table gives `escalated`; an unmet criterion or a `confirmed` finding gives
+`rework`; a claim that could have gated and is `could-not-run` gives `escalated`
+(`couldHaveGated`: not a broken rule that is only advice); else `reviewed`. `rework`
+comes before the unchecked claim because the review after it is a full one and raises
+the claim again.
+
+**A plan review** (`classifyPlanOutcome(survivors, prior)`), first match:
+
+| | Condition | Outcome |
+|---|---|---|
+| 1 | a `confirmed` defect with `contradicts_intent` | `escalated` |
+| 2 | a `confirmed` violation of a rule of kind `architecture` that the last round confirmed too, or that the planner disputes | `escalated` |
+| 3 | any other `confirmed` finding | `rework` |
+| 4 | a claim that is `could-not-run` | `escalated` |
+| 5 | nothing of these | `reviewed` |
+
+`planEscalationReason` names the cause and the findings, and the driver returns it as
+`reason` with the `[plan]` prefix. It also becomes the review's gate comment.
+
+For a roadmap, phase or task `classifyRoundOutcome` then applies a cap: from the third
+round on, a document that is not `reviewed` is `escalated`.
+
+**The prior round** (`priorRules(priorReviews)` in `lib/plan-review.mjs`) comes from the
+reviews already persisted on the document, each rule as `<source>#<anchor>` from the
+`Rule:` line of its comment:
+
+- a rule is **confirmed** when a comment with disposition `confirmed` names it in the
+  latest review that is a completed round. A completed round is a review that is not a
+  draft and whose body holds the pipeline's `Finder outputs:` line (`isCompletedRound`).
+  So a clean round in between makes the rule a first finding again, while a person's
+  review and a round that failed hide nothing;
+- a rule is **disputed** when a comment that names it was resolved `wont-fix` with a
+  reply, in any review that is not a draft. A comment the persist ladder closed has no
+  reply, and disputes nothing.
+
+With no prior reviews both lists are empty. A review persisted before findings had kinds
+names no rule, so the first time a rule is broken after it is a first round.
 
 ### `AC_ENTRY` / `AC_REVIEW_SCHEMA`
 
 The `ac` dimension in `code` mode is the **one** dimension that does not return
-the bare `FINDINGS_SCHEMA` shape. Its finder is forced to satisfy
+the bare `{ findings }` shape. Its finder is forced to satisfy
 `AC_REVIEW_SCHEMA` instead: a required per-criterion `ac` table (`AC_ENTRY`
 rows) plus an OPTIONAL `findings` array of code findings for
 narrative notes that don't reduce to a single criterion's status. A reply whose
@@ -1578,11 +1602,10 @@ table: it is never read as no findings.
 | `evidence`  | string (required)                 | file:line, test name, or other citation  |
 
 This table is a **structured side-channel**, not a finding: `classifyOutcome`
-(see below) checks it directly, independent of finding severity and
-refutation — a hallucinated `AC_ENTRY.status: 'FAIL'` therefore bypasses
+checks it directly, independent of any finding and of refutation — a hallucinated `AC_ENTRY.status: 'FAIL'` therefore bypasses
 refutation entirely and can force a spurious `rework` with no counter-check,
 which is the deliberate trade-off for a guarantee that can no longer be
-silently defeated by a refuter or the confidence floor. The AC table and any
+silently defeated by a refuter. The AC table and any
 `ac`-dimension `findings` entry about the same criterion are two independent
 channels, never deduplicated against each other. `plan` mode has no `ac`
 dimension, so it never populates this table.
@@ -1596,7 +1619,7 @@ the summary, and it does NOT count as an AC gap.
 
 ### Persisted review comment body
 
-A comment of a **code** review starts with six lines, and then the finding's prose:
+A comment starts with six lines, and then the finding's prose:
 
 ```
 kind: defect
@@ -1615,63 +1638,20 @@ Observed: -1
 Refuter: ran it; it printed -1
 ```
 
+The six keys always come in this order and none is ever left out.
+
 - `kind` is the finding's, or `gate` for the gate comment. `verdict` is the refuter's,
-  or `none`. `dimension`, `finding-id` and `anchor` are as below.
+  or `none`. `dimension` is the representative's reviewer.
 - `disposition` is `confirmed`, `could-not-run`, `out-of-scope`, `advisory`,
-  `observation` or `not-reproduced`, or `correction` or `gate` as below. A
-  `not-reproduced` comment is written already closed.
-- The prose holds the evidence: the reproduction, the rule and its kind, or the
-  problem and its places, for each merged member too, and what the refuter `found`.
-
-`parseCommentHeader` tries this shape first. The first key, `kind:` or `severity:`,
-tells it from the older ones, all of which still parse; fields a shape lacks are
-`undefined`, and `inScope` is `false` for `out-of-scope` and `null` otherwise.
-
-Every comment of a **plan** review, and of a code review written before kinds
-existed, starts with a fixed nine-line
-header carrying the finding metadata rdm's comment frontmatter has no field for,
-followed by a blank line, then the finding's own prose. The key ORDER is fixed
-and the header is TOTAL — every key is always emitted, never sparse:
-
-```
-severity: blocking
-confidence: 90
-refuted: false
-unrefutedReason: none
-dimension: specification
-finding-id: f1
-inScope: n/a
-anchor: path
-disposition: survived
-
-specification
-What fails: the retry backoff strategy is unspecified
-Why: no stated rule covers it
-Recommendation: state the backoff policy
-```
-
-Rules:
-
-- The nine keys, in this order: `severity`, `confidence`, `refuted`,
-  `unrefutedReason`, `dimension`, `finding-id`, `inScope`, `anchor`,
-  `disposition`.
-- `unrefutedReason: none` is the SENTINEL for a finding that carries none — the
-  key is never omitted.
-- `inScope: n/a` is the SENTINEL for a finding never graded for scope (plan
-  mode, or a code-mode review with no associated plan) — the key is never
-  omitted. `inScope: true` / `inScope: false` record an explicit refuter scope
-  verdict (see § VERDICT and § `hasBlocking`); `parseCommentHeader` recovers
-  `true` / `false` / `null` (never a bare string) from these three values.
-- `refuted` is `true` for a finding a refuter refuted and `false` for every
-  other.
-- `disposition` is what became of the finding, exactly one value:
-  - `survived`, `non-gating`, `budget` or `refuter-crashed` for a survivor, read
-    off its markers (`survivorDisposition`);
-  - `refuted` or `below-floor` for a finding that did not survive, and
-    `wont-fixed` for one the plan driver dropped because it matches a task closed
-    `wont-fix`. Its comment is written already closed;
-  - `correction` for a refuter's correction (see § `VERDICT`);
-  - `gate` for the gate comment.
+  `observation` or `not-reproduced`; `wont-fixed` for a finding the plan driver dropped
+  because it matches a task closed `wont-fix`; `correction` for a refuter's correction;
+  or `gate` for the gate comment. A `not-reproduced` or `wont-fixed` comment is written
+  already closed.
+- The prose holds the evidence: the reproduction (of each merged member), the rule
+  and its kind (`Rule: <source>#<anchor> (kind: …): <text>`), the problem, what is
+  missing, and each place. Then `Refuter:`, what the refuter `found`, and one
+  `Evidence:` line for each passage it quoted. A finding with `contradictsIntent` gets
+  `Contradicts: the recorded Intent`.
 - `anchor` is the CLOSED `PERSIST_ANCHOR_STATES` vocabulary and records the
   anchor the writer REQUESTED:
   - `path` — change target, `--path` + `--quote` both emitted (the normal
@@ -1706,58 +1686,45 @@ Rules:
   `parseCommentHeader` returns `null` — never throws — on a body without the
   header, which is how a human-written comment is skipped rather than
   misread as a finding.
+- `parseCommentHeader` also returns `rule`, `{ source, anchor, kind }`, read from the
+  first `Rule:` line of a violation's comment.
 - A finding the consolidator merged from two or more findings (its
   `mergedFrom` has 2+ ids) gets two more prose lines after the narrative:
   `Consolidated: N findings from dimensions a, b, c (members: c0, c2, c3)` and
-  `Grouped because: <clusterWhy>`. No header key is added, so every header
-  shape still parses and `dimension` stays the representative's concern. After
-  them comes one `Member <id>: ...` line per folded member (`mergedMembers`) with
-  its severity, confidence, dimension, location and text. A
-  singleton's body is byte-identical to a no-consolidator run's.
-- A finding that did not survive gets the prose lines `Location: <where>`, `Not
-  acted on: <reason>` and, when a refuter graded it, `Refuter: <rationale>`. A
-  correction gets `Location: <where>` and `Correction of: <id> (<its
+  `Grouped because: <clusterWhy>`. After them comes one `Member <id>: ...` line per
+  folded member (`mergedMembers`) with its kind, dimension, location and text.
+- A finding that did not survive gets the prose line `Not acted on: <reason>`. A
+  correction gets `Correction of: <id> (<its
   disposition>): <what it claimed>`; its own `finding-id` is `<id>.correction`.
 - A finding with an `assumed_attacker` gets the prose line `Assumed attacker:
   <who>`, and one that cites a premise the line `Premise: <document>#<anchor>
   (non-gating)`. One that repeats a settled comment gets `Repeats:
   [review/<id>#c<n>](rdm:review/<id>#c<n>) (non-gating)`, a link `rdm backlinks`
-  follows from the settled review to this one. None adds a header key: `severity`
-  stays as reported, and the `Premise:` or `Repeats:` line is what tells triage
-  the finding did not gate.
-- The **gate comment** of a `rework` with no finding that gates
-  (`persistGateFinding`, see § "Persisting a review") is written through the
-  same `formatCommentBody`, so it carries this header too: `severity:
-  blocking`, `dimension: ac`, `finding-id: review-gate`, `anchor:
-  wholeDocumentIntended`. Its `What fails:` line names the unmet criterion or
-  the evidence gap.
+  follows from the settled review to this one.
+- The **gate comment** (`persistGateFinding`, see § "Persisting a review") is written
+  through the same `formatCommentBody`, so it carries this header too: `kind: gate`,
+  `dimension: ac`, `finding-id: review-gate`, `anchor: wholeDocumentIntended`,
+  `disposition: gate`. Its `What fails:` line names the unmet criterion, the evidence
+  gap, or what a person has to decide.
 
-**Backward compatibility: a legacy EIGHT-key header still parses.** `disposition`
-was added as a TRAILING ninth key; a comment persisted before that change
-carries only the first eight (`LEGACY_8KEY_PERSIST_HEADER_KEYS`).
-`parseCommentHeader` tries the full nine-key match first, then the legacy shapes
-from the longest to the shortest, and reports `disposition` as `undefined`
-(unknown, never guessed) for every one of them.
+**Older headers still parse.** A comment persisted before findings had kinds starts with
+`severity:` instead of `kind:`, in one of four lengths. Nothing writes them any more.
+`parseCommentHeader` tries the shape above first and then these, from the longest to the
+shortest, so an old comment is recognised as machine-written and never mistaken for a
+person's:
 
-**Backward compatibility: a legacy SEVEN-key header still parses.** `anchor`
-was added as a TRAILING eighth key; every comment persisted before that change
-carries only the first seven (`LEGACY_PERSIST_HEADER_KEYS`). `parseCommentHeader`
-falls back to the seven-key match only when the longer ones fail, so a pre-existing comment is still recognized as
-machine-written — `anchor` comes back `undefined` (unknown, never guessed) —
-rather than silently misclassified as an unheadered human comment, which would
-defeat `priorFindingsFromReviews`'s repeat-finding detection (`lib/plan-review.mjs`)
-on every review persisted before this change.
+| Keys | The header |
+|---|---|
+| 9 | `severity`, `confidence`, `refuted`, `unrefutedReason`, `dimension`, `finding-id`, `inScope`, `anchor`, `disposition` |
+| 8 | the first eight |
+| 7 | the first seven |
+| 6 | the first six |
 
-**Backward compatibility: a legacy SIX-key header still parses.** `inScope` was
-added as a TRAILING seventh key (and `anchor` as an eighth); every comment
-persisted before `inScope` was added carries only the first six
-(`LEGACY_6KEY_PERSIST_HEADER_KEYS`). `parseCommentHeader` tries the six-key
-match last, only when every longer one fails, so a pre-existing comment is still
-recognized as machine-written — `inScope` comes back `null` (unknown, never guessed)
-and `anchor` comes back `undefined` (unknown, never guessed) — rather than
-silently misclassified as an unheadered human comment, which would defeat
-`priorFindingsFromReviews`'s repeat-finding detection (`lib/plan-review.mjs`)
-on every review persisted before this change.
+A key a shape lacks is `undefined`, never guessed, as are `kind`, `verdict` and `rule` for
+all four; `inScope` is `null` without its key and for `n/a`. In the new shape `inScope` is `false` for `out-of-scope` and
+`null` otherwise. `unrefutedReason` was `none`, `non-gating` or `budget`; `disposition`
+was `survived`, `non-gating`, `budget`, `refuter-crashed`, `refuted`, `below-floor`,
+`wont-fixed`, `correction` or `gate`.
 
 Carrying this metadata in comment FRONTMATTER instead is recorded as a
 follow-up (`extend-review-comment-frontmatter-with-finding-metadata`), not done
@@ -1928,7 +1895,7 @@ A correction stays open for triage. A dropped finding is closed right after the
 submit, because core refuses a resolution on a draft; its comment number is known
 when the ladder is built. So nothing that acts on open comments (triage, the
 implementer's brief, `review list --open-comments`) sees one. The closure has no
-reply, and `rdm review settled` lists only comments closed with one: a refuted
+reply, and `rdm review settled` lists only comments closed with one: a dropped
 finding is not settled, and the next review grades it afresh. A review that threw
 has no `record`, and its ladder writes only what the failure path describes.
 
@@ -1936,12 +1903,9 @@ has no `record`, and its ladder writes only what the failure path describes.
 adds the line `recordSummary` builds from the `record`:
 
 ```
-Finder outputs: 4 (7 of 7 reviewers ran) - survived 1, refuted 1, below the confidence floor 1, non-gating 1, passed through for budget 0, refuter crashed 0.
-Finder outputs: 0 (7 of 7 reviewers ran) - the finders returned nothing.
 Finder outputs: 6 (7 of 7 reviewers ran) - confirmed 1, could not be run 0, out of scope 0, advisory 1, observations 3, not reproduced 1.
+Finder outputs: 0 (7 of 7 reviewers ran) - the finders returned nothing.
 ```
-
-The last one is a code review's.
 
 `already closed wont-fix n`, `n findings merged into m units` and `corrections
 kept n` are added only when they are not zero. A merged unit counts once per
@@ -2128,7 +2092,7 @@ does not refuse `reviewed` on lost anchors: whatever a comment's
 `anchor_state` (`quote-not-found`, `ambiguous`, `occurrence-out-of-range`,
 `path-missing`, `path-not-a-file`, `path-not-linkable`, `outside-hunk`,
 `start-fallback`, `line-out-of-range`, or a value this build does not know),
-and whatever the finding's severity, the comment is stored whole-document and
+the comment is stored whole-document and
 the review is submitted. The record is the comment's stored `anchor_state` (and
 `intended_path`, when the file it meant is known) and `rdm review show`'s
 `anchors_degraded`; the dispatch's step-13 triage handles each such comment — a
@@ -2188,23 +2152,20 @@ unrecognized outcome rather than defaulting to `comment`):
 | `escalated` | `request-changes`, with the mode's `[code]`/`[plan]` escalation prefix on the review body |
 
 **A `rework` with nothing to act on carries one gate comment.** A code review
-can return `rework` with no finding that gates (none survived, or all that did are
-observations, advice, out of scope or unchecked): `classifyOutcome` yields that only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
+can return `rework` with no `confirmed` finding: `classifyOutcome` yields that only
+through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
 table forces rework without ever becoming a finding. Persisted as it stood,
 that was a `request-changes` review with no comment saying why, so triage had
 nothing to rework and could not add an explanation once the review was submitted.
 
 `persistGateFinding(result)` returns a finding-shaped object for that case, and
-`null` unless `result.outcome === 'rework'` and no survivor gates: for a code finding
-that it is not `confirmed`, for one without a kind that it is downgraded
-(`isDowngraded`). Its
+`null` unless `result.outcome === 'rework'` and no survivor is `confirmed`. Its
 `what_fails` names every FAIL / PARTIAL row of `result.evidence.acTable` —
 criterion, status and the row's evidence — on one line. With no such row it
 says the review evidence is incomplete when
 `reviewersReported(result.evidence)` is false, and otherwise that the
 outcome was `rework` with no finding or unmet criterion supplied. It is
-`kind: 'gate'` in a code review and `severity: 'blocking'` in a plan review,
-`concern: 'ac'`, with the fixed id `review-gate`.
+`kind: 'gate'`, `concern: 'ac'`, with the fixed id `review-gate`.
 
 `persistReviewCommands` writes it after the survivors and before `review
 submit`, through `formatCommentBody`, as an ordinary whole-document comment
@@ -2215,17 +2176,17 @@ criterion, or it is `wont-fix` with a reason.
 **An escalation is persisted too.** With `persist` on and a resolved source,
 the code engine always returns a ladder, whatever the outcome or failure; the
 only no-ladder cases are `persist` off and no resolved source (no
-`change/<head>` to record against). An `escalated` result carrying a non-empty
-`failure` gets the same `review-gate` comment, after any survivors: `What
-fails:` reads `The review escalated: <failure>` followed by the causes the
-evidence names (an absent or empty acceptance-criteria table, the budget and
-coverage clauses, and how many findings went ungraded; the failure of a code review
-itself names each claim nobody could check), and `Why:` carries the
-failure verbatim. `persistReviewSummary` puts the failure after the escalation
+`change/<head>` to record against). An `escalated` result that says why gets the
+same `review-gate` comment, after any survivors, in both modes: `What
+fails:` reads `The review escalated: <cause>`. The cause is the `failure` of a
+review that could not be completed, whose text is also in `Why:` verbatim, or
+the `cause` of a finished one: what a person has to decide. In a code review
+it is followed by the causes the
+evidence names (an absent or empty acceptance-criteria table, the
+coverage clause). `persistReviewSummary` puts the cause after the escalation
 prefix. The review is submitted `request-changes`; `outcome`, `status`,
 `summary` and `reason` are classified before the ladder is built and are not
-changed by it. An `escalated` result with no `failure` (a plan-mode round-cap
-escalation) still gets no gate comment.
+changed by it.
 
 The plan-review driver records failures the same way. With `persist` on, a unit
 whose review threw is still named in `failedUnits` and is listed on
@@ -2308,10 +2269,11 @@ the two apart:
 The engine also RENDERS a `## Plan Review Round <N>` audit note
 (`formatRoundNote`) and returns it to the caller as `roundNote`, a
 human-readable log only; appending it to the document is the caller's write,
-and its inverse, `parseRoundNotes`, is never called from `reviewUnit` — the
-note is not a second input to the round channel. An `--implementation-plan`
-target does not use the round channel at all: `classifyPlanOutcome`, not
-`classifyRoundOutcome`, decides its outcome, and that target persists **only
+and nothing reads it back. An `--implementation-plan`
+target counts no rounds: `classifyPlanOutcome`, not
+`classifyRoundOutcome`, decides its outcome, so no cap turns its `rework` into
+`escalated`. It does read `priorReviews`, for the rules the last round confirmed and
+the planner disputed (see "What decides an outcome" above). That target persists **only
 when the caller names the plan document it handed over**, with the `planSlug`
 argument below — independent of whether any prior review exists. A free-form
 plan pasted into the args with no slug has nothing to hang a review off, so
@@ -2337,62 +2299,21 @@ different documents.
 at parse time). It adds no act step. A no-slug run reports the outcome and
 findings only.
 
-### `VERDICT`
-
-A refuter agent's grade of a single `FINDING` of a plan review. A code review's
-verdicts are under "Code findings" above. A **fresh** refuter grades each
-finding — the finder never grades its own work.
-
-| field        | type                     | notes                                                  |
-| ------------ | ------------------------ | ------------------------------------------------------ |
-| `refuted`    | boolean (required)       | `true` ⇒ the finding does not hold up ⇒ dropped        |
-| `confidence` | integer 0–100 (required) | the refuter's confidence in **its verdict** (advisory) |
-| `rationale`  | string                   | why the finding was or was not refuted                 |
-| `quote_ok`   | boolean                  | **optional**; did the finding's `quote` appear VERBATIM in the reviewed text? Requested only when the finding carries one, and INDEPENDENT of `refuted` — an explicit `false` strips the quote, never the finding |
-| `lines_ok`   | boolean                  | **optional**; are the finding's `start_line`/`end_line` the lines it is about, in the numbered document under review? Requested only for a plan-mode finding that carries a span, and INDEPENDENT of `refuted` — an explicit `false` strips the span (`stripSpan`), never the finding |
-| `inScope`    | boolean                  | **optional**; is the finding within the scope of the approved plan the change implements? Requested only for a code-mode review with an associated plan (`context.planCommand` set), and INDEPENDENT of `refuted` — a finding can be real (not refuted) and still out of scope. Absent/`true` means in scope; only an explicit `false` excludes the finding from `hasBlocking` (see `rdm:plan/refuters-grade-finding-scope`, and "Scope follows the defect, not the evidence" below) |
-| `correction` | string                   | **optional**; a narrower claim the refuter verified while rejecting the finding's central one, with the evidence it checked. The instruction is in the schema's `description`, not in the prompt. INDEPENDENT of `refuted`: a correction never changes the finding's grade and never gates. It is kept in the pipeline's `record.corrections` and persisted as an open comment of its own |
-
-**Scope follows the defect, not the evidence.** The refuter grades `inScope`
-by where the DEFECT is, not where its evidence or quote sits. A defect in
-code or behaviour the plan changed stays in scope when the proof lives in code
-the plan did not change: new behaviour with no test (shown by an unchanged
-test file), an untouched caller the change breaks or should have updated, or a
-file the change should also have edited. Evidence located outside the diff
-does not by itself make a finding out of scope. Two cases remain out of scope:
-a genuinely pre-existing defect, already present before the change in
-behaviour the plan did not change; and a real defect whose only adequate fix
-adds new surface outside the plan (a new flag, public API or mechanism).
-Adding a missing test or editing an existing file the change missed is not
-new surface.
-
-A verdict may also carry `premise` (`{ document, anchor }`, the shape of
-`FINDING.premise`): the premise of the project's guidance that removes the
-finding's basis. It downgrades the finding and never refutes it; a verdict that
-carries a usable citation counts as `refuted: false`. The same holds for
-`repeats` (the shape of `FINDING.repeats`), the settled comment the finding
-repeats, when the caller listed that comment. A verdict may carry both.
-
-`VERDICT` is the **single-finding** contract, and it is the contract plan review
-uses. Code review hands a refuter all defects of one file, by operator decision.
-A batched sibling — one refuter per dimension over that review
-unit's gating findings, with verdicts attributed by an explicit per-finding id —
-was measured and **not shipped**: grouped by the key a real dispatch actually
-forms (`runId | unitIdent | mode | dim.key`, because `buildReviewPipeline` runs
-once per review unit), the adjudicated corpus yields only 1 qualifying batch of 3
-findings against a pre-registered floor of 6 batches / 18 findings, so the A/B
-returned `no-measurement` rather than a decision. Method, figures, decision rule
-and limitations: [`docs/refuter-batching.md`](refuter-batching.md). The
-experiment's batched prompt, verdict parsing and anchoring scorer live in
-`rdm_devtools::measure::refuter_agreement` (the `rdm-measure refuter-agreement`
-instrument), not in `.claude/workflows/lib/review.mjs`.
+**`rules` and `priorReviews` args.** Both optional and structured keys. `rules` is the
+`{ path, kind }` of every document `rdm guidance list --stage plan --format json` prints,
+with `--at <base>` when the call pins a checkout. `priorReviews` is what `rdm review list
+--on <ref> --format json` prints for the target; an entry of `phases` carries its own.
+They decide together when a broken architecture rule goes to a person (see "What
+decides an outcome" above); without them it never does. A plan given as a file is never
+persisted and has no prior review. `maxRefutations` is accepted from older callers and
+has no effect.
 
 ### `OUTCOME` (review pipeline)
 
 The value `buildReviewPipeline(mode)(context)` resolves to
-`{ survivors, acTable, budget, coverage, record }`: `survivors` is a **ranked**
-array of the surviving `FINDING`s, `budget` is the refutation-budget accounting
-(below), `coverage` is the dimension-participation accounting (below), `record`
+`{ survivors, acTable, consolidation, coverage, record }`: `survivors` is the
+array of the surviving `FINDING`s in the order of their dispositions, `consolidation`
+says what was merged (below), `coverage` is the dimension-participation accounting (below), `record`
 is the account of every finding produced (below), and
 `acTable` is the captured `AC_ENTRY[]` from the `ac`
 dimension's finder in `code` mode (`null` in `plan` mode, and `null` whenever
@@ -2402,51 +2323,23 @@ readings of that `null` are told apart by `coverage.acTableAbsent`, never by
 consumes both fields at each of its two review gates and folds them into its
 own, differently-shaped `OUTCOME`; `classifyOutcome` (see "Verdict and status
 mapping" below) checks `acTable` directly via `acTableHasGap`, independent of
-`survivors`' severity/refutation, and can only ever push the outcome to
+`survivors`, and can only ever push the outcome to
 `rework` — never `escalated`.
 
-The third field, **`budget`**, records what the per-unit refutation budget did. A
-code review has none: it returns the same shape with `max: null`, nothing passed
-through for budget and no refuter errors, and `gating` counts its claims. The keys:
-`{ max, produced, consolidated, collapsed, gating, graded,
-passedThroughNonGating, passedThroughBudget, refuterErrors, hit, clustering }`.
-`produced` is the RAW candidate count the finders emitted; `consolidated` is the
-unit count after consolidation and `collapsed` the candidates removed by merging
-(see § Consolidation); `gating` / `graded` / `passedThroughBudget` count UNITS.
+The third field, **`consolidation`**, is `{ produced, units, collapsed, clustering }`:
+the raw findings the finders emitted, the units they became, the findings removed by
+merging (see § Consolidation), and how the consolidator fared.
 `clustering` is `{ ran, retried, failedOpen, reason }`: `ran: false` with
 `reason: 'skipped'` below two candidates; `failedOpen: true` with `reason` one of
 `null` / `threw` (after one retry) or `invalid-shape` / `unknown-id` /
 `duplicate-id` / `missing-id` (no retry) when the pipeline fell back to
-singletons; `reason: null` on a valid partition. It describes the **pipeline**, not any consumer-side
-post-filtering — plan-review's `recordWontFixed`
-runs afterwards and may drop a survivor that consumed budget. Consumers project
-it onto their own shape with the two shared helpers in the same stamped block:
-`buildReviewBudget(budgetRounds, planBudget)` yields the `reviewBudget` field
-(last round's counts, `rounds`, `planRounds`, `everHit`, the last `hit` object,
-and the plan gate's own budget), and `budgetSummaryClause(reviewBudget)` yields
-the visible ` [review budget hit: N produced, M graded, K ungraded]` marker —
-empty when the bound was never hit, so an unbounded run's summary is
-byte-unchanged.
+singletons; `reason: null` on a valid partition.
 
-`reviewBudget` also carries the LAST round's consolidation accounting —
-`consolidated`, `collapsed`, `clustering` (neutral `produced` / `0` / `null` for
-a round with no consolidation keys, never `undefined`) — and `everFailedOpen`,
-the sibling of `everHit`: true when ANY round's consolidator failed open.
-`consolidationSummaryClause(reviewBudget)` yields
+The code engine returns it as `reviewConsolidation`, and
+`consolidationSummaryClause(consolidation)` yields
 ` [consolidated: N findings into M units]` when `collapsed > 0` and
-` [consolidation failed open]` when `everFailedOpen`, and is empty otherwise. It
-never interpolates `clustering.reason`, which can carry validator text.
-
-**Both** of `buildReviewBudget`'s parameters take the gate's FULL per-round
-array. Passing only a last-round object silently drops an early round that hit
-its bound and was then resolved by a later revision/rework — precisely what
-`everHit` promises to keep visible — so a dispatch threads
-`planGate.budgetRounds`, not `planGate.budget`. (`planBudget` still accepts a
-single object, for a caller that predates the plan gate returning an array.) The
-two arrays are merged in **temporal** order, plan rounds first, because the plan
-gate runs to completion before the code gate starts; consequently, when both
-gates hit, `hit` — and therefore the summary clause — reports the later code
-round, not the earlier plan one.
+` [consolidation failed open]` when the consolidator failed open, and is empty
+otherwise. It never interpolates `clustering.reason`, which can carry validator text.
 
 The fourth field, **`coverage`**, records which dimensions actually PARTICIPATED:
 `{ mode, total, selected, ran, failed, retried, complete, acDimensionRan,
@@ -2469,34 +2362,30 @@ table is not an absent one and a healthy follow-up's summary gains no
 `reviewEvidenceComplete` reads to skip the acceptance-table conditions; the
 `reviewCoverage` projection carries it on its `last` round.
 
-It is projected exactly like `budget`, by the sibling pair in the same stamped
-block — a second accounting FIELD, not a second mechanism:
+A pair of helpers in the same stamped block projects it:
 `buildReviewCoverage(coverageRounds, planCoverage)` yields the `reviewCoverage`
 field (the reported round's counts, `complete`, `everIncomplete`, `rounds`,
 `planRounds`, `incomplete`, `last`), and `coverageSummaryClause(reviewCoverage)`
 yields the visible ` [review coverage: N/M dimensions ran; failed: a,b]` marker
 — with `; NO AC TABLE` appended when the `ac` dimension did not run — **empty**
 when every round ran every dimension, so a complete run's summary is
-byte-unchanged. Like `buildReviewBudget`, both parameters take the FULL
-per-round array and are merged plan-first in temporal order; unlike it, the
+byte-unchanged. Both parameters take the FULL
+per-round array and are merged plan-first in temporal order. The
 REPORTED counts come from the chronologically last INCOMPLETE round, so the
 clause names the real gap rather than a later healthy round's full numbers.
 
 The clause is deliberately free of quotes, `$` and backticks: it is interpolated
 into mechanical Bash prompts (plan-review's round-note write, the optional gate's
-`--reason` flag). Its position is fixed — budget clause first, coverage clause
-second — in every branch of `buildOutcome` / `buildTaskOutcome`, in
-`plan-review`'s `reviewUnit`, and in `rdm-wf-review-refute-fix.js`'s driver, so a
-run that hits both produces a deterministic string. The refute-fix driver's
-item-identifier summary also appends `consolidationSummaryClause` between the
-two: budget, then consolidation, then coverage.
+`--reason` flag). A plan review's summary ends with it. In
+`rdm-wf-review-refute-fix.js`'s driver the consolidation clause comes before it, so a
+run that has both produces a deterministic string.
 
 Non-participation is **recorded, never gated on**. A transient API blip must not
 stall the autonomous lane, while the record keeps the reduced coverage auditable
 after the fact. `coverage` therefore reaches exactly three places — the returned
 `coverage`/`reviewCoverage` field, the `summary` string (and via it the derived
 `reason`), and log lines — and nothing else: it is never an input to
-`classifyOutcome`, `acTableHasGap`, `hasBlocking`, `survives`, `GATE_POLICY`, or
+`classifyOutcome`, `acTableHasGap`, `hasBlocking`, `GATE_POLICY`, or
 any rework/revise loop predicate. The trade this accepts is that an incomplete
 review can still yield `reviewed`; that is tolerable only because the clause is
 in the human-visible text, which is why it is a `summary` append rather than a
@@ -2518,15 +2407,13 @@ so that nothing a review looked at is lost with the list of survivors:
 
 - `produced` and `units`: the raw findings, and the units left after
   consolidation. `reviewers`: `{ ran, total }`, from `coverage`.
-- `dispositions`: how many raw findings ended in each of `survived`, `refuted`,
-  `below-floor`, `non-gating`, `budget` and `refuter-crashed` (see
-  `findingDisposition`), or, in a code review, in each of `CODE_DISPOSITIONS`. They
+- `dispositions`: how many raw findings ended in each disposition of `DISPOSITIONS`. They
   sum to `produced`.
-- `calls`: code review only; each refuter call that was made, as `{ label, findings }`.
-- `dropped`: the units that did not survive, ranked like the survivors, each with
-  its `disposition` and the refuter's `refuterRationale` when there is one.
-- `corrections`: the refuters' corrections, each shaped like a `suggestion`
-  finding with `disposition: 'correction'` and `correctionOf: { id, disposition,
+- `calls`: each refuter call that was made, as `{ label, findings }`.
+- `dropped`: the units that did not survive, in the finders' order, each with
+  its `disposition` and what the refuter `found`.
+- `corrections`: the refuters' corrections, each shaped like an observation
+  with `disposition: 'correction'` and `correctionOf: { id, disposition,
   what_fails }`.
 
 No outcome or gate reads it. The code engine writes it into the persisted review.
@@ -2539,7 +2426,7 @@ only copy.
 The standalone `rdm-wf-review-refute-fix.js` consumer has three invocation shapes: (a)
 `mode: 'plan'`, and (b) `mode: 'code'` with no `roadmap`+`phase` or `task`
 identifier, both keep returning the legacy survivors-only `{ mode, survivors }`
-shape (plus the additive `budget` and `coverage` fields) for backward
+shape (plus the additive `consolidation` and `coverage` fields) for backward
 compatibility with ad hoc/document-less reviews;
 (c) `mode: 'code'` with `{ roadmap, phase }` or `{ task }` runs the SAME
 `buildReviewPipeline('code')` pass, then additionally derives real diff signals
@@ -2547,7 +2434,7 @@ from the item's worktree (mirroring dispatch-phase's code gate — see below) an
 composes the survivors through `classifyOutcome` plus `statusFor` /
 `writesCompletion` / `summarizeFindings` / `gateFor` into the dispatch-shaped
 `OUTCOME` contract: `{ roadmap, phase, outcome, status, writesCompletion,
-summary, reason, reviewBudget, reviewCoverage, findings }` (or the
+summary, reason, reviewConsolidation, reviewCoverage, findings }` (or the
 `{ task, ... }` shape). An optional
 `gate: true` persists the mapped rdm status via a mechanical Bash agent, for
 headless/ad hoc callers of the workflow only. The interactive `rdm-review`
@@ -2555,22 +2442,12 @@ skill invokes shape (c) with `gate: false` and performs its own gate step
 (writing the mapped status), so the two review surfaces never double-write rdm
 state.
 
-**Survival rule (`survives`), plan findings.** A code finding survives unless it is
-`not-reproduced`. A plan finding survives iff it was **not** refuted
-(`verdict.refuted !== true`) **and** its own `confidence >= CONFIDENCE_FLOOR`
-(70). The two gates are independent: the refuter's boolean handles "is this
-real?", while the confidence floor drops weak findings the finder itself was
-unsure of. The floor reads the **finding's** confidence, not the verdict's —
-matching the `rdm-review` skill, where the confidence filter applies to the
-finding. `verdict.confidence` is recorded but does not gate.
+**Survival rule.** A finding survives unless it is `not-reproduced`. The plan driver
+also drops one that matches a task closed `wont-fix` (`recordWontFixed`), as
+`wont-fixed`.
 
-**Failure handling.** A refuter crash is not proof of refutation. In a code review
-the call is made once more, and after that its findings are `could-not-run`. In a plan
-review, if a refuter
-`agent()` errors, its finding is kept as **un-refuted** (`verdict = null`,
-marked `refuterError: true`) and survives on the confidence floor alone, rather
-than being silently dropped as if refuted — the pipeline logs how many findings
-were kept this way. That refuter is not retried.
+**Failure handling.** A refuter crash is not proof of refutation, nor of a defect. The
+call is made once more, and after that its findings are `could-not-run`.
 
 A **finder** that resolves `null`/`undefined` is **retried exactly once** (same
 prompt, same options, label suffixed `:retry`). `agent()` resolves null only
@@ -2587,7 +2464,7 @@ retry.
 Only after the retry does the dimension drop to `null` (the runtime's `parallel`
 sends a thrown thunk to null): the other dimensions still contribute, the review
 degrades rather than failing, the dead dimension contributes no candidates (so it
-never inflates `budget.produced` with coverage it did not provide), and it is
+never inflates `consolidation.produced` with coverage it did not provide), and it is
 recorded in `coverage.failed`. Because the record is surfaced in the summary, a
 3-of-7 review can never be mistaken for a clean 7-of-7 — which it silently was
 before this contract existed.
@@ -2610,39 +2487,34 @@ them apart, and it is recorded and named in the summary but never gates.
 
 **Ranking (`rankFindings`).** A total order, so `OUTCOME` is deterministic across
 runs (the convention bans `Date.now()`/`Math.random()`, see § "The
-`.claude/workflows/` convention" above): by `severity`
-(`blocking` < `concern` < `suggestion`), then `confidence` descending, then `id`
-ascending as a stable tiebreaker. Code survivors are ordered by disposition, in the
-order of `CODE_DISPOSITIONS`, and within one in the order the finders reported them.
+`.claude/workflows/` convention" above): survivors are ordered by disposition, in the
+order `confirmed`, `could-not-run`, `out-of-scope`, `advisory`, `observation`, and
+within one in the order the finders reported them.
 
 ## `buildReviewPipeline(mode, deps?)`
 
 Returns an async `runReview(context)` that composes
-`parallel(finders)` → **barrier** → consolidate → budget cut → `parallel(refuters)`.
-Steps 3 to 5 below, with the budget cut of step 2, are plan mode's; code mode checks
-the consolidated units as "Code findings" describes (`checkClaims`).
+`parallel(finders)` → **barrier** → consolidate → check the claims.
 
 0. **Select** — the deterministic pre-step `resolveReviewers(mode, reviewers,
    target)` decides which dimensions actually run (see below).
 1. **Find** — one finder `agent()` per selected dimension, in parallel, as a
    `parallel()` fan-out of per-dimension thunks. In `code` mode, the `ac`
    dimension's finder is forced to satisfy `AC_REVIEW_SCHEMA` instead of
-   `FINDINGS_SCHEMA`, and the first `ac` array it resolves is captured into the
+   the `{ findings }` shape, and the first `ac` array it resolves is captured into the
    run's `acTable`.
-2. **Barrier + consolidate + budget cut** — every finder settles, then all
-   dimensions' findings are flattened into ONE unit-wide candidate list, the
-   consolidator clusters duplicates into merged units (see § Consolidation), the
-   units are partitioned by `needsRefutation`, and the gating half is ranked by `rankBudgetCandidates` and
-   cut at the refutation budget (see below). The cut is taken BEFORE any refuter
-   is dispatched, so it can never depend on agent-completion order.
-3. **Refute** — a **fresh** refuter `agent()` per finding in the top N, in
-   parallel. Non-gating findings and the over-budget overflow take the
-   un-refuted pass-through instead.
-4. **Filter** — drop findings that were refuted or fell below `CONFIDENCE_FLOOR`.
-5. **Rank** — resolve `{ survivors: rankFindings(survivors), acTable, budget }`.
+2. **Barrier + consolidate** — every finder settles, then all
+   dimensions' findings go through their intake and are flattened into ONE unit-wide
+   candidate list, and the consolidator clusters duplicates into merged units (see
+   § Consolidation).
+3. **Refute** — a **fresh** refuter checks the claims (`checkClaims`, see "The
+   verdicts"). Observations have no refuter.
+4. **Filter** — drop what was `not-reproduced`.
+5. **Rank** — resolve `{ survivors: rankFindings(survivors), acTable, consolidation,
+   coverage, record }`.
 
 The barrier is why stage 1 is `parallel()` rather than a single-stage
-`pipeline()`: the budget must rank a unit's WHOLE candidate list across
+`pipeline()`: consolidation needs a unit's WHOLE candidate list across
 dimensions, which the previous no-barrier `pipeline(dims, find, refute)`
 composition — where each dimension's find→refute chain ran independently —
 structurally cannot do. `parallel()`'s thrown-thunk → null degradation is
@@ -2668,9 +2540,7 @@ fan-out, so the one barrier covers both passes:
   barrier: the thunk records it and returns `null`.
 - **Shared path.** Its findings are flattened into the one candidate list after
   the same-provider ones, marked `crossFind: true`, and take the unchanged
-  consolidate → budget → refute → filter path, so none bypasses the refuter. A
-  cross finding's refuter label gains a `cross:` segment
-  (`refute:<mode>:cross:<id>`) because it may reuse a same-provider finding's id.
+  consolidate → refute → filter path, so none bypasses the refuter.
 - **AC rows ignored.** The cross `ac` finder's table is discarded: the AC table
   bypasses the refuter, and a cross-provider finding must never bypass it.
   `acTable` stays the same-provider capture.
@@ -2691,82 +2561,22 @@ ASSIGNMENTS over pipeline ids (`c<order>`), never finding content:
 `{ clusters: [{ ids: string[], why: string }] }`. Pure code then checks the
 reply is a TOTAL partition (every id in exactly one cluster; none invented,
 repeated or omitted) and assembles each merged unit from the original findings:
-the highest-confidence member (ties to the lowest order) is the representative
-and supplies the unit's `concern`, narrative, `quote`/`path`, and the `raw`
-finding its single refuter is prompted with; the unit takes the most severe
-member's severity and the max member confidence (corroboration never raises
-it); it carries `concerns` / `mergedFrom` / `clusterWhy`. When some members cite
-a premise and others do not, the representative, severity and confidence come
-from the ones that do not, so a citation takes no gating power from them. If none
-of those reaches the confidence floor, their unit could only be dropped, so every
-member counts instead and the cited finding is recorded with its premise. A
-member that repeats a settled comment counts like one that cites a premise.
-`assumed_attacker` is taken from another member when the representative names
-none. A singleton passes through unchanged. Fewer than two candidates skip the agent; a null or thrown
-reply is retried once; any failure falls back to all singletons (today's
-behaviour) and is recorded in `budget.clustering`. A refuted unit drops every
-member; a crashed unit refuter keeps it (`refuterError: true`).
+the earliest member is the representative and supplies the unit's `concern`,
+narrative, evidence and anchor, whatever the others say, because nothing ranks one
+report above another. The unit carries `concerns` / `mergedFrom` / `clusterWhy`, and
+its refuter is handed every member. `assumed_attacker` is taken from another member
+when the representative names none. A singleton passes through unchanged. Fewer than two
+candidates skip the agent; a null or thrown reply is retried once; any failure falls
+back to all singletons and is recorded in `consolidation.clustering`.
 
-**In code mode** a cluster is first split by kind, and its violations by rule
-(`splitByKind`), so a merge never turns an observation into something that gates.
-The earliest member represents the unit. A merged defect carries every member's
-reproduction and is confirmed when one of them shows the failure. Severity and
-confidence play no part.
+A cluster is first split by kind, and its violations by rule (`splitByKind`), so a merge
+never turns an observation into something that gates. In a plan review the missing
+citations are kept apart from the contradictions, because `declared` answers only the
+first. A merged code defect carries every member's reproduction and is confirmed when
+one of them shows the failure.
 
-### Refutation budget
-
-Plan mode only. A code review checks every claim, and ignores `maxRefutations`, which
-older callers may still pass.
-
-At most `DEFAULT_MAX_REFUTATIONS` (**5**) GATING consolidated units — distinct
-defects, after the consolidator merges duplicate findings — per review unit are
-handed to a refuter. Everything past the cut takes the EXISTING un-refuted
-pass-through carrying `unrefuted: true` and `unrefutedReason: 'budget'` — no
-second mechanism, and the confidence floor still applies (the budget skips
-**grading**, never **filtering**). Non-gating `suggestion` findings never consume
-budget, since they were already never refuted.
-
-| | |
-| --- | --- |
-| arg name | `maxRefutations` (on `rdm-wf-plan-review` and `rdm-wf-review-refute-fix` args; reaches `runReview` as `context.maxRefutations`). The caller resolves it from a `--max-refutations` flag, `RDM_MAX_REFUTATIONS` or the `max_refutations` config key — see [`file-formats.md`](file-formats.md) § "`max_refutations` precedence" for the chain. |
-| default | `DEFAULT_MAX_REFUTATIONS` = 5 |
-| `0` | LEGAL and meaningful — grade nothing, pass every gating unit through as `unrefutedReason: 'budget'`. Never conflated with "unset" by a falsy check. |
-| uncapped | no sentinel exists; express an effectively-uncapped run as a large N |
-| validation | `resolveRefutationBudget(value)`, mirroring `parseBudget`'s contract — a number or integer-ONLY string; `'5abc'` is rejected, not coerced. `rdm-wf-plan-review` validates at PARSE time, before any `agent()` call. |
-| ranking | `rankBudgetCandidates`: severity → confidence descending → id → source order. The source-order tiebreak is what makes the cut total when two dimensions emit the same finding id. |
-
-**Why 5.** Measured, not guessed: `docs/token-baseline.json` §
-`determiningFindingRank` replayed this pipeline's own ranking over the recorded
-corpus and located the outcome-determining finding within the top 5 for 100 % of
-determining units at the default tier and 98.2 % at the `large` tier. The full
-derivation, the rejection of N = 3, and the monotonicity argument that makes the
-single residual safe live in `docs/token-baseline.md` § "Phase 4: the chosen
-refutation budget" and in the constant's own comment block in
-`.claude/workflows/lib/review.mjs` (canonical) — they are not restated here.
-
-**Why it is safe.** `survives(finding, verdict)` reads the FINDING's confidence,
-never the verdict's, so the only effect a verdict can have is
-`refuted === true ⇒ drop`, or the downgrade a cited premise or settled comment
-causes, which only takes gating power away. Skipping refutation is therefore monotone-increasing
-in the survivor set: the budgeted survivors are always a SUPERSET of the
-unbudgeted ones, and since `hasBlocking` is an existential over that set, the
-budget can only ever move `reviewed → rework`, never `rework → reviewed`. The AC
-table is never budgeted, so `classifyOutcome` step 2 is bit-identical under every
-N including 0. `rdm-cli/tests/workflow_review/budget.rs`
-(`budget_ranking_deterministic_and_monotone`) encodes this as an exhaustive
-subset property test, not only as prose.
-
-**How much care the knob needs.** By the monotonicity argument above, a LOWER
-cap can never produce a `reviewed` that the default would not have: it only
-leaves more units ungraded. An ungraded gating unit stays in the survivor set as an
-`unrefuted` finding, so it can only add to what gates, and the Codex runtime refuses
-such a run as "Review incomplete".
-
-So a low cap, `0` above all, trades refuter spend for revise rounds over findings
-nobody checked. A HIGHER cap only costs one refuter per extra
-graded unit. There is no per-item or tier-derived budget: deriving N from a
-phase's difficulty would be an automatic budget, the opposite of this
-configurable one, and needs its own evidence.
+A unit that is `not-reproduced` drops every member; one nobody could check keeps them
+all.
 
 `context.target` (and any other fields) is threaded into every finder and refuter
 prompt, so the review material reaches the agents. `deps` (`{ agent, pipeline,
@@ -2862,12 +2672,14 @@ the plan itself targeted the roadmap's own unlanded worktree — the reviewers r
 findings ("this call site does not exist anywhere in the file") that were true of `main` and false of
 the branch the plan was written against.
 
-`reviewTargetBlock(mode, context)` — the shared prompt-fragment builder both `findPrompt` and
-`refutePrompt` call — takes a `mode` (`'code'` | `'plan'`) alongside `context`. When
+`reviewTargetBlock(mode, context)` — the shared prompt-fragment builder `findPrompt` and
+the refuter prompts call — takes a `mode` (`'code'` | `'plan'`) alongside `context`. When
 `context.sourceCommand` is set, it renders mode-specific instructions: `code` mode's text is
 unchanged from before this pin existed (resolve the change and review the committed `base..head`
 range); `plan` mode's new text tells the reviewer to run the pinned `rdm review source` command
-itself. For the exact wording — including how to interpret a non-zero exit (which may indicate drift or a bad pin/environment), when to quote stderr in a blocking finding, and how to read files from the pinned checkout — see the `plan` branch of `reviewTargetBlock` in `.claude/workflows/lib/review.mjs`.
+itself. A finder whose command fails reports one `defect` with `missing: "the pinned checkout"` and the
+command's error. The refuter runs the command again, and when that fails too the verdict is
+`could-not-run`, so the review escalates with the error: no edit of the plan can repair a pin. For the exact wording see the `plan` branch of `reviewTargetBlock` in `.claude/workflows/lib/review.mjs`.
 
 `parsePlanArgs` (`.claude/workflows/lib/plan-review.mjs`) accepts four new, optional, structured-key-
 only args reusing the code-review engine's own flat names rather than a nested shape: `source` (the
@@ -2891,21 +2703,14 @@ plan review reads.
 **The no-source fallback is the explicit, permanent default**, not a stopgap: omitting all four pin
 args makes every prompt render byte-identical to before this capability existed, reading from the
 invoking session's own working directory — the correct behavior for the standalone
-`rdm-plan-review`/`rdm-wf-plan-review` surface run outside a dispatch worktree. This is load-bearing
-for the refuter-agreement instrument's 56-item adjudicated finding corpus, whose `corpus_prompts_regenerate_as_recorded` test (`rdm-devtools`) regenerates
-every recorded prompt through the real `findPrompt`/`refutePrompt` with `context = { target:
-item.target }` only (no `sourceCommand`, for both `code` and `plan` mode items) and asserts the
-recorded `promptSha256` is unchanged — there is no supported way to re-baseline it wholesale (see
-`docs/refuter-model-tiering.md` § Maintenance gap). The `context.sourceCommand` branch inside
-`reviewTargetBlock` is therefore strictly conditional, exactly like the existing QUOTE VERIFICATION
-and SCOPE GRADING clauses in `refutePrompt` it follows the same pattern as.
+`rdm-plan-review`/`rdm-wf-plan-review` surface run outside a dispatch worktree.
 
 The `rdm-dispatch-phase` skill's step 6 passes its step-4-pinned `identity` (`source`, `base`,
-`expectedHead`, `expectedBranch`) plus `phase`/`task` to the plan-review call, mirroring step 12's
-code-review call. The distributed skill template makes the same call with the same pin.
+`expectedHead`, `expectedBranch`) plus `phase`/`task`, `rules` and `priorReviews` to the plan-review
+call. The distributed skill template makes the same call with the same pin.
 
 **Every consumer of `runReview`/`d.review(...)` must destructure
-`{ survivors, acTable, budget }`** rather than treat the resolved value as a bare
+`{ survivors, acTable, consolidation }`** rather than treat the resolved value as a bare
 array. In the retired `lib/dispatch-phase.mjs` this meant **both** `runCodeGate`
 (which tracked a per-round `acRounds` array alongside `rounds` and checked
 `acTableHasGap` in its rework-loop continuation) and `runPlanGate` (which
@@ -2916,7 +2721,7 @@ standalone driver paths, do the same.
 
 ### `context.guidance`: the project guidance the agents read
 
-Every finder, and the refuter of each of its findings, is told to run one `rdm
+Every finder and every refuter is told to run one `rdm
 guidance show` command before judging (see [`guidance.md`](guidance.md) for the
 documents themselves). `context.guidance` is what the driver knows about it:
 
@@ -2930,10 +2735,10 @@ documents themselves). `context.guidance` is what the driver knows about it:
 | `on`, `at` | plan review: the document under review, whose cited source paths select the documents, and the pinned base they are read at. A free-form plan file has no `on`, so its documents are selected by stage and reviewer alone |
 
 `guidanceCommand(verb, guidance, reviewers)` is the one builder of the command
-line. Three callers use it: `findPrompt`, `refutePrompt` and the persist ladder.
+line. Three callers use it: `findPrompt`, the refuter prompts and the persist ladder.
 The reviewer it names is the **dimension's key**, never the `concern` a finding
-reports about itself, so a plan refuter runs exactly its finder's command. A code
-refuter checks findings of several reviewers, so its command names none. The
+reports about itself. A refuter checks findings of several reviewers, so its command
+names none. The
 `follow-up` reviewer has no key a document can name, so its command names none and
 prints every document of the stage and the paths.
 
@@ -2950,8 +2755,7 @@ guidance and is not a finding.
 `rdm-wf-review-refute-fix` (`mode` and `context` only, no pinned source and no
 project), no command is rendered. Each finder is instead told in one line that the
 project's rules are in `docs/principles.md`, or else `CLAUDE.md` / `AGENTS.md`,
-and a refuter's prompt is unchanged, which keeps the recorded refuter prompts
-regenerating. That path applies no guidance document and records none.
+and a refuter's prompt says nothing of guidance. That path applies no guidance document and records none.
 
 ### `context.settled`: the findings already settled on the item
 
@@ -2971,7 +2775,7 @@ reviews, each headed by its link, with the reply that settled it.
 The driver builds both from the caller's `settled` argument (see "Source-bound
 standalone code review"). With no link in it the key is absent: no prompt
 mentions settled findings, and every citation is ignored. So the first review of
-an item pays nothing, and the recorded refuter prompts keep regenerating.
+an item pays nothing.
 
 `settledBlock` renders the prompt text. That output is a second and narrower
 exception to the untrusted-text rule: an agent may rely on it only as the record
@@ -3008,12 +2812,10 @@ will change in the code and how the result will be confirmed.
 carries a `when` predicate: the table is `PLAN_TARGET_REVIEWERS` in `review.mjs`,
 read by `resolveReviewers` (see "`context.reviewers`" below). The same table
 records which rubric a reviewer belongs to — the `implementation-plan` row is the
-implementation-plan rubric, every other plan reviewer is an item-document one —
-and `findPrompt` pushes the severity contract of the reviewer's own rubric
-(`ITEM_DOCUMENT_SEVERITY_CONTRACT` or `IMPLEMENTATION_PLAN_SEVERITY_CONTRACT`).
-For an item document, an acceptance criterion that cannot be verified is
-`blocking`; for an implementation plan, an item acceptance criterion with no
-stated means of confirmation is.
+implementation-plan rubric, every other plan reviewer is an item-document one.
+Each reviewer's focus says which kinds of finding it raises. Only `architectural-fit`
+raises structural problems. A criterion with no stated means of confirmation is a
+violation when the project has a written rule for it, and otherwise an observation.
 
 The split retired three reviewers. `unit-of-work` became `scope`, which now also
 runs on a task. `coherence` was divided: its checks on a document went to
@@ -3076,7 +2878,7 @@ recorded rather than assumed.
 **`plan` — measured, and rejected.** (This measurement predates the split of plan
 review by document kind: "the three always-on plan dimensions" are the retired
 `coherence` and `restraint` plus `architectural-fit`.) The three always-on plan dimensions all
-resolve the same `FINDINGS_SCHEMA`, so merging them into one agent holding three
+resolve the same `{ findings }` shape, so merging them into one agent holding three
 lenses needs no schema change and was a live candidate. It was A/B'd against the
 current three-finder shape over real mined plan documents; the collapsed finder
 lost a material share of findings in **every** lens. The pre-registered decision
@@ -3092,12 +2894,11 @@ that the catalogue is two rubrics of seven.
 `ac` and `correctness` are not symmetric with plan mode's lenses:
 
 - `ac` is the ONE dimension that resolves `AC_REVIEW_SCHEMA` rather than
-  `FINDINGS_SCHEMA`. Merging it would force a union schema on the merged agent.
+  `{ findings }`. Merging it would force a union schema on the merged agent.
 - Its per-criterion `ac` table is the structured side-channel `classifyOutcome`
   step 2 consumes **directly**, via `acTableHasGap`. That channel never reads a
-  finding's severity, is never refuted, and never consumes refutation budget —
-  three properties deliberately chosen so the acceptance-criteria guarantee
-  cannot be silently defeated by a refuter or by the 70-point confidence floor.
+  finding and is never refuted — deliberately, so the acceptance-criteria guarantee
+  cannot be silently defeated by a refuter.
   Folding `ac` into a shared findings stream would route the acceptance-criteria
   contract through exactly the path it was kept out of.
 
@@ -3165,8 +2966,8 @@ fleet is unchanged.
 The `context` contract carries **no** diff-shape signals and no document body.
 It holds `target` (an identifier — an item ref, a plan slug, or the `rdm … show`
 command a finder runs itself), the optional `reviewers`, the plan-mode
-`targetKind` and `intentRecorded` described above, `maxRefutations`, and the
-optional `findModel`/`verifyModel` ids. A reviewer that needs a document
+`targetKind` and `intentRecorded` described above, `rules` (see "A rule's kind is
+looked up, not claimed"), and the optional `findModel`/`verifyModel` ids. A reviewer that needs a document
 **fetches it itself**; nothing transcribes one into this object. The reader
 commands it may be handed are `itemCommand` (the document under review,
 line-numbered in plan mode), `roadmapCommand` (the parent roadmap),
@@ -3178,8 +2979,7 @@ implementation-plan review, the un-numbered `rdm phase show … --format json` o
 acceptance criteria. That item is reference material and is not under review;
 with no item named the key is null and `confirmation` works from the criteria
 the plan itself restates. Like every other conditional clause of
-`reviewTargetBlock`, it renders only when the key is set, so a `{ target }`-only
-context produces the same prompt bytes as before.
+`reviewTargetBlock`, it renders only when the key is set.
 
 **What was deleted.** `selectDimensions`, every per-dimension `when` predicate,
 `SIGNAL_KEYS`, `deriveSignals`, `contentSignal`, `addedLines`, `matchesAny`, the
@@ -3214,15 +3014,14 @@ the LAST completed code round (see `AC_ENTRY` / `AC_REVIEW_SCHEMA` above). A
 surviving `FAIL`/`PARTIAL` criterion (`acTableHasGap(acTable)`) mechanically
 forces `rework`, checked as its own step BEFORE the code-findings check and
 AFTER the plan-gate check — so it can only ever yield `rework`, never
-`escalated`, and it is independent of finding severity or refutation
+`escalated`, and it is independent of findings and refutation
 entirely: an AC-table `FAIL` forces `rework` even when zero findings survived.
 
-For code findings, `hasBlocking` counts exactly those with `disposition: 'confirmed'`.
+`hasBlocking` counts exactly the findings with `disposition: 'confirmed'`, for either
+classifier, `classifyOutcome` or the plan review's `classifyPlanOutcome`.
 
-A finding that cites a premise (`isDowngraded`) is not a blocker for either
-classifier, `classifyOutcome` or the plan review's `classifyPlanOutcome`: a review
-whose only blockers are downgraded is `reviewed`. Neither is one that repeats a
-comment already settled on the item. An unmet acceptance criterion still forces
+A finding that cites a premise (`isDowngraded`), or repeats a
+comment already settled on the item, is an observation and never one of them. An unmet acceptance criterion still forces
 `rework`, whatever was settled: the table is read directly.
 
 `statusFor(outcome, kind)` and `writesCompletion(outcome)` expose that table and
@@ -3292,7 +3091,7 @@ arguments the engine once took are no longer read, and a caller that still
 passes them is not refused.
 
 Everything else inside the stamped block is **machinery** (JSON schemas,
-`survives`/`rankFindings`/`resolveReviewers`, the classifier and
+the intake, `checkClaims`, `resolveReviewers`, the classifier and
 the gate policy) and is never rendered into a skill. Both generators are
 `--check`-gated by `rdm-cli/tests/workflow_review/generators.rs` — the skill
 generator in BOTH modes — under `cargo nextest run`, which CI runs.
@@ -3386,7 +3185,7 @@ two harnesses that used to gate the `rdm-do --auto` → engine wiring
 | `writesCompletion` | boolean                          | `writesCompletion(outcome)` — does `rdm-land` mark this item done after landing? |
 | `summary` | string                                    | deterministic one-liner from outcome + top finding |
 | `reason`  | string                                    | gate-tagged park note (`[plan]`/`[code]`); empty on `reviewed` |
-| `reviewBudget` | object \| `null`                     | `buildReviewBudget(...)` — the refutation bound: last round's `max`/`produced`/`graded`/`passedThroughBudget`, plus `rounds`, `planRounds`, `everHit`, the last `hit` object, the plan gate's own `plan` budget, and the last round's `consolidated`/`collapsed`/`clustering` with `everFailedOpen`. `null` when no review reported one. |
+| `reviewConsolidation` | object                         | the pipeline's `consolidation`: `produced`, `units`, `collapsed`, `clustering` |
 | `reviewCoverage` | object \| `null`                   | `buildReviewCoverage(...)` — which review dimensions PARTICIPATED: the reported round's `total`/`selected`/`ran`/`failed`/`retried`/`acDimensionRan`/`acTableAbsent`, plus `complete`, `everIncomplete`, `rounds`, `planRounds`, `incomplete`, `last`. `null` when no review reported one — including the `fetchError` short-circuit, which never ran a review and must not read as full coverage. |
 | `findings`| array of `FINDING`                        | the relevant ranked surviving findings         |
 
@@ -3400,7 +3199,7 @@ two harnesses that used to gate the `rdm-do --auto` → engine wiring
 | `writesCompletion` | boolean                          | `writesCompletion(outcome)` — does `rdm-land` mark this item done after landing? |
 | `summary` | string                                    | deterministic one-liner from outcome + top finding |
 | `reason`  | string                                    | gate-tagged park note (`[plan]`/`[code]`); empty on `reviewed` |
-| `reviewBudget` | object \| `null`                     | `buildReviewBudget(...)` — the refutation bound: last round's `max`/`produced`/`graded`/`passedThroughBudget`, plus `rounds`, `planRounds`, `everHit`, the last `hit` object, the plan gate's own `plan` budget, and the last round's `consolidated`/`collapsed`/`clustering` with `everFailedOpen`. `null` when no review reported one. |
+| `reviewConsolidation` | object                         | the pipeline's `consolidation`: `produced`, `units`, `collapsed`, `clustering` |
 | `reviewCoverage` | object \| `null`                   | `buildReviewCoverage(...)` — which review dimensions PARTICIPATED: the reported round's `total`/`selected`/`ran`/`failed`/`retried`/`acDimensionRan`/`acTableAbsent`, plus `complete`, `everIncomplete`, `rounds`, `planRounds`, `incomplete`, `last`. `null` when no review reported one — including the `fetchError` short-circuit, which never ran a review and must not read as full coverage. |
 | `findings`| array of `FINDING`                        | the relevant ranked surviving findings         |
 
@@ -3414,22 +3213,12 @@ boolean. `rdm-land` reads `writesCompletion: true` and marks the item `done`
 with `--commit <landed-tip>` after the fast-forward; no commit message is
 amended and no trailer is written.
 
-**`reviewBudget` makes a bounded review legible.** When ANY round hit the
-refutation budget, `budgetSummaryClause` appends a short
-` [review budget hit: N produced, M graded, K ungraded]` marker to `summary` in
-all three outcome branches — and because `outcomePolicy` derives `reason` from
-`summary`, a parked or escalated budget-hit unit surfaces it in the
-`rdm review blocked` queue for free. `autopilot` additionally suffixes a
-` [budget]` tag (`budgetHitTag`) onto that phase's stem in `buildSummary`'s
-`phases completed (...)` line, so a *reviewed* budget-hit phase is visible too.
-A run that stayed under budget keeps a byte-unchanged summary.
-
 **`reviewCoverage` makes an INCOMPLETE review legible.** When any round lost a
 dimension (its finder resolved null on both its attempt and its one retry),
 `coverageSummaryClause` appends
 ` [review coverage: N/M dimensions ran; failed: a,b]` — plus `; NO AC TABLE`
 when the `ac` dimension is the one that died — to `summary` in all three outcome
-branches, immediately AFTER the budget clause so a run that hit both produces a
+branches, immediately AFTER the consolidation clause so a run that hit both produces a
 deterministic string. Because `outcomePolicy` derives `reason` from `summary`, a
 parked or escalated unit whose review was incomplete surfaces that in the
 `rdm review blocked` queue for free. A run in which every dimension ran keeps a
@@ -3447,12 +3236,9 @@ do is pass unnoticed.
 `STATUS_MAPPING.reasonPrefix` (`[code]`), which describes the *interactive*
 review surface, where escalation comes out of the code gate.
 
-**Decision tree (`classifyOutcome`, total and deterministic).** What a code review
-returns today is under "Code findings" above; the tree below is the plan gate and the
-code gate of the retired dispatch engine. Tier-scaled, for findings with a severity, via
-`hasBlocking(findings, tier)`: only `blocking` counts as blocking, except at the
-`large` tier where a surviving `concern` blocks too (a one-directional tightening
-— the gate can only get stricter, never looser).
+**Decision tree (`classifyOutcome`, total and deterministic).** What a review
+returns today is under "What decides an outcome" above; the tree below is the plan gate
+and the code gate of the retired dispatch engine.
 
 1. **Plan gate.** If the plan-review findings are blocking → `escalated` (findings
    = the plan findings). An empty/ambiguous plan lands here via a blocking
@@ -3466,7 +3252,7 @@ code gate of the retired dispatch engine. Tier-scaled, for findings with a sever
 Both loops are bounded to exactly one extra pass (≤1 plan-revise, ≤1 code-rework),
 so the classifier — which consumes only the first-pass and one-rework arrays —
 always reaches a terminal value. Because the deterministic pipeline cannot
-classify a code finding's *nature* (the `FINDING` schema carries severity but no
+classify a code finding's *nature* (the `FINDING` schema has no
 fixable/decision flag), a code defect surviving the one rework resolves to
 `rework`, and genuine decisions surface earlier at the plan gate as `escalated`;
 that is why the code stage yields only `reviewed`/`rework`. `rdm-wf-dispatch-phase` never
@@ -3514,19 +3300,16 @@ commit). `rdm-wf-dispatch-phase.js` wires this dep to an `agent()` call using
 | `handled[].taskSlug` | string                                     | present when `action` is `filed-as-task` |
 | `handled[].reason`   | string                                     | why, when `action` is `skipped`          |
 
-`skipped` exists for the `unrefuted` half of a mixed payload (see `FINDING`
-above): the disposition rule tells the act step to incorporate the un-refuted
+`skipped` existed for the findings no refuter had graded: the disposition rule told
+the act step to incorporate the ungraded
 observations that are not major, to **file** the ones it does not incorporate
 but that are worth keeping (so a real-but-too-big observation still becomes a
 durable task rather than a transient reason string), and to skip only the rest
 — with a stated reason. Without this action the act step would have to
-misreport such a skip as one of the other two. The prompt only asks for it when a survivor actually carries
-`unrefuted: true`; with an all-verified payload `buildCodeActPrompt` is
-byte-identical to its pre-pass-through form.
+misreport such a skip as one of the other two.
 
 The Act step is a no-op when `d.act` is omitted, and its result (or a thrown
-call) never affects the outcome — concern/suggestion findings are non-gating
-by the module's own severity contract, so a failed fix-attempt must never
+call) never affects the outcome — the findings it handles do not gate, so a failed fix-attempt must never
 downgrade a `reviewed` outcome. `runCodeGate` reports the raw agent result as
 `actResult`; `buildOutcome`/`buildTaskOutcome` thread it through
 `annotateHandled`, which stamps each REPORTED finding (only on a `reviewed`
@@ -3700,7 +3483,7 @@ guard, and requiring the arg there would break a documented
 backward-compatible shape for no safety gain.
 The since-deleted `verify-workflow-review-outcome.sh` § 6c pinned both directions: the standalone
 path throws without `rdmBin` before any `agent()` call, while both legacy shapes
-still succeed without it and still return `{ mode, survivors, budget }`.
+still succeed without it and still return `{ mode, survivors, consolidation }`.
 
 Rewired callers: `.claude/skills/rdm-review` (the only caller of
 `rdm-wf-review-refute-fix`; its invocation prose sits ABOVE the
@@ -3886,9 +3669,9 @@ The `model` tier is in that set for a sharper reason than cost. It is the driver
 **sole** source for the phase's difficulty: unlike `stem` and `roadmap`, which fall
 back to values the top-level args already carry, an absent `model` falls back to a
 hard-coded `'medium'` (`const tier = isTask ? 'medium' : phaseMeta.model || 'medium'`).
-That default is not neutral — `hasBlocking(findings, tier)` treats a surviving
-`concern`-severity finding as blocking at `large` and not at `medium`, so a `large`
-phase whose hoisted payload silently lost its tier would pass straight to `reviewed`
+That default was not neutral — the review of that time let a surviving
+`concern`-severity finding block at `large` and not at `medium`, so a `large`
+phase whose hoisted payload silently lost its tier would have passed straight to `reviewed`
 on a finding that should have forced a rework round. Accepting it would loosen the
 gate with no error, warning, or log, which is the opposite direction from the
 one-directional tightening the gate exists to uphold. `PHASE_META_SCHEMA` lists
@@ -4081,7 +3864,7 @@ the item from `not-started` straight to `blocked` with no in-progress signal.
 
 `rdm-wf-review-refute-fix` resolves the intended phase/task through `rdm review source` before every review, even when a caller supplies `diff`. Optional input keys are `source` (registered checkout), `base`, `expectedHead`, `expectedBranch`, `noCode`, `implements` (`plan/<approved-plan>`), and `settled`: the links `rdm review settled --on <item> --no-body --format json` printed as `comment` (`['rdm:review/<id>#c<n>', …]`), from which the engine builds `context.settled` (above). An entry that is not such a link is left out; an absent key, an empty list and a value that is not a list all mean nothing is settled. Phases use the shared roadmap checkout; tasks may bind an explicit registered shared checkout with an explicit base. Default bases are pinned merge bases with the configured default branch. Missing checkout, wrong repository/branch, moved expected head, and unexpected empty ranges refuse review. `noCode: true` is an explicit empty-diff declaration, not permission to omit acceptance review.
 
-`rules` is optional: the `{ path, kind }` of every document `rdm guidance list --stage review --at <base> --format json` prints (for a follow-up `--at-review <prior.review>`). It decides which broken rule gates (see "Code findings"); without it none does.
+`rules` is optional: the `{ path, kind }` of every document `rdm guidance list --stage review --at <base> --format json` prints (for a follow-up `--at-review <prior.review>`). It decides which broken rule gates (see "`FINDING`"); without it none does.
 
 `worktreeId` is optional too: 1 to 64 lowercase letters, digits and `-`, starting with a letter or digit, a fresh one for each run. Passing it states that the project's own writers wrote the change (see "Who may let a review run the change's code"). With it the refuters of the defects share the throwaway worktree of that id at the pinned head (see "`deps.worktree`: one throwaway worktree per review"), and the result carries `worktreeCleanupScript`, the command that removes it. The caller runs it whatever the outcome, and it succeeds when there is nothing to remove; its exit status says nothing about the review. A malformed id throws, as does an id on the survivors-only shapes, which pin no commit. Without the key no reproduction is run, every claimed defect is `could-not-run`, and there is no `worktreeCleanupScript`.
 

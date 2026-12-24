@@ -404,7 +404,7 @@ fn a_review_without_an_item_does_not_ask_for_a_worktree_id() {
 // --- Broken rules ---------------------------------------------------------------------------
 
 /// The project's review rules, as a caller lists them.
-fn rules() -> Value {
+pub(crate) fn rules() -> Value {
     json!([
         { "path": "docs/architecture.md", "kind": "architecture" },
         { "path": "docs/practice.md", "kind": "practice" },
@@ -1090,10 +1090,51 @@ fn a_merged_reading_claim_hands_over_every_members_places() {
             [
                 json!(["v1", [{ "location": "src/v2.rs:1", "path": "src/elsewhere.rs",
                     "quote": "another hunk", "what_fails": "v2 breaks a rule" }]]),
-                json!(["s1", [{ "location": "src/s2.rs:1", "places": places,
-                    "what_fails": "s2 exists twice" }]]),
+                json!(["s1", [{ "location": "src/s2.rs:1", "problem": "duplicated-logic",
+                    "places": places, "what_fails": "s2 exists twice" }]]),
             ],
             "each with the other report's places"
+        );
+        Ok(())
+    });
+}
+
+/// Two reports of one structural problem may name different problems. The
+/// second report is judged by its own, so it can confirm the unit when the
+/// first one is wrong.
+#[test]
+fn a_merged_structural_problem_is_judged_by_each_reports_own_problem() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let found = json!({ "architecture": [
+            structural("first", json!({})),
+            structural("second", json!({ "problem": "bypassed-boundary" })),
+        ] });
+        let agent = Agent::scripted(move |call| {
+            if call.label.starts_with("consolidate:") {
+                let all = json!({ "ids": ["c0", "c1"], "why": "one problem" });
+                return Reply::Value(json!({ "clusters": [all] }));
+            }
+            if call.label.starts_with("refute:") {
+                let rows = listed(call);
+                let second = rows[0]["also"][0]["problem"] == json!("bypassed-boundary");
+                let verdict = if second {
+                    "confirmed"
+                } else {
+                    "not-reproduced"
+                };
+                return bundle_reply(&json!({ "first": { "verdict": verdict } }), call);
+            }
+            let dim = call.label.split(':').nth(2).unwrap_or_default();
+            Reply::Value(
+                json!({ "findings": found.get(dim).cloned().unwrap_or_else(|| json!([])), "ac": [] }),
+            )
+        });
+        let out = js.code_review(&agent, json!({ "target": "T" }))?;
+        check_eq!(
+            find(&out, "survivors", "first").map(|f| f["disposition"].clone()),
+            Some(json!("confirmed")),
+            "{out}"
         );
         Ok(())
     });

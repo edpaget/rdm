@@ -134,7 +134,7 @@ const VERIFY_ABOUT: &str = "Resolve and run the project's configured verificatio
 /// from `RDM_PROJECT` or `default_project`.
 const CONFIG_PROJECT: &str = "Resolve the key for this project, reporting a `[projects.<name>]` \
      override when one is set. Only the project-scopable keys (dispatch.verify, gates.reviewed, \
-     default_branch, max_refutations, guidance.documents) are accepted. Never taken from \
+     default_branch, guidance.documents) are accepted. Never taken from \
      RDM_PROJECT or default_project.";
 
 /// `rdm <group> <verb>`, with `group_about` as its group's help line.
@@ -271,7 +271,7 @@ fn operations() -> Vec<OperationSpec> {
                     "project": described(
                         project(),
                         "List only the project-scopable keys (dispatch.verify, gates.reviewed, \
-                         default_branch, max_refutations, guidance.documents), each resolved \
+                         default_branch, guidance.documents), each resolved \
                          for this project. Never taken from RDM_PROJECT or default_project"
                     )
                 }),
@@ -308,7 +308,7 @@ fn operations() -> Vec<OperationSpec> {
                         "Write a per-project override to `[projects.<name>]` in the repo \
                          config instead of the plan-repo-wide value. Only the project-scopable \
                          keys (dispatch.verify, gates.reviewed, default_branch, \
-                         max_refutations, guidance.documents) are accepted. Never taken from \
+                         guidance.documents) are accepted. Never taken from \
                          RDM_PROJECT or default_project"
                     ),
                     "global": described(
@@ -749,14 +749,15 @@ mod tests {
             .build();
         let mut store = rdm_kernel::store::MemoryStore::with_contents(vec![(
             "rdm.toml",
-            "max_refutations = 2\n",
+            "default_branch = \"trunk\"\n",
         )]);
         let context = rdm_host::CallContext::new(None);
 
         for input in [
             json!({ "key": "dispatch.verify", "value": "make", "global": true }),
+            json!({ "key": "max_refutations", "value": "7", "global": true }),
             json!({ "key": "no.such.key", "value": "x", "global": true }),
-            json!({ "key": "max_refutations", "value": "7", "global": true, "project": "p" }),
+            json!({ "key": "default_branch", "value": "main", "global": true, "project": "p" }),
         ] {
             let err = host
                 .call(
@@ -781,6 +782,6 @@ mod tests {
         assert!(err.to_string().contains("omit --global"), "{err}");
         let config = rdm_kernel::store::RelPath::new("rdm.toml").unwrap();
         // The one file `config.set` writes is as it was.
-        assert_eq!(store.read(&config).unwrap(), "max_refutations = 2\n");
+        assert_eq!(store.read(&config).unwrap(), "default_branch = \"trunk\"\n");
     }
 }

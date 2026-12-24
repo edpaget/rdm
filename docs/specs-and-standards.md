@@ -152,7 +152,7 @@ the design settled on.
 |---|---|---|
 | `architecture` | Rules about the resulting code: "core is the source of truth", "no derived index" | A finding may cite the rule the change breaks |
 | `practice` | Rules about how the work is done: "use TDD", "conventional commits" | A finding may cite the rule the change breaks |
-| `premise` | Facts about the project, such as who is trusted | A finding may be downgraded to non-blocking by citing the premise; never refuted by it |
+| `premise` | Facts about the project, such as who is trusted | A finding that cites the premise is recorded as an observation and holds nothing back; it is never refuted by it |
 
 ### Shape and location
 
@@ -251,8 +251,6 @@ port that `rdm:src/` links and `change/` reviews also use; specs would be read t
 
 - **Multi-repo projects.** A project whose capability spans several source repos has no single home
   for its spec. Out of scope until a real case appears.
-- **Guidance review severity.** When a reviewer judges a practice document violated, is that a
-  gating finding or advisory? Today's review severity contract decides; revisit after dogfooding.
 
 ## Research basis
 

@@ -63,7 +63,7 @@ An empty list is refused, because the document would never apply: omit the key i
 
 The follow-up reviewer of a code review has no key: it takes every document of the `review` stage that applies to the paths, which is the command with no `--reviewer`.
 
-The review workflow hands every reviewer its command, and each refuter one too: in a plan review the command of the reviewer that reported the finding, in a code review one that names no reviewer. When a `premise` removes a finding's basis, the finding names the premise by document and anchor, is still reported, and does not block the work. In a code review a confirmed breach of a rule blocks the work when the rule's document is of kind `architecture`; when it is of kind `practice`, the breach is recorded as advice.
+The review workflow hands every reviewer its command, and each refuter one that names no reviewer. When a `premise` removes a finding's basis, the finding names the premise by document and anchor, is still reported, and does not block the work. In a code review a confirmed breach of a rule blocks the work when the rule's document is of kind `architecture`; when it is of kind `practice`, the breach is recorded as advice. In a plan review a confirmed breach of any rule sends the plan back, and a breach of an `architecture` rule goes to a person when the previous round confirmed it too or the planner disputes it.
 
 ### Anchors
 

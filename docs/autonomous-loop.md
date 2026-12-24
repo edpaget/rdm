@@ -122,7 +122,7 @@ Skill(rdm-dispatch-phase)
   5  Agent: planner → plan create --implements [--supersedes] + '## Verification command'
   6  Workflow: rdm-wf-plan-review  persist → plan/<slug>      (local copy only; see below)
   7  poll plan show --format json → approved | changes-requested | draft | superseded;
-     changes-requested → resolve plan-revise → Agent: plan-reviser runs rdm-revise
+     changes-requested → resolve plan-revise → Agent: plan-reviser runs rdm-revise → 6 again
   8  Agent: implementer in the pinned worktree → commit      (brief carries the approving plan
                                                               review's open comments)
   9  verify run (exit 2 → the plan-recorded command, run in the pinned checkout)
@@ -156,9 +156,15 @@ never block this item's terminal write. An "open review" in this set is a submit
 the normal state between plan approval and the terminal write, and never sends a resumed run to
 triage.
 
-**An approving plan review's comments go to the implementer.** A plan is ready to implement once a
-review pass has no blocking finding; a blocking finding still sends it back through the revise loop,
-up to `--max-plan-revise`. The comments an approving review leaves open are not triaged before
+**What a plan review decides.** A second agent checks every claim against the documents and the tree.
+A `confirmed` one, whether two passages that cannot both hold, a step that relies on something that does
+not exist, a broken written rule or a structural problem, sends the plan back through the revise loop,
+up to `--max-plan-revise`. Each revised plan is reviewed again, and every pass is given the reviews
+already on the plan. Three things park the item for a person instead: a contradiction of the recorded
+Intent, an architecture rule broken in two rounds or disputed by the planner, and a claim nobody could
+check. Everything else is an observation and holds nothing back.
+
+**An approving plan review's comments go to the implementer.** The comments an approving review leaves open are not triaged before
 implementation. The dispatch reads them with `review list --on plan/<plan-slug> --state submitted
 --verdict approve --open-comments` and puts them in the implementer's brief, and the implementer
 reports what it did about each. Just before the `reviewed` write the dispatch runs the same read

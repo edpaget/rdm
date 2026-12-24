@@ -1,17 +1,15 @@
-//! Prompts: recovering `refutePrompt`'s inputs from a historical prompt,
-//! regenerating a corpus item's prompt through the REAL `refutePrompt`
-//! (canonical, via [`ReviewRules`]), and the experiment's own batched prompt.
+//! Prompts: recovering [`refute_prompt`]'s inputs from a historical prompt,
+//! regenerating a corpus item's prompt through it, and the experiment's own
+//! batched prompt.
 
 use std::borrow::Cow;
 
 use super::corpus::{CorpusItem, sha256};
-use crate::measure::jsjson::JsValue;
-use crate::measure::refuter_severity::extract::{
-    FINDING_AGAINST, HEADER_MARKER, SENTINEL, extract_finding, match_brace,
-};
-use crate::measure::review_rules::ReviewRules;
+use super::extract::{FINDING_AGAINST, HEADER_MARKER, SENTINEL, extract_finding, match_brace};
+use super::recorded::refute_prompt;
+use crate::measure::jsjson::{JsValue, obj};
 
-/// `refutePrompt`'s inputs recovered from a historical prompt.
+/// [`refute_prompt`]'s inputs recovered from a historical prompt.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RefuteInputs {
     /// `code` or `plan`, from the stance sentence.
@@ -66,7 +64,7 @@ pub fn find_finding_start(prompt: &str) -> Option<usize> {
     })
 }
 
-/// Recovers `refutePrompt(mode, dim, finding, context)`'s inputs. The target
+/// Recovers `refute_prompt(mode, dim, finding, context)`'s inputs. The target
 /// is inline and routinely multi-line, so it ends at the `:` before the
 /// newline that precedes the finding's line-anchored brace, not at the end of
 /// the header line.
@@ -103,17 +101,14 @@ pub fn reconstruct_refute_inputs(prompt: &str) -> RefuteInputs {
     out
 }
 
-/// Regenerates an item's prompt through the canonical `refutePrompt`.
-///
-/// # Errors
-///
-/// When the canonical call fails.
-pub fn regenerate_prompt(item: &CorpusItem, rules: &mut dyn ReviewRules) -> Result<String, String> {
-    rules.refute_prompt(item.mode(), item.dim(), item.finding(), item.target())
+/// Regenerates an item's prompt with the recorded refuter's [`refute_prompt`].
+pub fn regenerate_prompt(item: &CorpusItem) -> String {
+    let context = obj([("target", item.target().into())]);
+    refute_prompt(item.mode(), item.dim(), item.finding(), &context)
 }
 
 /// Whether a regenerated prompt no longer matches the recorded sha
-/// (`promptDrift`: `refutePrompt` changed after the item was mined).
+/// (`promptDrift`: the item was recorded with another prompt).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fidelity {
     /// The item id.
@@ -127,27 +122,20 @@ pub struct Fidelity {
 }
 
 /// Checks one item's prompt fidelity.
-///
-/// # Errors
-///
-/// When the canonical call fails.
-pub fn check_prompt_fidelity(
-    item: &CorpusItem,
-    rules: &mut dyn ReviewRules,
-) -> Result<Fidelity, String> {
-    let actual = sha256(&regenerate_prompt(item, rules)?);
-    Ok(Fidelity {
+pub fn check_prompt_fidelity(item: &CorpusItem) -> Fidelity {
+    let actual = sha256(&regenerate_prompt(item));
+    Fidelity {
         id: item.id().to_owned(),
         drifted: actual != item.prompt_sha256(),
         expected: item.prompt_sha256().to_owned(),
         actual,
-    })
+    }
 }
 
-/// The batched refuter prompt: a MINIMAL delta from `refutePrompt` (same
+/// The batched refuter prompt: a MINIMAL delta from [`refute_prompt`] (same
 /// stance sentence; the dimension's gating findings rendered as one JSON array
 /// with a `refute_id` each, and one verdict asked per id). This is the
-/// experiment's own prompt, deliberately not in `review.mjs`.
+/// experiment's own prompt; no review ever ran it.
 pub fn build_batch_prompt(
     mode: &str,
     dim_key: &str,

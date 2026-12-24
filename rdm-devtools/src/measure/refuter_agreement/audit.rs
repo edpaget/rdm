@@ -10,9 +10,8 @@ use super::corpus::{
 };
 use super::score::{mean, rate};
 use super::trials::MIN_BATCH_GROUP_SIZE;
-use crate::measure::jsnum::{fmt_number, is_integer, js_round, json_number};
-use crate::measure::refuter_severity::doc::{ne, num, num_or0};
-use crate::measure::sidecar::js_display;
+use crate::measure::jsnum::{fmt_number, is_integer, js_round, json_number, to_number};
+use crate::measure::sidecar::{js_display, truthy};
 
 /// The closed decision vocabulary for the batching question.
 pub const BATCHING_DECISIONS: [&str; 4] = [
@@ -21,6 +20,35 @@ pub const BATCHING_DECISIONS: [&str; 4] = [
     "no-ship-anchoring",
     "no-measurement",
 ];
+
+/// JavaScript `ToNumber` of an optional JSON value (absent: `NaN`).
+pub fn num(v: Option<&Value>) -> f64 {
+    match v {
+        None => f64::NAN,
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(Value::String(s)) => to_number(s),
+        Some(_) => f64::NAN,
+    }
+}
+
+/// `(v || 0)` as a number.
+pub fn num_or0(v: Option<&Value>) -> f64 {
+    if truthy(v) { num(v) } else { 0.0 }
+}
+
+/// `a !== b` for two optional JSON values.
+pub fn ne(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (Some(Value::Number(x)), Some(Value::Number(y))) => x.as_f64() != y.as_f64(),
+        (Some(Value::String(x)), Some(Value::String(y))) => x != y,
+        (Some(Value::Bool(x)), Some(Value::Bool(y))) => x != y,
+        (Some(Value::Null), Some(Value::Null)) => false,
+        _ => true,
+    }
+}
 
 fn get<'a>(v: Option<&'a Value>, k: &str) -> Option<&'a Value> {
     v.and_then(|x| x.get(k))

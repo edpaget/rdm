@@ -52,7 +52,7 @@ fn config_list_shows_defaults() {
         .stdout(predicate::str::contains("remote.default"))
         .stdout(predicate::str::contains("root"))
         .stdout(predicate::str::contains("default_branch"))
-        .stdout(predicate::str::contains("max_refutations"))
+        .stdout(predicate::str::contains("max_refutations").not())
         .stdout(predicate::str::contains("plan_review").not())
         .stdout(predicate::str::contains("hook_timeout_secs").not());
 }
@@ -375,7 +375,71 @@ fn plan_repo_with_hook_timeout_secs_loads_and_key_is_retired() {
         .stderr(predicate::str::contains("is retired"));
 }
 
-// -- max_refutations config round-trips --
+// -- retired max_refutations key --
+
+#[test]
+fn files_and_a_variable_that_still_set_max_refutations_change_nothing() {
+    let (config_dir, root_dir) = setup_repo();
+    let rdm_toml = root_dir.path().join("rdm.toml");
+    let global = config_dir.path().join("rdm").join("config.toml");
+    // At every place the key could stand: plan-repo-wide, under a project, and
+    // in the global config.
+    let repo = std::fs::read_to_string(&rdm_toml).unwrap();
+    std::fs::write(
+        &rdm_toml,
+        format!(
+            "max_refutations = 0\n{repo}\n[projects.web]\nmax_refutations = 3\n\
+             default_branch = \"web-trunk\"\n"
+        ),
+    )
+    .unwrap();
+    let before = std::fs::read_to_string(&global).unwrap();
+    std::fs::write(&global, format!("max_refutations = 5\n{before}\n")).unwrap();
+    let files = || [&rdm_toml, &global].map(|path| std::fs::read_to_string(path).unwrap());
+    let written = files();
+    let run = |args: &[&str]| {
+        let mut cmd = rdm_in(&config_dir);
+        cmd.env("RDM_MAX_REFUTATIONS", "not a number").args(args);
+        cmd.assert()
+    };
+
+    run(&["roadmap", "list", "--project", "test"]).success();
+    run(&["config", "get", "default_branch", "--project", "web"])
+        .success()
+        .stdout("web-trunk  (source: project config)\n");
+    for list in [
+        &["config", "list"][..],
+        &["config", "list", "--project", "web"],
+    ] {
+        run(list)
+            .success()
+            .stdout(predicate::str::contains("default_branch"))
+            .stdout(predicate::str::contains("max_refutations").not())
+            .stdout(predicate::str::contains("error").not());
+    }
+
+    for refused in [
+        &["config", "get", "max_refutations"][..],
+        &[
+            "config",
+            "get",
+            "max_refutations",
+            "--raw",
+            "--project",
+            "web",
+        ],
+        &["config", "set", "max_refutations", "8"],
+        &["config", "set", "max_refutations", "8", "--project", "web"],
+        &["config", "set", "max_refutations", "8", "--global"],
+    ] {
+        run(refused).failure().stderr(predicate::str::contains(
+            "unknown config key 'max_refutations': it is retired and no longer has any effect",
+        ));
+    }
+    assert_eq!(files(), written);
+}
+
+// -- where a key's value comes from --
 
 /// `rdm` with this test's config dir.
 fn rdm_in(config_dir: &TempDir) -> Command {
@@ -385,380 +449,110 @@ fn rdm_in(config_dir: &TempDir) -> Command {
 }
 
 #[test]
-fn config_set_and_get_max_refutations() {
+fn config_repo_value_overrides_the_global_one() {
     let (config_dir, _root_dir) = setup_repo();
 
     rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "8"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("repo config"));
-
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("8  (source: repo config)"));
-
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations", "--raw"])
-        .assert()
-        .success()
-        .stdout("8\n");
-
-    rdm_in(&config_dir)
-        .args(["config", "list"])
-        .assert()
-        .success()
-        .stdout(predicate::str::is_match(r"(?m)^max_refutations +8 +repo config$").unwrap());
-}
-
-#[test]
-fn config_set_and_get_global_max_refutations() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "3", "--global"])
+        .args(["config", "set", "default_branch", "global-main", "--global"])
         .assert()
         .success()
         .stdout(predicate::str::contains("global config"));
-
     rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations"])
+        .args(["config", "get", "default_branch"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("3  (source: global config)"));
+        .stdout("global-main  (source: global config)\n");
+    rdm_in(&config_dir)
+        .args(["config", "set", "default_branch", "trunk"])
+        .assert()
+        .success();
+    rdm_in(&config_dir)
+        .args(["config", "get", "default_branch"])
+        .assert()
+        .success()
+        .stdout("trunk  (source: repo config)\n");
 }
 
 #[test]
-fn config_repo_max_refutations_overrides_global() {
+fn config_env_value_overrides_config() {
     let (config_dir, _root_dir) = setup_repo();
 
     rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "3", "--global"])
+        .args(["config", "set", "default_branch", "trunk"])
         .assert()
         .success();
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "1"])
-        .assert()
-        .success();
-
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("1  (source: repo config)"));
-}
-
-#[test]
-fn config_max_refutations_zero_round_trips_as_zero() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "0"])
-        .assert()
-        .success();
-
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("0  (source: repo config)"));
-}
-
-#[test]
-fn config_max_refutations_env_overrides_config() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "8"])
-        .assert()
-        .success();
-
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", "0")
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(
-            "0  (source: environment variable)",
-        ));
-
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", "0")
-        .args(["config", "get", "max_refutations", "--raw"])
-        .assert()
-        .success()
-        .stdout("0\n");
-}
-
-#[test]
-fn config_set_max_refutations_rejects_invalid_values_and_writes_nothing() {
-    let (config_dir, root_dir) = setup_repo();
-    let rdm_toml = root_dir.path().join("rdm.toml");
-    let before = std::fs::read(&rdm_toml).unwrap();
-
-    for bad in ["-1", "soon", ""] {
+    for (args, want) in [
+        (
+            &["config", "get", "default_branch"][..],
+            "env-main  (source: environment variable)\n",
+        ),
+        (&["config", "get", "default_branch", "--raw"], "env-main\n"),
+    ] {
         rdm_in(&config_dir)
-            .args(["config", "set", "max_refutations", "--", bad])
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("non-negative integer"));
-    }
-
-    assert_eq!(std::fs::read(&rdm_toml).unwrap(), before);
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("(not set)"));
-}
-
-#[test]
-fn config_set_max_refutations_accepts_the_shared_grammar() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    for (input, stored) in [("+5", "5"), (" 7 ", "7"), ("007", "7")] {
-        rdm_in(&config_dir)
-            .args(["config", "set", "max_refutations", "--", input])
-            .assert()
-            .success();
-        rdm_in(&config_dir)
-            .args(["config", "get", "max_refutations", "--raw"])
+            .env("RDM_DEFAULT_BRANCH", "env-main")
+            .args(args)
             .assert()
             .success()
-            .stdout(format!("{stored}\n"));
+            .stdout(want);
     }
 }
 
 #[test]
-fn config_get_max_refutations_rejects_a_malformed_env_value() {
+fn config_project_value_is_reported_for_that_project_only() {
     let (config_dir, _root_dir) = setup_repo();
-
-    for bad in ["abc", "-1"] {
-        for raw in [false, true] {
-            let mut cmd = rdm_in(&config_dir);
-            cmd.env("RDM_MAX_REFUTATIONS", bad)
-                .args(["config", "get", "max_refutations"]);
-            if raw {
-                cmd.arg("--raw");
-            }
-            cmd.assert()
-                .failure()
-                .stdout("")
-                .stderr(predicate::str::contains("RDM_MAX_REFUTATIONS"))
-                .stderr(predicate::str::contains("non-negative integer"));
-        }
-    }
-}
-
-#[test]
-fn config_list_reports_a_malformed_max_refutations_env_in_its_row() {
-    let (config_dir, _root_dir) = setup_repo();
+    let get = |rest: &[&str]| {
+        let mut cmd = rdm_in(&config_dir);
+        cmd.args(["config", "get", "default_branch"]).args(rest);
+        cmd
+    };
 
     rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "8"])
-        .assert()
-        .success();
-
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", "abc")
-        .args(["config", "list"])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::is_match(r"max_refutations\s+\(error: .*RDM_MAX_REFUTATIONS.*\)")
-                .unwrap(),
-        )
-        // The rest of the list still prints.
-        .stdout(predicate::str::contains("default_project"))
-        .stdout(predicate::str::contains("default_branch"));
-}
-
-#[test]
-fn config_blank_max_refutations_env_falls_through_to_config() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "0"])
-        .assert()
-        .success();
-
-    for blank in ["", "   "] {
-        rdm_in(&config_dir)
-            .env("RDM_MAX_REFUTATIONS", blank)
-            .args(["config", "get", "max_refutations"])
-            .assert()
-            .success()
-            .stdout(predicate::str::contains("0  (source: repo config)"));
-
-        rdm_in(&config_dir)
-            .env("RDM_MAX_REFUTATIONS", blank)
-            .args(["config", "get", "max_refutations", "--raw"])
-            .assert()
-            .success()
-            .stdout("0\n");
-
-        rdm_in(&config_dir)
-            .env("RDM_MAX_REFUTATIONS", blank)
-            .args(["config", "list"])
-            .assert()
-            .success()
-            .stdout(predicate::str::is_match(r"(?m)^max_refutations +0 +repo config$").unwrap());
-    }
-}
-
-#[test]
-fn config_blank_max_refutations_env_with_nothing_set_is_unset() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", " ")
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("(not set)"));
-
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", " ")
-        .args(["config", "get", "max_refutations", "--raw"])
-        .assert()
-        .success()
-        .stdout("");
-}
-
-#[test]
-fn config_project_max_refutations_is_reported_for_that_project_only() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "8"])
+        .args(["config", "set", "default_branch", "trunk"])
         .assert()
         .success();
     rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "3", "--project", "web"])
+        .args([
+            "config",
+            "set",
+            "default_branch",
+            "web-trunk",
+            "--project",
+            "web",
+        ])
         .assert()
         .success()
         .stdout(predicate::str::contains("project config for 'web'"));
 
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations", "--project", "web"])
+    get(&["--project", "web"])
         .assert()
         .success()
-        .stdout("3  (source: project config)\n");
-    rdm_in(&config_dir)
-        .args([
-            "config",
-            "get",
-            "max_refutations",
-            "--project",
-            "web",
-            "--raw",
-        ])
+        .stdout("web-trunk  (source: project config)\n");
+    get(&["--project", "web", "--raw"])
         .assert()
         .success()
-        .stdout("3\n");
+        .stdout("web-trunk\n");
     rdm_in(&config_dir)
         .args(["config", "list", "--project", "web"])
         .assert()
         .success()
-        .stdout(predicate::str::is_match(r"(?m)^max_refutations +3 +project config$").unwrap());
+        .stdout(
+            predicate::str::is_match(r"(?m)^default_branch +web-trunk +project config$").unwrap(),
+        );
 
     // Another project, and no project at all, still see the repo-wide value.
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations", "--project", "other"])
-        .assert()
-        .success()
-        .stdout("8  (source: repo config)\n");
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations"])
-        .assert()
-        .success()
-        .stdout("8  (source: repo config)\n");
-
-    // The environment still beats the project override.
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", "1")
-        .args([
-            "config",
-            "get",
-            "max_refutations",
-            "--project",
-            "web",
-            "--raw",
-        ])
-        .assert()
-        .success()
-        .stdout("1\n");
-}
-
-#[test]
-fn config_project_max_refutations_zero_is_a_value() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "5"])
-        .assert()
-        .success();
-    rdm_in(&config_dir)
-        .args(["config", "set", "max_refutations", "0", "--project", "web"])
-        .assert()
-        .success();
-
-    rdm_in(&config_dir)
-        .args([
-            "config",
-            "get",
-            "max_refutations",
-            "--project",
-            "web",
-            "--raw",
-        ])
-        .assert()
-        .success()
-        .stdout("0\n");
-}
-
-#[test]
-fn config_set_project_max_refutations_rejects_invalid_values_and_writes_nothing() {
-    let (config_dir, root_dir) = setup_repo();
-    let rdm_toml = root_dir.path().join("rdm.toml");
-    let before = std::fs::read(&rdm_toml).unwrap();
-
-    for bad in ["-1", "abc", "", "5x"] {
-        rdm_in(&config_dir)
-            .args([
-                "config",
-                "set",
-                "max_refutations",
-                "--project",
-                "web",
-                "--",
-                bad,
-            ])
+    for rest in [&["--project", "other"][..], &[]] {
+        get(rest)
             .assert()
-            .failure()
-            .stderr(predicate::str::contains("non-negative integer"));
+            .success()
+            .stdout("trunk  (source: repo config)\n");
     }
 
-    assert_eq!(std::fs::read(&rdm_toml).unwrap(), before);
-    rdm_in(&config_dir)
-        .args(["config", "get", "max_refutations", "--project", "web"])
+    // The environment still beats the project override.
+    get(&["--project", "web", "--raw"])
+        .env("RDM_DEFAULT_BRANCH", "env-main")
         .assert()
         .success()
-        .stdout("(not set)\n");
-}
-
-#[test]
-fn config_get_max_refutations_env_reports_the_parsed_number() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm_in(&config_dir)
-        .env("RDM_MAX_REFUTATIONS", " +4 ")
-        .args(["config", "get", "max_refutations", "--raw"])
-        .assert()
-        .success()
-        .stdout("4\n");
+        .stdout("env-main\n");
 }
 
 // -- server.quick_filters config round-trips --
@@ -1237,7 +1031,6 @@ fn config_list_project_lists_exactly_the_scopable_keys() {
             "dispatch.verify",
             "gates.reviewed",
             "default_branch",
-            "max_refutations",
             "guidance.documents"
         ],
         "{out}"
@@ -1280,7 +1073,6 @@ fn config_set_non_scopable_key_with_project_is_refused() {
         "dispatch.verify",
         "gates.reviewed",
         "default_branch",
-        "max_refutations",
         "guidance.documents",
     ] {
         assert!(stderr.contains(key), "{key} missing from: {stderr}");
@@ -1304,7 +1096,6 @@ fn config_get_non_scopable_key_with_project_is_refused() {
         "dispatch.verify",
         "gates.reviewed",
         "default_branch",
-        "max_refutations",
         "guidance.documents",
     ] {
         assert!(stderr.contains(key), "{key} missing from: {stderr}");
@@ -1445,7 +1236,6 @@ fn config_list_reports_a_bad_key_inline_and_lists_the_rest() {
 fn config_set_project_writes_every_scopable_key_to_the_project_table() {
     let (config_dir, root_dir) = setup_repo();
     for (key, value) in [
-        ("max_refutations", "3"),
         ("gates.reviewed", "true"),
         ("default_branch", "trunk"),
         ("guidance.documents", "rules/*.md"),
@@ -1459,12 +1249,10 @@ fn config_set_project_writes_every_scopable_key_to_the_project_table() {
 
     let config = read_repo_config(&root_dir);
     let a = &config.projects["a"];
-    assert_eq!(a.max_refutations, Some(3));
     assert_eq!(a.gates.as_ref().and_then(|g| g.reviewed), Some(true));
     assert_eq!(a.default_branch.as_deref(), Some("trunk"));
     assert_eq!(a.value("guidance.documents").as_deref(), Some("rules/*.md"));
     assert_eq!(config.guidance, None);
-    assert_eq!(config.max_refutations, None);
     assert!(config.gates.as_ref().and_then(|g| g.reviewed).is_none());
     assert_eq!(config.default_branch, None);
 }
@@ -1476,7 +1264,6 @@ fn config_set_invalid_values_are_refused_and_leave_rdm_toml_unchanged() {
 
     for (key, value, project) in [
         ("dispatch.verify", "  ", Some("a")),
-        ("max_refutations", "lots", Some("a")),
         ("gates.reviewed", "maybe", Some("a")),
         ("dispatch.verify", "  ", None),
         ("dispatch.verify", "", None),

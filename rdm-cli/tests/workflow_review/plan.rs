@@ -1,151 +1,129 @@
-//! Plan-review consolidation helpers, per-unit outcomes and round notes.
+//! The outcome of a plan review and what is written for it.
 
 use serde_json::{Value, json};
 
-use crate::support::{Failure, Js, Lib, Outcome, run_real};
+use crate::support::{Js, merge, run_real};
 
-/// A blocking survivor raised by reviewer `concern`.
-fn blocker(concern: &str) -> Value {
-    json!({ "id": "c", "concern": concern, "severity": "blocking", "confidence": 90, "what_fails": "ambiguous step" })
+/// A plan survivor of `kind` that ended as `disposition`, plus `extra`.
+fn graded(kind: &str, disposition: &str, extra: Value) -> Value {
+    let base = json!({ "id": "f", "kind": kind, "disposition": disposition, "found": "seen",
+                       "what_fails": "ambiguous step" });
+    merge(&[base, extra])
 }
 
-fn specification_blocker() -> Value {
-    blocker("specification")
+/// A confirmed violation of `docs/layers.md#L-1`, a rule of `kind`.
+fn broken(kind: Value) -> Value {
+    let rule =
+        json!({ "source": "docs/layers.md", "anchor": "L-1", "text": "Never.", "kind": kind });
+    graded("violation", "confirmed", json!({ "rule": rule }))
 }
 
-fn nit() -> Value {
-    json!({ "id": "n", "concern": "specification", "severity": "concern", "confidence": 80, "what_fails": "minor" })
-}
-
+/// What a plan review's survivors, and the rules of the rounds before, come to;
+/// and for an escalation, what the person is asked to decide.
 #[test]
 fn classify_plan_outcome() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let arch = json!({ "id": "a", "concern": "architectural-fit", "severity": "blocking", "confidence": 92, "what_fails": "violates constraint" });
-        let empty = json!({ "id": "empty", "concern": "code-change", "severity": "blocking", "confidence": 95, "what_fails": "plan is empty" });
+        let none = || json!({ "confirmed": [], "disputed": [] });
+        let again = json!({ "confirmed": ["docs/layers.md#L-1"], "disputed": [] });
+        let disputed = json!({ "confirmed": [], "disputed": ["docs/layers.md#L-1"] });
+        let other = json!({ "confirmed": ["docs/layers.md#L-2"], "disputed": ["docs/x.md#L-1"] });
+        let defect = graded("defect", "confirmed", json!({}));
+        let intent = graded("defect", "confirmed", json!({ "contradictsIntent": true }));
+        let dropped_intent = graded(
+            "defect",
+            "could-not-run",
+            json!({ "contradictsIntent": true }),
+        );
+        let unchecked = graded("violation", "could-not-run", json!({ "id": "dead" }));
+        let architecture = broken(json!("architecture"));
         let cases = [
-            (json!([]), "reviewed", "no findings"),
-            (json!([nit()]), "reviewed", "concern-only"),
+            (json!([]), none(), "reviewed", ""),
             (
-                json!([specification_blocker()]),
+                json!([graded("observation", "observation", json!({}))]),
+                none(),
+                "reviewed",
+                "",
+            ),
+            (json!([defect]), none(), "rework", ""),
+            (
+                json!([graded("structural", "confirmed", json!({}))]),
+                again.clone(),
                 "rework",
-                "a blocking specification finding is a fixable rewrite",
+                "",
             ),
             (
-                json!([blocker("acceptance-criteria")]),
-                "rework",
-                "an unverifiable criterion is a fixable rewrite of the item",
-            ),
-            (
-                json!([blocker("scope")]),
-                "rework",
-                "an item that is not one deliverable unit is a fixable rewrite",
-            ),
-            (
-                json!([blocker("confirmation")]),
-                "rework",
-                "a criterion with no stated means of confirmation is a fixable rewrite of the plan",
-            ),
-            (
-                json!([arch.clone()]),
+                json!([intent]),
+                none(),
                 "escalated",
-                "a blocking architectural-fit finding needs a human decision",
+                "f contradicts the recorded Intent",
             ),
             (
-                json!([blocker("confirmation"), arch]),
+                json!([defect, intent]),
+                none(),
                 "escalated",
-                "a constraint violation escalates whatever else blocks beside it",
+                "f contradicts the recorded Intent",
+            ),
+            (json!([architecture]), none(), "rework", ""),
+            (json!([architecture]), Value::Null, "rework", ""),
+            (json!([architecture]), other, "rework", ""),
+            (
+                json!([architecture]),
+                again.clone(),
+                "escalated",
+                "f breaks docs/layers.md#L-1 again",
             ),
             (
-                json!([empty]),
+                json!([architecture]),
+                disputed.clone(),
+                "escalated",
+                "f breaks docs/layers.md#L-1, which the planner disputes",
+            ),
+            (
+                json!([broken(json!("practice"))]),
+                again.clone(),
                 "rework",
-                "an empty/ambiguous plan is rework",
+                "",
+            ),
+            (json!([broken(json!("practice"))]), disputed, "rework", ""),
+            (json!([broken(Value::Null)]), again, "rework", ""),
+            (
+                json!([unchecked]),
+                none(),
+                "escalated",
+                "nobody could check dead: seen",
+            ),
+            (
+                json!([defect, unchecked]),
+                none(),
+                "rework",
+                "nobody could check dead: seen",
+            ),
+            (
+                json!([defect, dropped_intent]),
+                none(),
+                "rework",
+                "nobody could check f: seen",
             ),
         ];
-        for (survivors, want, why) in cases {
+        for (survivors, prior, outcome, reason) in cases {
             check_eq!(
-                js.call("classifyPlanOutcome", vec![survivors])?,
-                json!(want),
-                "{why}"
+                js.call(
+                    "classifyPlanOutcome",
+                    vec![survivors.clone(), prior.clone()]
+                )?,
+                json!(outcome),
+                "{survivors} after {prior}"
+            );
+            check_eq!(
+                js.call(
+                    "planEscalationReason",
+                    vec![survivors.clone(), prior.clone()]
+                )?,
+                json!(reason),
+                "{survivors} after {prior}"
             );
         }
-        Ok(())
-    });
-}
-
-/// A string export of the review core.
-fn text(js: &mut Js, name: &str) -> Result<String, Failure> {
-    let v = js.get(name)?;
-    v.as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Failure::Check(format!("{name} is not a string: {v}")))
-}
-
-#[test]
-fn each_plan_reviewer_carries_its_own_rubric_contract() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let item = text(&mut js, "ITEM_DOCUMENT_SEVERITY_CONTRACT")?;
-        let plan = text(&mut js, "IMPLEMENTATION_PLAN_SEVERITY_CONTRACT")?;
-        check!(!item.is_empty() && !plan.is_empty(), "both contracts exist");
-        check!(item != plan, "the two rubrics have different contracts");
-        // The implementation-plan rubric is the set an implementation-plan
-        // target selects; every other plan reviewer judges an item document.
-        let selected = js.call(
-            "resolveReviewers",
-            vec![
-                json!("plan"),
-                Value::Null,
-                json!({ "kind": "implementation-plan" }),
-            ],
-        )?;
-        let plan_rubric: Vec<Value> = selected
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|d| d["key"].clone())
-            .collect();
-        let dims = js.get("DIMENSIONS")?;
-        let entries = dims["plan"].as_array().cloned().unwrap_or_default();
-        check!(!entries.is_empty(), "plan mode has reviewers");
-        let mut seen = (0, 0);
-        for entry in entries {
-            let key = entry["key"].clone();
-            let prompt = js.call(
-                "findPrompt",
-                vec![json!("plan"), entry, json!({ "target": "T" })],
-            )?;
-            let prompt = prompt.as_str().unwrap_or_default();
-            let (own, other) = if plan_rubric.contains(&key) {
-                seen.1 += 1;
-                (&plan, &item)
-            } else {
-                seen.0 += 1;
-                (&item, &plan)
-            };
-            check!(
-                prompt.contains(own.as_str()),
-                "{key}: the prompt carries the contract of its own rubric"
-            );
-            check!(
-                !prompt.contains(other.as_str()),
-                "{key}: and not the other rubric's"
-            );
-        }
-        check!(
-            seen.0 > 0 && seen.1 > 0,
-            "both rubrics have reviewers: {seen:?}"
-        );
-        let code = js.get("DIMENSIONS")?["code"][1].clone();
-        let code_prompt = js.call(
-            "findPrompt",
-            vec![json!("code"), code, json!({ "target": "T" })],
-        )?;
-        let code_prompt = code_prompt.as_str().unwrap_or_default();
-        check!(
-            !code_prompt.contains(item.as_str()) && !code_prompt.contains(plan.as_str()),
-            "a code-mode prompt carries neither"
-        );
         Ok(())
     });
 }
@@ -156,9 +134,17 @@ fn per_unit_independent_outcomes() {
         let mut js = Js::open(lib)?;
         let units = [
             ("roadmap-body", json!([]), "reviewed"),
-            ("phase-A", json!([specification_blocker()]), "rework"),
+            (
+                "phase-A",
+                json!([graded("defect", "confirmed", json!({}))]),
+                "rework",
+            ),
             ("phase-B", json!([]), "reviewed"),
-            ("phase-C", json!([nit()]), "reviewed"),
+            (
+                "phase-C",
+                json!([graded("observation", "observation", json!({}))]),
+                "reviewed",
+            ),
         ];
         for (id, survivors, want) in units {
             let outcome = js.call("classifyPlanOutcome", vec![survivors])?;
@@ -180,7 +166,7 @@ fn implementation_plan_outcome_writes_nothing() {
         let mut js = Js::open(lib)?;
         let outcome = js.call(
             "classifyPlanOutcome",
-            vec![json!([specification_blocker()])],
+            vec![json!([graded("defect", "confirmed", json!({}))])],
         )?;
         let gate = js.call("gateFor", vec![json!("plan"), outcome])?;
         check_eq!(
@@ -195,42 +181,4 @@ fn implementation_plan_outcome_writes_nothing() {
         );
         Ok(())
     });
-}
-
-fn round_note_round_trip(lib: &Lib) -> Outcome {
-    let mut js = Js::open(lib)?;
-    let findings = json!([
-        { "severity": "blocking", "concern": "blocker_concern", "what_fails": "blocker_failure" },
-        { "severity": "concern", "concern": "concern_concern", "what_fails": "concern_failure" },
-        { "severity": "suggestion", "concern": "suggestion_concern", "what_fails": "suggestion_failure" }
-    ]);
-    let note = js.plan_call("formatRoundNote", vec![json!(1), json!("rework"), findings])?;
-    let parsed = js.plan_call("parseRoundNotes", vec![note])?;
-    check_eq!(parsed["round"], json!(1), "the round number round-trips");
-    check_eq!(
-        parsed["outcome"],
-        json!("rework"),
-        "the outcome round-trips"
-    );
-    let got: Vec<(Value, Value)> = parsed["findings"]
-        .as_array()
-        .ok_or_else(|| Failure::Check(format!("no findings parsed: {parsed}")))?
-        .iter()
-        .map(|f| (f["severity"].clone(), f["concern"].clone()))
-        .collect();
-    check_eq!(
-        got,
-        vec![
-            (json!("blocking"), json!("blocker_concern")),
-            (json!("concern"), json!("concern_concern")),
-            (json!("suggestion"), json!("suggestion_concern")),
-        ],
-        "every severity and concern round-trips"
-    );
-    Ok(())
-}
-
-#[test]
-fn round_note_severity_round_trip() {
-    run_real(round_note_round_trip);
 }

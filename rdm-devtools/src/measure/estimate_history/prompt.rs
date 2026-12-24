@@ -3,9 +3,8 @@
 //!
 //! [`NodeEstimatorPrompt`] imports an estimator module (by default the
 //! canonical `.claude/workflows/lib/estimate.mjs`) through the workflow
-//! binding, exactly as [`crate::measure::review_rules::NodeReviewRules`]
-//! imports `review.mjs`. A candidate prompt is a copy of that file with an
-//! edited `buildEstimatorPrompt`, passed with `--estimator-lib`.
+//! binding. A candidate prompt is a copy of that file with an edited
+//! `buildEstimatorPrompt`, passed with `--estimator-lib`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::corpus::CorpusItem;
+use crate::measure::checkout_root;
 use crate::measure::refuter_agreement::corpus::sha256;
-use crate::measure::review_rules::checkout_root;
 use crate::workflow::{Host, HostConfig};
 
 /// The canonical estimator source: `<checkout>/.claude/workflows/lib/estimate.mjs`.

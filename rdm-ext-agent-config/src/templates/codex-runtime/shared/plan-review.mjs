@@ -33,18 +33,18 @@
 import {
   buildReviewPipeline,
   classifyPlanOutcome,
+  planEscalationReason,
   gateFor,
   summarizeFindings,
-  resolveRefutationBudget,
   resolveReviewers,
   buildReviewCoverage,
   coverageSummaryClause,
   persistReviewCommands,
   parseCommentHeader,
   DROPPED_DISPOSITIONS,
-  survivorDisposition,
+  findingDisposition,
   rawFindingCount,
-  rankFindings,
+  ruleKey,
   shellQuote,
   isFullHexSha,
   reviewSourceCommand,
@@ -61,8 +61,8 @@ import {
 // No Date.now / Math.random — pure array/string ops plus injected async deps.
 //
 // `buildReviewPipeline`,
-// `classifyPlanOutcome`, `gateFor`, `summarizeFindings`, `shellQuote`,
-// `resolveRefutationBudget` and `resolveReviewers` are NOT declared here: they belong to the canonical
+// `classifyPlanOutcome`, `gateFor`, `summarizeFindings`, `shellQuote` and
+// `resolveReviewers` are NOT declared here: they belong to the canonical
 // review source (lib/review.mjs) and reach this block from the stamped review
 // block that precedes it in the workflow consumer (and from the import above in
 // Node).
@@ -267,8 +267,7 @@ function parsePlanArgs(rawArgs) {
   // must never be able to pin a checkout. NONE-OR-ALL: pinning only some of the
   // four would silently review against an unverified path, so a partial pin
   // throws here, at parse time, before any agent runs — the same stance
-  // `resolveRefutationBudget` and the other parse-time validators on this
-  // function take.
+  // the other parse-time validators on this function take.
   const rawSource = typeof a.source === 'string' ? a.source.trim() : ''
   const rawBase = typeof a.base === 'string' ? a.base.trim() : ''
   const rawExpectedHead = typeof a.expectedHead === 'string' ? a.expectedHead.trim() : ''
@@ -344,8 +343,7 @@ function parsePlanArgs(rawArgs) {
   // set and has no effect on any other unit or on an explicit `reviewers` list.
   // Read from a STRUCTURED key only, like `reviewers`.
   const intentRecorded = a.intentRecorded === true
-  // RESOLVED HERE, at parse time, for the same reason `resolveRefutationBudget`
-  // is: the ONE refusal the reviewer-selection design keeps — a set that
+  // RESOLVED HERE, at parse time: the ONE refusal the reviewer-selection design keeps — a set that
   // resolves to NO reviewer at all — has to escape the DRIVER, and inside
   // `reviewUnit` it cannot. `reviewUnit` runs inside a `_parallel` thunk, and
   // `parallel()`'s documented thrown-thunk → null degradation turns that throw
@@ -371,9 +369,14 @@ function parsePlanArgs(rawArgs) {
     : null
   // The reviews already recorded on this target, as `rdm review list --on
   // <ref> --format json` reports them. Feeds the round channel (see
-  // priorRoundFromReviews / priorFindingsFromReviews). Absent fails toward
-  // round 0, the same stance parseRoundNotes takes on a body with no header.
+  // priorRoundFromReviews / priorFindingsFromReviews / priorRules). Absent fails
+  // toward round 0.
   const priorReviews = Array.isArray(a.priorReviews) ? a.priorReviews : null
+  // The project's plan-stage rules, `[{ path, kind }]`, as `rdm guidance list --stage
+  // plan --format json` reports them at the revision the reviewers read the documents
+  // at. They decide which broken rule can escalate (see ruleKind in the review core).
+  // Absent, no rule has a kind and every confirmed violation is a rework.
+  const rules = Array.isArray(a.rules) ? a.rules : []
   // The resolved `review-find` / `review-verify` / `review-consolidate` model
   // ids for the judgment sites, threaded into the finder/refuter/consolidator
   // agent() calls inside
@@ -391,20 +394,13 @@ function parsePlanArgs(rawArgs) {
   const verifyEffort = typeof a.verifyEffort === 'string' && a.verifyEffort.trim() !== '' ? a.verifyEffort.trim() : null
   const consolidateEffort =
     typeof a.consolidateEffort === 'string' && a.consolidateEffort.trim() !== '' ? a.consolidateEffort.trim() : null
-  // Per-unit REFUTATION budget, threaded into every review context below.
-  // Read from a STRUCTURED key only (like every other hoist here) and RESOLVED
-  // HERE, at parse time — before any agent() call — by the review core's single
-  // validator, so an invalid value throws instead of burning tokens. Unset
-  // resolves to the core's documented default; `0` is legal and distinct from
-  // unset (grade nothing).
-  const maxRefutations = resolveRefutationBudget(a.maxRefutations)
   // The two ENVIRONMENT axes: which rdm executable every command this engine
   // builds or names in a prompt invokes, and which project the project-scoped
   // ones are scoped to. Read from STRUCTURED OBJECT KEYS ONLY, never parsed out
   // of the `$ARGUMENTS` flag string — the same rule `persist`, `reviewers` and
   // `planFile` follow, and it matters most here: a positional target slug must
   // never be able to choose which binary runs. RESOLVED HERE, at parse time,
-  // like `maxRefutations` above, so an invalid value throws before any agent
+  // like `reviewers` above, so an invalid value throws before any agent
   // burns a token. An absent `rdmBin` yields a plain `rdm` on PATH; an absent
   // `project` yields '' and therefore no flag at all, never a default.
   const rdmBin = resolveRdmBin(a.rdmBin)
@@ -419,8 +415,7 @@ function parsePlanArgs(rawArgs) {
   // ladder that would.
   let persist = resolvePersistArg(a.persist, { kind: kind, planSlug: planSlug })
   // `planSlug` names a REAL persisted rdm document, so every way of using it
-  // wrongly is caught HERE, at parse time, before any agent() call — the
-  // resolveRefutationBudget precedent. Each throw names both halves of the
+  // wrongly is caught HERE, at parse time, before any agent() call. Each throw names both halves of the
   // disagreement so the caller can see which one to change.
   if (planSlug && kind !== 'implementation-plan') {
     throw new Error(
@@ -506,7 +501,7 @@ function parsePlanArgs(rawArgs) {
     verifyEffort: verifyEffort,
     consolidateModel: consolidateModel,
     consolidateEffort: consolidateEffort,
-    maxRefutations: maxRefutations,
+    rules: rules,
     rdmBin: rdmBin,
     project: project,
     persist: persist,
@@ -574,17 +569,16 @@ function persistTargetFor(unit, persist, unitCount) {
 // `buildActPrompt` is gone with the `act:*` agent. Applying a small plan fix and
 // filing a large finding as a task are judgment PLUS a write, which is exactly
 // what the orchestrator is: it reads the returned findings and acts. The
-// disposition rule for an un-refuted finding still travels — it is
-// `UNREFUTED_DISPOSITION` in the review core, rendered into every review skill.
+// rule for each disposition still travels — it is the Act step of the review core's
+// spec, rendered into every review skill.
 
 // --- Round-capping helpers (bounds repeated plan-review passes on one item) --
 // A ROUND AUDIT NOTE is rendered for a non-`reviewed` unit after each pass,
 // following the shipped `## Estimate <difficulty> — <justification>` body-note
 // convention: a `## Plan Review Round <N> — <outcome>` header followed by one
 // bullet per surviving finding. `formatRoundNote` below only RENDERS it — the
-// engine returns it to the caller as `roundNote` for a human-readable log, and
-// its inverse `parseRoundNotes` is never called from `reviewUnit`. Neither
-// function feeds the round channel; the driver's own round state comes solely
+// engine returns it to the caller as `roundNote` for a human-readable log. It never
+// feeds the round channel; the driver's own round state comes solely
 // from `unit.priorReviews`, described below.
 //
 // IMPORTANT: repeat-filtering below is REPORTING-ONLY. It thins what gets
@@ -592,7 +586,7 @@ function persistTargetFor(unit, persist, unitCount) {
 // is not re-litigated verbatim every round — it must NEVER be used to decide
 // the round's outcome. Rounds 1 and 2 both classify from the FULL (wont-fix-
 // suppressed, repeat-UNfiltered) survivor set, so a finding that is still
-// genuinely present and blocking keeps the plan in rework/escalated on round
+// genuinely present and confirmed keeps the plan in rework/escalated on round
 // 2 exactly as it would on round 1 — it cannot silently "age out" into a pass
 // purely by being repeated. Only an actual fix (the finder stops reporting
 // it) or an explicit human `wont-fix` removes a finding from the outcome.
@@ -602,7 +596,7 @@ function persistTargetFor(unit, persist, unitCount) {
 // `{ round, findings }` by `priorRoundFromReviews`/`priorFindingsFromReviews`
 // below. This channel is read UNCONDITIONALLY by `reviewUnit` — regardless of
 // whether THIS pass sets `persist` — so `round = prior.round + 1`,
-// `classifyRoundOutcome(round, survivors)`, and `partitionRepeats(survivors,
+// `classifyRoundOutcome(round, survivors, priorRules(…))`, and `partitionRepeats(survivors,
 // prior.findings)` engage as soon as at least one PRIOR pass persisted a
 // review for the target. No prior persisted review ⇒ `priorReviews` is a
 // caller-supplied EMPTY ARRAY ⇒ round 1, the same "fails toward round 0"
@@ -627,8 +621,7 @@ function persistTargetFor(unit, persist, unitCount) {
 
 // priorRoundFromReviews(reviews) — how many rounds this target has already
 // been through: every non-draft review recorded against it. A null/unparseable
-// list fails TOWARD 0 (the cap engages later, never never) — the same stance
-// parseRoundNotes takes on a body with no well-formed header. This function
+// list fails TOWARD 0 (the cap engages later, never never). This function
 // itself stays silent about WHY it returned 0 — a genuinely empty `[]` and a
 // missing/non-array `reviews` both land here — because the caller
 // (`reviewUnit`) is the one that computes `roundUnknown` separately and
@@ -657,7 +650,7 @@ function latestPriorReview(reviews) {
 }
 
 // priorFindingsFromReviews(reviews) — the LATEST prior review's comments, mapped
-// back into the `{ severity, concern, what_fails }` shape `partitionRepeats`
+// back into the `{ kind, concern, what_fails }` shape `partitionRepeats`
 // consumes, through the writer's own inverse parser (`parseCommentHeader`) so
 // the two cannot drift. A comment whose body does not carry the header — a
 // human-written one — is SKIPPED, never crashed on and never signature-matched
@@ -672,9 +665,41 @@ function priorFindingsFromReviews(reviews) {
     const c = comments[i]
     const h = parseCommentHeader(c && c.body)
     if (!h || h.disposition === 'correction' || DROPPED_DISPOSITIONS.indexOf(h.disposition) !== -1) continue
-    out.push({ severity: h.severity, concern: h.dimension, what_fails: h.whatFails })
+    out.push({ kind: h.kind, concern: h.dimension, what_fails: h.whatFails })
   }
   return out
+}
+
+// isCompletedRound(review) — is this a finished review of this engine? Every one of
+// them states what its finders produced (`recordSummary` in the review core), a clean
+// review included, which has no comment to be recognized by. A person's review does not,
+// nor does one that failed before it had a result: neither says anything about which
+// rules still hold.
+function isCompletedRound(review) {
+  return !!review && review.state !== 'draft' && /^Finder outputs: \d+ /m.test(String(review.body || ''))
+}
+
+// priorRules(reviews) → `{ confirmed, disputed }`, the rules (as `ruleKey`s) that earlier
+// reviews of this document say something about, for `classifyPlanOutcome`:
+//   * `confirmed` — the rules whose violation the latest completed round confirmed;
+//   * `disputed` — the rules of the comments of any review that were resolved
+//     `wont-fix` with a reply. A comment the persist script closed has no reply and
+//     disputes nothing.
+// Both are empty on a first round, and for reviews written before a finding had a kind,
+// whose comments carry no rule.
+function priorRules(reviews) {
+  const considered = (Array.isArray(reviews) ? reviews : []).filter((r) => r && r.state !== 'draft')
+  const rulesOf = (review, holds) =>
+    (review && Array.isArray(review.comments) ? review.comments : [])
+      .map((comment) => ({ comment: comment || {}, header: parseCommentHeader(comment && comment.body) }))
+      .filter((c) => c.header && c.header.rule && holds(c.comment, c.header))
+      .map((c) => ruleKey(c.header.rule))
+  return {
+    confirmed: rulesOf(latestPriorReview(considered.filter(isCompletedRound)), (comment, header) => header.disposition === 'confirmed'),
+    disputed: considered.flatMap((review) =>
+      rulesOf(review, (comment) => comment.status === 'wont-fix' && typeof comment.reply === 'string' && comment.reply.trim() !== '')
+    ),
+  }
 }
 
 // roundUnknownClause(reportedUnit) — the marker that makes a unit whose round
@@ -699,52 +724,6 @@ function roundUnknownClause(reportedUnit) {
   )
 }
 
-const ROUND_HEADER_RE = /^## Plan Review Round (\d+) — (\S+)\s*$/
-
-// parseRoundNotes(body) — read every well-formed `## Plan Review Round N —
-// outcome` block already present in a fetched body and return the LAST
-// (highest-numbered) one as { round, outcome, findings }, where findings is
-// the parsed bullet list of { severity, concern, what_fails } for that round.
-// Returns { round: 0, outcome: null, findings: [] } when no well-formed
-// header is found — this fails TOWARD round 1 (the cap engages later, not
-// never), never toward silently skipping the cap on a body that happens to
-// contain unrelated text resembling the header.
-function parseRoundNotes(body) {
-  const text = typeof body === 'string' ? body : ''
-  const lines = text.split('\n')
-  let best = { round: 0, outcome: null, findings: [] }
-  let current = null
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const m = ROUND_HEADER_RE.exec(line)
-    if (m) {
-      const round = parseInt(m[1], 10)
-      if (Number.isFinite(round) && round > 0 && round > best.round) {
-        current = { round: round, outcome: m[2], findings: [] }
-        best = current
-      } else {
-        current = null // malformed, duplicate, or lower-numbered — ignore its body
-      }
-      continue
-    }
-    if (!current) continue
-    // Every severity the WRITER can emit must round-trip through the READER.
-    // formatRoundNote renders whatever severity a survivor carries, so a reader
-    // that whitelists only two of the three silently truncates a note's bullet
-    // list at its first `suggestion` — and non-gating pass-through makes a
-    // surviving `suggestion` the common case rather than a rarity.
-    const bm = /^- \[(blocking|concern|suggestion)\] ([^:]+): (.*)$/.exec(line)
-    if (bm) {
-      current.findings.push({ severity: bm[1], concern: bm[2], what_fails: bm[3] })
-    } else if (line.trim() !== '' && line.slice(0, 3) !== '## ') {
-      // Any other non-bullet, non-blank, non-heading content ends this round's
-      // bullet capture (conservative: do not keep scanning past unrelated prose).
-      current = null
-    }
-  }
-  return best
-}
-
 // formatRoundNote(round, outcome, findings) — pure: render the audit-note
 // block text (no surrounding blank lines — the caller joins with '\n\n').
 function formatRoundNote(round, outcome, findings) {
@@ -755,7 +734,7 @@ function formatRoundNote(round, outcome, findings) {
   } else {
     for (let i = 0; i < list.length; i++) {
       const f = list[i] || {}
-      lines.push('- [' + (f.severity || 'concern') + '] ' + (f.concern || 'general') + ': ' + (f.what_fails || f.id || ''))
+      lines.push('- [' + (f.kind || 'finding') + '] ' + (f.concern || 'general') + ': ' + (f.what_fails || f.id || ''))
     }
   }
   return lines.join('\n')
@@ -849,7 +828,7 @@ function recordWontFixed(survivors, record, wontFixedTexts) {
   const dispositions = { ...record.dispositions, 'wont-fixed': 0 }
   for (let i = 0; i < closed.length; i++) {
     const count = rawFindingCount(closed[i])
-    dispositions[survivorDisposition(closed[i])] -= count
+    dispositions[findingDisposition(closed[i])] -= count
     dispositions['wont-fixed'] += count
   }
   // A correction names what became of the finding it came from.
@@ -859,7 +838,7 @@ function recordWontFixed(survivors, record, wontFixedTexts) {
     record: {
       ...record,
       dispositions: dispositions,
-      dropped: rankFindings(record.dropped.concat(closed.map((f) => ({ ...f, disposition: 'wont-fixed' })))),
+      dropped: record.dropped.concat(closed.map((f) => ({ ...f, disposition: 'wont-fixed' }))),
       corrections: record.corrections.map((c) =>
         isClosed(c.correctionOf) ? { ...c, correctionOf: { ...c.correctionOf, disposition: 'wont-fixed' } } : c
       ),
@@ -867,18 +846,19 @@ function recordWontFixed(survivors, record, wontFixedTexts) {
   }
 }
 
-// classifyRoundOutcome(round, survivors) — the round-outcome capper. EVERY
+// classifyRoundOutcome(round, survivors, prior) — the round-outcome capper. EVERY
 // round classifies from the FULL (wont-fix-suppressed but repeat-unfiltered)
-// survivor set via classifyPlanOutcome, exactly as an uncapped run would.
+// survivor set via classifyPlanOutcome, exactly as an uncapped run would. `prior` is
+// `priorRules`'s answer.
 //
 // ONE CHANNEL, ONE CLASSIFIER. The prior `{ round, findings }` state comes
 // solely from `unit.priorReviews` — the reviews already persisted on the
 // target, supplied by the caller — regardless of whether THIS pass sets
-// `persist`. There is no second, body-note-derived channel: `formatRoundNote`/
-// `parseRoundNotes` render/parse a human-readable audit note only and never
-// feed back into this function. This function, its input (the repeat-
+// `persist`. There is no second, body-note-derived channel: `formatRoundNote`
+// renders a human-readable audit note only and never
+// feeds back into this function. This function, its input (the repeat-
 // UNFILTERED survivor list), and the reporting-only rule on `partitionRepeats`
-// are the only path, so a repeat can never age a still-present blocking
+// are the only path, so a repeat can never age a still-present confirmed
 // finding out into a pass. `unit.priorReviews` absent (not merely empty) is a
 // SEPARATE signal — `roundUnknown`, computed and reported by `reviewUnit`,
 // not by this function — that this pass's round number could not actually be
@@ -889,10 +869,23 @@ function recordWontFixed(survivors, record, wontFixedTexts) {
 // that was genuinely fixed on the third pass still passes. The cap is an
 // anti-loop valve, not a penalty for having needed three rounds: escalating a
 // clean survivor list would send a human a plan with nothing left to decide.
-function classifyRoundOutcome(round, survivors) {
-  const base = classifyPlanOutcome(survivors)
+function classifyRoundOutcome(round, survivors, prior) {
+  const base = classifyPlanOutcome(survivors, prior)
   if (round >= 3 && base !== 'reviewed') return 'escalated'
   return base
+}
+
+// escalationCause(round, survivors, prior) — what an escalated unit leaves to a person:
+// `planEscalationReason`'s text, and the round when it is only the cap above that
+// escalated.
+function escalationCause(round, survivors, prior) {
+  const capped = classifyPlanOutcome(survivors, prior) === 'rework'
+  return [
+    capped ? 'review round ' + round + ' still found something to change, and no further round is run' : '',
+    planEscalationReason(survivors, prior),
+  ]
+    .filter((text) => text !== '')
+    .join('; ')
 }
 
 // `buildWontFixFetchPrompt`, `buildRoundNoteWritePrompt`,
@@ -937,7 +930,7 @@ function isTerminalPhaseStatus(status) {
 // skip clause, appended to the roadmap sweep's aggregate summary and final log
 // line by runPlanReviewDriver. Empty string when nothing was skipped, so a
 // sweep with no terminal phases renders byte-unchanged — following the same
-// discipline as formatUnitBudget/coverageSummaryClause. A skip must never be
+// discipline as coverageSummaryClause. A skip must never be
 // silent: this is the one place the human-visible surfaces name it; the same
 // list is also returned machine-readably as `result.skippedPhases`.
 function formatSkippedPhasesClause(skippedPhases) {
@@ -963,7 +956,8 @@ function formatSkippedPhasesClause(skippedPhases) {
 // `rdm ... show --numbered` (so a finder's `start_line`/`end_line` can only
 // ever name lines of the document the review is persisted on), and
 // `roadmapCommand`, an un-numbered `roadmap show --format json`, where a
-// parent roadmap exists and its `## Intent` is relevant — and the prior
+// parent roadmap exists and its `## Intent` is relevant, and `tagsCommand`, which
+// prints the item's tags — and the prior
 // reviews the caller supplied for the round channel. There is no body here to be empty, so the old fail-closed
 // "an unread plan must never be silently marked reviewed" branch has nothing
 // left to guard: an unreadable document now fails inside the reviewer that
@@ -992,6 +986,7 @@ function buildReviewUnits(parsed) {
         target: 'roadmap/' + parsed.roadmap,
         itemCommand: RDM + ' roadmap show ' + parsed.roadmap + PROJ + ' --numbered',
         roadmapCommand: null,
+        tagsCommand: RDM + ' roadmap show ' + parsed.roadmap + PROJ + ' --no-body',
         guidance: planGuidance(parsed, 'roadmap/' + parsed.roadmap),
       },
     ]
@@ -1015,6 +1010,7 @@ function buildReviewUnits(parsed) {
         target: phaseTarget,
         itemCommand: RDM + ' phase show ' + p.stem + ' --roadmap ' + parsed.roadmap + PROJ + ' --numbered',
         roadmapCommand: roadmapCommand,
+        tagsCommand: RDM + ' phase show ' + p.stem + ' --roadmap ' + parsed.roadmap + PROJ + ' --no-body',
         // Each phase unit binds the pin to ITS OWN target — never a shared or
         // wrong stem — so a roadmap sweep's phases each verify their own
         // checkout independently. The bare roadmap-body unit above gets none:
@@ -1047,29 +1043,12 @@ function buildReviewUnits(parsed) {
           : RDM + ' phase show ' + ident + ' --roadmap ' + parsed.roadmap + PROJ + ' --numbered',
         // A task has no parent roadmap, so no intent to inherit.
         roadmapCommand: isTask ? null : roadmapCommand,
+        tagsCommand: (isTask ? RDM + ' task show ' + ident : RDM + ' phase show ' + ident + ' --roadmap ' + parsed.roadmap) + PROJ + ' --no-body',
         sourceCommand: parsed.sourcePin ? planSourceCommand(unitTarget, parsed.sourcePin, RDM, PROJ) : null,
         guidance: planGuidance(parsed, unitTarget),
       },
     ],
   }
-}
-
-// formatUnitBudget(budget) — the visible per-unit refutation-budget clause,
-// appended to a unit's log line ONLY when the bound was actually hit. A unit
-// that stayed under budget logs a byte-unchanged line, so a bounded run can
-// never be mistaken for complete coverage and an unbounded one reads exactly as
-// it did before.
-function formatUnitBudget(budget) {
-  if (!budget || budget.hit !== true) return ''
-  return (
-    ' [review budget hit: ' +
-    budget.produced +
-    ' produced, ' +
-    budget.graded +
-    ' graded, ' +
-    budget.passedThroughBudget +
-    ' ungraded]'
-  )
 }
 
 // runPlanReviewDriver(args, deps) — the full plan-review orchestration.
@@ -1094,7 +1073,7 @@ function formatUnitBudget(budget) {
 //                         `effort` key on any call.
 //
 // Returns the structured result the caller reports:
-//   - implementation-plan: { kind, outcome, summary, findings, record } plus, with a
+//   - implementation-plan: { kind, outcome, reason, summary, findings, record } plus, with a
 //     `planSlug` and `persist` on, the `persistCommands`/`persistScript` ladder.
 //     A plan review that throws with a `planSlug` and `persist` on returns
 //     `outcome: 'escalated'` and its `failure`, with a ladder recording it.
@@ -1129,8 +1108,6 @@ async function runPlanReviewDriver(args, deps) {
   if (parsed.verifyEffort) _verifyEffort = parsed.verifyEffort
   if (parsed.consolidateModel) _consolidateModel = parsed.consolidateModel
   if (parsed.consolidateEffort) _consolidateEffort = parsed.consolidateEffort
-  // Already validated by parsePlanArgs via the review core's single validator.
-  const maxRefutations = parsed.maxRefutations
   const reviewers = parsed.reviewers
   const persist = parsed.persist
   const persistOn = !!persist
@@ -1143,22 +1120,37 @@ async function runPlanReviewDriver(args, deps) {
   // already dismissed is re-reported rather than a live one being hidden.
   const wontFixedTexts = Array.isArray(parsed.wontFixedTexts) ? parsed.wontFixedTexts : []
 
-  // planPersistCommands(persistTarget, outcome, survivors, failure, guidance, record) — THE ONE WRITER that
+  // What every review of this run is given, whatever its document.
+  const shared = {
+    rules: parsed.rules,
+    rdmBin: parsed.rdmBin,
+    projectFlag: projectFlag(parsed),
+    reviewers: reviewers,
+    findModel: _findModel,
+    verifyModel: _verifyModel,
+    findEffort: _findEffort,
+    verifyEffort: _verifyEffort,
+    consolidateModel: _consolidateModel,
+    consolidateEffort: _consolidateEffort,
+  }
+
+  // planPersistCommands(persistTarget, outcome, survivors, why, guidance, record) — THE ONE WRITER that
   // turns a plan-mode verdict into the exact command ladder recording it as a
   // REAL rdm review, so an agent's review is the same artifact a human's is. It
   // RUNS NOTHING: the ladder is returned on the unit result and the orchestrator
   // pastes it into Bash. A writer that throws (an unrepresentable target) logs
   // and yields null, leaving the outcome exactly as it was — a
   // review that could not be DESCRIBED is a lost audit trail, never a changed
-  // verdict. A `failure` (a unit or plan review that threw) is recorded on the
-  // review — in its summary and one whole-document comment, verbatim.
+  // verdict. `why` says why a review escalated and is recorded on it, in its summary
+  // and one whole-document comment: `{ failure }`, the text of a unit or plan review
+  // that threw, verbatim, or `{ cause }`, what a finished one leaves to a person.
   // `guidance` (`guidanceRecord`) is what the review records it was judged by; a
   // failed review has none. `record` is the account of every finding the review
   // produced (`recordWontFixed`'s), which a failed review has none of either.
-  function planPersistCommands(persistTarget, outcome, survivors, failure, guidance, record) {
+  function planPersistCommands(persistTarget, outcome, survivors, why, guidance, record) {
     try {
       return persistReviewCommands(
-        { mode: 'plan', outcome: outcome, survivors: survivors, ...(failure ? { failure: failure } : {}), ...(record ? { record: record } : {}) },
+        { mode: 'plan', outcome: outcome, survivors: survivors, ...why, ...(record ? { record: record } : {}) },
         persistTarget,
         { rdmBin: parsed.rdmBin, project: parsed.project },
         guidance ? { guidance: guidance } : undefined
@@ -1179,29 +1171,21 @@ async function runPlanReviewDriver(args, deps) {
   // already resolved wont-fix, read the unit's prior round off the reviews the
   // caller supplied, and classify with the round cap.
   async function reviewUnit(unit) {
-    // `acTable` is always null in plan mode and is discarded. `budget` describes
-    // the PIPELINE, not this unit's final reported findings — recordWontFixed
-    // runs after it and may drop a survivor that consumed budget.
-    const { survivors: rawSurvivors, budget, coverage, record: rawRecord } = await runPlanReview({
+    // `acTable` is always null in plan mode and is discarded.
+    const { survivors: rawSurvivors, consolidation, coverage, record: rawRecord } = await runPlanReview({
+      ...shared,
       target: unit.target,
       itemCommand: unit.itemCommand,
       roadmapCommand: unit.roadmapCommand,
       sourceCommand: unit.sourceCommand,
+      tagsCommand: unit.tagsCommand,
       guidance: unit.guidance,
-      reviewers: reviewers,
       // The unit's own document kind selects its default reviewer set, so a
       // sweep reviews the roadmap body and each phase against the item-document
       // rubric's own rows. `intentRecorded` is stated only for a unit that HAS
       // a parent roadmap — a phase, single or in a sweep.
       targetKind: unit.kind,
       intentRecorded: unit.kind === 'phase' && parsed.intentRecorded === true,
-      maxRefutations: maxRefutations,
-      findModel: _findModel,
-      verifyModel: _verifyModel,
-      findEffort: _findEffort,
-      verifyEffort: _verifyEffort,
-      consolidateModel: _consolidateModel,
-      consolidateEffort: _consolidateEffort,
     })
     const { survivors, record } = recordWontFixed(rawSurvivors, rawRecord, wontFixedTexts)
     // `roundUnknown` distinguishes a caller who supplied no `priorReviews` at
@@ -1215,17 +1199,19 @@ async function runPlanReviewDriver(args, deps) {
     const roundUnknown = !Array.isArray(unit.priorReviews)
     const prior = { round: priorRoundFromReviews(unit.priorReviews), findings: priorFindingsFromReviews(unit.priorReviews) }
     const round = prior.round + 1
-    const outcome = classifyRoundOutcome(round, survivors)
+    const rulesBefore = priorRules(unit.priorReviews)
+    const outcome = classifyRoundOutcome(round, survivors, rulesBefore)
     const partition = partitionRepeats(survivors, prior.findings)
     return {
       unit: unit,
       survivors: survivors,
       outcome: outcome,
+      cause: outcome === 'escalated' ? escalationCause(round, survivors, rulesBefore) : '',
       round: round,
       roundUnknown: roundUnknown,
       newlyReported: partition.fresh,
       repeats: partition.repeats,
-      budget: budget || null,
+      consolidation: consolidation || null,
       coverage: coverage || null,
       record: record,
       // A reviewer that did not participate is named in the SUMMARY STRING, not
@@ -1270,10 +1256,13 @@ async function runPlanReviewDriver(args, deps) {
       : parsed.roadmap && parsed.phase
       ? parsed.rdmBin + ' phase show ' + parsed.phase + ' --roadmap ' + parsed.roadmap + projectFlag(parsed) + ' --format json'
       : null
+    // An implementation plan has no tags of its own; the item it implements does.
+    const tagsCommand = implementsCommand ? implementsCommand.replace(/ --format json$/, ' --no-body') : null
     const guidance = planGuidance(parsed, slug ? planTarget : null)
     let planReview
     try {
       planReview = await runPlanReview({
+        ...shared,
         target: planTarget,
         // The graded plan is read LINE-NUMBERED, like every unit's own
         // document: `plan show --numbered`, or `cat -n` for a free-form file
@@ -1288,16 +1277,9 @@ async function runPlanReviewDriver(args, deps) {
           : null,
         implementsCommand: implementsCommand,
         sourceCommand: sourceCommand,
+        tagsCommand: tagsCommand,
         guidance: guidance,
-        reviewers: reviewers,
         targetKind: 'implementation-plan',
-        maxRefutations: maxRefutations,
-        findModel: _findModel,
-        verifyModel: _verifyModel,
-        findEffort: _findEffort,
-        verifyEffort: _verifyEffort,
-        consolidateModel: _consolidateModel,
-        consolidateEffort: _consolidateEffort,
       })
     } catch (e) {
       // A FAILED PLAN REVIEW IS RECORDED when there is a target to record it
@@ -1314,25 +1296,28 @@ async function runPlanReviewDriver(args, deps) {
         summary: 'plan review failed: ' + failure,
         findings: [],
       }
-      const failedLadder = planPersistCommands('plan/' + slug, 'escalated', [], failure)
+      const failedLadder = planPersistCommands('plan/' + slug, 'escalated', [], { failure: failure })
       if (failedLadder) {
         failedResult.persistCommands = failedLadder
         failedResult.persistScript = failedLadder.join('\n')
       }
       return failedResult
     }
-    const { survivors: rawSurvivors, budget, coverage, record: rawRecord } = planReview
+    const { survivors: rawSurvivors, consolidation, coverage, record: rawRecord } = planReview
     const { survivors, record } = recordWontFixed(rawSurvivors, rawRecord, wontFixedTexts)
     // classifyPlanOutcome, NOT classifyRoundOutcome: the round cap stays out of
     // this mode, where the bound is the orchestrator's own revise budget.
-    const outcome = classifyPlanOutcome(survivors)
+    const rulesBefore = priorRules(parsed.priorReviews)
+    const outcome = classifyPlanOutcome(survivors, rulesBefore)
+    const cause = outcome === 'escalated' ? planEscalationReason(survivors, rulesBefore) : ''
     const planSummary = summarizeFindings(survivors) + coverageSummaryClause(buildReviewCoverage([coverage], null))
-    _log('plan-review (implementation-plan): ' + outcome + ' — ' + planSummary + formatUnitBudget(budget))
+    _log('plan-review (implementation-plan): ' + outcome + ' — ' + planSummary)
     const planResult = {
       kind: 'implementation-plan',
       outcome: outcome,
+      reason: cause ? gateFor('plan', outcome).reasonPrefix + ' ' + cause : '',
       summary: planSummary,
-      budget: budget || null,
+      consolidation: consolidation || null,
       coverage: coverage || null,
       findings: survivors,
       // Returned, not only persisted: a plan in a file has no target to persist
@@ -1346,7 +1331,7 @@ async function runPlanReviewDriver(args, deps) {
     if (slug) planResult.planSlug = slug
     if (file) planResult.planFile = file
     if (slug && persistOn) {
-      const ladder = planPersistCommands('plan/' + slug, outcome, survivors, null, guidanceRecord(guidance, coverage), record)
+      const ladder = planPersistCommands('plan/' + slug, outcome, survivors, { cause: cause }, guidanceRecord(guidance, coverage), record)
       if (ladder) {
         planResult.persistCommands = ladder
         planResult.persistScript = ladder.join('\n')
@@ -1392,7 +1377,7 @@ async function runPlanReviewDriver(args, deps) {
       _log('plan-review (' + ident + '): the review produced no result — this unit was NOT reviewed')
       if (persistOn && u) {
         const failure = r && r.error ? r.error : 'the review produced no result'
-        const ladder = planPersistCommands(persistTargetFor(u, persist, units.length), 'escalated', [], failure)
+        const ladder = planPersistCommands(persistTargetFor(u, persist, units.length), 'escalated', [], { failure: failure })
         const entry = { kind: u.kind, ident: u.ident, failure: failure }
         if (ladder) {
           entry.persistCommands = ladder
@@ -1407,12 +1392,11 @@ async function runPlanReviewDriver(args, deps) {
 
     // The persist ladder for this unit, BUILT and returned, never run.
     const unitPersist = persistOn
-      ? planPersistCommands(persistTargetFor(u, persist, units.length), r.outcome, r.survivors, null, guidanceRecord(u.guidance, r.coverage), r.record)
+      ? planPersistCommands(persistTargetFor(u, persist, units.length), r.outcome, r.survivors, { cause: r.cause }, guidanceRecord(u.guidance, r.coverage), r.record)
       : null
 
-    // `reason` derives from the UNDECORATED summary: only `escalated` carries a
-    // reasonPrefix in plan mode.
-    const reason = gate.reasonPrefix ? gate.reasonPrefix + ' ' + r.summary : ''
+    // Only `escalated` carries a reasonPrefix in plan mode.
+    const reason = gate.reasonPrefix ? gate.reasonPrefix + ' ' + r.cause : ''
     const reportedUnit = {
       kind: u.kind,
       ident: u.ident,
@@ -1425,7 +1409,7 @@ async function runPlanReviewDriver(args, deps) {
       status: gate.status,
       reason: reason,
       summary: r.summary,
-      budget: r.budget || null,
+      consolidation: r.consolidation || null,
       coverage: r.coverage || null,
       findings: r.survivors,
       record: r.record,
@@ -1446,7 +1430,7 @@ async function runPlanReviewDriver(args, deps) {
     // r.summary) → round-unknown clause.
     reportedUnit.summary = r.summary + roundUnknownClause(reportedUnit)
     reported.push(reportedUnit)
-    _log('plan-review (' + u.kind + '/' + u.ident + '): ' + r.outcome + ' — ' + reportedUnit.summary + formatUnitBudget(r.budget))
+    _log('plan-review (' + u.kind + '/' + u.ident + '): ' + r.outcome + ' — ' + reportedUnit.summary)
   }
 
   const skippedClause = formatSkippedPhasesClause(skippedPhases)
@@ -1469,8 +1453,9 @@ async function runPlanReviewDriver(args, deps) {
   if (kind !== 'roadmap' && reported.length === 1) {
     // Flatten a single phase/task target onto the top-level result.
     result.outcome = reported[0].outcome
+    result.reason = reported[0].reason
     result.summary = reported[0].summary + failedClause
-    result.budget = reported[0].budget
+    result.consolidation = reported[0].consolidation
     result.coverage = reported[0].coverage
     result.findings = reported[0].findings
     result.record = reported[0].record
@@ -1524,7 +1509,7 @@ export {
   persistTargetFor,
   priorRoundFromReviews,
   priorFindingsFromReviews,
-  parseRoundNotes,
+  priorRules,
   formatRoundNote,
   findingSignature,
   partitionRepeats,
@@ -1532,7 +1517,6 @@ export {
   recordWontFixed,
   wontFixOverlapMatches,
   classifyRoundOutcome,
-  formatUnitBudget,
   TERMINAL_PHASE_STATUSES,
   isTerminalPhaseStatus,
   formatSkippedPhasesClause,

@@ -247,7 +247,7 @@ prompt_from = "manifest"
 image = "rdm"
 [[arm]]
 base = "full-lane"
-sweep = { setting = "config.max_refutations", values = [0] }
+sweep = { setting = "dispatch.max_plan_revise", values = [0] }
 [[arm]]
 name = "gated"
 base = "full-lane"
@@ -270,8 +270,7 @@ config.dispatch.verify = "pytest -x"
         let base = env("full-lane");
         assert!(base.get("RDM_SCBENCH_CONFIG").is_none(), "{base}");
         assert_eq!(base["RDM_SCBENCH_VERIFY"], json!("pytest -q"));
-        let swept = env("full-lane.max_refutations-0");
-        assert_eq!(swept["RDM_SCBENCH_CONFIG"], json!("max_refutations=0"));
+        let swept = env("full-lane.max_plan_revise-0");
         assert_eq!(swept["RDM_SCBENCH_VERIFY"], json!("pytest -q"));
         let gated = env("gated");
         assert_eq!(gated["RDM_SCBENCH_VERIFY"], json!("pytest -x"));

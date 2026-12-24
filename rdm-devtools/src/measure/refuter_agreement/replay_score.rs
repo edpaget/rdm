@@ -2134,10 +2134,7 @@ mod tests {
         ];
         let fractions = super::super::replay::parse_fractions(&[]).unwrap_or_default();
         let sel =
-            super::super::replay::select(&items, Some(&labels), &fractions, 1.0, 0, &mut |_| {
-                Ok(false)
-            })
-            .unwrap_or_else(|e| panic!("{e}"));
+            super::super::replay::select(&items, Some(&labels), &fractions, 1.0, 0, &|_| false);
         let weights: Vec<f64> = sel.selected.iter().map(ReplayItem::weight).collect();
         assert_eq!(weights, [2.0, 2.0, 1.0, 1.0]);
         // Arm A refutes ref-1 only; B refutes nothing. Three replicates each.

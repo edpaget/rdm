@@ -112,40 +112,10 @@ export function createReviewWorktree(ctx, {head}) {
   };
 }
 
-/**
- * Is the review whole? In a code review a claim nobody could check is an
- * `escalated` result, not an incomplete one, and there is no budget.
- */
+/** Is the review whole? A claim nobody could check is an `escalated` result, not an incomplete one. */
 function requireComplete(result, code = false) {
   const acSelected = code && result.coverage?.selected?.includes('ac');
-  if (result.coverage?.complete !== true || (!code && (result.budget?.passedThroughBudget > 0 || result.budget?.refuterErrors > 0)) || (acSelected && !result.acTable?.length)) throw new Error('Review incomplete: missing coverage, AC evidence, or independent refutation');
-}
-
-/**
- * Resolve the per-run refutation budget of a plan review. The spec's
- * `maxRefutations` is this runtime's payload layer and wins outright. Otherwise
- * ONE `rdm config get max_refutations --raw --project <identity project>`
- * applies env > [projects.<project>] > repo > global (`config --project` is
- * never taken from RDM_PROJECT, so the project is passed explicitly):
- * every rdm child's env is rebuilt without the host's RDM_* variables, so a
- * non-blank host RDM_MAX_REFUTATIONS is forwarded into that one child
- * explicitly (a blank one is unset and falls through to config). `config get`
- * applies the engine's own grammar, so a malformed override fails that read
- * before any agent runs; a payload value is passed down unparsed and the
- * engine's resolveRefutationBudget refuses a malformed one. Returns undefined
- * when nothing is set, so the engine default applies.
- */
-async function resolveRefutationBudgetLayer(ctx, spec) {
-  if (spec.maxRefutations !== undefined && spec.maxRefutations !== null) {
-    ctx.record('refutation-budget',{layer:'payload',value:spec.maxRefutations});
-    return spec.maxRefutations;
-  }
-  const hostValue = process.env.RDM_MAX_REFUTATIONS;
-  const envForwarded = typeof hostValue === 'string' && hostValue.trim() !== '';
-  const raw = (await ctx.rdm(['config','get','max_refutations','--raw','--project',ctx.identity.project],{env:envForwarded ? {RDM_MAX_REFUTATIONS:hostValue} : {}})).trim();
-  const value = raw === '' ? undefined : raw;
-  ctx.record('refutation-budget',{layer:value === undefined ? 'default' : 'config-get',envForwarded,value:value ?? null});
-  return value;
+  if (result.coverage?.complete !== true || (acSelected && !result.acTable?.length)) throw new Error('Review incomplete: missing coverage or AC evidence');
 }
 
 function reviewerSelection(mode, reviewers) {
@@ -159,9 +129,16 @@ function slug(value, name) {
   return value;
 }
 
-/** Review the exact arbitrary implementation-plan snapshot, report only. */
-export async function reviewPlan(ctx, spec, deps, models, maxRefutations) {
+/**
+ * Review the exact arbitrary implementation-plan snapshot, report only.
+ *
+ * `spec.priorReviews` is the parsed `rdm review list --on plan/<slug> --format json` of
+ * the plan the file holds. A rule that its last review confirmed too, or that the
+ * planner disputed, then escalates. Without it every review is a first round.
+ */
+export async function reviewPlan(ctx, spec, deps, models) {
   const reviewers = reviewerSelection('plan', spec.reviewers);
+  if (spec.priorReviews !== undefined && !Array.isArray(spec.priorReviews)) throw new Error('priorReviews must be an array of reviews');
   if (typeof spec.planFile !== 'string' || !path.isAbsolute(spec.planFile)) throw new Error('Absolute implementation planFile required');
   const planText = fs.readFileSync(spec.planFile,'utf8');
   if (!planText.trim()) throw new Error('Implementation plan is empty');
@@ -181,13 +158,14 @@ export async function reviewPlan(ctx, spec, deps, models, maxRefutations) {
   } else if (spec.base !== undefined || spec.head !== undefined) {
     throw new Error('Plan source revisions require an explicit item');
   }
+  const rules = await reviewRules(ctx,'plan',pin.base);
   // The PATH, not the text. An identifier crosses the engine boundary and each
   // reviewer reads the file itself from the `cat` its prompt names; the snapshot
   // hash above and the re-read below still pin the exact bytes that were graded.
   const result = await runPlanReviewDriver({implementationPlan:true,planFile:spec.planFile,
-    reviewers, roadmap, ...pin, rdmBin:shellQuote(ctx.identity.rdmBin ?? 'rdm'), project:ctx.identity.project,
+    reviewers, roadmap, rules, priorReviews:spec.priorReviews, ...pin, rdmBin:shellQuote(ctx.identity.rdmBin ?? 'rdm'), project:ctx.identity.project,
     findModel:models['review-find']?.model,verifyModel:models['review-verify']?.model,
-    consolidateModel:models['review-consolidate']?.model,...(maxRefutations === undefined ? {} : {maxRefutations})},
+    consolidateModel:models['review-consolidate']?.model},
     {...deps,runPlanReview:buildReviewPipeline('plan',deps)});
   if (fs.readFileSync(spec.planFile,'utf8') !== planText) throw new Error('Implementation plan changed during review');
   if (item && (safeGit(pin.source,['rev-parse','HEAD']) !== pin.expectedHead ||
@@ -220,13 +198,13 @@ async function readApprovedPlan(ctx, planSlug, item, itemData) {
 }
 
 /**
- * The project's review rules as they were at `base`, for the kind of the rule a
- * violation cites. A list that cannot be read leaves every kind undeclared, so no
- * broken rule holds the work back; the failure is in the journal.
+ * The project's rules for `stage`, for the kind of the rule a violation cites, as they
+ * were at `at`, or at the head of the project's default branch. A list that cannot be
+ * read leaves every kind undeclared; the failure is in the journal.
  */
-async function reviewRules(ctx, base) {
+async function reviewRules(ctx, stage, at) {
   try {
-    const {documents} = await ctx.rdm(['guidance','list','--stage','review','--at',base,'--project',ctx.identity.project,'--format','json'],{json:true});
+    const {documents} = await ctx.rdm(['guidance','list','--stage',stage,...(at ? ['--at',at] : []),'--project',ctx.identity.project,'--format','json'],{json:true});
     return documents.map(({path,kind}) => ({path,kind}));
   } catch (error) {
     ctx.record('review-rules-unavailable',{message:error.message});
@@ -242,7 +220,7 @@ async function reviewRules(ctx, base) {
  * `deps.worktree` or else a worktree made here. Otherwise neither is used, every
  * defect claim is `could-not-run`, and the result says why in `reason`.
  */
-export async function reviewCode(ctx, spec, {worktree, ...deps}, models, tier, initialItem) {
+export async function reviewCode(ctx, spec, {worktree, ...deps}, models, initialItem) {
   const reviewers = reviewerSelection('code', spec.reviewers);
   const root=ctx.identity.sourceDir;
   clean(root);
@@ -264,14 +242,14 @@ export async function reviewCode(ctx, spec, {worktree, ...deps}, models, tier, i
   // The review-stage guidance that applies to the reviewed range, as it was at its base.
   const guidance = {rdm:shellQuote(ctx.identity.rdmBin ?? 'rdm'),project:` --project ${shellQuote(ctx.identity.project)}`,stage:'review',path:root,base,head};
   const execution = spec.executeReproductions === true ? {worktree:worktree ?? createReviewWorktree(ctx,{head})} : {noWorktreeReason:NOT_OPTED_IN};
-  const rules = await reviewRules(ctx,base);
+  const rules = await reviewRules(ctx,'review',base);
   const result=await buildReviewPipeline('code',{...deps,...execution})({target,reviewers,planCommand,guidance,rules,findModel:models['review-find']?.model,verifyModel:models['review-verify']?.model,consolidateModel:models['review-consolidate']?.model});
   clean(root);
   if (safeGit(root,['rev-parse','HEAD']) !== head || (item && JSON.stringify(await readItem(ctx,spec.item)) !== JSON.stringify(item))) throw new Error('Review target changed during review');
   if (plan && JSON.stringify(await readApprovedPlan(ctx,spec.planSlug,spec.item,item)) !== JSON.stringify(plan)) throw new Error('Approved plan changed during review');
   requireComplete(result,true);
-  const outcome=classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable,tier});
-  return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason:`nobody could check ${uncheckedClaims(result.survivors)}`} : {})};
+  const outcome=classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable});
+  return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason:`nobody could check ${uncheckedClaims(result.survivors,'code')}`} : {})};
 }
 
 /** Run an explicitly authorized operation, writing durable evidence but no review gates. */
@@ -301,8 +279,8 @@ export async function runRuntime(spec) {
     const parallel=ts=>boundedParallel(ts,concurrency);
     const deps={agent,parallel,log:message=>ctx.record('canonical-log',{message}),pipeline:async(xs,...stages)=>parallel(xs.map(x=>async()=>{for(const s of stages)x=await s(x);return x;}))};
     let result;
-    if(spec.operation==='plan-review')result=await reviewPlan(ctx,spec,deps,models,await resolveRefutationBudgetLayer(ctx,spec));
-    if(spec.operation==='code-review')result=await reviewCode(ctx,spec,deps,models,tier ?? models['review-find'].tier,item);
+    if(spec.operation==='plan-review')result=await reviewPlan(ctx,spec,deps,models);
+    if(spec.operation==='code-review')result=await reviewCode(ctx,spec,deps,models,item);
     if(spec.operation==='estimate')result=await runEstimate({ctx,roadmap:spec.roadmap,apply:spec.apply===true,agent});
     if (signal.aborted) throw new Error('Codex runtime cancelled');
     return ctx.finish({operation:spec.operation,reportOnly:spec.operation!=='estimate'||spec.apply!==true,result});

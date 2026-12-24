@@ -495,7 +495,7 @@ fn decided(js: &mut Js, out: &Value) -> Result<Value, Failure> {
     }
     let survivors = out["survivors"].clone();
     let evidence = json!({
-        "coverage": out["coverage"], "budget": out["budget"],
+        "coverage": out["coverage"],
         "acTable": out["acTable"], "survivors": survivors,
     });
     let complete = js.call("reviewEvidenceComplete", vec![evidence.clone()])?;
@@ -511,7 +511,7 @@ fn decided(js: &mut Js, out: &Value) -> Result<Value, Failure> {
         .map(|a| a.iter().map(|f| f["id"].clone()).collect())
         .unwrap_or_default();
     Ok(json!({
-        "ids": ids, "acTable": out["acTable"], "budget": out["budget"],
+        "ids": ids, "acTable": out["acTable"], "consolidation": out["consolidation"],
         "coverage": coverage, "complete": complete, "outcome": outcome,
     }))
 }

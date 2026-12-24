@@ -4174,7 +4174,7 @@ fn problems_filter_run_then_report_covers_only_xjq() {
     assert!(md.contains("- problems: `xjq` (--problems)"), "{md}");
 }
 
-/// A full-lane base, a named `dispatch` variant and a `config.max_refutations`
+/// A full-lane base, a named `dispatch` variant and a `dispatch.max_plan_revise`
 /// sweep of it.
 const VARIANT_ARMS: &str = r#"
 [[arm]]
@@ -4184,7 +4184,7 @@ dispatch = { models = "fable", max_code_rework = 0 }
 
 [[arm]]
 base = "full-lane"
-sweep = { setting = "config.max_refutations", values = [0, 2] }
+sweep = { setting = "dispatch.max_plan_revise", values = [0, 2] }
 "#;
 
 fn plan_arm<'a>(plan: &'a Value, name: &str) -> &'a Value {
@@ -4203,8 +4203,8 @@ fn dry_run_lists_every_generated_arm_with_its_resolved_overrides() {
     let plan = json(&ok(&b.run(&["--dry-run"])));
     let generated = [
         "full-lane-fable",
-        "full-lane.max_refutations-0",
-        "full-lane.max_refutations-2",
+        "full-lane.max_plan_revise-0",
+        "full-lane.max_plan_revise-2",
     ];
     assert_eq!(
         plan["selected_arms"],
@@ -4221,7 +4221,10 @@ fn dry_run_lists_every_generated_arm_with_its_resolved_overrides() {
     let manifest_arms = plan["manifest"]["arm"].as_array().expect("manifest arms");
     assert_eq!(manifest_arms[3]["base"], "full-lane");
     assert_eq!(manifest_arms[3]["dispatch"]["models"], "fable");
-    assert_eq!(manifest_arms[4]["config"], json!({ "max_refutations": 0 }));
+    assert_eq!(
+        manifest_arms[4]["dispatch"],
+        json!({ "max_plan_revise": 0 })
+    );
 
     let base = plan_arm(&plan, "full-lane");
     assert_eq!(base["base"], Value::Null);
@@ -4260,16 +4263,17 @@ fn dry_run_lists_every_generated_arm_with_its_resolved_overrides() {
     );
 
     for n in [0, 2] {
-        let name = format!("full-lane.max_refutations-{n}");
+        let name = format!("full-lane.max_plan_revise-{n}");
         let arm = plan_arm(&plan, &name);
         assert_eq!(arm["base"], "full-lane");
         assert_eq!(
-            arm["overrides"]["config"],
-            json!({ "max_refutations": n.to_string() })
+            arm["overrides"]["dispatch"],
+            json!({ "max_plan_revise": n })
         );
-        assert_eq!(
-            arm["agent_config"]["env"]["RDM_SCBENCH_CONFIG"],
-            format!("max_refutations={n}")
+        let prompt = arm["prompt"].as_str().expect("swept prompt");
+        assert!(
+            prompt.contains(&format!("--project bench --max-plan-revise {n}`")),
+            "{prompt}"
         );
         assert_eq!(
             arm["agent_config"]["env"]["RDM_SCBENCH_VERIFY"],
@@ -4292,11 +4296,11 @@ fn run_arms_selects_a_generated_arm() {
     let plan = json(&ok(&b.run(&[
         "--dry-run",
         "--arms",
-        "full-lane.max_refutations-0",
+        "full-lane.max_plan_revise-0",
     ])));
     assert_eq!(
         plan["selected_arms"],
-        json!(["full-lane.max_refutations-0"])
+        json!(["full-lane.max_plan_revise-0"])
     );
 }
 
@@ -4352,7 +4356,7 @@ fn a_variant_run_records_its_overrides_and_each_checkpoints_resolved_rdm_config(
 [[arm]]
 name = "fl0"
 base = "full-lane"
-config = { max_refutations = 0, dispatch = { verify = "pytest -x" } }
+config = { dispatch = { verify = "pytest -x" } }
 "#,
         ..full_lane_spec()
     });
@@ -4362,7 +4366,6 @@ config = { max_refutations = 0, dispatch = { verify = "pytest -x" } }
     {
         use rdm_kernel::store::Store;
         let mut config = rdm_core::io::load_config(&mv.store).expect("rdm.toml");
-        config.max_refutations = Some(0);
         config.dispatch = Some(rdm_core::config::DispatchConfig {
             verify: Some("pytest -x".to_owned()),
         });
@@ -4401,11 +4404,7 @@ config = { max_refutations = 0, dispatch = { verify = "pytest -x" } }
     assert_eq!(arm["verify"], "pytest -x");
     assert_eq!(
         arm["overrides"]["config"],
-        json!({ "dispatch.verify": "pytest -x", "max_refutations": "0" })
-    );
-    assert_eq!(
-        arm["agent_config"]["env"]["RDM_SCBENCH_CONFIG"],
-        "max_refutations=0"
+        json!({ "dispatch.verify": "pytest -x" })
     );
     assert_eq!(
         arm["agent_config"]["env"]["RDM_SCBENCH_VERIFY"],
@@ -4420,7 +4419,6 @@ config = { max_refutations = 0, dispatch = { verify = "pytest -x" } }
             c["rdm_config"],
             json!({
                 "dispatch.verify": { "value": "pytest -x", "source": "repo config" },
-                "max_refutations": { "value": "0", "source": "repo config" },
             }),
             "{c}"
         );
@@ -4633,8 +4631,7 @@ fn committed_plan_floor_arms_load_and_set_their_models_tables() {
             .expect("RDM_SCBENCH_MODELS is TOML");
         let want: toml::Table = want.parse().expect("expected TOML");
         assert_eq!(models, want, "{name}");
-        // No dispatch flags: the revise, rework and refutation budgets are
-        // full-lane's own.
+        // No dispatch flags: the revise and rework budgets are full-lane's own.
         assert_eq!(arm["overrides"]["dispatch"], json!({}), "{name}");
         assert_eq!(
             arm["overrides"]["config"], lane_arm["overrides"]["config"],

@@ -752,7 +752,7 @@ does not matter: the comment's status is the decision.
 A `wont-fix` comment without a reply, or with a blank one, is not listed either:
 nothing says why it was closed, so there is no decision to repeat. The review
 pipeline closes that way the findings it recorded but did not act on, because a
-refuter found them untrue or they scored below a plan review's confidence floor.
+refuter did not find what they claim.
 
 **Which reviews are the item's.** A change review belongs to the item whose
 implementation plan it records in `implements`. Every plan of the item counts,

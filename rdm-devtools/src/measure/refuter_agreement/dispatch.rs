@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde_json::Value;
 
+use super::extract::match_brace;
 use crate::measure::jsjson::{JsValue, obj};
-use crate::measure::refuter_severity::extract::match_brace;
 use crate::measure::sidecar::{read_text, transcript_entries, truthy};
 
 /// The project-slug directory name Claude Code uses for a working directory
@@ -91,11 +91,7 @@ pub(crate) fn usage_of(body: &Value) -> JsValue {
     let u = body.get("usage");
     let n = |k: &str| -> JsValue {
         let v = u.and_then(|u| u.get(k));
-        JsValue::Number(if truthy(v) {
-            crate::measure::refuter_severity::doc::num(v)
-        } else {
-            0.0
-        })
+        JsValue::Number(if truthy(v) { super::audit::num(v) } else { 0.0 })
     };
     obj([
         ("output", n("output_tokens")),

@@ -119,7 +119,7 @@ diff is a visible choice rather than an error. State which reviewers you selecte
 
 `rdmBin` is optional and defaults to a plain `rdm` on `PATH` when omitted; an explicitly passed value always wins verbatim. Pass the same rdm executable you use for every command in this skill: the value following `--rdm-bin` in `$ARGUMENTS` when given, else `$RDM_BIN` if set, else a plain `rdm` on `PATH`. Likewise `project` is the supplied `--project`, else the project this skill's commands already name. In this repo that is `./target/debug/rdm` — which `.mise.toml` also exports as `RDM_BIN` — per the development-build rule; see `docs/workflow-schemas.md` § "Environment args: `rdmBin` and `project`" for the canonical resolution order. `project` is optional and applies only to project-scoped subcommands.
 
-Always pass `gate: false` (or omit `gate`) — this skill owns the gate (step 5 below), never the workflow's own mechanical status-persist path, which is reserved for headless/ad hoc callers. The workflow returns the dispatch-shaped OUTCOME: `{ roadmap, phase, outcome, status, writesCompletion, summary, reason, findings }` (or `{ task, ... }`), with `source`, `acTable`, `reviewCoverage`, `reviewBudget`, `outcome` ∈ `reviewed | rework | escalated`, and `findings` already ranked survivors. Missing required dimensions and invalid or absent AC results escalate, and so does a claim that could have held the work back and that nobody could check (`could-not-run`), unless something else already makes the outcome `rework`; only a complete latest attempt can approve. Treat this as the one canonical review pass — do not additionally dispatch your own finder/refuter agents.
+Always pass `gate: false` (or omit `gate`) — this skill owns the gate (step 5 below), never the workflow's own mechanical status-persist path, which is reserved for headless/ad hoc callers. The workflow returns the dispatch-shaped OUTCOME: `{ roadmap, phase, outcome, status, writesCompletion, summary, reason, findings }` (or `{ task, ... }`), with `source`, `acTable`, `reviewCoverage`, `reviewConsolidation`, `outcome` ∈ `reviewed | rework | escalated`, and `findings` already ranked survivors. Missing required dimensions and invalid or absent AC results escalate, and so does a claim that could have held the work back and that nobody could check (`could-not-run`), unless something else already makes the outcome `rework`; only a complete latest attempt can approve. Treat this as the one canonical review pass — do not additionally dispatch your own finder/refuter agents.
 
 ### 3. Report
 
@@ -183,9 +183,9 @@ When in doubt, include the reviewer: a spurious agent that finds nothing is
 cheaper than a missed defect. State which reviewers you ran, and why, in the
 report.
 
-**Kinds of finding.** A code finding has no severity and no confidence. It is
-one of four kinds, each with the evidence a second agent needs to check the
-claim, and only a checked claim holds the work back:
+**Kinds of finding.** A finding has no severity and no confidence. It is one of
+four kinds, each with the evidence a second agent needs to check the claim, and
+only a checked claim holds the work back:
 
 | Kind | What the reviewer shows | Once confirmed |
 |---|---|---|
@@ -416,11 +416,11 @@ group the findings that describe the **same underlying problem** — one fix
 would resolve every member. Sharing a file, a location or a theme is not
 enough; when unsure, keep findings separate. A group is then split by kind, and
 violations by rule as well, so a merge can never turn an observation into
-something that holds the work back. The earliest member represents the unit. A
-merged defect carries every member's reproduction and is confirmed when one of
-them shows the failure. The unit's persisted comment names the contributing
-dimensions, the member finding ids and the reason they were grouped, so a merge
-is always reviewable.
+something that holds the work back. The earliest member represents the unit.
+A merged defect carries every member's reproduction and is confirmed when one of
+them shows the failure.
+The unit's persisted comment names the contributing dimensions, the member
+finding ids and the reason they were grouped, so a merge is always reviewable.
 
 ### Check — a FRESH refuter for every claim, never its author
 
@@ -563,7 +563,7 @@ Report first, then act. A finding's `disposition` says how to handle it:
   is worth keeping, otherwise skip it and state why. An observation must never
   evaporate into a skip reason just because nobody checked it.
 - **`could-not-run`** — nobody could check the claim. Report it as unverified,
-  with its reproduction and the reason, and neither fix nor file it as a
+  with its evidence and the reason, and neither fix nor file it as a
   confirmed defect: a person decides.
 - A finding that cites a **premise** (`premise: { document, anchor }`) is recorded
   and left alone. Do not fix it inline and do not file it: the project's own
@@ -580,7 +580,7 @@ Report first, then act. A finding's `disposition` says how to handle it:
 
 For each finding, state how it was handled (fixed-inline / filed-as-task /
 skipped, with a reason). These three are exactly the actions the code lane's
-`CODE_ACT` schema accepts — `skipped` exists for an un-refuted observation
+`CODE_ACT` schema accepts — `skipped` exists for an observation
 that is neither worth incorporating in flight nor worth filing.
 
 ### Gate — status mapping

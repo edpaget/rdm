@@ -3,18 +3,17 @@
 //!
 //! Replaces the retired JavaScript refuter-agreement runner, its library and
 //! the refuter-corpus miner script. It dispatches the checked-in finding
-//! corpus through the REAL `refutePrompt` on two or more model tiers, with
+//! corpus through the recorded refuter prompt on two or more model tiers, with
 //! replicates, and reports FALSE-NEGATIVE and FALSE-POSITIVE rates separately
 //! alongside token volume and tool calls.
 //!
 //! COST: a real run DISPATCHES PAID AGENTS (items × tiers × replicates), and
 //! happens only on an explicit run with `--tiers` and without `--dry-run`.
-//! `--dry-run`, `--score-only`, `--audit` and `--batch-power` dispatch nothing,
-//! and the last three need no JavaScript runtime. `--dry-run` and real runs
-//! regenerate each prompt through the canonical `refutePrompt` (Node, via the
-//! phase-2 binding) and report `promptDrift`.
+//! `--dry-run`, `--score-only`, `--audit` and `--batch-power` dispatch nothing.
+//! `--dry-run` and real runs regenerate each prompt with
+//! [`recorded::refute_prompt`] and report `promptDrift`. The lane itself no
+//! longer makes this one-finding call; [`recorded`] is the only copy of it.
 //!
-//! Nothing under `.claude/workflows/` depends on this; it only calls into it.
 //! Determinism: no clock, no RNG; the run label defaults to the corpus sha.
 //!
 //! [`labels`] is `rdm-measure label-refuter-corpus`, the judge that labels
@@ -25,11 +24,13 @@ pub mod audit;
 pub mod checkout;
 pub mod corpus;
 pub mod dispatch;
+pub mod extract;
 pub mod labels;
 pub mod miner;
 pub mod paired;
 pub mod precision;
 pub mod prompt;
+pub mod recorded;
 pub mod replay;
 pub mod replay_score;
 pub mod report;
@@ -48,10 +49,19 @@ use score::{ScoreOptions, score_anchoring, score_trials};
 use trials::{BatchTrial, Trial, build_batch_trials, build_trials, group_corpus_for_batching};
 
 use crate::measure::jsjson::{JsValue, js_len, obj};
-use crate::measure::review_rules::ReviewRules;
 
 /// The default corpus, relative to the checkout.
 pub const DEFAULT_CORPUS: &str = "tests/fixtures/refuter-agreement/corpus.jsonl";
+/// The workflows a miner reads refuters from: the six-lane run set of
+/// `docs/token-baseline.json`'s `runSet`.
+pub const LANE_WORKFLOWS: [&str; 6] = [
+    "autopilot",
+    "dispatch-phase",
+    "plan-review",
+    "backlog",
+    "estimate",
+    "document",
+];
 /// The `instrument` value the `--out` payload carries.
 pub const INSTRUMENT: &str = "rdm-measure refuter-agreement";
 
@@ -242,19 +252,16 @@ fn write_line(w: &mut dyn Write, text: &str) {
     let _ = writeln!(w, "{text}");
 }
 
-/// Runs the refuter-agreement command. `rules` is started lazily (only
-/// `--dry-run` and real runs reach the canonical `refutePrompt`).
+/// Runs the refuter-agreement command.
 ///
 /// # Errors
 ///
 /// A fatal setup error (unreadable corpus, bad `--only`, underpowered arm,
-/// missing `claude`, a failed canonical call); the caller prints it and exits
-/// with status 1. A handled failure (corpus validation, audit problems)
+/// missing `claude`); the caller prints it and exits with status 1. A handled failure (corpus validation, audit problems)
 /// returns `Ok(1)`.
 pub fn run(
     o: &RunnerOptions,
     checkout: &Path,
-    rules: &mut dyn FnMut() -> Result<Box<dyn ReviewRules>, String>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<u8, String> {
@@ -383,25 +390,23 @@ pub fn run(
         return Err("--tiers is required (e.g. --tiers opus,sonnet)".to_owned());
     }
 
-    // Regenerate every prompt through the REAL refutePrompt; a sha mismatch is
+    // Regenerate every prompt as it was recorded; a sha mismatch is
     // reported (promptDrift), never silently accepted.
-    let mut review = rules()?;
     let mut prompts: Vec<(String, String)> = Vec::new();
     let mut drifted: Vec<String> = Vec::new();
     for item in &items {
-        let p = prompt::regenerate_prompt(item, review.as_mut())?;
+        let p = prompt::regenerate_prompt(item);
         if sha256(&p) != item.prompt_sha256() {
             drifted.push(item.id().to_owned());
         }
         prompts.push((item.id().to_owned(), p));
     }
-    drop(review);
     if !drifted.is_empty() {
         let shown: Vec<&str> = drifted.iter().take(8).map(String::as_str).collect();
         write_line(
             stderr,
             &format!(
-                "WARNING: {} corpus item(s) no longer regenerate byte-identically through refutePrompt (promptDrift): {}{}",
+                "WARNING: {} corpus item(s) no longer regenerate byte-identically (promptDrift): {}{}",
                 drifted.len(),
                 shown.join(", "),
                 if drifted.len() > 8 { ", …" } else { "" }

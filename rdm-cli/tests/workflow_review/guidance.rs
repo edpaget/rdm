@@ -21,8 +21,8 @@ use crate::plan_fixture::{Pin, PlanRepo, Run, SourceRepo, branch, rev, review_id
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, infra, merge, run_driver,
-    run_real, strings, violation,
+    Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, contradiction, infra, merge,
+    run_driver, run_real, strings, violation,
 };
 
 /// Every marker a test plants, so an unexpected document is seen too.
@@ -121,7 +121,7 @@ pub(crate) fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent 
     let id = found["id"].as_str().unwrap_or_default().to_owned();
     Agent::scripted(move |call| {
         let label = call.label.as_str();
-        if label.starts_with("refute:code:") {
+        if label.starts_with("refute:") {
             bundle_reply(&json!({ id.as_str(): verdict }), call)
         } else if label.starts_with("find:") && label.ends_with(&format!(":{dim}")) {
             Reply::Value(json!({ "findings": [found] }))
@@ -131,10 +131,7 @@ pub(crate) fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent 
         } else if label.starts_with("find:") {
             Reply::Value(json!({ "findings": [] }))
         } else {
-            Reply::Value(merge(&[
-                json!({ "refuted": false, "confidence": 95 }),
-                verdict.clone(),
-            ]))
+            Reply::Null
         }
     })
 }
@@ -144,12 +141,9 @@ pub(crate) fn upheld() -> Value {
     json!({})
 }
 
-/// A blocking finding of a plan reviewer, plus `extra`.
+/// A plan reviewer's defect, plus `extra`.
 fn plan_finding(id: &str, extra: Value) -> Value {
-    merge(&[
-        json!({ "id": id, "severity": "blocking", "confidence": 90, "what_fails": format!("{id} fails") }),
-        extra,
-    ])
+    contradiction(id, extra)
 }
 
 /// Runs the persist script of a review in project `prv` as `run` says; the
@@ -625,11 +619,11 @@ fn a_refuter_is_handed_what_its_finders_read() {
         );
         let (_, agent) = drive_real(&mut js, plan_args("p", json!({})), agent)?;
         check_eq!(
-            command_of(&agent, "refute:plan:vague")?,
-            command_of(&agent, "find:plan:code-change")?,
-            "plan"
+            command_of(&agent, "refute:plan:reading")?,
+            command_of(&agent, "find:plan:code-change")?.replace(" --reviewer 'code-change'", ""),
+            "plan: every document any of its reviewers was handed"
         );
-        for label in ["find:plan:code-change", "refute:plan:vague"] {
+        for label in ["find:plan:code-change", "refute:plan:reading"] {
             let call = &agent.calls_with(label)[0];
             assert_read_whole(label, &call.prompt, &command(&call.prompt)?)?;
         }
@@ -672,17 +666,13 @@ fn a_premise_citation_leaves_a_clean_review_reviewed() {
             );
             let (p, plan_agent) = drive_real(&mut js, plan_args("p", json!({})), plan_agent)?;
             check_eq!(p["outcome"], json!("reviewed"), "plan, cited by {who}: {p}");
-            let as_recorded = json!({ "kind": "observation", "claimedKind": "defect" });
-            let as_reported = json!({ "severity": "blocking" });
-            for (mode, result, agent, want) in [
-                ("code", &r, &agent, as_recorded),
-                ("plan", &p, &plan_agent, as_reported),
-            ] {
+            let recorded = json!({ "kind": "observation", "claimedKind": "defect" });
+            for (mode, result, agent) in [("code", &r, &agent), ("plan", &p, &plan_agent)] {
                 let findings = result["findings"].as_array().cloned().unwrap_or_default();
                 check_eq!(findings.len(), 1, "{mode}, {who}: it is in the result");
                 check_eq!(
                     findings[0],
-                    merge(&[findings[0].clone(), want, cited.clone()]),
+                    merge(&[findings[0].clone(), recorded.clone(), cited.clone()]),
                     "{mode}, {who}: with its citation, and still saying what it claimed"
                 );
                 check_eq!(

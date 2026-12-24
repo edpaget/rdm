@@ -2,9 +2,8 @@
 //! as a real child process over a corpus, labels file and two-commit git
 //! repository generated in a temp dir. The `rdm-devtools-fixture` fakes
 //! stand in for `claude` (answering per item marker and per `--effort`) and
-//! for `rdm` (`review show` and `model resolve`); the prompt is rendered by
-//! the real `review.mjs` through Node. No test dispatches a real agent, and
-//! nothing here reads a mined corpus or a source file.
+//! for `rdm` (`review show` and `model resolve`). No test dispatches a real
+//! agent, and nothing here reads a mined corpus or a source file.
 
 mod measure_support;
 
