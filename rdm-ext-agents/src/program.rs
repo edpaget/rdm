@@ -10,6 +10,7 @@ use std::time::Duration;
 use rdm_process::{Bounds, End, Ends, Run};
 
 use crate::Error;
+use crate::agent::Store;
 
 /// One run of an agent's program, without a shell and without a terminal.
 pub(crate) struct Invocation<'a> {
@@ -21,6 +22,9 @@ pub(crate) struct Invocation<'a> {
     pub directory: Option<&'a Path>,
     /// The caller's variables it does not get.
     pub removed_variables: &'a [&'a str],
+    /// The variable that selects the agent's sessions, which it gets as given
+    /// here and not as the caller has it.
+    pub store: Option<Store>,
     /// How long it may take.
     pub limit: Duration,
 }
@@ -35,6 +39,12 @@ pub(crate) fn run(invocation: &Invocation<'_>) -> Result<Run, rdm_process::Error
     }
     for variable in invocation.removed_variables {
         command.env_remove(variable);
+    }
+    if let Some(store) = &invocation.store {
+        match &store.value {
+            Some(value) => command.env(store.variable, value),
+            None => command.env_remove(store.variable),
+        };
     }
     let bounds = Bounds {
         limit: invocation.limit,

@@ -202,10 +202,13 @@ impl Drop for Server {
 /// its own. A script `on/<first argument>` there runs first, to misbehave.
 ///
 /// `sessions/<id>` holds what the listing says of a session. One in a window
-/// is listed only when a test writes that file.
+/// is listed only when a test writes that file. With `CLAUDE_CONFIG_DIR` they
+/// are kept there instead, and a relative one counts from where it runs.
 const CLAUDE: &str = r#"
 printf '%s|' "$@" >>"$root/calls"
 echo >>"$root/calls"
+sessions="${CLAUDE_CONFIG_DIR-$root}/sessions"
+/bin/mkdir -p "$sessions"
 if [ -f "$root/on/$1" ]; then . "$root/on/$1"; fi
 
 # record <id> <argument>...
@@ -231,13 +234,13 @@ case "$1" in
     while [ -e "$root/started/bg$n" ]; do n=$((n + 1)); done
     record "bg$n" "$@"
     printf '{"id": "bg%s", "sessionId": "full-%s", "state": "working", "status": "busy", "pid": 1}' \
-        "$n" "$n" >"$root/sessions/bg$n"
+        "$n" "$n" >"$sessions/bg$n"
     echo "backgrounded · bg$n · a name"
     ;;
 agents)
     printf '['
     comma=
-    for file in "$root"/sessions/*; do
+    for file in "$sessions"/*; do
         [ -e "$file" ] || continue
         printf '%s' "$comma"
         /bin/cat "$file"
@@ -246,13 +249,13 @@ agents)
     echo ']'
     ;;
 stop)
-    printf '{"id": "%s", "state": "stopped"}' "$2" >"$root/sessions/$2"
+    printf '{"id": "%s", "state": "stopped"}' "$2" >"$sessions/$2"
     echo "stopped $2"
     ;;
 attach) ;;
 rm)
     read -r directory <"$root/started/$2/directory"
-    /bin/rm -rf "$directory" "$root/sessions/$2"
+    /bin/rm -rf "$directory" "$sessions/$2"
     ;;
 *)
     echo "unknown call: $*" >&2
@@ -1158,10 +1161,13 @@ fn a_configured_place_goes_before_the_rule_and_a_flag_before_both() {
         .configure("[agents]\ndefault_place = \"background\"\n");
     assert_eq!(fx.launch(&[])["place"], "background");
     assert_eq!(fx.server.windows(), ["operator"]);
-    assert_eq!(fx.launch(&["--place", "tmux"])["place"], "tmux");
+    let in_tmux = fx.launch(&["--place", "tmux"]);
+    assert_eq!(in_tmux["place"], "tmux");
     assert_eq!(fx.server.windows(), ["operator", "claude"]);
 
     fx.user.configure("[agents]\ndefault_place = \"tmux\"\n");
+    // It makes its call after the launch has returned.
+    fx.user.started(id_of(&in_tmux));
     fx.user.forget_calls();
     let records = fx.user.records().len();
     let said = refusal_of(fx.user.launch_command(&[]));
@@ -1303,6 +1309,10 @@ fn list_shows_both_places_with_the_activity_claude_reports() {
         session["activity"] = json!(activity);
         session
     };
+    // Those in tmux make their calls after their launches have returned.
+    for session in [&first, &second] {
+        fx.user.started(id_of(session));
+    }
     fx.user.forget_calls();
     assert_eq!(
         fx.list(),
@@ -1484,4 +1494,52 @@ fn a_background_session_of_another_claude_configuration_is_unknown() {
     let said = refusal_of(other(&["stop", "Fixer"]));
     assert!(said.contains("CLAUDE_CONFIG_DIR"), "{said}");
     assert_eq!(user.list(), [session]);
+}
+
+/// `command`, run in `directory` with a relative `CLAUDE_CONFIG_DIR`.
+fn with_relative_configuration(mut command: Command, directory: &str) -> Command {
+    command
+        .current_dir(directory)
+        .env("CLAUDE_CONFIG_DIR", "configuration");
+    command
+}
+
+#[test]
+fn a_relative_claude_configuration_is_another_one_in_another_directory() {
+    let user = User::new();
+    let (here, elsewhere) = (user.work(), user.directory("elsewhere"));
+    std::fs::create_dir(&elsewhere).unwrap();
+    let launched = json_of(with_relative_configuration(user.launch_command(&[]), &here));
+    assert_eq!(launched["session"]["state"], "alive");
+
+    let list = |directory: &str| {
+        let command = user.agent(&["list", "--format", "json"]);
+        let out = with_relative_configuration(command, directory)
+            .output()
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (listed["sessions"][0]["state"].clone(), text(&out.stderr))
+    };
+    assert_eq!(list(&here), (json!("alive"), String::new()));
+    let (state, warned) = list(&elsewhere);
+    assert_eq!(state, "unknown");
+    assert!(warned.contains("CLAUDE_CONFIG_DIR"), "{warned}");
+}
+
+#[test]
+fn a_relative_claude_configuration_counts_from_the_caller_not_from_the_sessions_directory() {
+    let user = User::new();
+    let here = user.directory("here");
+    std::fs::create_dir(&here).unwrap();
+    let run = |command| json_of(with_relative_configuration(command, &here));
+
+    let launched = run(user.launch_command(&["--name", "Fixer"]));
+    assert_eq!(launched["session"]["state"], "alive");
+    assert_eq!(launched["session"]["directory"], user.work());
+    let kept = |directory: &str| Path::new(directory).join("configuration").exists();
+    assert!(kept(&here) && !kept(&user.work()));
+
+    assert_eq!(run(user.agent(&["list"]))["sessions"][0]["state"], "alive");
+    assert_eq!(run(user.agent(&["stop", "Fixer"]))["stopped"], true);
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
 }

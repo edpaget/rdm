@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Agent, LaunchRequest};
+use crate::agent::{Agent, Entry, LaunchRequest};
 use crate::reports::Listings;
 use crate::{Error, Result};
 
@@ -80,6 +80,16 @@ impl Handle {
             Handle::Tmux { .. } => None,
             Handle::Background { id, .. } => id.as_deref(),
         }
+    }
+
+    /// The entry of the session `id`, which has this handle, among `entries`,
+    /// its agent's listing.
+    #[must_use]
+    pub fn entry<'e>(&self, id: &str, entries: &'e [Entry]) -> Option<&'e Entry> {
+        entries.iter().find(|entry| match self {
+            Handle::Tmux { .. } => entry.session_id.as_deref() == Some(id),
+            Handle::Background { id, .. } => id.is_some() && entry.background_id == *id,
+        })
     }
 }
 
@@ -165,7 +175,10 @@ pub trait Place {
     ///
     /// # Errors
     ///
-    /// The same as [`Agent::arguments`].
+    /// Those of [`Agent::arguments`], and
+    /// [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
+    /// place is [`Background`](background::Background) and the agent has no
+    /// [`BackgroundMode`](crate::agent::BackgroundMode).
     fn arguments(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
         agent.arguments(request)
     }
@@ -197,6 +210,12 @@ pub trait Place {
     /// [`Error::StartFailed`](crate::Error::StartFailed) says that something
     /// may be:
     ///
+    /// - [`Error::SessionUnknown`](crate::Error::SessionUnknown) when the
+    ///   session's handle is another place's, or the place is
+    ///   [`Background`](background::Background) and the session has no agent;
+    /// - [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
+    ///   place is [`Background`](background::Background) and the agent has no
+    ///   [`BackgroundMode`](crate::agent::BackgroundMode);
     /// - [`Error::NoArguments`](crate::Error::NoArguments) when there are no
     ///   arguments, and the place would run the program through a shell;
     /// - [`Error::PromptTooLong`](crate::Error::PromptTooLong) when the command
@@ -223,7 +242,10 @@ pub trait Place {
     /// - [`Error::SessionGone`](crate::Error::SessionGone) when the session has
     ///   ended;
     /// - [`Error::SessionUnknown`](crate::Error::SessionUnknown) when the place
-    ///   cannot say whether it is running;
+    ///   cannot say whether it is running, when its handle is another place's,
+    ///   or when the place is [`Background`](background::Background) and the
+    ///   agent gave the session no id or has no
+    ///   [`BackgroundMode`](crate::agent::BackgroundMode);
     /// - [`Error::FocusFailed`](crate::Error::FocusFailed) when it is running,
     ///   but the place could not bring it to the front.
     fn focus(&self, session: Located<'_>) -> Result<Focused>;
@@ -233,10 +255,12 @@ pub trait Place {
     /// # Errors
     ///
     /// - [`Error::SessionUnknown`](crate::Error::SessionUnknown) when the place
-    ///   cannot say whether the session is running;
-    /// - [`Error::StopFailed`](crate::Error::StopFailed) when it is still
-    ///   running after the place tried to end it, or the place cannot say that
-    ///   it is not.
+    ///   cannot say whether the session is running, or when its handle is
+    ///   another place's;
+    /// - [`Error::StopFailed`](crate::Error::StopFailed) when the program that
+    ///   ends it is not on `PATH` or could not be run, when it is still running
+    ///   after the place tried to end it, or when the place cannot say that it
+    ///   is not.
     fn stop(&self, session: Located<'_>, listings: &Listings<'_>) -> Result<Stopped>;
 }
 

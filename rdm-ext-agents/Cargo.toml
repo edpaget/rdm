@@ -20,4 +20,5 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
+rustix = { workspace = true }
 tempfile = { workspace = true }

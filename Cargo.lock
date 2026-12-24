@@ -2338,6 +2338,7 @@ dependencies = [
  "rdm-host",
  "rdm-kernel",
  "rdm-process",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

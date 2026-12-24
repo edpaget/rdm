@@ -68,8 +68,9 @@ impl Background {
     /// Why the agent, run by this caller, would answer for other sessions
     /// than those `store` was recorded with; `None` when it would not.
     fn other_store(&self, mode: &dyn BackgroundMode, store: Option<&str>) -> Option<String> {
-        let now = mode.store(&self.environment)?;
-        if now.value.as_deref() == store {
+        let selects = mode.store(&self.environment)?;
+        let now = selects.recorded();
+        if now.as_deref() == store {
             return None;
         }
         let shown =
@@ -77,9 +78,9 @@ impl Background {
         Some(format!(
             "{} was {} when it was launched and is {} here, so the agent answers for other \
              sessions; use the same value",
-            now.variable,
+            selects.variable,
             shown(store),
-            shown(now.value.as_deref())
+            shown(now.as_deref())
         ))
     }
 
@@ -106,7 +107,7 @@ impl Background {
         match listings.of(agent).as_deref() {
             None => State::Unknown(format!("{} does not list its sessions", agent.name())),
             Some(Err(reason)) => State::Unknown(reason.clone()),
-            Some(Ok(entries)) => match find(entries, id) {
+            Some(Ok(entries)) => match session.handle.entry(session.id, entries) {
                 Some(entry) => state_of(entry),
                 None if *listed => State::Gone,
                 None => State::Unconfirmed(format!(
@@ -120,10 +121,11 @@ impl Background {
         }
     }
 
-    /// What became of the session `id` that `agent` says it started: the
+    /// What became of `session`, which `agent` says it started as `id`: the
     /// first listing that shows it decides, or else the last one.
     fn confirm(
         &self,
+        session: &str,
         agent: &dyn Agent,
         mode: &dyn BackgroundMode,
         id: &str,
@@ -139,7 +141,7 @@ impl Background {
         loop {
             let listing = listings.afresh(agent);
             if let Some(Ok(entries)) = listing.as_deref()
-                && let Some(entry) = find(entries, id)
+                && let Some(entry) = handle(true).entry(session, entries)
             {
                 if entry.state == ListedState::Failed {
                     return Err(StartError::NotStarted(Error::StartFailed {
@@ -179,13 +181,6 @@ impl Background {
             });
         }
     }
-}
-
-/// The entry of the background session `id`.
-fn find<'a>(entries: &'a [Entry], id: &str) -> Option<&'a Entry> {
-    entries
-        .iter()
-        .find(|entry| entry.background_id.as_deref() == Some(id))
 }
 
 fn state_of(entry: &Entry) -> State {
@@ -242,7 +237,7 @@ impl Place for Background {
         Ok(Handle::Background {
             id: None,
             listed: false,
-            store: store.and_then(|store| store.value),
+            store: store.and_then(|store| store.recorded()),
         })
     }
 
@@ -269,6 +264,7 @@ impl Place for Background {
             arguments: start.arguments,
             directory: Some(Path::new(start.directory)),
             removed_variables: mode.removed_variables(),
+            store: mode.store(&self.environment),
             limit: self.waits.start,
         })
         .map_err(|err| match err {
@@ -284,7 +280,7 @@ impl Place for Background {
         if let StartAnswer::Started(id) = &answer
             && is_plain(id)
         {
-            return self.confirm(agent, mode, id, store.clone(), listings);
+            return self.confirm(start.session.id, agent, mode, id, store.clone(), listings);
         }
         Err(match refusal(agent, &answer, start.directory, &run) {
             Some(err) => StartError::NotStarted(err),
@@ -361,6 +357,7 @@ impl Place for Background {
             arguments: &mode.stop_arguments(id),
             directory: None,
             removed_variables: &[],
+            store: mode.store(&self.environment),
             limit: self.waits.stopped,
         }) {
             Ok(run) => program::said(name, &run),
@@ -672,6 +669,38 @@ mod tests {
         assert!(reason.contains("in time"), "{reason}");
     }
 
+    /// Ends the process of its id when dropped.
+    struct Helper(rustix::process::Pid);
+
+    impl Drop for Helper {
+        fn drop(&mut self) {
+            // It may have ended already.
+            let _ = rustix::process::kill_process(self.0, rustix::process::Signal::KILL);
+        }
+    }
+
+    #[test]
+    fn a_start_that_runs_out_of_time_leaves_what_the_agent_started() {
+        let mut fx = Fixture::new();
+        fx.waits.start = Duration::from_secs(2);
+        fx.answers(
+            "start",
+            "/bin/sleep 60 & echo $! > \"$d/helper\"; exec /bin/sleep 60",
+        );
+        let outcome = fx.start();
+        let pid = std::fs::read_to_string(fx.dir.path().join("helper")).unwrap();
+        let pid = pid.trim().parse().unwrap();
+        let helper = Helper(rustix::process::Pid::from_raw(pid).unwrap());
+        let (_, reason) = undecided(outcome);
+        assert!(reason.contains("in time"), "{reason}");
+        // One that got a signal may take a moment to end.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            rustix::process::test_kill_process(helper.0).is_ok(),
+            "the helper was ended with the program"
+        );
+    }
+
     #[test]
     fn a_program_that_cannot_be_run_starts_nothing() {
         let fx = Fixture::new();
@@ -859,10 +888,7 @@ mod tests {
         fn store(&self, environment: &Environment) -> Option<Store> {
             Some(Store {
                 variable: "OTHER_HOME",
-                value: environment
-                    .xdg_state_home
-                    .as_ref()
-                    .map(|dir| dir.to_string_lossy().into_owned()),
+                value: environment.xdg_state_home.clone(),
             })
         }
     }

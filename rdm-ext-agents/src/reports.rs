@@ -63,6 +63,9 @@ impl<'a> Listings<'a> {
             arguments: &reports.arguments(),
             directory: None,
             removed_variables: &[],
+            store: agent
+                .background()
+                .and_then(|mode| mode.store(self.environment)),
             limit: LIMIT,
         })
         .map_err(|err| failed(err.to_string()))?;

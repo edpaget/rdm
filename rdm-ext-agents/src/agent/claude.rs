@@ -159,10 +159,7 @@ impl BackgroundMode for Claude {
     fn store(&self, environment: &Environment) -> Option<Store> {
         Some(Store {
             variable: "CLAUDE_CONFIG_DIR",
-            value: environment
-                .claude_config_dir
-                .as_ref()
-                .map(|dir| dir.to_string_lossy().into_owned()),
+            value: environment.claude_config_dir.clone(),
         })
     }
 }
@@ -460,7 +457,7 @@ mod tests {
                 store(value),
                 Some(Store {
                     variable: "CLAUDE_CONFIG_DIR",
-                    value: value.map(str::to_string)
+                    value: value.map(Into::into)
                 })
             );
         }

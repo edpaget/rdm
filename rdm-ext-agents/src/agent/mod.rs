@@ -122,7 +122,9 @@ pub trait BackgroundMode {
     fn lookup_command(&self) -> &str;
 
     /// The variable that selects which sessions the agent knows of, with its
-    /// value in `environment`; `None` for an agent without one.
+    /// value in `environment`; `None` for an agent without one. Every run of
+    /// the program gets this value, whichever directory it runs in, so it must
+    /// mean the same in all of them.
     fn store(&self, environment: &Environment) -> Option<Store>;
 }
 
@@ -132,7 +134,16 @@ pub struct Store {
     /// Its name.
     pub variable: &'static str,
     /// Its value, if it is set.
-    pub value: Option<String>,
+    pub value: Option<OsString>,
+}
+
+impl Store {
+    /// The value as a session's record holds it.
+    #[must_use]
+    pub fn recorded(&self) -> Option<String> {
+        let value = self.value.as_ref()?;
+        Some(value.to_string_lossy().into_owned())
+    }
 }
 
 /// What an agent's program said when it was to start a session.

@@ -283,6 +283,11 @@ session. Under another value `claude` would answer for other sessions, so
 names the variable. Run the command again with the value the session was
 launched with.
 
+Set it to a full path. rdm takes a relative value from the directory you run
+rdm in, whatever `--dir` says, so the same value names another configuration
+when you run rdm elsewhere. A `claude` command that rdm prints for you to run,
+such as `claude attach`, needs that same directory then.
+
 ## Where the state lives
 
 What rdm knows of the sessions is kept on this machine, in no plan repo:
@@ -303,6 +308,10 @@ so run the commands there.
 ## Limits
 
 - **tmux 3.0 or newer** is needed for the place `tmux`.
+- **Claude Code 2.1.281 or newer** is needed for the place `background` to
+  refuse a [directory you have not
+  trusted](#directories-claude-code-does-not-trust). An older one starts there
+  without checking, and rdm does not look at the version.
 - **Long prompts.** tmux takes a command of about 16 kB, and the prompt is part
   of it. In the background the limit is the operating system's for a command. A
   longer prompt is refused. Write it to a file and tell the agent to read that

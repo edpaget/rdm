@@ -426,8 +426,9 @@ impl<'a> Sessions<'a> {
     ///   one of them is running;
     /// - [`Error::SessionUnknown`] when its place cannot say whether the
     ///   session is running, or the registry has no such place;
-    /// - [`Error::StopFailed`] when it is still running after its place tried
-    ///   to end it, or the place cannot say that it is not;
+    /// - [`Error::StopFailed`] when the program that ends it could not be run,
+    ///   when it is still running after its place tried to end it, or when the
+    ///   place cannot say that it is not;
     /// - [`Error::State`] when the lock cannot be taken or the records cannot
     ///   be listed, and also when the record cannot be removed: the session
     ///   **has ended** by then, unless its start was never confirmed.
@@ -595,10 +596,7 @@ impl<'a> Sessions<'a> {
             return Ok(Activity::Unknown);
         };
         let entries = listing.as_ref().as_ref().map_err(String::clone)?;
-        let entry = entries.iter().find(|entry| match &record.handle {
-            Handle::Tmux { .. } => entry.session_id.as_deref() == Some(&record.id),
-            Handle::Background { id, .. } => id.is_some() && entry.background_id == *id,
-        });
+        let entry = record.handle.entry(&record.id, entries);
         Ok(entry.map_or(Activity::Unknown, |entry| entry.activity))
     }
 
