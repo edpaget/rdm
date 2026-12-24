@@ -192,14 +192,14 @@ impl GitSourceRepo {
             return Ok(SourceEntry::PathMissing);
         };
         let hash = repo.object_hash();
-        let unreadable = |what: &str, id, e: gix::objs::decode::Error| {
+        let unreadable = |what: &str, id, e: &dyn std::fmt::Display| {
             Error::Git(format!("unreadable {what} {id}: {e}"))
         };
 
         let content = self.object(repo, commit, Kind::Commit)?;
         let mut id = gix::objs::CommitRefIter::from_bytes(&content, hash)
             .tree_id()
-            .map_err(|e| unreadable("commit", commit, e))?;
+            .map_err(|e| unreadable("commit", commit, &e))?;
         let mut kind = EntryKind::Tree;
         for name in &names {
             // Nothing is below a file, a symlink or a submodule.
@@ -209,7 +209,7 @@ impl GitSourceRepo {
             let tree = self.object(repo, id, Kind::Tree)?;
             let mut found = None;
             for entry in gix::objs::TreeRefIter::from_bytes(&tree, hash) {
-                let entry = entry.map_err(|e| unreadable("tree", id, e))?;
+                let entry = entry.map_err(|e| unreadable("tree", id, &e))?;
                 if entry.filename == name.as_str() {
                     found = Some((entry.oid.to_owned(), entry.mode.kind()));
                     break;
