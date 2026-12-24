@@ -806,7 +806,7 @@ finds there, and ignores it.
   the limit, and when the server shuts down. The remote may have taken a push
   that was stopped: fetch to see whether it did. If the client goes away first,
   the sync still finishes. A pull can also
-  [wait for whoever holds the plan repo](session-identity.md#when-a-write-or-a-commit-is-refused);
+  [wait for whoever holds the plan repo](specs/plan-data/commit-and-discard.md#refusals);
   behind a proxy that gives up earlier, read the state again rather than assume
   that nothing happened.
 - **One at a time**, those run at a shell included: another is `409` at once.
@@ -884,7 +884,7 @@ Every review response also carries the review-level `anchors_degraded` count.
 
 `line` is `"N"` or `"N-M"`, the grammar of `rdm review comment --line`: 1-based
 lines of the document body as it was at the review's `created_commit` (see
-[`file-formats.md`](file-formats.md#anchors)). rdm captures the lines' text as
+[Review comments](specs/plan-data/review-comments.md#anchors)). rdm captures the lines' text as
 the stored `line-range` anchor's `snippet`; the request never supplies it.
 
 | Request | Status |
@@ -948,8 +948,7 @@ source path. `target` takes exactly what `rdm backlinks` takes for a source-side
 target — `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`,
 `rdm:src/<path>.md[@<rev>]#<heading>` or `rdm:src@<sha>`, the `rdm:`
 prefix optional, percent-encoded in the query. The grammar and matching rules
-are core's: see [`link-grammar.md` § "Reverse lookup from a code
-location"](link-grammar.md#reverse-lookup-from-a-code-location).
+are core's: see [Code annotations](specs/plan-data/code-annotations.md).
 
 **It returns annotations, never file contents.** Each annotation links *out* to
 the code at its pinned revision instead. The route that does show source text is
@@ -1009,7 +1008,7 @@ from the code (e.g. a shared host); they are the follow-up task
 
 `GET /x/citations/projects/:project/tour?base=<rev>&head=<rev>` shows a change of
 the project's source repository in the order of the document sections its code
-cites: [`tours.md`](tours.md) says what is in it. It is the built-in `citations`
+cites: [Tours](specs/plan-data/tours.md) says what is in it. It is the built-in `citations`
 extension's, and a build without the `ext-citations` feature answers `404`.
 
 `application/json` is the document `rdm tour --format json` prints for the same
@@ -1024,13 +1023,10 @@ adds or deletes, and an early enough `base` adds nearly all of them. The page an
 changes nothing. So treat it as [`/ops`](#policy): whoever may read from the
 server can read the committed files of the configured `source.repo`.
 
-**Its size is limited, and the memory to make it is not as a whole.** The detail
-has a limit, and so have the headings that are held of the documents and the
-names in each list, which says how many it leaves out. The list of files of both
-revisions has none, nor has a single large file or the number of requests at
-once.
-[`tours.md`](tours.md#bounds) says what a large change leaves out, and what a
-repository made to be costly can make the server hold.
+**Its size and the memory to make it are not limited as a whole.** The detail
+is, but every changed file is named, so the answer grows with their number.
+[Tour bounds](specs/plan-data/tour-bounds.md) says what a large change leaves out, and what has no
+limit.
 
 **It serves only what a branch or tag leads to.** A revision has to be in the
 history of a branch, a remote-tracking branch, a tag or the source's `HEAD`.
@@ -1182,7 +1178,7 @@ and every other rdm process:
   write and some from after. Only the documents a request *writes* are checked
   for having changed since it read them.
 - **A request that waits too long for another process is refused** with a `409`
-  (`PlanRepoBusy`). [When a write or a commit is refused](session-identity.md#when-a-write-or-a-commit-is-refused)
+  (`PlanRepoBusy`). [When a write or a commit is refused](specs/plan-data/commit-and-discard.md#refusals)
   says how long that is, and who takes no part in it.
 - **`rdm remote pull`, `rdm resolve` and aborting a merge take part.** A pull
   asks its remote first, with nothing held up, and only then merges and
@@ -1237,7 +1233,7 @@ The few store errors a route maps itself follow an exhaustive mapping over
 Two writers racing on the same document are refused rather than silently
 resolved. Each refusal carries the core error's own message verbatim as `detail`,
 and **nothing was written or committed**, so a `409` is always safe to retry
-after re-reading. [When a write or a commit is refused](session-identity.md#when-a-write-or-a-commit-is-refused)
+after re-reading. [When a write or a commit is refused](specs/plan-data/commit-and-discard.md#refusals)
 says what is compared, and what to do about each:
 
 | Core error | When |

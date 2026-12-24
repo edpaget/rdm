@@ -3777,10 +3777,10 @@ fn rdm_json(plan: &Path, cwd: &Path, args: &[&str]) -> Value {
     serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"))
 }
 
-/// Writes a review file byte-for-byte into the temp plan repo, in the
-/// on-disk format `docs/file-formats.md` documents — for stored values the
-/// CLI would refuse to write (a SHA absent from the source repo, a legacy
-/// unvalidated `applied_commit`).
+/// Writes a review file byte-for-byte into the temp plan repo, in the on-disk
+/// format `docs/specs/plan-data/review-comments.md#fields` documents — for
+/// stored values the CLI would refuse to write (a SHA absent from the source
+/// repo, a legacy unvalidated `applied_commit`).
 fn write_raw_review(plan: &Path, id: &str, yaml: &str) {
     let dir = plan.join("projects/demo/reviews");
     std::fs::create_dir_all(&dir).unwrap();

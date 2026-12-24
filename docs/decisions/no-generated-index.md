@@ -7,7 +7,7 @@
 
 ## Decision
 
-rdm writes no index file into a plan repo, and has no command that does. A snapshot to read is printed by `rdm list --format markdown`. [File formats](../file-formats.md#indexmd) says how rdm treats an `INDEX.md` that is already there.
+rdm writes no index file into a plan repo, and has no command that does. A snapshot to read is printed by `rdm list --format markdown`. [Layout](../specs/plan-data/layout.md#index-files) says how rdm treats an `INDEX.md` that is already there.
 
 ## Why
 

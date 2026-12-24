@@ -297,13 +297,12 @@ rdm serve --port 8400
 
 [The documentation index](docs/README.md) lists every document. Good places to start:
 
-- [File Formats](docs/file-formats.md) — plan repo structure, YAML frontmatter reference, and field descriptions
+- [Plan data](docs/specs/plan-data/README.md) — every file of a plan repo and its fields, configuration, links, tags, sessions and commits
 - [Architecture](docs/architecture.md) — crate layout, Store trait, and design overview
 - [Standards](docs/standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
 - [Running the server](docs/guides/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
-- [Citing documents from code](docs/citations.md) — how a code comment names the document section it implements, and how to look the citations up
-- [Tours of a change](docs/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
-- [Agent sessions](docs/agent-sessions.md) — starting an interactive coding agent in tmux or in the background, and finding it again
+- [Citing documents from code](docs/specs/plan-data/citations.md) — how a code comment names the document section it implements, and how to look the citations up
+- [Tours of a change](docs/specs/plan-data/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
 - [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
 - [Bootstrap & Init](docs/guides/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
 - [Emacs package](docs/guides/emacs.md) — installing and using the in-repo Emacs integration

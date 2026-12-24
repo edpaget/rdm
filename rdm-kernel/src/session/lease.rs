@@ -27,8 +27,8 @@
 //! Raising creation to the nearest *non-shell* ancestor, so that an agent
 //! harness spawning a fresh wrapper shell per tool call would mint one lease
 //! at the agent process instead of one per invocation, was evaluated and
-//! **rejected on measurement**. Two findings, both recorded with their
-//! evidence in `docs/session-identity.md`:
+//! **rejected on measurement**. Two findings decided it, and
+//! `docs/decisions/prefer-splitting-a-session.md` records the choice:
 //!
 //! - The guard that would have made such an ascent safe — stopping at a
 //!   session boundary — needs a per-process session id. macOS exposes none to

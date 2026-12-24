@@ -95,7 +95,7 @@ against.
 `rdm_kernel::link::parse_in`, over the registry the host assembled (its base,
 `rdm_core::vocabulary::base_registry()`, reserves `change`), with a message
 pointing at `rdm:src@<sha>` (the commit)
-and `rdm:src/<path>@<sha>` (code at it; see [`link-grammar.md`](link-grammar.md)) —
+and `rdm:src/<path>@<sha>` (code at it; see [Links](specs/plan-data/links.md)) —
 there is no plan-repo document at the other end of a change reference, so
 linking one would be a dangling link by construction. This is the single
 divergence between `ItemRef`'s link grammar and `ReviewTarget`'s reference
@@ -150,7 +150,7 @@ end_line: 2
 
 A `change/` review has no plan-repo document body, so `--line` (the
 document-review line-range anchor, see
-[`file-formats.md`](file-formats.md#anchors)) is **refused** on it in either
+[Review comments](specs/plan-data/review-comments.md#anchors)) is **refused** on it in either
 `--on-anchor-failure` mode; anchor code with `--path`/`--quote`.
 
 **Deliberately no `prefix`/`suffix`.** A review file lives in the plan repo,
@@ -162,7 +162,7 @@ range also makes the permalink derivable with no checkout present.
 ## Degraded and whole-document comments
 
 A comment with no anchor says why, in three stored fields (format and
-compatibility rule: [`file-formats.md`](file-formats.md#comment-fields)):
+compatibility rule: [Review comments](specs/plan-data/review-comments.md#fields)):
 
 - `anchor_state` — `whole-document` for a comment written without a quote on
   purpose, otherwise the reason a wanted anchor was lost (`quote-not-found`,
@@ -370,7 +370,7 @@ Two more keys came with document comments and the degraded count:
 `range`- and `file`-level comments on that path, and `rdm backlinks
 src@<sha>` returns the `commit`-level comments of the review whose head is
 that commit — so a comment is found by exactly the query its target names.
-See [`link-grammar.md`](link-grammar.md#reverse-lookup-from-a-code-location).
+See [Code annotations](specs/plan-data/code-annotations.md).
 
 **The web UI shows it.** Its annotations page shows each comment's
 level, and both it and every detail page's Reviews section label an anchorless
@@ -509,8 +509,8 @@ derivation, and every consumer calls it: `review show` JSON, `link check`, and
 `backlinks`.
 
 1. **The stored format is a documented, validated contract.**
-   [`file-formats.md`](file-formats.md) documents `head` and `base` as "always a
-   full 40-char SHA", and every load enforces that
+   [Review file](specs/plan-data/review-file.md#targets) documents `head` and `base` as full
+   commits of 40 characters, and every load enforces that
    (`ReviewTarget::validate_stored_identity`). `ReviewTarget::same_item` and the
    `change/<head>` reference grammar compare the raw `head` too. Storing
    `rdm:src@<sha>` instead would make loading, identity and the grammar each
@@ -565,7 +565,7 @@ Consequence: reviews written before this existed load and check unchanged.
 
 A project-wide `rdm link check` verifies each derived link in the source
 checkout exactly like an `rdm:src@<sha>` written in a body (see
-[`link-grammar.md`](link-grammar.md)): a commit the checkout does not have is
+[Link resolution](specs/plan-data/link-resolution.md#checking)): a commit the checkout does not have is
 listed under `unresolved_commits`, is reported, and never fails the check.
 Such an entry names the review, the comment when there is one, and the
 `field` (`head`, `base` or `applied_commit`) in place of a byte range; the
@@ -579,7 +579,7 @@ or source-repository `applied_commit` name that commit, as structural
 `[head]`/`[base]`/`[applied_commit]` entries, alongside every body that links
 it and the commit-level comments of a review whose head it is. `rdm backlinks
 rdm:src/<path>` answers the same question for a file; both are described in
-[`link-grammar.md`](link-grammar.md#reverse-lookup-from-a-code-location).
+[Code annotations](specs/plan-data/code-annotations.md).
 
 ## The degrade rule
 

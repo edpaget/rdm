@@ -123,7 +123,8 @@ fn plan_create_show_list_update_delete_round_trip() {
     let dir = init_repo();
     create_plan(&dir, "impl-login", "task/fix-login");
 
-    // The file lands where `docs/file-formats.md` says it does.
+    // The file lands where `docs/specs/plan-data/layout.md#directories`
+    // says it does.
     let path = dir.path().join("projects/fbm/plans/impl-login.md");
     let content = fs::read_to_string(&path).unwrap();
     assert!(content.contains("plan: impl-login"), "{content}");

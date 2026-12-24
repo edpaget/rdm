@@ -1,7 +1,8 @@
 //! [`place`]: where in a tour each changed line of a file belongs.
 //!
-//! docs/tours.md#where-a-changed-line-goes decides it: the head decides, and
-//! what is gone answers for itself. The first of these that applies:
+//! docs/specs/plan-data/tours.md#where-a-changed-line-goes decides it: the head
+//! decides, and what is gone answers for itself. The first of these that
+//! applies:
 //!
 //! 1. The line's side of the file cannot be analysed: it is only said to have
 //!    changed, and why no more is known.

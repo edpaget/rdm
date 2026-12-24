@@ -1,8 +1,8 @@
 //! Which files two revisions differ in, and how.
 //!
-//! docs/tours.md#which-changes-it-shows names every kind of change. The files
-//! of both revisions are listed and compared by path, kind and object id, so
-//! only what changed is read.
+//! docs/specs/plan-data/tours.md#which-changes-it-shows names every kind of
+//! change. The files of both revisions are listed and compared by path, kind
+//! and object id, so only what changed is read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

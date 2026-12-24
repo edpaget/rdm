@@ -10,7 +10,7 @@
 A spec is a plain markdown document in the source repository. rdm has no entity, format, status or requirement number for one.
 
 - **Documents do not depend on the code.** They describe behavior and name no code.
-- **Code cites the document,** in a comment that names the section and says how the code does what it says. [Citing documents from code](../citations.md) describes this, and [Tours](../tours.md) how a change is read in the order of the sections it cites.
+- **Code cites the document,** in a comment that names the section and says how the code does what it says. [Citations](../specs/plan-data/citations.md) describes this, and [Tours](../specs/plan-data/tours.md) how a change is read in the order of the sections it cites.
 - **Nothing gates on it.** A missing or broken citation is reported. It never stops a landing or a status.
 
 ## Why

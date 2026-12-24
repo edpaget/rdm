@@ -29,7 +29,7 @@ The next reader needs the constraint, not the story of how it was found. A phase
 
 ### RUST-6 — Code cites the spec section it implements
 
-A comment cites the section as `docs/specs/….md#heading`, at the place where the code decides that behavior, and not on every function on the way there. [Citing documents from code](../citations.md#writing-a-citation) says how a citation is written.
+A comment cites the section as `docs/specs/….md#heading`, at the place where the code decides that behavior, and not on every function on the way there. [Citations](../specs/plan-data/citations.md#writing-a-citation) says how a citation is written.
 
 #### Why
 

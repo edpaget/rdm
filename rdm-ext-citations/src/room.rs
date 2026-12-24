@@ -1,4 +1,5 @@
-//! [`Room`]: how much a tour holds and shows (docs/tours.md#bounds).
+//! [`Room`]: how much a tour holds and shows
+//! (docs/specs/plan-data/tour-bounds.md#limits).
 //!
 //! Source text is not trusted, and a small change can ask for a large tour:
 //! each of 60,000 changed lines repeats the path of its file in a link. So

@@ -1,5 +1,5 @@
 //! [`resolve`]: which two revisions a tour is of
-//! (docs/tours.md#which-range-it-shows).
+//! (docs/specs/plan-data/tours.md#which-range-it-shows).
 
 use rdm_extkit::source::{self, attached};
 use rdm_extkit::status::{default_branch, source_default_branch};

@@ -220,7 +220,7 @@ pub struct CitationsConfig {
     /// when unset.
     ///
     /// Read it through [`resolve_citations_documents`]. See
-    /// `docs/citations.md`.
+    /// `docs/specs/plan-data/citations.md#which-documents-can-be-cited`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub documents: Option<String>,
 }

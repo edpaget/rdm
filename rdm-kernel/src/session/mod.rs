@@ -45,7 +45,8 @@
 //! walks (`build_tree_from_dir` and `collect_working_tree` in
 //! `rdm-store-git`) skip exactly the name `.git` and **neither consults
 //! `.gitignore`**, so a gitignore entry would exclude nothing. See
-//! [`SessionPaths`] and `docs/session-identity.md`.
+//! [`SessionPaths`], `docs/specs/plan-data/changesets.md#where` and
+//! `docs/decisions/session-state-in-the-git-directory.md`.
 
 pub mod journal;
 pub mod lease;

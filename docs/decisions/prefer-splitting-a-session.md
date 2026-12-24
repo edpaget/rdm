@@ -7,7 +7,7 @@
 
 ## Decision
 
-rdm works out which session a command belongs to. When it cannot be sure, it treats the command as a session of its own, and never assigns it to a session that may be someone else's. [The shipped stopping rule](../session-identity.md#the-shipped-stopping-rule) says how this is applied.
+rdm works out which session a command belongs to. When it cannot be sure, it treats the command as a session of its own, and never assigns it to a session that may be someone else's. [Sessions](../specs/plan-data/sessions.md#which-session-a-command-belongs-to) says how this is applied.
 
 ## Why
 

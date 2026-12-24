@@ -77,7 +77,8 @@ nil means one id generated per Emacs instance.  A string is passed to
 rdm as `RDM_SESSION' unchanged; rdm itself sanitizes it (trims it, drops
 characters outside A-Z, a-z, 0-9, `.', `_' and `-', and keeps the first
 64 bytes), and a value with nothing usable left, or only dots, falls
-through to rdm's next identity rung.  See docs/session-identity.md."
+through to rdm's next identity rung.  See
+docs/specs/plan-data/sessions.md."
   :type '(choice (const :tag "One per Emacs instance" nil) string))
 
 (defcustom rdm-after-write-hook nil

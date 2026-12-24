@@ -28,11 +28,12 @@
 //! grows with the length of the frontmatter and not with how much of it
 //! needs adjusting.
 //!
-//! The writer is the same library's serializer, under [`writer_options`].
-//! What it writes is rdm's on-disk format, which `docs/file-formats.md`
-//! describes; a file the old writer wrote is rewritten in it the next time
-//! rdm writes that file. [`serialized_entries`] cuts what the serializer
-//! writes into its top-level entries.
+//! The writer is the same library's serializer, under [`writer_options`]. What
+//! it writes is rdm's on-disk format, which
+//! `docs/specs/plan-data/frontmatter.md#writing` describes; a file the old
+//! writer wrote is rewritten in it the next time rdm writes that file.
+//! [`serialized_entries`] cuts what the serializer writes into its top-level
+//! entries.
 //!
 //! A frontmatter is held as its top-level [`Entry`]s, in the order they
 //! were read: one walk over the parser's events finds each entry and keeps

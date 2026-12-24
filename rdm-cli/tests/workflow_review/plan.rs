@@ -11,7 +11,7 @@ fn graded(kind: &str, disposition: &str, extra: Value) -> Value {
     merge(&[base, extra])
 }
 
-/// A confirmed violation of `docs/layers.md#L-1`, a rule of `kind`.
+/// A confirmed violation of rule `L-1` of `docs/layers.md`, of `kind`.
 fn broken(kind: Value) -> Value {
     let rule =
         json!({ "source": "docs/layers.md", "anchor": "L-1", "text": "Never.", "kind": kind });

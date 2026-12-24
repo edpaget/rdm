@@ -1544,8 +1544,7 @@ host's store, only to refuse an editor command there:
 | `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages, and `web.layout`, which no route has ([Extension pages](#extension-pages)); no command (see below) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
-| `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list`, `tour.show`, `tour.page` (the route of [its page](tours.md#the-page)) |
-| `rdm-ext-agents` | `ext-agents` | local: `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`, `agent.register`, `agent.unregister` |
+| `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list`, `tour.show`, `tour.page` (the route of [its page](specs/plan-data/tour-output.md#the-page)) |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -1930,7 +1929,7 @@ does; a plan that does not exist is `plans.plan-not-found` (class
 review; a `comment` one never calls it, and with no extension offering
 it the review lands alone. And the `citations` extension's `tour.page`
 (read-only; input a `RouteRequest`), which answers the route of the
-[tour page](tours.md#the-page) with the document `tour.show` returns or a
+[tour page](specs/plan-data/tour-output.md#the-page) with the document `tour.show` returns or a
 page of it.
 
 ### Excluded (8)

@@ -103,6 +103,6 @@ rdm generates no derived index file. `rdm list --format markdown` produces a bro
 
 ## Further Reading
 
-- [File Formats](file-formats.md) — directory layout, frontmatter fields, and file conventions
+- [Plan data](specs/plan-data/README.md) — the files of a plan repo, their fields, and how changes to them are committed
 - [Standards](standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
 - [The `git` command for remotes and merges](decisions/git-command-for-remotes-and-merges.md) — why some git operations run `git` and not a library

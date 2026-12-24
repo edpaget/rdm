@@ -38,7 +38,7 @@ reference.
   service of your own, the server then asks nobody who they are.
 - **Whoever may read can read everything**: every project in the plan repo and,
   where a project's source repository is configured as a local path, the files
-  committed there, which the [tour of a change](../tours.md#the-page) shows. See
+  committed there, which the [tour of a change](../specs/plan-data/tour-output.md#the-page) shows. See
   the [policy of `/ops`](../rest-api.md#policy).
 - **Whoever can push to the plan repo's remote** is trusted like someone at the
   server's shell.
@@ -468,5 +468,5 @@ To find out which kind you have, run `rdm status`. Without git it fails with
 
 - [Access levels](../rest-api.md#access-levels): the same settings as environment
   variables or in your own configuration, and how the headers are read.
-- [`rdm.toml`](../file-formats.md#rdmtoml): the `[server]` keys of your own
+- [Configuration](../specs/plan-data/configuration.md#keys): the `[server]` keys of your own
   configuration.

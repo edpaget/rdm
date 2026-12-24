@@ -238,7 +238,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
     ) -> Result<Findings<'_>> {
         let mut findings = Findings::default();
         for (path, file) in &self.files {
-            // docs/citations.md#which-files-are-read
+            // docs/specs/plan-data/citations.md#which-files-are-read
             // A link's target is read under its own path, and a submodule is
             // another repository.
             let files = file.all().filter(|file| file.kind == ListedKind::File);

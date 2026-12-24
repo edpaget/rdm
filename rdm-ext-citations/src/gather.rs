@@ -294,7 +294,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         head: &'s Scan<'a, S>,
         whole_files: &[WholeFile<'s>],
     ) -> Gathered<'s, 'a, S> {
-        // docs/tours.md#the-stops
+        // docs/specs/plan-data/tour-contents.md#the-stops
         // Nobody compared their lines, so any of their sections may be another.
         let in_doubt = whole_files
             .iter()
@@ -556,7 +556,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             }
         }
 
-        // docs/tours.md#the-stops
+        // docs/specs/plan-data/tour-contents.md#the-stops
         // Only a head that was read whole tells that an item is not in it.
         let not_at_head = match &head_read {
             Read::Absent => AtHead::Gone,

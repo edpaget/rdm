@@ -5,7 +5,7 @@
 //! and the roadmap's `phases` list: no file is renamed or deleted, and
 //! every stem-spelled reference — a `phases` entry, an `rdm:phase/…` link,
 //! a review's target — keeps naming the same phase. See
-//! `docs/phase-identity.md`.
+//! `docs/specs/plan-data/phase-identity.md#reordering`.
 
 use crate::io::list_phases;
 use crate::model::{Phase, PhaseStatus};

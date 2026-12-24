@@ -2,8 +2,8 @@
 //!
 //! # What is a citation
 //!
-//! docs/citations.md#writing-a-citation says how to write one. Exactly, it is
-//! `<path>#<heading>`, where
+//! docs/specs/plan-data/citations.md#writing-a-citation says how to write one.
+//! Exactly, it is `<path>#<heading>`, where
 //!
 //! - the path is the longest run before the `#` that holds no white space,
 //!   quote, backtick, bracket, `|`, `,`, `;`, `*` or `#`. It names a markdown

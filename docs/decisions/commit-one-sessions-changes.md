@@ -7,7 +7,7 @@
 
 ## Decision
 
-rdm records which session wrote each file. `rdm commit`, `rdm status` and `rdm discard` act on what the caller's own session wrote. The whole working tree takes an explicit `--all`. [What a changeset does](../session-identity.md#what-a-changeset-does-at-commit--status--discard-time) describes each command.
+rdm records which session wrote each file. `rdm commit`, `rdm status` and `rdm discard` act on what the caller's own session wrote. The whole working tree takes an explicit `--all`. [Commit, status and discard](../specs/plan-data/commit-and-discard.md) describes each command.
 
 ## Why
 
