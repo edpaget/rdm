@@ -126,6 +126,7 @@ fn is_of_the_range(err: &ExtensionError) -> bool {
         "citations.no-source-repo",
         "citations.revision-missing",
         "citations.revision-unreachable",
+        "citations.no-default-branch",
         "citations.no-common-base",
     ]
     .contains(&err.code.as_str())

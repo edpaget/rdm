@@ -983,7 +983,7 @@ deleted branch left behind.
 |--------|------|
 | `200` | the tour, or the form |
 | `404` | the project does not exist, or a revision does not resolve |
-| `409` | the project has no source repository the server can read; a revision names a commit on no branch or tag; or no `base` was given and there is no common one |
+| `409` | the project has no source repository the server can read; a revision names a commit on no branch or tag; or no `base` was given, and there is no default branch or no common commit to start from |
 
 A refused page is the form with the reason.
 

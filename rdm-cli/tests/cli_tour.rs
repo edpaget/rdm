@@ -456,6 +456,14 @@ fn a_question_that_cannot_be_answered_is_refused() {
     git(&repos.source, &["checkout", "main"]);
     let stderr = repos.refused(&["--head", "alone"]);
     assert!(stderr.contains("--base"), "{stderr}");
+    git(&repos.source, &["checkout", "alone"]);
+    git(&repos.source, &["branch", "--move", "main", "trunk"]);
+    let stderr = repos.refused(&[]);
+    for said in ["`main`", "--source-branch <branch>", "--base"] {
+        assert!(stderr.contains(said), "{said}: {stderr}");
+    }
+    repos.ok(&["project", "update", "demo", "--source-branch", "alone"]);
+    assert_eq!(repos.json(&[])["stops"], json!([]));
 
     let args = repos.args(&["--on", "phase/auth/1", "--base", "main"], "human");
     let (code, _, stderr) = repos.run_in(repos.config.path(), &args);

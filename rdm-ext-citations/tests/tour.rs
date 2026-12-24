@@ -597,14 +597,16 @@ fn a_range_starts_where_the_head_left_the_default_branch_unless_told() {
     let mut tour = Tour::new(&[], &[("a.txt", "a\n")]);
     assert_eq!(tour.show()["base"], BASE);
     tour.config = "default_branch = \"trunk\"\n";
-    let refused = tour.refusal(json!({}));
-    assert_eq!(
-        (refused.code.as_str(), refused.class),
-        ("citations.no-common-base", ErrorClass::Refused)
-    );
-    assert!(refused.message.contains("`trunk`"), "{}", refused.message);
-    assert!(refused.message.contains("--base"), "{}", refused.message);
-    assert_eq!(tour.answer(json!({ "base": BASE })).output["base"], BASE);
+    for code in ["no-default-branch", "no-common-base"] {
+        let refused = tour.refusal(json!({}));
+        assert_eq!(refused.code, format!("citations.{code}"));
+        assert_eq!(refused.class, ErrorClass::Refused);
+        assert!(refused.message.contains("`trunk`"), "{}", refused.message);
+        assert!(refused.message.contains("--base"), "{}", refused.message);
+        assert_eq!(tour.answer(json!({ "base": BASE })).output["base"], BASE);
+        // The branch is there, and the head has nothing of it.
+        tour.repo = tour.repo.with_rev("trunk", BASE);
+    }
 }
 
 #[test]

@@ -201,6 +201,7 @@ Every refusal exits 1. The refusals of [`rdm citation`](citations.md#errors) abo
 |---|---|
 | `citations.revision-missing` | The source repository does not hold the base or the head |
 | `citations.revision-unreachable` | The base or the head is a commit on no branch or tag, and not part of `HEAD` |
+| `citations.no-default-branch` | No base was given, and the source repository does not hold its default branch. Set it with `rdm project update <project> --source-branch <branch>`, or pass `--base` |
 | `citations.no-common-base` | No base was given, and the head has no commit in common with the default branch |
 | `citations.no-review-source` | `--on` in a build without worktrees, or where there are none, such as over HTTP |
 

@@ -41,6 +41,16 @@ pub enum Error {
         /// The input that names it.
         input: &'static str,
     },
+    /// A range whose base is to be found from a default branch the source
+    /// repository does not have.
+    NoDefaultBranch {
+        /// The branch.
+        branch: String,
+        /// The repository looked in.
+        location: String,
+        /// The project whose source it is.
+        project: String,
+    },
     /// A range whose base is to be found, between revisions with no common
     /// ancestor.
     NoCommonBase {
@@ -126,6 +136,16 @@ impl fmt::Display for Error {
                  or tag, so what it holds is not shown — create a branch at it, or name another \
                  with `{input}`"
             ),
+            Error::NoDefaultBranch {
+                branch,
+                location,
+                project,
+            } => write!(
+                f,
+                "the source's default branch `{branch}`, which a range starts from, is not in \
+                 {location} — set another with `rdm project update {project} --source-branch \
+                 <branch>`, or name the start with --base"
+            ),
             Error::NoCommonBase { head, branch } => write!(
                 f,
                 "no commit to start from is both in `{head}` and in the source's default branch \
@@ -205,6 +225,7 @@ impl From<Error> for ExtensionError {
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
             Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
             Error::RevisionUnreachable { .. } => ("revision-unreachable", ErrorClass::Refused),
+            Error::NoDefaultBranch { .. } => ("no-default-branch", ErrorClass::Refused),
             Error::NoCommonBase { .. } => ("no-common-base", ErrorClass::Refused),
             Error::NoReviewSource { .. } => ("no-review-source", ErrorClass::Refused),
             Error::InvalidLocation { .. } => ("invalid-location", ErrorClass::InvalidInput),
@@ -253,6 +274,21 @@ mod tests {
                 "citations.revision-unreachable",
                 ErrorClass::Refused,
                 &["`stash`", "/src/demo", "create a branch", "`head`"],
+            ),
+            (
+                Error::NoDefaultBranch {
+                    branch: text("trunk"),
+                    location: text("/src/demo"),
+                    project: text("demo"),
+                },
+                "citations.no-default-branch",
+                ErrorClass::Refused,
+                &[
+                    "`trunk`",
+                    "/src/demo",
+                    "`rdm project update demo --source-branch <branch>`",
+                    "--base",
+                ],
             ),
             (
                 Error::NoCommonBase {

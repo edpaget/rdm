@@ -4,7 +4,7 @@
 use rdm_extkit::source::attached;
 use rdm_extkit::status::{default_branch, source_default_branch};
 use rdm_host::{ExtensionError, Host, HostStore, RepoFacet, RepoRole};
-use rdm_kernel::source::ChangeSource;
+use rdm_kernel::source::{ChangeSource, SourceRepo};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -50,6 +50,14 @@ pub(crate) fn resolve(
     };
     let source = attached(host).map_err(no_source)?;
     let (base, head) = (asked.base.as_deref(), asked.head.as_deref());
+    if base.is_none() && source.rev_parse(&branch).map_err(Error::from)?.is_none() {
+        return Err(Error::NoDefaultBranch {
+            branch,
+            location: revision::location(&source),
+            project: project.to_string(),
+        }
+        .into());
+    }
     Ok(between(&source, base, head, &branch)?)
 }
 

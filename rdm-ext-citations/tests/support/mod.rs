@@ -273,7 +273,7 @@ impl Tour {
         Tour {
             config: "",
             languages: Languages::shipped,
-            repo,
+            repo: repo.with_rev("main", BASE),
             merge_bases: vec![["main", HEAD, BASE], [BASE, HEAD, BASE]],
             unreachable: Vec::new(),
             review_source: None,
