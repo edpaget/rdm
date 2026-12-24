@@ -480,6 +480,22 @@ pub trait PlanRepo {
     /// A backend error when the repository state cannot be read.
     fn status_report(&self, all: bool) -> Result<StatusReport>;
 
+    /// This session's uncommitted files, path-sorted: the
+    /// [`user`](StatusReport::user) part of its
+    /// [`status_report`](Self::status_report).
+    ///
+    /// For a caller that asks often. A backend that can tell it from the
+    /// changeset alone does so, without looking at the rest of the working
+    /// tree; the default takes it from the whole report.
+    ///
+    /// # Errors
+    ///
+    /// A backend error when the changeset or the repository state cannot be
+    /// read.
+    fn changeset_status(&self) -> Result<Vec<FileStatus>> {
+        Ok(self.status_report(false)?.user)
+    }
+
     /// Whether a merge is in progress.
     ///
     /// # Errors

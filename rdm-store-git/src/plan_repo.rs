@@ -2,10 +2,11 @@
 //! method delegates to what the store and its [`GitRepo`] already do.
 
 use rdm_kernel::error::Result;
+use rdm_kernel::session::journal::read_journal;
 use rdm_kernel::session::{ResolvedSession, SessionPaths};
 use rdm_kernel::store::repo::{
-    CommitTarget, PlanRepo, PullOutcome, PushResult, RemoteInfo, ResolveResult, ScopedCommit,
-    ScopedDiscard, StatusReport, SyncStatus,
+    CommitTarget, FileStatus, PlanRepo, PullOutcome, PushResult, RemoteInfo, ResolveResult,
+    ScopedCommit, ScopedDiscard, StatusReport, SyncStatus,
 };
 
 use crate::{CommitReport, GitRepo, GitStore};
@@ -46,6 +47,22 @@ impl PlanRepo for GitStore {
         } else {
             self.status_report_scoped()
         }
+    }
+
+    /// Compares only the paths the session journaled with HEAD. Unlike the
+    /// report, which takes an unreadable journal as owning nothing, it fails
+    /// on one: the caller would otherwise say that nothing is uncommitted.
+    fn changeset_status(&self) -> Result<Vec<FileStatus>> {
+        let (Some(paths), Some(session)) = (GitStore::session_paths(self), GitStore::session(self))
+        else {
+            return Ok(Vec::new());
+        };
+        let journal = read_journal(paths, &session.id)?;
+        if journal.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.git
+            .git_status_of(&GitStore::owned_paths(&journal, &[]))
     }
 
     fn merge_in_progress(&self) -> Result<bool> {
@@ -130,7 +147,7 @@ impl PlanRepo for GitStore {
 #[cfg(test)]
 mod tests {
     use rdm_kernel::session::SessionId;
-    use rdm_kernel::session::journal::read_journal;
+    use rdm_kernel::store::repo::FileChange;
     use rdm_kernel::store::{RelPath, Store, VersionedStore};
     use tempfile::TempDir;
 
@@ -200,6 +217,124 @@ mod tests {
         let whole = repo(&mut a).status_report(true).unwrap();
         assert_eq!(paths(&whole.user), ["a.md", "b.md"]);
         assert!(whole.others.is_empty() && whole.unattributed.is_empty());
+    }
+
+    /// Removes `path` through `store` and flushes it into its changeset.
+    fn remove(store: &mut GitStore, path: &str) {
+        Store::delete(store, &RelPath::new(path).unwrap()).unwrap();
+        Store::commit(store).unwrap();
+    }
+
+    /// The changeset's status, which is that of the full report.
+    fn changeset(store: &mut GitStore) -> Vec<(String, FileChange)> {
+        let own = repo(store).changeset_status().unwrap();
+        assert_eq!(own, repo(store).status_report(false).unwrap().user);
+        own.into_iter().map(|fs| (fs.path, fs.change)).collect()
+    }
+
+    #[test]
+    fn changeset_status_is_the_user_part_of_the_status_report() {
+        let dir = seeded();
+        let mut seeder = session(&dir, "seeder");
+        for path in [
+            "dir/deleted.md",
+            "dir/reverted.md",
+            "swapped",
+            "vanished.md",
+        ] {
+            write(&mut seeder, path, "seed");
+        }
+        seeder.commit_whole_tree("more").unwrap();
+
+        let mut a = session(&dir, "a");
+        assert_eq!(changeset(&mut a), [], "a clean changeset");
+
+        write(&mut session(&dir, "b"), "b.md", "another session's");
+        write(&mut a, "seed.md", "edited");
+        write(&mut a, "dir/added.md", "a");
+        write(&mut a, "brief.md", "a");
+        remove(&mut a, "brief.md");
+        remove(&mut a, "dir/deleted.md");
+        write(&mut a, "dir/reverted.md", "edited");
+        write(&mut a, "dir/reverted.md", "seed");
+        // Written, then gone from the disk, or a directory there.
+        write(&mut a, "vanished.md", "edited");
+        std::fs::remove_file(dir.path().join("vanished.md")).unwrap();
+        write(&mut a, "swapped", "edited");
+        std::fs::remove_file(dir.path().join("swapped")).unwrap();
+        std::fs::create_dir(dir.path().join("swapped")).unwrap();
+        write(&mut a, "parent/child.md", "a");
+        std::fs::remove_dir_all(dir.path().join("parent")).unwrap();
+        std::fs::write(dir.path().join("parent"), "a file now").unwrap();
+
+        assert_eq!(
+            changeset(&mut a),
+            [
+                ("dir/added.md", FileChange::Added),
+                ("dir/deleted.md", FileChange::Deleted),
+                ("seed.md", FileChange::Modified),
+                ("swapped", FileChange::Deleted),
+                ("vanished.md", FileChange::Deleted),
+            ]
+            .map(|(path, change)| (path.to_string(), change))
+        );
+    }
+
+    #[test]
+    fn changeset_status_adds_every_file_before_the_first_commit() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path())
+            .unwrap()
+            .with_session_id(SessionId::new("a").unwrap());
+        write(&mut store, "dir/new.md", "new");
+        assert_eq!(
+            changeset(&mut store),
+            [("dir/new.md".to_string(), FileChange::Added)]
+        );
+    }
+
+    /// Every file below `dir`, sorted.
+    fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn changeset_status_writes_no_object() {
+        let dir = seeded();
+        let mut a = session(&dir, "a");
+        write(&mut a, "a.md", "content no object holds");
+        let objects = dir.path().join(".git/objects");
+        let before = files(&objects);
+        assert_eq!(repo(&mut a).changeset_status().unwrap().len(), 1);
+        assert_eq!(files(&objects), before);
+    }
+
+    #[test]
+    fn changeset_status_fails_on_a_journal_it_cannot_read() {
+        let dir = seeded();
+        let mut a = session(&dir, "a");
+        write(&mut a, "a.md", "a");
+        let changesets = a.session_paths().unwrap().changesets_dir();
+        let journals = files(&changesets);
+        let journal = journals
+            .iter()
+            .find(|path| path.file_stem().is_some_and(|stem| stem == "a"))
+            .unwrap();
+        std::fs::remove_file(journal).unwrap();
+        std::fs::create_dir(journal).unwrap();
+        repo(&mut a)
+            .changeset_status()
+            .expect_err("a directory is no journal");
     }
 
     #[test]

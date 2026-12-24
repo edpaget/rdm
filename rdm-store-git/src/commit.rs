@@ -973,6 +973,71 @@ impl GitRepo {
         Ok(statuses)
     }
 
+    /// The changes to `paths` alone, path-sorted: what
+    /// [`git_status_all`](Self::git_status_all) lists of them, read without
+    /// walking either tree and without writing an object.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Error::Git` if HEAD's tree or one of the files cannot be
+    /// read.
+    pub(crate) fn git_status_of(&self, paths: &BTreeSet<String>) -> Result<Vec<FileStatus>> {
+        let repo = self.repo.to_thread_local();
+        let head = match self.head_commit_oid(&repo) {
+            Some(oid) => Some(
+                repo.find_object(oid)
+                    .map_err(|e| gix_failure(format!("failed to find commit {oid}"), &e))?
+                    .peel_to_tree()
+                    .map_err(|e| gix_failure(format!("failed to get tree for {oid}"), &e))?,
+            ),
+            None => None,
+        };
+        let mut statuses = Vec::new();
+        for path in paths {
+            let committed = match &head {
+                Some(tree) => tree
+                    .lookup_entry_by_path(path)
+                    .map_err(|e| gix_failure(format!("failed to look up {path} in HEAD"), &e))?
+                    .filter(|entry| entry.mode().is_blob())
+                    .map(|entry| entry.object_id()),
+                None => None,
+            };
+            let change = match (committed, self.working_blob_id(&repo, path)?) {
+                (None, Some(_)) => FileChange::Added,
+                (Some(_), None) => FileChange::Deleted,
+                (Some(committed), Some(working)) if committed != working => FileChange::Modified,
+                _ => continue,
+            };
+            statuses.push(FileStatus {
+                path: path.clone(),
+                change,
+            });
+        }
+        Ok(statuses)
+    }
+
+    /// The blob id of the file at `path` in the working tree, or `None` when
+    /// there is no file there: nothing, a directory, or a file where one of
+    /// its directories would be.
+    fn working_blob_id(&self, repo: &gix::Repository, path: &str) -> Result<Option<gix::ObjectId>> {
+        let file = self.root.join(path);
+        let content = match std::fs::read(&file) {
+            Ok(content) => content,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) || file.is_dir() =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(Error::Git(format!("failed to read {path}: {e}"))),
+        };
+        gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &content)
+            .map(Some)
+            .map_err(|e| Error::Git(format!("failed to hash {path}: {e}")))
+    }
+
     /// Compares the working directory to HEAD, reporting every differing
     /// path as a change.
     ///
