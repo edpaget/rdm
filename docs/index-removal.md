@@ -181,11 +181,12 @@ place, each now pointing back here:
 - `docs/principles.md` (line ~94) — the "regenerated on every write... this
   eliminates merge conflicts" causal claim is corrected: the elimination
   mechanism becomes "INDEX.md is out of the write path", not
-  "regeneration on every write". *Corrected in this phase.*
+  "regeneration on every write". *Corrected in this phase.* The text is now
+  [`PRINCIPLE-6`](standards/documents.md#principle-6--documents-are-yaml-frontmatter--markdown-body).
 - `docs/principles.md` (line ~99) — "the filesystem *is* the database...
   INDEX.md is a convenience view, not a source of truth" remains true and is
   the argument *for* this removal; annotated with a forward pointer, not
-  altered. *Annotated in this phase.*
+  altered. *Annotated in this phase.* This text too is now `PRINCIPLE-6`.
 - `docs/scoping-model-decision.md` § "INDEX.md Consistency in Partial
   Commits" — marked historical in place (not deleted): it remains the binding
   record of why `plan-repo-concurrency`'s phases 5 and 8 (a separate,

@@ -45,8 +45,8 @@
 //!
 //! # Why this touches the filesystem directly
 //!
-//! This module is category (b) of the direct-I/O carve-out in
-//! `docs/principles.md` § 1 — *out-of-band coordination state*. It is
+//! This module is category (b) of the direct-I/O carve-out in PRINCIPLE-1
+//! (`docs/standards/layering.md`) — *out-of-band coordination state*. It is
 //! mechanism, not plan data: it knows no domain type, holds no
 //! [`Store`](crate::store::Store), and its lock files live outside the plan
 //! tree and are never committed.

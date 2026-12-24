@@ -38,7 +38,7 @@ rdm (workspace)
 
 Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with that feature's business logic, its kinds' typed models and their parsing. `rdm-core` holds only the shared layer that more than one extension must agree on, over the mechanism in `rdm-kernel`: the vocabulary and base registry, the field types and reference grammar kinds share, `Document<T>` and the typed parse, the plan repo's configuration and root resolution, the shared error enum, and the mutation seam with the few operations more than one owner calls. [`extension-architecture.md` § What the shared crates hold, and why](extension-architecture.md#what-the-shared-crates-hold-and-why) lists it module by module, with why each is shared. It declares no kind and re-exports nothing from `rdm-kernel`.
 
-Core does no network I/O, and reads and writes plan documents only through the `Store` trait; the implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`). Its one direct filesystem and environment access is locating the plan repo and resolving configuration (`root` and `config`: `rdm.toml`, the global config, `XDG_*`, `HOME` and the `RDM_*` overrides), [principles](principles.md) §1 carve-out (a).
+Core does no network I/O, and reads and writes plan documents only through the `Store` trait; the implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`). Its one direct filesystem and environment access is locating the plan repo and resolving configuration (`root` and `config`: `rdm.toml`, the global config, `XDG_*`, `HOME` and the `RDM_*` overrides), carve-out (a) of [`PRINCIPLE-1`](standards/layering.md#principle-1--core-is-the-source-of-truth).
 
 New interfaces — whether an editor integration or a WASM module — build an extension host and dispatch its operations, as the CLI and the server do. They do not duplicate logic, and do not call an extension crate directly.
 
@@ -104,5 +104,5 @@ rdm generates no derived index file. `rdm list --format markdown` produces a bro
 ## Further Reading
 
 - [File Formats](file-formats.md) — directory layout, frontmatter fields, and file conventions
-- [Guidance documents](guidance/) — the rules, practices and premises that govern the codebase, one document per topic
+- [Standards](standards/) — the rules, practices and premises that govern the codebase, one document per topic
 - [gix Migration Spike](gix-migration-spike.md) — evaluation of consolidating `rdm-git`/`rdm-store-git`'s CLI shell-outs onto `gix` alone (no-go, as of 2026-07-16)

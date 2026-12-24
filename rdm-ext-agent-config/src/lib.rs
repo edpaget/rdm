@@ -17,8 +17,9 @@
 //! ([`CommandReference`]); the adapter knows that pairing and hands it to
 //! the operation in the call context.
 //!
-//! This is the consumer-repo emitter of `docs/principles.md` §1: what it
-//! produces is files for a consumer's source repo, not plan-repo data.
+//! This is the consumer-repo emitter of PRINCIPLE-1
+//! (`docs/standards/layering.md`): what it produces is files for a
+//! consumer's source repo, not plan-repo data.
 //! Its generators return content; its one operation, `agent-config.emit`
 //! ([`AgentConfigExtension`]), which `rdm agent-config` runs, is local: it
 //! writes that content with `std::fs` from the adapter's process, then

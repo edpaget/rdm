@@ -65,7 +65,8 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
 - `Store` and `VersionedStore` (`rdm-kernel/src/store/mod.rs`), the filesystem
   and git backends, the overlay, staging, the flush precondition, the advisory
   lock, sessions and the per-session changeset journal. These are already
-  mechanism-only (principles §3) and move as they are.
+  mechanism-only ([`PRINCIPLE-3`](standards/layering.md#principle-3--io-lives-behind-the-store-trait))
+  and move as they are.
 - **The plan-repo port** (`rdm-kernel/src/store/repo.rs`): `PlanRepo`, the
   plan repo's version control beyond its documents — the session's
   changeset, merges and remotes — with the file-status report types it
@@ -408,8 +409,9 @@ Points that need care:
 - **Interactivity.** A DAG view needs script. Extensions get an asset route
   and fragment endpoints under their own prefix; the existing draft-panel
   fragment is the precedent.
-- **HAL and content negotiation** (principles §11) are not derivable from
-  operation schemas. Proposal: every kind gets generic `GET /docs/<kind>/<id>`
+- **HAL and content negotiation**
+  ([`PRINCIPLE-11`](standards/http.md#principle-11--content-negotiation-at-the-http-boundary))
+  are not derivable from operation schemas. Proposal: every kind gets generic `GET /docs/<kind>/<id>`
   and every operation `POST /ops/<name>`, in both JSON and HTML. The existing
   resource routes stay as a mapping table owned by the first-party web
   extension, so current API clients do not change.
@@ -482,14 +484,14 @@ The six strain points the brief asked about:
 
 | Principle | Today | Becomes |
 |---|---|---|
-| §1 Core is the source of truth | All business logic in `rdm-core` | The kernel holds mechanism. Each domain rule has exactly one owning extension and is reachable only through its operations and events. "One source of truth" survives; "one crate" does not. |
-| §2 Thin adapters | Adapters call core functions | Adapters are generic views of the operation registry. Still no business logic. |
-| §5 Matchable error enums | Closed enum, exhaustive HTTP mapping | Kernel errors stay a closed enum. Extension errors are namespaced codes with a declared status class; the HTTP mapping for them is by class. |
-| §6 Typed frontmatter | `Document<T>` with closed structs | Frontmatter is a preserved mapping validated against registered schemas. Typed structs are views an extension uses internally. Unknown keys survive. |
-| §7 Status enums | In core | Owned by the extension that owns the kind. The kernel has no statuses. |
-| §9 Re-exports | `rdm_core::` | The kernel crate's root is the extension API and is versioned as one. |
-| §11 Content negotiation | Per-resource handlers | Generic representations for any kind and operation; first-party routes preserved as a mapping. |
-| §12 Feature flags | Optional server | First-party extensions are features of the binary crate. |
+| [`PRINCIPLE-1`](standards/layering.md#principle-1--core-is-the-source-of-truth) Core is the source of truth | All business logic in `rdm-core` | The kernel holds mechanism. Each domain rule has exactly one owning extension and is reachable only through its operations and events. "One source of truth" survives; "one crate" does not. |
+| [`PRINCIPLE-2`](standards/adapters.md#principle-2--interaction-layers-are-thin-adapters) Thin adapters | Adapters call core functions | Adapters are generic views of the operation registry. Still no business logic. |
+| [`PRINCIPLE-5`](standards/errors.md#principle-5--matchable-error-enums-in-core) Matchable error enums | Closed enum, exhaustive HTTP mapping | Kernel errors stay a closed enum. Extension errors are namespaced codes with a declared status class; the HTTP mapping for them is by class. |
+| [`PRINCIPLE-6`](standards/documents.md#principle-6--documents-are-yaml-frontmatter--markdown-body) Typed frontmatter | `Document<T>` with closed structs | Frontmatter is a preserved mapping validated against registered schemas. Typed structs are views an extension uses internally. Unknown keys survive. |
+| [`PRINCIPLE-7`](standards/documents.md#principle-7--status-enums-encode-valid-transitions) Status enums | In core | Owned by the extension that owns the kind. The kernel has no statuses. |
+| [`PRINCIPLE-9`](standards/crate-exports.md#principle-9--module-public-api-via-re-exports) Re-exports | `rdm_core::` | The kernel crate's root is the extension API and is versioned as one. |
+| [`PRINCIPLE-11`](standards/http.md#principle-11--content-negotiation-at-the-http-boundary) Content negotiation | Per-resource handlers | Generic representations for any kind and operation; first-party routes preserved as a mapping. |
+| [`PRINCIPLE-12`](standards/dependencies.md#principle-12--workspace-dependency-management) Feature flags | Optional server | First-party extensions are features of the binary crate. |
 
 "Zero-dependency" in `CLAUDE.md` holds unchanged: built-ins are compiled in,
 and executables are opt-in.
@@ -1121,7 +1123,8 @@ each is shared:
   migration raise (`ensure_links_min_rdm_version`, `links_floor_raise`).
 - `error`: the matchable error enum of the shared layer, with the
   refusals that shared code raises. A moved feature's own enum wraps it as
-  one transparent `Core` variant ([principles](principles.md) §5).
+  one transparent `Core` variant
+  ([`PRINCIPLE-5`](standards/errors.md#principle-5--matchable-error-enums-in-core)).
   `rdm_extkit` maps it to operation error codes and classes, and the
   server maps it to problem responses.
 - `config`: `rdm.toml` and the global config: one file, one key table and
@@ -1129,7 +1132,8 @@ each is shared:
   roadmaps and worktrees extensions read. Decision 14 rejected
   per-extension config tables.
 - `root`: locating the plan repo and the global config file before any
-  host exists ([principles](principles.md) §1 carve-out (a)).
+  host exists (carve-out (a) of
+  [`PRINCIPLE-1`](standards/layering.md#principle-1--core-is-the-source-of-truth)).
 - `paths`: the scope's paths (`rdm.toml`, the project directory,
   `project.md`) and the source-path normalisation that links and reviews
   share.
@@ -1184,7 +1188,8 @@ the project and config JSON in `rdm-ext-projects`; and the tag inventory
 and snippet truncation in `rdm-ext-search`. The refusals that only that
 code raised left `rdm_core::error::Error` with it, for
 `rdm_ext_links::Error` and `rdm_ext_projects::Error`, each keeping the code
-and class it had in core ([principles](principles.md) §5).
+and class it had in core
+([`PRINCIPLE-5`](standards/errors.md#principle-5--matchable-error-enums-in-core)).
 
 ## Risks
 
@@ -1202,7 +1207,9 @@ and class it had in core ([principles](principles.md) §5).
   server needs per-request staging and either a lock or multiplexed calls per
   extension process.
 - **Error quality.** Extension errors are an open set. The actionable,
-  matchable errors of §5 are a real asset and easy to lose.
+  matchable errors of
+  [`PRINCIPLE-5`](standards/errors.md#principle-5--matchable-error-enums-in-core)
+  are a real asset and easy to lose.
 - **Gate integrity.** Moving enforcement out of core weakens the property
   `docs/core-enforced-gates.md` exists for unless absence fails closed.
   Decision 7 makes it fail closed for everything.

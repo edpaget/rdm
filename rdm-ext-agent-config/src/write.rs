@@ -3,9 +3,10 @@
 //! guide and the model-specific agent definitions, followed by the
 //! superseded-workflow cleanup, or the starter guidance documents.
 //!
-//! These are the operation's only filesystem writes (principles §1): the
-//! operation is local, so it runs in the adapter's process and a relative
-//! destination is relative to the adapter's working directory, as given.
+//! These are the operation's only filesystem writes (PRINCIPLE-1,
+//! `docs/standards/layering.md`): the operation is local, so it runs in the
+//! adapter's process and a relative destination is relative to the
+//! adapter's working directory, as given.
 //! Each function records what it wrote in an [`Emission`]; nothing here
 //! prints.
 

@@ -2733,8 +2733,8 @@ nor the Codex runtime can tell who wrote a change, so nothing is run until the c
 states that **the project's own writers wrote every commit of the range**: people who
 can push to its source repository, or agents working for them. Never opt in for an
 outside contributor's change, a pull request under review included: what they wrote
-must not be executed (`TRUST-3` in
-[`guidance/threat-model.md`](guidance/threat-model.md)).
+must not be executed
+([`TRUST-3`](standards/threat-model.md#trust-3--source-text-from-a-projects-outside-contributors-is-not-trusted)).
 
 | Caller | Opts in with | Reproductions run |
 |---|---|---|

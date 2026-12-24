@@ -1940,7 +1940,7 @@ The common reason: these commands run before the host exists or outside it — p
 | Command(s) | Reason |
 |---|---|
 | hook uninstall | Git hook files. |
-| init, bootstrap, bootstrap doctor | Provisioning before a store exists (principles §1(a)). |
+| init, bootstrap, bootstrap doctor | Provisioning before a store exists (carve-out (a) of [`PRINCIPLE-1`](standards/layering.md#principle-1--core-is-the-source-of-truth)). |
 | serve | Process lifecycle. |
 | info | Reports how the adapter process resolved itself: root discovery, default format, binary path and version. That happens before and outside any call. |
 | op list, op call | The entry point itself. |
@@ -2031,7 +2031,7 @@ request's host speaks to the same child:
   once, without waiting for its deadline, and the other requests go on.
 - **Locks are taken in one order.** A request's turns come first; a flush, a
   commit or a discard then takes the plan repo's locks
-  ([PRINCIPLE-3](guidance/layering.md)) and has
+  ([`PRINCIPLE-3`](standards/layering.md#principle-3--io-lives-behind-the-store-trait)) and has
   given them back before the next extension is called. No request waits for a
   turn while it holds one of those.
 - **Lazy start, shared manifest.** The first successful read of the
@@ -2273,7 +2273,7 @@ CLI's own, because they run before the host exists or outside it:
 | Command | Why it is the CLI's own |
 |---|---|
 | `rdm init` | Creates the plan repo, so it runs before any store, and so any host, exists. |
-| `rdm bootstrap`, `rdm bootstrap doctor` | Provision and check a plan repo's checkout before a store is opened (principles §1(a)). |
+| `rdm bootstrap`, `rdm bootstrap doctor` | Provision and check a plan repo's checkout before a store is opened (carve-out (a) of [`PRINCIPLE-1`](standards/layering.md#principle-1--core-is-the-source-of-truth)). |
 | `rdm serve` | The server process's lifecycle; its plan-repo operations are served over HTTP as `POST /ops/<name>`. |
 | `rdm hook uninstall` | Removes legacy git hook files from a checkout: no plan-repo document is involved. |
 | `rdm info` | Reports how the adapter process resolved itself (root discovery, default format, binary path, version) before and outside any call. |

@@ -225,9 +225,9 @@ impl From<&Error> for ProblemDetail {
 }
 
 /// The server's one mapping from an extension host error class to an HTTP
-/// status (`docs/principles.md` §5): an extension's errors reach the server
-/// as [`rdm_host::ExtensionError`]s, never as the extension's own error
-/// enum, so nothing here is specific to one extension.
+/// status (PRINCIPLE-5, `docs/standards/errors.md`): an extension's errors
+/// reach the server as [`rdm_host::ExtensionError`]s, never as the
+/// extension's own error enum, so nothing here is specific to one extension.
 ///
 /// | class | status |
 /// |---|---|
