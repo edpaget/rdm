@@ -7,13 +7,17 @@
 //! and how it is identified, `rdm:` link parsing over a registry, the edge
 //! table, tags, the read-only source-repository port, the relocate
 //! primitive that moves a document between layouts as one changeset
-//! ([`relocate`]), the storage traits
+//! ([`relocate`]), the port an index of last commits reads a commit log
+//! through ([`commit_log`]), the storage traits
 //! and their in-memory backends, the per-session changeset journal and
 //! lease machinery, and the file locks. It names no domain kind and
 //! depends on no other rdm crate; the kinds rdm ships, and every rule about
 //! them, live in `rdm-core`, which registers its kinds on this crate's
 //! registry.
 
+/// The commit log as data: every commit with the paths it changed against
+/// each of its parents, for an index that answers for many paths at once.
+pub mod commit_log;
 /// What each kind's documents look like: the entry a kind declares through
 /// its `describe` hook.
 pub mod describe;
@@ -69,6 +73,7 @@ pub mod tags;
 /// JSON use.
 pub mod timestamp;
 
+pub use commit_log::{CommitLog, LoggedChange, LoggedCommit};
 pub use doc::Doc;
 pub use edge::{Edge, EdgeFilter, EdgeTable};
 pub use error::{Error, FrontmatterError, Result, ViewError};
