@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 
-use super::{Agent, LaunchOption, LaunchRequest};
+use super::{Agent, LaunchOption, LaunchRequest, Misreading};
 use crate::place::tmux::Tmux;
 
 /// Keeps a session in the process of its own window.
@@ -57,6 +57,20 @@ impl Agent for Codex {
         &[Tmux::NAME]
     }
 
+    /// The `--` before the prompt only ends Codex's options. Codex submits the
+    /// prompt by the same function as typed text, which runs one that begins
+    /// with `!` in the user's shell. That is the limit
+    /// `docs/agent-sessions.md#limits` names. Only the first character counts,
+    /// so the prompt is not trimmed here: after a blank, `!` is text for the
+    /// model.
+    fn misreads(&self, prompt: &str) -> Option<Misreading> {
+        prompt.starts_with('!').then_some(Misreading {
+            form: "begins with `!`",
+            taken_for: "a shell command to run at once, outside its sandbox",
+            remedy: "put a word before it",
+        })
+    }
+
     /// `-c desktop={} [--model …] -- <prompt>`. Codex can be told neither an
     /// id nor a name for the session, so both stay with rdm. After the `--` it
     /// looks for no option and no subcommand.
@@ -74,6 +88,7 @@ impl Agent for Codex {
 mod tests {
     use super::super::check;
     use super::*;
+    use crate::Error;
 
     fn request(prompt: &str) -> LaunchRequest<'_> {
         LaunchRequest {
@@ -111,9 +126,31 @@ mod tests {
     }
 
     #[test]
-    fn it_takes_every_prompt() {
-        for prompt in ["exec", "--help", "@file"] {
-            assert!(check(&Codex, &request(prompt)).is_ok(), "{prompt}");
+    fn a_prompt_that_begins_like_a_shell_command_is_refused() {
+        for prompt in ["!ls", "!!ls", "!"] {
+            assert!(
+                matches!(
+                    check(&Codex, &request(prompt)),
+                    Err(Error::MisreadPrompt { agent, .. }) if agent == "codex"
+                ),
+                "{prompt}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prompt_it_does_not_misread_passes() {
+        for prompt in [
+            "exec",
+            "--help",
+            "@file",
+            "/review",
+            "$skill do it",
+            " !ls",
+            "\n!ls",
+            "run !ls",
+        ] {
+            assert!(check(&Codex, &request(prompt)).is_ok(), "{prompt:?}");
         }
     }
 }

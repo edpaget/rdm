@@ -44,6 +44,11 @@ The prompt reaches the agent as you wrote it: quotes, line breaks and `$` stay
 as they are, once your own shell has passed them on. For a long prompt, keep it
 in a file and pass `--prompt "$(cat prompt.md)"`.
 
+What a `/` at the start does depends on the agent. Claude Code runs the skill or
+command of that name. Pi does so for its skills (`/skill:<name>`), its prompt
+templates and the commands of its extensions. For Codex it is plain text; name a
+skill with `$` there. A few other prompts are refused, see [Limits](#limits).
+
 **The prompt is not secret.** The agent gets it as an argument of its command,
 so for as long as the session runs, other users of the machine can read it in
 the process list (`ps`). Put a password or a token in a file that only you can
@@ -386,6 +391,10 @@ so run the commands there.
 - **Prompts for Pi that begin with `@`.** Pi takes one for the name of a file to
   include, so rdm refuses it. Put a word before it. A prompt that is exactly
   `--offline` reaches Pi, but also switches it to its offline mode.
+- **Prompts for Codex that begin with `!`.** Codex would run the rest as a shell
+  command at once, outside its sandbox and without asking, so rdm refuses such a
+  prompt. Put a word before it. This was seen with Codex 0.155.1, and is in the
+  source of 0.156.0, 0.157.0 and 0.180.0 too.
 - **Codex versions.** What keeps a Codex session [in its
   window](#going-to-a-session-and-ending-it) is not documented by Codex. It was
   read in the source of 0.155.1, 0.156.0, 0.157.0 and 0.180.0. If another

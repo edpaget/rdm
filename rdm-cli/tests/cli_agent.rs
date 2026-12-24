@@ -1140,22 +1140,34 @@ fn codex_and_pi_run_in_tmux_only() {
     }
 }
 
-#[test]
-fn a_prompt_pi_would_take_for_a_file_is_refused() {
-    let prompt = "@notes.md has the plan";
-    for agent in ["claude", "codex"] {
+/// Asserts that a launch of `misreader` on `prompt` is refused with `why`, and
+/// that every other agent is started with the prompt unchanged.
+fn assert_only_one_agent_misreads(misreader: &str, prompt: &str, why: &str) {
+    for agent in ["claude", "codex", "pi"] {
         let Some(fx) = Fixture::new(agent) else {
             return;
         };
-        let launched = json_of(fx.launch_command(prompt, &[]));
-        let started = fx.started(id_of(&launched["session"]));
-        assert_eq!(started.arguments.last().unwrap(), prompt);
+        if agent == misreader {
+            let said = refusal_of(fx.launch_command(prompt, &[]));
+            assert!(said.contains(why), "{said}");
+            fx.assert_nothing_started();
+            assert_eq!(fx.user.calls_of(agent), Vec::<String>::new());
+        } else {
+            let launched = json_of(fx.launch_command(prompt, &[]));
+            let started = fx.started(id_of(&launched["session"]));
+            assert_eq!(started.arguments.last().unwrap(), prompt);
+        }
     }
-    let Some(fx) = Fixture::new("pi") else { return };
-    let said = refusal_of(fx.launch_command(prompt, &[]));
-    assert!(said.contains("begins with `@`, which pi"), "{said}");
-    fx.assert_nothing_started();
-    assert_eq!(fx.user.calls_of("pi"), Vec::<String>::new());
+}
+
+#[test]
+fn a_prompt_pi_would_take_for_a_file_is_refused() {
+    assert_only_one_agent_misreads("pi", "@notes.md has the plan", "begins with `@`, which pi");
+}
+
+#[test]
+fn a_prompt_codex_would_run_in_a_shell_is_refused() {
+    assert_only_one_agent_misreads("codex", "!touch pwned", "begins with `!`, which codex");
 }
 
 #[test]
