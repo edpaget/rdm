@@ -34,7 +34,7 @@ Before editing, read the rules for the paths you will touch, repeating `--path`,
 "${RDM_BIN:-rdm}" guidance show --stage implement --path <path> {proj_flag}
 ```
 
-Implement only the selected scope, using repository testing and development policies. Run focused tests and the appropriate broader checks; report failures without claiming completion. Rebuild rdm after changing its source before using it. Record unrelated findings separately only if authorized; do not silently expand the implementation.
+Implement only the selected scope, using repository testing and development policies. When the project has a document describing the behavior you change, cite the section in a code comment where the code decides that behavior or enforces that boundary, as `<document path>#<heading>`, and say there how the code implements it; do not annotate every function, and never add a reference to code to the document. Run focused tests and the appropriate broader checks; report failures without claiming completion. Rebuild rdm after changing its source before using it. Record unrelated findings separately only if authorized; do not silently expand the implementation.
 
 After verification, commit only your source changes with a conventional message. Do not add `Done:` or merge to the default branch. Record the source SHA and test evidence in the item's full preserved body, including a `Key code` section with pinned `rdm:src/<path>@<source-sha>` links. Run link checks before committing plan changes.
 

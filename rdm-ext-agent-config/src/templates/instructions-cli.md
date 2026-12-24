@@ -274,6 +274,18 @@ rdm guidance list {proj_flag}                                            # every
 
 A project with no guidance documents gets its `docs/principles.md`, `CLAUDE.md` or `AGENTS.md` from the same commands.
 
+## Citing documents from code
+
+A code comment cites the section of a document that the code implements, by its path from the source repository's root and its heading as GitHub links to it: `docs/landing.md#refuse-a-stale-review`. The rest of the comment says how the code implements it.
+
+```bash
+rdm citation to <document>#<heading> {proj_flag}   # the code citing a section; leave #<heading> out for the whole document
+rdm citation from <source-path> {proj_flag}        # the sections a file cites
+rdm citation list {proj_flag}                      # every citation, the broken ones, and the sections nothing cites
+```
+
+When a document describes the behavior you are changing, cite its section where the code decides that behavior or enforces that boundary, and say how. Do not annotate every function, and never add a reference to code to the document. After renaming a heading, run `rdm citation list` once the change is committed: it reads a commit, not the working tree, and lists the citations that no longer resolve.
+
 ## Planning workflow
 
 ### Before starting work

@@ -686,6 +686,11 @@ Brief it to run this itself before editing, with one `--path` for each path it w
 <rdmBin> guidance show --stage implement --path <path> --at <identity.base><proj-flag>
 ```
 
+Brief it too that, when the project has a document describing the behavior it changes, it cites the
+section in a code comment where the code decides that behavior or enforces that boundary, as
+`<document path>#<heading>`, and says there how the code implements it. It does not annotate every
+function, and never adds a reference to code to the document.
+
 **Before dispatching, read the approving plan review's open comments** — one read, on the approved
 plan this run implements:
 
