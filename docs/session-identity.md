@@ -175,8 +175,8 @@ someone remembered to list is not the safe direction.
 
 **(b) Extend `HARNESS_SESSION_VARS` and document the adoption path — SHIPPED.**
 No new variable was invented. `RDM_HARNESS_SESSION_ID` already exists as the
-universal adoption path, and no Pi-published session variable was observable to
-add (the rule was to add nothing rather than guess a name). What this phase adds
+universal adoption path. Pi published no session variable then; it does now, and
+`PI_SESSION_ID` is an entry of its own (see [Pi](#pi)). What this phase adds
 is the documented, verified path below, gated by
 `session_identity::harness_adoption_var_gives_wrappers_one_changeset`: the same
 wrapper topology with
@@ -236,7 +236,7 @@ under the wrapper topology specifically.
 | --- | --- | --- |
 | Claude Code, `CLAUDE_CODE_SESSION_ID` exported (the default) | 3 | Nothing. |
 | Claude Code with the variable stripped | 2 per invocation — **fragments** | Export `RDM_HARNESS_SESSION_ID` (below), or use `rdm commit --changeset <id>`. |
-| Pi | 3, once a variable is exported | Pi publishes no session variable that rdm could observe, so export one yourself: from a Pi extension or startup hook, run `export RDM_HARNESS_SESSION_ID="$(uuidgen)"` once per session, before any rdm command. |
+| Pi, for the commands its model runs | 3 | Nothing: pi sets `PI_SESSION_ID` for them. Two exceptions are described under [Pi](#pi). |
 | Any other agent harness | 3, once a variable is exported | Same `RDM_HARNESS_SESSION_ID` path. Adding a harness's own variable to `HARNESS_SESSION_VARS` is the alternative, and needs only a one-line change. |
 | A plain interactive shell | 2, at the shell itself | Nothing — the shell is long-lived, so the lease it mints is inherited by every later invocation. Unchanged by this phase. |
 | CI / a one-shot script | 1 | `export RDM_SESSION=<id>` for the job. |
@@ -255,6 +255,22 @@ concurrent sessions** — the same two properties rdm derives for itself on ever
 other rung. Reusing one fixed string across concurrent sessions would merge
 them, which is the failure this whole roadmap exists to remove.
 
+### Pi
+
+Pi sets `PI_SESSION_ID` to the id of its current session for every shell command
+its model runs, so those commands share one changeset, and starting or resuming
+a pi session moves to that session's own.
+
+- **Commands you type yourself with `!` do not get the variable.** They stage
+  into a changeset of their own. Name pi's with `rdm commit --changeset <id>`
+  (`rdm session list` prints the ids), or let the model run the command.
+- **A pi started from a Claude Code session stages into Claude's changeset.**
+  It inherits `CLAUDE_CODE_SESSION_ID`, which ranks first. The order cannot
+  serve both directions: with pi first, all Claude Code sessions started from
+  one pi shell would share pi's changeset, and one would commit the other's
+  work. Start pi with `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID pi`
+  to keep the two apart.
+- **`RDM_SESSION` still wins**, in pi as everywhere.
 
 ## On-disk layout
 
@@ -617,6 +633,7 @@ variable set instead, or set `RDM_SESSION=<id>` to pin the id explicitly
 | `RDM_SESSION` | 1 | The explicit escape hatch. Wins outright — no lease read, no ancestry walk, no harness read. |
 | `CLAUDE_CODE_SESSION_ID` | 3 | The reference harness entry named by the decision record. |
 | `CLAUDE_SESSION_ID` | 3 | |
+| `PI_SESSION_ID` | 3 | Set by pi for the commands its model runs. After Claude's variables, for the reason under [Pi](#pi). |
 | `RDM_HARNESS_SESSION_ID` | 3 | The generic hook for a harness with no native variable, and the documented adoption path for any harness that fragments — see [Which harnesses get continuity, and how](#which-harnesses-get-continuity-and-how). Exposed in code as `session::HARNESS_ADOPTION_VAR`, which `continuity_advisory` names as the remedy. |
 
 `HARNESS_SESSION_VARS` is the **extension point**: it is an ordered, documented

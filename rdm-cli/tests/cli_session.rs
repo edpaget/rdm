@@ -253,6 +253,39 @@ fn concurrent_journals_never_contain_each_others_paths() {
 }
 
 #[test]
+fn pi_session_id_joins_separate_shells() {
+    let dir = TempDir::new().unwrap();
+    init_repo(&dir);
+
+    // Each command runs in a shell of its own that ends with it, as an agent's
+    // tool calls do. The `:` keeps the shell from becoming rdm.
+    for slug in ["pi-one", "pi-two"] {
+        Command::from_std(sandbox::Sandbox::detached().command("sh"))
+            .args(["-c", "\"$@\"; status=$?; :; exit $status", "sh"])
+            .arg(sandbox::rdm_bin())
+            .arg("--root")
+            .arg(dir.path())
+            .args(["task", "create", slug, "--title", "T", "--no-edit"])
+            .args(["--project", "demo"])
+            .env("PI_SESSION_ID", "019b-pi")
+            .assert()
+            .success();
+    }
+
+    let raw = stdout(
+        rdm(&dir)
+            .env("PI_SESSION_ID", "019b-pi")
+            .args(["session", "journal", "--format", "json"]),
+    );
+    for slug in ["pi-one", "pi-two"] {
+        assert!(
+            raw.contains(&format!("projects/demo/tasks/{slug}.md")),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
 fn session_state_is_invisible_to_status_and_to_a_whole_tree_commit() {
     let dir = TempDir::new().unwrap();
     init_repo(&dir);

@@ -79,9 +79,18 @@ pub const HARNESS_ADOPTION_VAR: &str = "RDM_HARNESS_SESSION_ID";
 /// `CLAUDE_CODE_SESSION_ID` is the reference entry;
 /// [`HARNESS_ADOPTION_VAR`] is the tool-agnostic entry any other harness can
 /// use without a code change here.
+///
+/// `PI_SESSION_ID`, which the pi coding agent sets for the shell commands its
+/// model runs, ranks after Claude's variables. Both are set when one of the
+/// two was started from the other, and a command then cannot tell which of
+/// them ran it. With pi first, every Claude Code session started from one pi
+/// shell would share pi's changeset. With Claude first, a pi started from
+/// Claude Code stages into Claude's one changeset, unless pi's environment
+/// has Claude's variables removed.
 pub const HARNESS_SESSION_VARS: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_SESSION_ID",
+    "PI_SESSION_ID",
     HARNESS_ADOPTION_VAR,
 ];
 
@@ -688,6 +697,25 @@ mod tests {
             "continuity_advisory names {HARNESS_ADOPTION_VAR} as the remedy, but resolve_id \
              does not read it"
         );
+    }
+
+    #[test]
+    fn a_claude_session_outranks_a_pi_session() {
+        let dir = TempDir::new().unwrap();
+        let p = paths(&dir);
+        let resolve = |env: MapEnv| resolve_session(&p, &MapProcessTable::empty(10), &env).id;
+        for var in ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"] {
+            let claude = resolve(MapEnv::new().with(var, "x"));
+            let both = resolve(MapEnv::new().with(var, "x").with("PI_SESSION_ID", "y"));
+            assert_eq!(both, claude, "{var}");
+        }
+        let pi = resolve(MapEnv::new().with("PI_SESSION_ID", "y"));
+        let adopted = resolve(
+            MapEnv::new()
+                .with("PI_SESSION_ID", "y")
+                .with(HARNESS_ADOPTION_VAR, "z"),
+        );
+        assert_eq!(adopted, pi);
     }
 
     #[test]

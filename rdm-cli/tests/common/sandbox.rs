@@ -19,6 +19,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use rdm_kernel::session::HARNESS_SESSION_VARS;
+
 #[path = "../../../rdm-git/src/git_test_support.rs"]
 pub mod git_test_support;
 
@@ -58,9 +60,9 @@ pub fn rdm_with_host_git_config() -> assert_cmd::Command {
 
 /// An isolated user context for a process a test spawns: its own `HOME` and
 /// `XDG_{CONFIG,DATA,STATE,CACHE}_HOME`, no inherited `RDM_*`, `CODEX_HOME`,
-/// `CLAUDE_CONFIG_DIR`, or harness session variable (`CLAUDE_CODE_SESSION_ID`,
-/// `CLAUDE_SESSION_ID` — either would silently move a bare `rdm` from rung 2
-/// to rung 3), no repo-redirecting git variable, global/system git config
+/// `CLAUDE_CONFIG_DIR`, or harness session variable (any of
+/// [`HARNESS_SESSION_VARS`] would silently move a bare `rdm` from rung 2 to
+/// rung 3), no repo-redirecting git variable, global/system git config
 /// pointed at `/dev/null`, and a fixed git identity. Everything goes on the
 /// child [`Command`]; the test process's own environment is never touched.
 #[derive(Clone, Debug)]
@@ -117,15 +119,8 @@ impl Sandbox {
             .filter(|k| k.to_string_lossy().starts_with("RDM_"))
             .collect();
         keys.extend(git_test_support::repo_redirect_removals());
-        keys.extend(
-            [
-                "CODEX_HOME",
-                "CLAUDE_CONFIG_DIR",
-                "CLAUDE_CODE_SESSION_ID",
-                "CLAUDE_SESSION_ID",
-            ]
-            .map(OsString::from),
-        );
+        keys.extend(["CODEX_HOME", "CLAUDE_CONFIG_DIR"].map(OsString::from));
+        keys.extend(HARNESS_SESSION_VARS.iter().map(OsString::from));
         keys
     }
 
