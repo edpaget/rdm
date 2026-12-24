@@ -302,12 +302,17 @@ impl fmt::Display for WorkflowError {
 impl std::error::Error for WorkflowError {}
 
 /// Resolves the Node executable once per process: the `RDM_TEST_NODE`
-/// environment variable, else `node` on `PATH`, else `mise which node`.
+/// environment variable, else `node` on `PATH`, else `mise which node`. A mise
+/// shim on `PATH` is passed over, because it runs the version configured for
+/// the directory it is started in.
+///
+/// The variable's value is returned as it is, without a check: starting it
+/// shows whether it is right.
 ///
 /// # Errors
 ///
-/// [`WorkflowError::RuntimeNotFound`] when none of those yields an
-/// executable file.
+/// [`WorkflowError::RuntimeNotFound`] when the variable is unset or empty, and
+/// neither `PATH` nor mise yields an executable file.
 pub fn resolve_node() -> Result<PathBuf, WorkflowError> {
     static NODE: OnceLock<Option<PathBuf>> = OnceLock::new();
     NODE.get_or_init(|| find_tool(NODE_ENV, "node"))
@@ -316,14 +321,15 @@ pub fn resolve_node() -> Result<PathBuf, WorkflowError> {
 }
 
 /// Resolves the executable of the pi coding agent once per process: the
-/// `RDM_TEST_PI` environment variable, else `pi` on `PATH`, else
-/// `mise which pi`. It is a Node script, so whoever starts it needs `node`
-/// ([`resolve_node`]) on the child's `PATH`.
+/// `RDM_TEST_PI` environment variable, unchecked, else `pi` on `PATH` unless
+/// it is a mise shim, else `mise which pi`, just as [`resolve_node`] does for
+/// Node. pi is a Node script, so whoever starts it needs `node` on the child's
+/// `PATH`.
 ///
 /// # Errors
 ///
-/// [`WorkflowError::PiNotFound`] when none of those yields an executable
-/// file.
+/// [`WorkflowError::PiNotFound`] when the variable is unset or empty, and
+/// neither `PATH` nor mise yields an executable file.
 pub fn resolve_pi() -> Result<PathBuf, WorkflowError> {
     static PI: OnceLock<Option<PathBuf>> = OnceLock::new();
     PI.get_or_init(|| find_tool(PI_ENV, "pi"))
