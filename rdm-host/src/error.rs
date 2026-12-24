@@ -265,7 +265,8 @@ impl Error {
             | Error::DeadlineExceeded { .. }
             | Error::ExtensionCrashed { .. } => ErrorClass::Internal,
             Error::Kernel(err) => match err {
-                rdm_kernel::Error::RevisionUnknown { .. }
+                rdm_kernel::Error::HistoryUnavailable
+                | rdm_kernel::Error::RevisionUnknown { .. }
                 | rdm_kernel::Error::BodyAtRevisionMissing { .. } => ErrorClass::NotFound,
                 rdm_kernel::Error::StaleWrite { .. }
                 | rdm_kernel::Error::ChangesetPathOverwritten { .. }
@@ -455,3 +456,27 @@ impl From<rdm_kernel::Error> for Error {
 
 /// The host's result type.
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_of_history_that_is_not_there_is_not_found() {
+        for err in [
+            rdm_kernel::Error::HistoryUnavailable,
+            rdm_kernel::Error::RevisionUnknown {
+                sha: "abc".to_string(),
+            },
+            rdm_kernel::Error::BodyAtRevisionMissing {
+                path: "a.md".to_string(),
+                sha: "abc".to_string(),
+            },
+        ] {
+            let message = err.to_string();
+            let err = ExtensionError::from(err);
+            assert_eq!(err.class, ErrorClass::NotFound, "{message}");
+            assert_eq!(err.message, message);
+        }
+    }
+}
