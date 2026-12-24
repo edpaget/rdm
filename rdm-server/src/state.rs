@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rdm_host::{EdgeCache, ExtensionHost};
+use rdm_host::{EdgeCache, ExtensionHost, HistoryIndex};
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::session::SessionId;
 use rdm_kernel::store::VersionedStore;
@@ -102,6 +102,13 @@ pub struct AppState {
     /// Every clone of the state shares it, so every request of a server
     /// does. Defaults to an empty one.
     pub edge_cache: Arc<EdgeCache>,
+    /// The last commit of every document of the plan repo, which
+    /// [`Host::last_changes`](rdm_host::Host::last_changes) answers from.
+    ///
+    /// Every clone of the state shares it. `None`, the default, has a call
+    /// answered that there is no index; `rdm serve` sets it with
+    /// [`with_history_index`](Self::with_history_index).
+    pub history: Option<HistoryIndex>,
 }
 
 /// What the server does with a mutation's writes once they are on disk.
@@ -248,6 +255,7 @@ impl Default for AppState {
             allowed_hosts: Vec::new(),
             host: ServerHost::kernel_only(),
             edge_cache: Arc::default(),
+            history: None,
         }
     }
 }
@@ -316,6 +324,25 @@ impl AppState {
     #[must_use]
     pub fn with_resolved_changeset(mut self, explicit: Option<String>) -> Self {
         self.changeset = explicit.or_else(|| self.resolve_changeset());
+        self
+    }
+
+    /// Keeps an index of the plan repo's [`history`](Self::history), and
+    /// begins to read it on a thread of its own: no request waits for that.
+    ///
+    /// Changes nothing when the plan root is no git repository, or without
+    /// the `git` feature.
+    #[must_use]
+    pub fn with_history_index(self) -> Self {
+        #[cfg(feature = "git")]
+        if let Ok(log) = rdm_store_git::GitCommitLog::open(&self.plan_root) {
+            let index = HistoryIndex::new(Arc::new(log));
+            index.start();
+            return AppState {
+                history: Some(index),
+                ..self
+            };
+        }
         self
     }
 

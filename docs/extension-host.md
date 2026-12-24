@@ -619,7 +619,9 @@ one plan repo keeps a `HistoryIndex` and hands it to each with
 `Ports::with_history(&index)`; `Host::last_changes` answers from it. The index
 is built over a `CommitLog` (`rdm-kernel`), the port that gives the commits of
 a range with what each one changed; `GitCommitLog` (`rdm-store-git`) is git's.
-The CLI hands over none.
+`rdm serve` keeps one (`AppState::history`) when the plan root is a git
+repository, and starts the walk before it listens. The CLI's own commands hand
+over none.
 
 **Which commit is the last.** The newest entry of the document's own history,
 as `revisions_of` and `rdm_kernel::history` list it:

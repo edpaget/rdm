@@ -89,7 +89,8 @@ pub fn run(
             host,
             ..Default::default()
         }
-        .with_resolved_changeset(options.changeset);
+        .with_resolved_changeset(options.changeset)
+        .with_history_index();
         if let Some(notice) = state.boot_notice() {
             eprintln!("{notice}");
         }

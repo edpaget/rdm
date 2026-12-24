@@ -49,6 +49,10 @@ name = "edge_cache"
 required-features = ["git"]
 
 [[test]]
+name = "history_index"
+required-features = ["git"]
+
+[[test]]
 name = "generic_ops"
 required-features = ["git"]
 

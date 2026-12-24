@@ -18,7 +18,8 @@ mod sandbox;
 #[path = "support/serve.rs"]
 mod serve;
 
-use std::{fs, slice};
+use std::time::{Duration, Instant};
+use std::{fs, slice, thread};
 
 use assert_cmd::assert::Assert;
 use predicates::prelude::*;
@@ -337,4 +338,60 @@ fn an_uninstalled_extension_leaves_its_fields_and_every_backlink_answer() {
     assert_eq!(created.status, 200, "{}", created.body);
     assert_eq!(shown(&served, "no"), 200);
     assert_eq!(fs::read_to_string(&file).unwrap(), written);
+}
+
+/// `rdm serve` gives the executable the last commit of a document, and names
+/// the one another process made in its next answer. A command's host keeps no
+/// index of the history, and says so.
+#[test]
+fn a_served_extension_is_told_the_commit_another_process_made() {
+    let fx = Fixture::new();
+    trust_acme(&fx, acme());
+    let ask = json!({
+        "project": "p", "doc": "task/t", "path": "projects/p/tasks/t.md", "rev": "HEAD",
+        "checkout": "/x",
+    });
+    let told = |output: &Value| output["last_changes"]["ok"].clone();
+
+    let input = ask.to_string();
+    let command = fx.run_json(&["op", "call", "acme-dag.probe", "--input", &input]);
+    assert_eq!(told(&command), json!({ "state": "not-indexed" }));
+
+    let served = Served::start(&fx, &[]);
+    let next = || {
+        let answer = served.post("/ops/acme-dag.probe", &ask);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        told(&answer.json()["output"])
+    };
+    let by = Instant::now() + Duration::from_secs(60);
+    let seeded = loop {
+        let answer = next();
+        if answer["state"] != "reading" {
+            break answer;
+        }
+        assert!(Instant::now() < by, "the walk never ended");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(seeded["state"], "known", "{seeded}");
+    assert_eq!(seeded["docs"][0]["commit"]["summary"], "seed", "{seeded}");
+    assert_eq!(seeded["docs"][0]["uncommitted"], false, "{seeded}");
+
+    fx.run_ok(&[
+        "task",
+        "update",
+        "t",
+        "--title",
+        "Other",
+        "--no-edit",
+        "--project",
+        "p",
+    ]);
+    let edited = next();
+    assert_eq!(edited["docs"][0]["commit"]["summary"], "seed", "{edited}");
+    assert_eq!(edited["docs"][0]["uncommitted"], true, "{edited}");
+
+    fx.run_ok(&["commit", "-m", "from a terminal"]);
+    let committed = &next()["docs"][0];
+    assert_eq!(committed["commit"]["summary"], "from a terminal");
+    assert_eq!(committed["uncommitted"], false);
 }
