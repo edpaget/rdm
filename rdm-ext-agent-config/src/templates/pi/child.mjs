@@ -1,25 +1,41 @@
 // The side of the extension that runs inside an agent's own pi process.
 import {join} from 'node:path';
+import {validateSchema} from './json-schema.mjs';
 import {commandEnded} from './processes.mjs';
 
 /** The tool an agent gives its answer with. */
 export const ANSWER_TOOL = 'StructuredOutput';
 
+/** How many answers an agent may give before it has failed. */
+export const ATTEMPTS = 3;
+
+/** The answer tool's name, also with a prefix such as `mcp__pi__`. */
+const ANSWER_NAME = new RegExp(`(^|[^A-Za-z0-9])${ANSWER_TOOL}$`);
+
 /**
- * The schema the model sees as the tool's parameters: `schema` with nothing
- * required and the first branch of each `anyOf`. pi refuses arguments that do
- * not fit the parameters, so what is missing gets past pi and is reported by
- * `runAgent`, which checks the answer against the schema itself.
+ * Follows an agent that owes an answer, and counts the wrong ones. The answer
+ * tool cannot count them, because pi refuses most of them before it runs the
+ * tool: arguments that do not fit the schema, a call that was cut off, a wrong
+ * name for the tool. pi then asks the model again, as often as it takes. So the
+ * agent's own process follows the agent to stop pi, and the process that runs
+ * the agent follows it to get the answer.
+ *
+ * The returned function takes each turn of pi, which is one message of the
+ * model with the results of its tool calls, and nothing when pi has settled
+ * without an answer. It returns whether the agent is `over`, and the `answer`
+ * or the `problem` with it.
  */
-function loosened(schema) {
-  if (schema.anyOf) return loosened(schema.anyOf[0]);
-  const {required, ...rest} = schema;
-  if (rest.properties) {
-    rest.properties = Object.fromEntries(Object.entries(rest.properties)
-      .map(([name, child]) => [name, loosened(child)]));
-  }
-  if (rest.items) rest.items = loosened(rest.items);
-  return rest;
+export function followAnswers() {
+  let wrong = 0;
+  return turn => {
+    // Of several calls in one message, the last is what the agent meant.
+    const call = turn?.toolResults.filter(({toolName}) => ANSWER_NAME.test(toolName)).at(-1);
+    if (turn && !call) return {over: false};
+    if (call && !call.isError) return {over: true, answer: call.details.answer};
+    // pi repeats the arguments after the first paragraph of its message.
+    const problem = call ? call.content[0].text.split('\n\n')[0] : `you did not call ${ANSWER_TOOL}`;
+    return {over: ++wrong >= ATTEMPTS, problem};
+  };
 }
 
 /**
@@ -29,12 +45,20 @@ function loosened(schema) {
  */
 export function registerAgent(pi, {schema, commands}) {
   if (schema) {
+    const follow = followAnswers();
+    pi.on('turn_end', (turn, ctx) => {
+      const {over, problem} = follow(turn);
+      // pi stops by itself only after a message that did nothing but answer.
+      if (over && (problem || turn.toolResults.length > 1)) ctx.abort();
+    });
+    pi.on('agent_settled', () => {follow();});
     pi.registerTool({
       name: ANSWER_TOOL,
       label: ANSWER_TOOL,
       description: 'Give your final answer. Call this once, as your last action: its arguments are the answer.',
-      parameters: loosened(schema),
+      parameters: schema,
       async execute(_id, answer) {
+        validateSchema(answer, schema);
         return {content: [{type: 'text', text: 'Recorded.'}], details: {answer}, terminate: true};
       },
     });

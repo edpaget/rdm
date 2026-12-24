@@ -2,13 +2,16 @@
 // uses, and does what `agents.json` says instead of asking a model.
 //
 // `agents.json` is a list of agents, `{when, turns, ignoresSigterm}`. The one
-// whose `when` occurs in the first prompt plays its turns, one per prompt and
-// the last one again after that. A turn is a list of steps, and ends when they
-// are done: `{text}`, `{answer}`, `{error}`, `{bash}`, `{sleep}` (seconds),
-// `{exit}` (a code) and `{hang}`.
+// whose `when` occurs in the first prompt plays its turns in order, and the
+// last one again after that. A turn is one message of the model, as a list of
+// steps: `{text}`, `{answer}`, `{error}`, `{bash}`, `{sleep}` (seconds),
+// `{exit}` (a code) and `{hang}`. A turn that called a tool is followed by the
+// next one, as in pi, unless it only gave an accepted answer. Any other ends
+// the prompt.
 //
 // Started with the test's directory before pi's own arguments. Records them,
-// its environment and its prompts under `calls/<pid>/` there.
+// its environment, its prompts and its number of turns under `calls/<pid>/`
+// there.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -36,12 +39,18 @@ const send = record => process.stdout.write(`${JSON.stringify(record)}\n`);
 const say = message => send({type: 'message_end', message: {role: 'assistant', content: [], stopReason: 'stop', ...message}});
 
 let toolCalls = 0;
+let toolResults;
 async function useTool(toolName, input, run) {
   const event = {toolName, toolCallId: `tool-${++toolCalls}`, input};
   await handlers.get('tool_call')(event);
-  const result = await run(event.input);
+  let result, isError = false;
+  try {result = await run(event.input);}
+  catch (error) {
+    result = {content: [{type: 'text', text: error.message}]};
+    isError = true;
+  }
   await handlers.get('tool_execution_end')(event);
-  send({type: 'tool_execution_end', toolCallId: event.toolCallId, toolName, result, isError: false});
+  toolResults.push({...result, toolName, isError});
 }
 
 const steps = {
@@ -62,16 +71,24 @@ const steps = {
 };
 
 let agent;
-let prompts = 0;
+let turns = 0;
 async function play(message) {
   appendFileSync(join(call, 'prompts.jsonl'), `${JSON.stringify(message)}\n`);
   agent ??= JSON.parse(readFileSync(join(directory, 'agents.json'), 'utf8')).find(({when}) => message.includes(when));
   if (agent.ignoresSigterm) process.on('SIGTERM', () => {});
-  const turn = agent.turns[Math.min(prompts++, agent.turns.length - 1)];
-  for (const step of turn) {
-    const [[kind, value]] = Object.entries(step);
-    await steps[kind](value);
+  for (let goesOn = true; goesOn;) {
+    const turn = agent.turns[Math.min(turns, agent.turns.length - 1)];
+    writeFileSync(join(call, 'turns'), String(++turns));
+    toolResults = [];
+    for (const step of turn) {
+      const [[kind, value]] = Object.entries(step);
+      await steps[kind](value);
+    }
+    goesOn = toolResults.some(({terminate}) => !terminate);
+    await handlers.get('turn_end')?.({toolResults}, {abort: () => {goesOn = false;}});
+    send({type: 'turn_end', toolResults});
   }
+  await handlers.get('agent_settled')?.();
   send({type: 'agent_settled'});
 }
 

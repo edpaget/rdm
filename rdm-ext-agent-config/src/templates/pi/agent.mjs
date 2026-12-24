@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {fileURLToPath} from 'node:url';
-import {ANSWER_TOOL} from './child.mjs';
-import {checkSchema, validateSchema} from './json-schema.mjs';
+import {ANSWER_TOOL, ATTEMPTS, followAnswers} from './child.mjs';
+import {checkSchema} from './json-schema.mjs';
 import {stopAgent} from './processes.mjs';
 
 /** Names the configuration of an agent's process, for the extension loaded in it. */
@@ -23,8 +23,6 @@ const ACP_PROVIDER = 'acp';
 const EXTENSION = fileURLToPath(new URL('index.js', import.meta.url));
 const MODEL_LIST_HELP = 'https://github.com/edpaget/rdm/blob/main/docs/pi-support.md#the-model-list';
 const REFRESH_MS = 30_000;
-/** How many answers an agent may give before it has failed. */
-const ATTEMPTS = 3;
 /** How much of an agent's stderr is kept: its end, in characters. */
 const STDERR_LIMIT = 8192;
 
@@ -63,7 +61,7 @@ class Connection {
   #child;
   #replies = new Map();
   #requests = 0;
-  #turn;
+  #prompt;
   stderr = '';
   /** Rejects when the process can no longer answer. */
   lost;
@@ -119,19 +117,23 @@ class Connection {
         // Nobody is there to answer another extension's question.
         this.#send({type: 'extension_ui_response', id: record.id, cancelled: true});
         break;
-      case 'tool_execution_end':
-        if (this.#turn && record.toolName === ANSWER_TOOL && !record.isError) {
-          this.#turn.answer = record.result?.details?.answer;
-          this.#turn.answered = true;
-        }
-        break;
       case 'message_end':
-        if (this.#turn && record.message?.role === 'assistant') this.#turn.last = record.message;
+        if (this.#prompt && record.message?.role === 'assistant') this.#prompt.last = record.message;
+        break;
+      case 'turn_end':
+        if (this.#prompt?.isOver(record)) this.#settle();
         break;
       case 'agent_settled':
-        this.#turn?.settle(this.#turn);
+        this.#settle();
         break;
     }
+  }
+
+  #settle() {
+    const prompt = this.#prompt;
+    // What pi still sends is not part of the reply.
+    this.#prompt = undefined;
+    prompt?.settle(prompt.last);
   }
 
   /** Sends a command and resolves with its data; a refused command rejects. */
@@ -146,20 +148,21 @@ class Connection {
   }
 
   /**
-   * Sends a prompt and resolves when pi has settled, with the last assistant
-   * message and what the answer tool was called with, if it was.
+   * Sends a prompt and resolves with the model's last message, when pi has
+   * settled or `isOver` holds for a turn: one message of the model and the
+   * results of its tool calls.
    */
-  async prompt(message) {
-    const settled = new Promise(settle => {this.#turn = {settle, answered: false};});
+  async prompt(message, isOver = () => false) {
+    const settled = new Promise(settle => {this.#prompt = {settle, isOver};});
     const {disposition} = await this.request({type: 'prompt', message}) ?? {};
     if (disposition === 'handled') throw new Error('an extension of pi took the prompt, so no agent ran');
-    const turn = await settled;
-    if (!turn.last) throw new Error('the model gave no reply');
-    const {stopReason, errorMessage} = turn.last;
+    const last = await settled;
+    if (!last) throw new Error('the model gave no reply');
+    const {stopReason, errorMessage} = last;
     if (stopReason === 'error' || stopReason === 'aborted') {
       throw new Error(`the model's reply ended with '${stopReason}'${errorMessage ? `: ${errorMessage}` : ''}`);
     }
-    return turn;
+    return last;
   }
 }
 
@@ -262,19 +265,19 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
     if (state.thinkingLevel !== thinking) {
       throw failed(`'${model}' cannot run at effort '${thinking}': pi would run it at '${state.thinkingLevel}'`, ConfigurationError);
     }
-    let message = prompt + (schema ? instructions(schema) : '');
-    for (let attempt = 1; ; attempt++) {
-      const {answer, answered, last} = await connection.prompt(message);
-      if (!schema) return last.content.filter(({type}) => type === 'text').map(({text}) => text).join('');
-      let problem = `you did not call ${ANSWER_TOOL}`;
-      if (answered) {
-        try {
-          validateSchema(answer, schema);
-          return answer;
-        } catch (error) {problem = error.message;}
-      }
-      if (attempt === ATTEMPTS) throw new Error(`it gave no valid answer in ${ATTEMPTS} attempts. The last problem: ${problem}`);
-      message = `Your answer was not accepted: ${problem}. Call ${ANSWER_TOOL} again with your complete answer.`;
+    if (!schema) {
+      const {content} = await connection.prompt(prompt);
+      return content.filter(({type}) => type === 'text').map(({text}) => text).join('');
+    }
+    const follow = followAnswers();
+    let message = prompt + instructions(schema);
+    for (;;) {
+      let end = {over: false};
+      await connection.prompt(message, turn => (end = follow(turn)).over);
+      if (!end.over) end = follow();
+      if (!end.problem) return end.answer;
+      if (end.over) throw new Error(`it gave no valid answer in ${ATTEMPTS} attempts. The last problem: ${end.problem}`);
+      message = `You did not call ${ANSWER_TOOL}. Call it now, with your complete answer.`;
     }
   }
 }

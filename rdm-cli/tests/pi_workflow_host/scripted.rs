@@ -39,6 +39,8 @@ struct Started {
     args: Vec<String>,
     env: Value,
     prompts: Vec<String>,
+    /// How many messages its model gave.
+    turns: u32,
 }
 
 /// A project with the emitted extension, and agents that play `agents` (see
@@ -132,6 +134,7 @@ impl Project {
                         .lines()
                         .map(|line| serde_json::from_str(line).unwrap())
                         .collect(),
+                    turns: read(dir.join("turns")).parse().unwrap_or(0),
                 }
             })
             .collect()
@@ -277,10 +280,12 @@ fn a_wrong_answer_is_asked_for_again() {
     );
     assert_eq!(project.result("count", json!({})), json!({"count": 1}));
 
-    let prompts = &project.started()[0].prompts;
-    assert_eq!(prompts.len(), 3, "{prompts:?}");
-    assert!(prompts[1].contains("StructuredOutput"), "{prompts:?}");
-    assert!(prompts[2].contains("$.count"), "{prompts:?}");
+    // An agent that calls no tool has to be prompted again. For the wrong
+    // call, pi asks the model again by itself.
+    let agent = &project.started()[0];
+    assert_eq!(agent.turns, 3);
+    assert_eq!(agent.prompts.len(), 2, "{:?}", agent.prompts);
+    assert!(agent.prompts[1].contains("StructuredOutput"));
 }
 
 #[test]
@@ -297,7 +302,7 @@ fn an_agent_fails_after_three_wrong_answers() {
     assert!(message.contains("$.count"), "{message}");
     let started = project.started();
     assert_eq!(started.len(), 1);
-    assert_eq!(started[0].prompts.len(), 3);
+    assert_eq!(started[0].turns, 3);
 }
 
 #[test]

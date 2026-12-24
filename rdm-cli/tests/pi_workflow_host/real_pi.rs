@@ -23,11 +23,15 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// which it takes up to five seconds.
 const LAST_PATIENCE: Duration = Duration::from_secs(10);
 
-/// What a model answers a request with.
+/// What a model answers a request with. The arguments of a tool are sent as
+/// JSON, except for a string, which is sent as it is.
 #[derive(Clone)]
 enum Reply {
     Text(&'static str),
     Tool(&'static str, Value),
+    Tools(Vec<(&'static str, Value)>),
+    /// The model reached its token limit within the call.
+    CutOff(&'static str, Value),
 }
 
 /// The replies of the conversation whose first prompt contains `when`, in
@@ -124,15 +128,22 @@ fn serve(mut stream: TcpStream, conversations: &[Conversation], kept: &Mutex<Vec
         .unwrap_or(Reply::Text("unexpected"));
     kept.lock().unwrap().push(body);
 
+    let calls = |calls: Vec<(&str, Value)>| {
+        let call = |(index, (name, args)): (usize, (&str, Value))| {
+            let args = args.as_str().map_or(args.to_string(), str::to_owned);
+            json!({
+                "index": index, "id": format!("call_{turn}_{index}"), "type": "function",
+                "function": {"name": name, "arguments": args},
+            })
+        };
+        let calls: Vec<Value> = calls.into_iter().enumerate().map(call).collect();
+        json!({"role": "assistant", "tool_calls": calls})
+    };
     let (delta, reason) = match reply {
         Reply::Text(text) => (json!({"role": "assistant", "content": text}), "stop"),
-        Reply::Tool(name, args) => (
-            json!({"role": "assistant", "tool_calls": [{
-                "index": 0, "id": format!("call_{turn}"), "type": "function",
-                "function": {"name": name, "arguments": args.to_string()},
-            }]}),
-            "tool_calls",
-        ),
+        Reply::Tool(name, args) => (calls(vec![(name, args)]), "tool_calls"),
+        Reply::Tools(several) => (calls(several), "tool_calls"),
+        Reply::CutOff(name, args) => (calls(vec![(name, args)]), "length"),
     };
     let chunk = |delta: Value, reason: Value| {
         json!({
@@ -444,6 +455,207 @@ fn a_lowered_effort_fails_the_call() {
         assert!(message.contains(part), "{message}");
     }
     assert!(project.models.requests("look").is_empty());
+}
+
+const ANSWER: &str = "StructuredOutput";
+
+/// One agent for each conversation, which gives its answers as `{"count":
+/// <integer>}`. Returns the project, a pi in it, and what became of each
+/// agent: its answer, or the message it failed with.
+fn count(agents: Vec<(&'static str, Vec<Reply>)>) -> (Project, Vec<Value>) {
+    let prompts: Vec<&str> = agents.iter().map(|(when, _)| *when).collect();
+    let mut conversations = vec![calls_workflow("count", json!(prompts))];
+    conversations.extend(agents.iter().map(|(w, r)| conversation(w, r.clone())));
+    let project = Project::new(conversations);
+    project.workflow(
+        "count",
+        &format!(
+            "return Promise.all(args.map(prompt =>
+               agent(prompt, {{schema: {COUNT_SCHEMA}}}).catch(error => error.message)))"
+        ),
+    );
+    let ends = project.pi().workflow_result();
+    let ends = ends.as_array().unwrap().clone();
+    (project, ends)
+}
+
+/// The last message of a request: what the model was told after its last
+/// reply.
+fn told(request: &Value) -> String {
+    let messages = request["messages"].as_array().unwrap();
+    messages.last().unwrap().to_string()
+}
+
+#[test]
+fn a_wrong_answer_is_asked_for_again() {
+    let right = |count: u32| Reply::Tool(ANSWER, json!({"count": count}));
+    let (project, ends) = count(vec![
+        ("incomplete", vec![Reply::Tool(ANSWER, json!({})), right(1)]),
+        (
+            "by turns",
+            vec![
+                Reply::Text("one"),
+                Reply::Tool(ANSWER, json!({"count": "one"})),
+                right(2),
+            ],
+        ),
+        (
+            "prefixed",
+            vec![
+                Reply::Tool("mcp__pi__StructuredOutput", json!({"count": 0})),
+                right(3),
+            ],
+        ),
+        // The last call of a message is the one that counts.
+        (
+            "taken back",
+            vec![
+                Reply::Tools(vec![
+                    (ANSWER, json!({"count": 0})),
+                    (ANSWER, json!({"count": "none"})),
+                ]),
+                right(4),
+            ],
+        ),
+    ]);
+    let answers: Vec<Value> = (1..=4).map(|count| json!({"count": count})).collect();
+    assert_eq!(ends, answers);
+
+    for (when, problems) in [
+        ("incomplete", vec!["count"]),
+        ("by turns", vec![ANSWER, "count"]),
+        ("prefixed", vec!["mcp__pi__StructuredOutput"]),
+        ("taken back", vec!["count"]),
+    ] {
+        let requests = project.models.requests(when);
+        assert_eq!(requests.len(), problems.len() + 1, "{when}: {requests:?}");
+        for (request, problem) in requests[1..].iter().zip(problems) {
+            let told = told(request);
+            assert!(told.contains(problem), "{when}: {told}");
+        }
+    }
+}
+
+#[test]
+fn an_agent_fails_after_three_wrong_answers() {
+    let wrong = Reply::Tool(ANSWER, json!({"count": "one"}));
+    let agents = vec![
+        ("wrong type", vec![wrong.clone()], "count"),
+        ("incomplete", vec![Reply::Tool(ANSWER, json!({}))], "count"),
+        (
+            "unknown key",
+            vec![Reply::Tool(ANSWER, json!({"count": 1, "unit": "m"}))],
+            "unit",
+        ),
+        (
+            "not JSON",
+            vec![Reply::Tool(ANSWER, json!("{\"count\": one"))],
+            ANSWER,
+        ),
+        (
+            "cut off",
+            vec![Reply::CutOff(ANSWER, json!({"count": 1}))],
+            "token limit",
+        ),
+        (
+            "prefixed",
+            vec![Reply::Tool(
+                "mcp__pi__StructuredOutput",
+                json!({"count": 1}),
+            )],
+            "mcp__pi__StructuredOutput",
+        ),
+        ("only text", vec![Reply::Text("one")], ANSWER),
+        (
+            "text, then calls",
+            vec![Reply::Text("one"), wrong.clone()],
+            "count",
+        ),
+        (
+            "a call, then texts",
+            vec![wrong.clone(), Reply::Text("one")],
+            ANSWER,
+        ),
+        (
+            "beside a command",
+            vec![Reply::Tools(vec![
+                (ANSWER, json!({"count": "one"})),
+                ("bash", json!({"command": "true"})),
+            ])],
+            "count",
+        ),
+    ];
+    let conversations = agents.iter().map(|(when, r, _)| (*when, r.clone()));
+    let (project, ends) = count(conversations.collect());
+    for ((when, _, problem), end) in agents.iter().zip(&ends) {
+        let message = end.as_str().unwrap_or_else(|| panic!("{when}: {end}"));
+        assert!(message.contains("3 attempts"), "{when}: {message}");
+        assert!(message.contains(problem), "{when}: {message}");
+        assert_eq!(project.models.requests(when).len(), 3, "{when}");
+    }
+}
+
+#[test]
+fn an_accepted_answer_is_the_agents_last_act() {
+    let (project, ends) = count(vec![
+        (
+            "corrected",
+            vec![Reply::Tools(vec![
+                (ANSWER, json!({"count": "one"})),
+                (ANSWER, json!({"count": 1})),
+            ])],
+        ),
+        (
+            "beside a command",
+            vec![Reply::Tools(vec![
+                (ANSWER, json!({"count": 2})),
+                ("bash", json!({"command": "sleep 1; echo done > ran"})),
+            ])],
+        ),
+    ]);
+    assert_eq!(ends, [json!({"count": 1}), json!({"count": 2})]);
+    for when in ["corrected", "beside a command"] {
+        assert_eq!(project.models.requests(when).len(), 1, "{when}");
+    }
+    // It ends only after the commands of the same message.
+    assert!(project.root.join("project/ran").exists());
+}
+
+#[test]
+fn an_answer_may_take_any_branch_of_its_schema() {
+    let project = Project::new(vec![
+        calls_workflow("size", json!({})),
+        conversation(
+            "measure",
+            [
+                Reply::Tool(ANSWER, json!({"size": {"unit": "m"}})),
+                Reply::Tool(ANSWER, json!({"size": {"metres": 2}})),
+            ],
+        ),
+    ]);
+    let schema = json!({
+        "type": "object", "required": ["size"], "additionalProperties": false,
+        "properties": {"size": {"anyOf": [
+            {"type": "integer"},
+            {
+                "type": "object", "required": ["metres"], "additionalProperties": false,
+                "properties": {"metres": {"type": "integer"}},
+            },
+        ]}},
+    });
+    project.workflow(
+        "size",
+        &format!("return agent('measure it', {{schema: {schema}}})"),
+    );
+    let answer = project.pi().workflow_result();
+    assert_eq!(answer, json!({"size": {"metres": 2}}));
+
+    let requests = project.models.requests("measure");
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(told(&requests[1]).contains("size"), "{}", requests[1]);
+    let tools = requests[0]["tools"].as_array().unwrap();
+    let tool = tools.iter().find(|tool| tool["function"]["name"] == ANSWER);
+    assert_eq!(tool.unwrap()["function"]["parameters"], schema);
 }
 
 /// An agent that leaves a process in the background, and then runs a command
