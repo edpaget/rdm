@@ -9,6 +9,7 @@ use std::collections::btree_map::Entry;
 use std::path::Path;
 
 use rdm_extkit::glob::Pattern;
+use rdm_extkit::source::{RevisionError, location};
 use rdm_kernel::heading::is_markdown_path;
 use rdm_kernel::source::{ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo};
 
@@ -18,7 +19,6 @@ use crate::error::{Error, Result};
 use crate::json::{CoversJson, PartlyParsedJson, Reason, SkippedJson};
 use crate::language::{Language, Languages, ParseError};
 use crate::outline::{Covered, LineRange, Outline};
-use crate::revision::location;
 
 /// The largest file a parser is given, in bytes. Source text is not trusted,
 /// and a syntax tree takes several hundred times the memory its file does.
@@ -111,11 +111,12 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         let files = match source.list_at(&revision, "")? {
             SourceListing::Files(files) => files,
             SourceListing::RevMissing => {
-                return Err(Error::RevisionMissing {
+                return Err(RevisionError::Missing {
                     rev: revision,
                     location: location(source),
                     input,
-                });
+                }
+                .into());
             }
             // The root is always a directory; an empty commit may be
             // reported as having none.

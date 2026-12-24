@@ -9,7 +9,7 @@ use rdm_extkit::glob::Pattern;
 use rdm_extkit::schema::{
     array_of, described, enum_of, integer, object, object_with, project, string, strings,
 };
-use rdm_extkit::source::attached;
+use rdm_extkit::source::{attached, resolve};
 use rdm_extkit::status::{global_config, repo_config};
 use rdm_host::http::{RouteRequest, request_schema, response_schema};
 use rdm_host::semver::VersionReq;
@@ -33,7 +33,7 @@ use crate::present::visible;
 use crate::range::{self, Asked, Range};
 use crate::scan::Scan;
 use crate::tour_json::{LinkedFromJson, TourJson};
-use crate::{KIT, display, page, present, revision, tour, tour_display};
+use crate::{KIT, display, page, present, tour, tour_display};
 
 /// The built-in `citations` extension, over the languages it reads.
 #[derive(Debug)]
@@ -402,7 +402,7 @@ impl CitationsExtension {
         documents: &'a Pattern,
         at: Option<&str>,
     ) -> Result<Scan<'a, S>> {
-        let revision = revision::resolve(source, at, "at")?;
+        let revision = resolve(source, at, "at")?;
         Scan::open(source, &self.languages, documents, revision, "at")
     }
 

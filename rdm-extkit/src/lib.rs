@@ -22,8 +22,9 @@
 //! (`test_support`).
 //!
 //! For the extensions that read a project's source repository, it holds the
-//! path globs they are configured with ([`glob`]) and how they reach that
-//! repository or say why there is none ([`source`]).
+//! path globs they are configured with ([`glob`]), how they reach that
+//! repository or say why there is none, and which of its revisions they read
+//! for whom ([`source`]).
 //!
 //! It is a library, not an extension: it implements no [`rdm_host::Extension`]
 //! and is not named `rdm-ext-*`. Extension crates may depend on it; it never
@@ -50,6 +51,8 @@ use rdm_kernel::kind::DocRef;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+use crate::source::RevisionError;
 
 /// The metadata rows of a document's view: `fields`, then one for each
 /// contributed field `output` carries ([`contributed_fields`]).
@@ -226,6 +229,21 @@ impl Kit {
             .collect();
         let class = class_of(&err);
         ExtensionError::from_error(format!("{}.{}", self.ns, kebab(&variant)), &err, class)
+    }
+
+    /// Why a revision of the source repository is not read, as this extension
+    /// reports it: `<ns>.revision-missing` (`not-found`) or
+    /// `<ns>.revision-unreachable` (`refused`), and a repository that could
+    /// not be asked as [`core`](Self::core) reports it.
+    #[must_use]
+    pub fn revision(self, err: RevisionError) -> ExtensionError {
+        let message = err.to_string();
+        let (code, class) = match err {
+            RevisionError::Source(err) => return self.core(err.into()),
+            RevisionError::Missing { .. } => ("revision-missing", ErrorClass::NotFound),
+            RevisionError::Unreachable { .. } => ("revision-unreachable", ErrorClass::Refused),
+        };
+        ExtensionError::new(format!("{}.{code}", self.ns), message, class)
     }
 
     /// An error for an anyhow-style failure outside the core error type

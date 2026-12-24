@@ -1,7 +1,7 @@
 //! [`resolve`]: which two revisions a tour is of
 //! (docs/tours.md#which-range-it-shows).
 
-use rdm_extkit::source::attached;
+use rdm_extkit::source::{self, attached};
 use rdm_extkit::status::{default_branch, source_default_branch};
 use rdm_host::{ExtensionError, Host, HostStore, RepoFacet, RepoRole};
 use rdm_kernel::source::{ChangeSource, SourceRepo};
@@ -11,7 +11,6 @@ use serde_json::json;
 use crate::KIT;
 use crate::error::{Error, Result};
 use crate::present::visible_lines;
-use crate::revision;
 
 /// What names a range. An item goes with neither revision.
 #[derive(Debug, Default)]
@@ -54,7 +53,7 @@ pub(crate) fn resolve(
     if base.is_none() && source.rev_parse(&branch).map_err(Error::from)?.is_none() {
         return Err(Error::NoDefaultBranch {
             branch,
-            location: revision::location(&source),
+            location: source::location(&source),
             project: project.to_string(),
         }
         .into());
@@ -70,7 +69,7 @@ fn between(
     head: Option<&str>,
     branch: &str,
 ) -> Result<Range> {
-    let sha = revision::resolve(source, head, "head")?;
+    let sha = source::resolve(source, head, "head")?;
     let Some(base) = base else {
         let base = source
             .merge_base(branch, &sha)?
@@ -84,7 +83,7 @@ fn between(
             note: None,
         });
     };
-    let base = revision::resolve(source, Some(base), "base")?;
+    let base = source::resolve(source, Some(base), "base")?;
     let note = if base == sha {
         None
     } else {

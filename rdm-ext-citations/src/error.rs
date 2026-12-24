@@ -7,6 +7,7 @@
 use std::fmt;
 
 use rdm_extkit::glob::PathError;
+use rdm_extkit::source::RevisionError;
 use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::KIT;
@@ -24,24 +25,10 @@ pub enum Error {
         /// Why there is none.
         reason: String,
     },
-    /// A revision the source repository does not hold.
-    RevisionMissing {
-        /// The revision as given.
-        rev: String,
-        /// The repository looked in.
-        location: String,
-        /// The input that names it.
-        input: &'static str,
-    },
-    /// A revision in the history of no branch and no tag, nor of `HEAD`.
-    RevisionUnreachable {
-        /// The revision as given.
-        rev: String,
-        /// The repository it is in.
-        location: String,
-        /// The input that names it.
-        input: &'static str,
-    },
+    /// A revision the source repository does not hold, or that nothing leads
+    /// to. [`From`] makes a repository that could not be asked a
+    /// [`Core`](Self::Core) instead.
+    Revision(RevisionError),
     /// A range whose base is to be found from a default branch the source
     /// repository does not have.
     NoDefaultBranch {
@@ -118,25 +105,7 @@ impl fmt::Display for Error {
                 "citations are read from the project's source repository, and there is none to \
                  read: {reason}"
             ),
-            Error::RevisionMissing {
-                rev,
-                location,
-                input,
-            } => write!(
-                f,
-                "the revision `{rev}` is not in {location} — fetch it, or name another with \
-                 `{input}`"
-            ),
-            Error::RevisionUnreachable {
-                rev,
-                location,
-                input,
-            } => write!(
-                f,
-                "the revision `{rev}` is in {location} but on no branch, remote-tracking branch \
-                 or tag, so what it holds is not shown — create a branch at it, or name another \
-                 with `{input}`"
-            ),
+            Error::Revision(err) => fmt::Display::fmt(err, f),
             Error::NoDefaultBranch {
                 branch,
                 location,
@@ -189,6 +158,7 @@ impl std::error::Error for Error {
             // Transparent: the core error's own source, not the core error,
             // so a chain does not print its message twice.
             Error::Core(err) => std::error::Error::source(err),
+            Error::Revision(err) => std::error::Error::source(err),
             _ => None,
         }
     }
@@ -203,6 +173,15 @@ impl From<rdm_core::error::Error> for Error {
 impl From<rdm_kernel::Error> for Error {
     fn from(err: rdm_kernel::Error) -> Self {
         Error::Core(err.into())
+    }
+}
+
+impl From<RevisionError> for Error {
+    fn from(err: RevisionError) -> Self {
+        match err {
+            RevisionError::Source(err) => err.into(),
+            err => Error::Revision(err),
+        }
     }
 }
 
@@ -231,9 +210,12 @@ impl From<Error> for ExtensionError {
                 reported.message = visible_lines(&reported.message);
                 return reported;
             }
+            Error::Revision(err) => {
+                let mut reported = KIT.revision(err);
+                reported.message = visible(&reported.message).into_owned();
+                return reported;
+            }
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
-            Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
-            Error::RevisionUnreachable { .. } => ("revision-unreachable", ErrorClass::Refused),
             Error::NoDefaultBranch { .. } => ("no-default-branch", ErrorClass::Refused),
             Error::NoCommonBase { .. } => ("no-common-base", ErrorClass::Refused),
             Error::NoReviewSource { .. } => ("no-review-source", ErrorClass::Refused),
@@ -266,21 +248,23 @@ mod tests {
                 &["nothing configured"][..],
             ),
             (
-                Error::RevisionMissing {
+                RevisionError::Missing {
                     rev: text("v9"),
                     location: text("/src/demo"),
                     input: "at",
-                },
+                }
+                .into(),
                 "citations.revision-missing",
                 ErrorClass::NotFound,
                 &["`v9`", "/src/demo", "`at`"],
             ),
             (
-                Error::RevisionUnreachable {
+                RevisionError::Unreachable {
                     rev: text("stash"),
                     location: text("/src/demo"),
                     input: "head",
-                },
+                }
+                .into(),
                 "citations.revision-unreachable",
                 ErrorClass::Refused,
                 &["`stash`", "/src/demo", "create a branch", "`head`"],
@@ -397,6 +381,15 @@ mod tests {
         assert_eq!(
             reported.message,
             "`src/a\\u{1b}[2J\\nb` is a directory — name a source file"
+        );
+        let reported = ExtensionError::from(Error::from(RevisionError::Missing {
+            rev: "v\u{1b}[2J9".to_string(),
+            location: "/src/demo".to_string(),
+            input: "at",
+        }));
+        assert_eq!(
+            reported.message,
+            "the revision `v\\u{1b}[2J9` is not in /src/demo — fetch it, or name another with `at`"
         );
     }
 
