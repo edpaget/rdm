@@ -3,13 +3,22 @@
 //! nested through other extensions, built-in and executable, with the same
 //! re-entry and poison rules as a built-in.
 
+#[path = "../../rdm-git/src/git_test_support.rs"]
+mod git_test_support;
 mod support;
 
+use std::sync::{Arc, Barrier};
+use std::time::{Duration, Instant};
+
+use git_test_support::git;
 use rdm_devtools::ext_fixture::{NestedCall, Scenario};
 use rdm_host::{
-    EventDetail, EventName, ExecutableExtension, Extension, ExtensionHost, Ports, Warning,
+    EventDetail, EventName, ExecutableExtension, Extension, ExtensionHost, HistoryIndex,
+    LastChanges, Ports, Warning,
 };
 use rdm_kernel::Store;
+use rdm_kernel::commit_log::{CommitLog, LoggedCommit};
+use rdm_store_git::{GitCommitLog, GitStore};
 use serde_json::{Value, json};
 
 use support::ext::{
@@ -337,4 +346,110 @@ fn the_guard_checks_an_executables_nested_calls() {
     let ports = Ports::new(&mut store, context());
     let served = outcome(&host.call(ports, "fx.nested", write("open", true)));
     assert_eq!(served["ok"], json!({ "ok": {} }));
+}
+
+/// A git log whose walk waits until the test meets it.
+struct HeldLog(GitCommitLog, Arc<Barrier>);
+
+impl CommitLog for HeldLog {
+    fn head(&self) -> rdm_kernel::Result<Option<String>> {
+        self.0.head()
+    }
+    fn is_ancestor(&self, ancestor: &str, descendant: &str) -> rdm_kernel::Result<bool> {
+        self.0.is_ancestor(ancestor, descendant)
+    }
+    fn commits(&self, head: &str, since: Option<&str>) -> rdm_kernel::Result<Vec<LoggedCommit>> {
+        self.1.wait();
+        self.0.commits(head, since)
+    }
+    fn content_id(&self, text: &str) -> rdm_kernel::Result<String> {
+        self.0.content_id(text)
+    }
+}
+
+/// The one repo and the one index are asked by the fixture as a built-in and
+/// as an executable, about each document and one that was never made.
+#[test]
+fn both_transports_answer_last_changes_alike() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan");
+    std::fs::create_dir_all(plan.join("projects/p/widgets")).unwrap();
+    let widget = |id: &str, text: &str| {
+        std::fs::write(plan.join(format!("projects/p/widgets/{id}.md")), text).unwrap();
+    };
+    git(&plan, &["init", "-b", "main"]);
+    widget("a", "---\ntitle: A\n---\n");
+    widget("b", "---\ntitle: B\n---\n");
+    git(&plan, &["add", "-A"]);
+    git(&plan, &["commit", "-m", "make: a and b"]);
+    let head = git(&plan, &["rev-parse", "HEAD"]).stdout;
+    let head = String::from_utf8(head).unwrap().trim().to_string();
+    widget("b", "---\ntitle: Edited\n---\n");
+    widget("new", "---\ntitle: New\n---\n");
+
+    let kinds = kinds();
+    let fixture = scenario("fx", &dir.path().join("log"));
+    let exe = fixture_copy(dir.path(), "fx", &fixture);
+    let built_in = rdm_devtools::ext_fixture::ScenarioExtension::new(fixture);
+    let mut hosts = [
+        Box::new(built_in) as Box<dyn Extension>,
+        Box::new(ExecutableExtension::new(&exe)),
+    ]
+    .map(|extension| ExtensionHost::builder(&kinds).extension(extension).build());
+    let mut store = GitStore::new(&plan).unwrap();
+    let mut ask = |index: Option<&HistoryIndex>, id: &str| {
+        let answers = hosts.each_mut().map(|host| {
+            let mut ports = Ports::new(&mut store, context());
+            if let Some(index) = index {
+                ports = ports.with_history(index);
+            }
+            let input = json!({
+                "project": "p",
+                "doc": format!("widget/{id}"),
+                "path": "projects/p/widgets/a.md",
+                "rev": "HEAD",
+                "checkout": "/x"
+            });
+            let probe = host.call(ports, "fx.probe", input).unwrap().output;
+            assert_eq!(
+                probe["last_changes_invalid"]["err"]["code"],
+                "host.invalid-doc-ref"
+            );
+            probe["last_changes"].clone()
+        });
+        assert_eq!(answers[0], answers[1], "the transports differ");
+        let [answer, _] = answers;
+        answer
+    };
+
+    assert_eq!(ask(None, "a"), json!({ "ok": { "state": "not-indexed" } }));
+
+    let held = Arc::new(Barrier::new(2));
+    let log = HeldLog(GitCommitLog::open(&plan).unwrap(), held.clone());
+    let index = HistoryIndex::new(Arc::new(log));
+    index.start();
+    let reading = json!({ "ok": { "state": "reading" } });
+    assert_eq!(ask(Some(&index), "a"), reading);
+    held.wait();
+    let by = Instant::now() + Duration::from_secs(30);
+    let reader = GitStore::new(&plan).unwrap();
+    while index.read(&reader, &[]).unwrap() == LastChanges::Reading {
+        assert!(Instant::now() < by, "the walk never ended");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let never = json!({ "uncommitted": false });
+    let committed = |id: &str| {
+        let answer = ask(Some(&index), id);
+        assert_eq!(answer["ok"]["state"], "known");
+        assert_eq!(answer["ok"]["docs"][1], never, "one that was never made");
+        answer["ok"]["docs"][0].clone()
+    };
+    let answers = ["a", "b", "new"].map(committed);
+    assert_eq!(answers[0]["commit"]["sha"], *head);
+    assert_eq!(answers[0]["commit"]["summary"], "make: a and b");
+    assert_eq!(answers[0]["uncommitted"], false);
+    assert_eq!(answers[1]["commit"], answers[0]["commit"]);
+    assert_eq!(answers[1]["uncommitted"], true);
+    assert_eq!(answers[2], json!({ "uncommitted": true }));
 }

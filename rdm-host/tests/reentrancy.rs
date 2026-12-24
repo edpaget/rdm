@@ -21,6 +21,7 @@ fn call(host: &mut ExtensionHost<'_>, op: &str) -> Result<serde_json::Value, Err
             workspace: Default::default(),
             context: support::context(),
             edge_cache: None,
+            history: None,
         },
         op,
         json!({}),

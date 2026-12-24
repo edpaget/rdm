@@ -7,10 +7,11 @@ use serde_json::json;
 use super::*;
 use crate::event::{Event, EventName, Reason, Verdict};
 use crate::extension::ErrorClass;
+use crate::history_index::LastChange;
 use crate::manifest::{AdapterHints, Manifest, OperationSpec};
 use crate::ui::{FailureKind, FragmentContent, FragmentFailure};
 
-/// An extension that echoes, reads a document through its host, warns,
+/// An extension that echoes, reads through its host, warns,
 /// fails (after warning), and refuses `validate` (after warning).
 struct Probe;
 
@@ -35,6 +36,7 @@ impl Extension for Probe {
                 op("probe.echo"),
                 op("probe.get"),
                 op("probe.slot"),
+                op("probe.last"),
                 op("probe.warn"),
                 op("probe.fail"),
             ],
@@ -75,6 +77,10 @@ impl Extension for Probe {
                     )),
                     Err(err) => Ok(json!({ "err": ExtensionError::from(&err) })),
                 }
+            }
+            "probe.last" => {
+                let docs = ["a", "b"].map(|id| DocRef::new("widget", id));
+                Ok(json!(format!("{:?}", host.last_changes("p", &docs)?)))
             }
             "probe.warn" => {
                 host.warn(Warning::new("probe.first", "the first"));
@@ -168,7 +174,7 @@ fn initialize_returns_the_manifest() {
     assert_eq!(lines.len(), 1);
     let InitializeResult { manifest } = serde_json::from_value(ok(&lines[0]).clone()).unwrap();
     assert_eq!(manifest.name, "probe");
-    assert_eq!(manifest.operations.len(), 5);
+    assert_eq!(manifest.operations.len(), 6);
 }
 
 #[test]
@@ -233,6 +239,38 @@ fn a_page_s_fragments_round_trip_through_the_pipe() {
         of("c", FragmentContent::Failed(failed)),
     ];
     assert_eq!(*ok(&lines[1]), json!(expected.map(|it| format!("{it:?}"))));
+}
+
+#[test]
+fn last_changes_round_trip_through_the_pipe() {
+    let answer = |docs: Value| {
+        serve_lines(&[
+            op_call(1, "probe.last"),
+            json!({ "jsonrpc": "2.0", "id": 1, "result": { "state": "known", "docs": docs } }),
+        ])
+    };
+    let none = json!({ "uncommitted": true });
+    let (result, lines) = answer(json!([none, none]));
+    result.unwrap();
+    let Message::Request { method, params, .. } = &lines[0] else {
+        panic!("{:?}", lines[0]);
+    };
+    assert_eq!(method, "host/last-changes");
+    assert_eq!(
+        *params,
+        json!({ "project": "p", "docs": ["widget/a", "widget/b"] })
+    );
+    let change = LastChange {
+        commit: None,
+        uncommitted: true,
+    };
+    let known = LastChanges::Known(vec![change.clone(), change]);
+    assert_eq!(*ok(&lines[1]), json!(format!("{known:?}")));
+
+    // An answer for one document of the two breaks the protocol.
+    let (result, lines) = answer(json!([none]));
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(lines.len(), 1, "the operation's answer is not sent");
 }
 
 #[test]

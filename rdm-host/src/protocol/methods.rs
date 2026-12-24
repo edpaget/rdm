@@ -193,6 +193,16 @@ pub struct TagCountsParams {
     pub kinds: Vec<String>,
 }
 
+/// `host/last-changes`. Result: a
+/// [`WireLastChanges`](super::wire::WireLastChanges).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastChangesParams {
+    /// The project.
+    pub project: String,
+    /// The documents, each `<kind>/<id>`.
+    pub docs: Vec<String>,
+}
+
 /// `host/fragments`. Result: `[`[`Fragment`](crate::ui::Fragment)`]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FragmentsParams {

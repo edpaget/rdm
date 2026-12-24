@@ -28,6 +28,7 @@ use crate::event::{
     Verdict,
 };
 use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning};
+use crate::history_index::{HistoryIndex, LastChanges};
 use crate::host_api::{EdgeQuery, Host};
 use crate::http::{Pages, RouteRequest, RouteResponse, RouteSpec};
 use crate::manifest::{Manifest, RenderFormat};
@@ -56,6 +57,9 @@ pub struct Ports<'a, S> {
     /// Where the edge tables of the store's projects are kept between
     /// calls; `None`, the default, when none are.
     pub edge_cache: Option<&'a EdgeCache>,
+    /// The last commits of the paths of the store's plan repo, kept between
+    /// calls; `None`, the default, when none are.
+    pub history: Option<&'a HistoryIndex>,
 }
 
 impl<'a, S> Ports<'a, S> {
@@ -66,6 +70,7 @@ impl<'a, S> Ports<'a, S> {
             workspace: CallWorkspace::default(),
             context,
             edge_cache: None,
+            history: None,
         }
     }
 
@@ -89,6 +94,14 @@ impl<'a, S> Ports<'a, S> {
     #[must_use]
     pub fn with_edge_cache(mut self, cache: &'a EdgeCache) -> Ports<'a, S> {
         self.edge_cache = Some(cache);
+        self
+    }
+
+    /// These ports with `index`, which must be of the commits of `store`'s
+    /// plan repo: [`Host::last_changes`] answers from it.
+    #[must_use]
+    pub fn with_history(mut self, index: &'a HistoryIndex) -> Ports<'a, S> {
+        self.history = Some(index);
         self
     }
 }
@@ -309,6 +322,7 @@ impl ExtensionHost<'_> {
             workspace,
             context,
             edge_cache,
+            history,
         } = ports;
         let mut state = CallState::new(Some(op));
         let ExtensionHost {
@@ -335,6 +349,7 @@ impl ExtensionHost<'_> {
             workspace: &workspace,
             context,
             edge_cache,
+            history,
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             call_guard: call_guard.as_ref(),
@@ -431,6 +446,7 @@ impl ExtensionHost<'_> {
             workspace,
             context,
             edge_cache,
+            history,
         } = ports;
         let Some(entry) = self.ops.get(op) else {
             return Err(Error::UnknownOperation { op: op.to_string() });
@@ -468,6 +484,7 @@ impl ExtensionHost<'_> {
                     workspace,
                     context,
                     edge_cache,
+                    history,
                 },
                 commit,
             ),
@@ -650,6 +667,7 @@ impl ExtensionHost<'_> {
             workspace,
             context,
             edge_cache,
+            history,
         } = ports;
         let mut changes: Vec<Change> = commit
             .paths
@@ -690,6 +708,7 @@ impl ExtensionHost<'_> {
             workspace: &workspace,
             context,
             edge_cache,
+            history,
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             call_guard: call_guard.as_ref(),
@@ -807,6 +826,7 @@ struct CallScope<'a, S> {
     context: &'a CallContext,
     /// Read through while nothing is staged.
     edge_cache: Option<&'a EdgeCache>,
+    history: Option<&'a HistoryIndex>,
     /// How long a subscriber may take to answer one event.
     event_deadline: Duration,
     /// How long an operation call may take.
@@ -841,6 +861,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             workspace: self.workspace,
             context: self.context,
             edge_cache: self.edge_cache,
+            history: self.history,
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             call_guard: self.call_guard,
@@ -1567,6 +1588,20 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     fn tag_counts(&self, project: &str, kinds: &[String]) -> Result<Vec<TagUse>> {
         let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
         Ok(tags::tag_counts(self.kinds, &*self.store, project, &kinds)?)
+    }
+
+    fn last_changes(&self, project: &str, docs: &[DocRef]) -> Result<LastChanges> {
+        let documents = docs
+            .iter()
+            .map(|doc| {
+                let layouts = self.layouts(project, doc)?;
+                Ok(layouts.into_iter().map(|(_, path)| path).collect())
+            })
+            .collect::<Result<Vec<Vec<RelPath>>>>()?;
+        match self.history {
+            Some(index) => Ok(index.read(&*self.store, &documents)?),
+            None => Ok(LastChanges::NotIndexed),
+        }
     }
 
     fn contributed(&self, kind: &str, content: &Doc) -> Result<Vec<Contributed>> {

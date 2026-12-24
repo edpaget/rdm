@@ -46,7 +46,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.11` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.12` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -60,8 +60,9 @@ An extension describes itself with a `Manifest`, read once, at registration:
   `command` — and a view hint's `label`, `0.1.8` a manifest's `routes` and
   `assets`, `0.1.9` `repo_list`, which lists a source repository's files at a
   revision, `0.1.10` a manifest's `fields` and each registry kind's
-  `contributed`, `0.1.11` a manifest's `slots` and a route's `title`; `^0.1`
-  still matches it). A child that decodes the registry against the `0.1.3`
+  `contributed`, `0.1.11` a manifest's `slots` and a route's `title`,
+  `0.1.12` `last_changes`, the last commit of each of several documents;
+  `^0.1` still matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
   [the protocol's Version](extension-protocol.md#version).
@@ -498,6 +499,14 @@ An extension's `call(op, input, host)` reaches everything through
   optionally only those from or to one document. The table is built for the
   call, or kept between calls when the adapter says so
   ([below](#edges-kept-between-calls)).
+- **Last changes.** `last_changes(project, &[DocRef])`, since host API
+  `0.1.12`: the last commit that changed each document (its `Revision`: id,
+  commit time and summary) and whether what is stored now differs from what is
+  committed. Ask for a list's documents in one call. It is known only where
+  the adapter keeps an index of the plan repo's history
+  ([below](#last-commits-kept-between-calls)): the answer is `NotIndexed`
+  where none is kept and `Reading` until its first walk is done, and neither
+  is a failure.
 - **Tags.** `tag_counts(project, kinds)`.
 - **Contributed fields.** `contributed(kind, content)` returns the
   [contributed fields](#contributed-fields) that `content`, a document of
@@ -601,6 +610,60 @@ The CLI hands over none and builds the table each time.
   has both. A document whose edges were read is not one the call has read:
   only the documents a call reads or writes itself are checked for having
   changed when it writes them.
+
+### Last commits kept between calls
+
+`path_revisions` runs one `git log`, which is right for one document's history
+and too slow for the dates of a list. An adapter that serves many calls over
+one plan repo keeps a `HistoryIndex` and hands it to each with
+`Ports::with_history(&index)`; `Host::last_changes` answers from it. The index
+is built over a `CommitLog` (`rdm-kernel`), the port that gives the commits of
+a range with what each one changed; `GitCommitLog` (`rdm-store-git`) is git's.
+The CLI hands over none.
+
+**Which commit is the last.** The newest entry of the document's own history,
+as `revisions_of` and `rdm_kernel::history` list it:
+
+- Of one path, it is what `git log -- <path>` shows first. From HEAD, a commit
+  that has at the path what one of its parents has is passed by, to the first
+  such parent; the first commit that differs from every parent there is the
+  last. So a merge counts only when it differs from all its parents. Renames
+  are not followed.
+- Of a document whose kind has several layouts, it is the latest by commit time
+  of the last commits of its paths there, the later-declared layout's when two
+  are equal. An archived document's is thus the commit that archived it, or a
+  later edit of the archive.
+- A deleted document's is the commit that deleted it.
+
+**When the history is read.**
+
+- **Once whole, and nobody waits for it.** `HistoryIndex::start`, or else the
+  first read, begins the walk on a thread of its own. Until it is done every
+  read answers `Reading`.
+- **Then only what is new.** Each read looks up HEAD. While it stands still no
+  history is read. When it has gone forward, by a commit of the server, of the
+  CLI or by a pull, the read takes in the new commits alone and answers with
+  them. The commits are kept, not only the answers, because a merge can give a
+  path nobody touched since an *older* commit as its last: the old answers
+  cannot tell, and the kept commits can without reading them again.
+- **Afresh when HEAD goes elsewhere.** After a reset, an amended commit or a
+  switch to an unrelated branch, or when git no longer has the old HEAD,
+  everything is dropped and walked again as the first time, with `Reading` as
+  the answer meanwhile. An answer is never of another HEAD than the one the
+  read found.
+- **A failure is reported once.** The read after a failed walk returns its
+  error, and the one after that begins another. New commits that could not be
+  read are read again by the next read.
+
+**What is uncommitted.** The log also gives the id of the content each commit
+left at a path, so the index knows what HEAD has everywhere without reading a
+tree. A document is uncommitted when the content at any of its paths now has
+another id, or is there where HEAD has nothing, or the other way round: files
+are compared, so it does not matter which session, editor or program wrote one.
+The call's own staged writes count. A file is read again only when its stamp
+([above](#edges-kept-between-calls)) is another; no `git status` runs. The
+bytes are compared as they are, without line-ending conversion, as `rdm status`
+does.
 
 ## Workspace ports
 

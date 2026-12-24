@@ -16,6 +16,7 @@ use crate::context::CallContext;
 use crate::contributed::Contributed;
 use crate::error::Result;
 use crate::extension::Warning;
+use crate::history_index::LastChanges;
 use crate::ui::{Fragment, SlotQuery};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
@@ -162,6 +163,32 @@ pub trait Host {
     /// As [`rdm_kernel::edge::EdgeTable::build`], as
     /// [`crate::Error::Kernel`].
     fn edges(&self, project: &str, query: &EdgeQuery) -> Result<Vec<Edge>>;
+
+    /// The last commit that changed each of `docs`, documents of project
+    /// `project`, and whether each has changes that are not committed: one
+    /// answer for each, in order. Ask for all the documents of a list at
+    /// once.
+    ///
+    /// A document that was moved between its kind's layouts (archived) has one
+    /// history over all of them, so its last commit is the newest entry of
+    /// that; renames are not followed. A document that was deleted has the
+    /// commit that deleted it. One nobody committed, or that never was, has
+    /// none.
+    ///
+    /// It is uncommitted when what is stored of it now differs from the commit
+    /// HEAD names, whichever session wrote it, this call included.
+    ///
+    /// Only a host that keeps an index of the plan repo's history knows, and
+    /// it answers [`LastChanges::Reading`] while it first reads that history.
+    /// Neither that nor [`LastChanges::NotIndexed`] is a failure: a caller goes
+    /// on without the dates.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidDocRef`] when one of `docs` names no document
+    /// path, whether or not there is an index; [`crate::Error::Kernel`] when
+    /// the history or a stored file cannot be read.
+    fn last_changes(&self, project: &str, docs: &[DocRef]) -> Result<LastChanges>;
 
     /// The tags in use on project `project`'s documents of `kinds` (every
     /// kind when empty), as [`rdm_kernel::tags::tag_counts`] counts them.

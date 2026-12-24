@@ -247,6 +247,50 @@ fn tags_source_entries_worktrees_dir_entries_and_revisions_round_trip() {
     );
 }
 
+#[test]
+fn last_changes_round_trip() {
+    let revision = Revision {
+        sha: "abc".to_string(),
+        committed_at: "2026-12-12T10:11:12Z".parse().unwrap(),
+        summary: "Add a".to_string(),
+    };
+    let known = LastChanges::Known(vec![
+        LastChange {
+            commit: Some(revision),
+            uncommitted: false,
+        },
+        LastChange {
+            commit: None,
+            uncommitted: true,
+        },
+    ]);
+    for (changes, json) in [
+        (LastChanges::NotIndexed, json!({ "state": "not-indexed" })),
+        (LastChanges::Reading, json!({ "state": "reading" })),
+        (
+            known,
+            json!({ "state": "known", "docs": [
+                { "commit": {
+                    "sha": "abc",
+                    "committed_at": "2026-12-12T10:11:12+00:00",
+                    "summary": "Add a"
+                }, "uncommitted": false },
+                { "uncommitted": true },
+            ] }),
+        ),
+    ] {
+        let wire = WireLastChanges::encode(&changes);
+        assert_eq!(serde_json::to_value(&wire).unwrap(), json);
+        assert_eq!(through_json(&wire).decode().unwrap(), changes);
+    }
+    let undated = json!({ "state": "known", "docs": [
+        { "commit": { "sha": "abc", "committed_at": "yesterday", "summary": "" },
+          "uncommitted": false },
+    ] });
+    let undated: WireLastChanges = serde_json::from_value(undated).unwrap();
+    assert!(undated.decode().is_err());
+}
+
 /// A revision's time is written with a numeric offset and every digit it
 /// had; `Z` is read as well.
 #[test]

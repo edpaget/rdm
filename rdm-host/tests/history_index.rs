@@ -10,11 +10,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rdm_host::{HistoryIndex, LastChange, LastChanges};
+use rdm_host::{Error as HostError, ExtensionHost, HistoryIndex, LastChange, LastChanges, Ports};
 use rdm_kernel::commit_log::{CommitLog, LoggedChange, LoggedCommit};
 use rdm_kernel::store::{MemoryStore, RelPath, Revision, Store};
 use rdm_kernel::{Error, Result};
-use support::CountingStore;
+use serde_json::json;
+use support::{
+    CountingStore, ScriptedExtension, context, failure, gadget, kinds, widget, widget_doc,
+};
 
 /// A door a call waits at while it is shut.
 #[derive(Default)]
@@ -553,4 +556,58 @@ fn a_file_is_read_once_while_it_stays_as_it_is() {
     store.commit().unwrap();
     assert_eq!(read(&index, &store, &["a", "b"]).unwrap(), ["one*", "two"]);
     assert_eq!(store.reads(), before + 1);
+}
+
+/// Of an archived document too. What a call staged is uncommitted for that
+/// call, and no other sees it.
+#[test]
+fn an_operation_asks_through_its_host() {
+    let log = Arc::new(MadeLog::default());
+    let (live, old) = ("projects/p/widgets/a.md", "projects/p/archive/widgets/c.md");
+    let text = "---\ntitle: A\n---\n";
+    log.commit("one", &[], &[(live, text), (old, text)]);
+    let index = HistoryIndex::new(log);
+    let mut files = store(&[(live, text), (old, text)]);
+    let extension = ScriptedExtension::new("alpha")
+        .op("alpha.ask", false, |_, host| {
+            let docs = ["a", "c", "never"].map(widget);
+            let known = host.last_changes("p", &docs)?;
+            let invalid = host.last_changes("p", &[widget("a"), gadget("g")]);
+            assert!(
+                matches!(invalid, Err(HostError::InvalidDocRef { doc }) if doc == "gadget/g"),
+                "whether or not there is an index"
+            );
+            Ok(match known {
+                LastChanges::Known(changes) => json!(brief(&changes)),
+                other => json!(format!("{other:?}")),
+            })
+        })
+        .op("alpha.write", true, |_, host| {
+            host.put("p", &widget("a"), &widget_doc("Changed"))?;
+            let LastChanges::Known(changes) = host.last_changes("p", &[widget("a")])? else {
+                panic!("the walk is done");
+            };
+            assert_eq!(brief(&changes), ["one*"]);
+            Err(failure("it gave up"))
+        });
+    let kinds = kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(extension.boxed())
+        .build();
+    let mut ask = |index: Option<&HistoryIndex>, op: &str| {
+        let mut ports = Ports::new(&mut files, context());
+        if let Some(index) = index {
+            ports = ports.with_history(index);
+        }
+        Ok::<_, HostError>(host.call(ports, op, json!({}))?.output)
+    };
+    assert_eq!(ask(None, "alpha.ask").unwrap(), "NotIndexed");
+    let by = Instant::now() + Duration::from_secs(20);
+    while ask(Some(&index), "alpha.ask").unwrap() == "Reading" {
+        assert!(Instant::now() < by, "the walk never ended");
+    }
+    let known = json!(["one", "one", "-"]);
+    assert_eq!(ask(Some(&index), "alpha.ask").unwrap(), known);
+    ask(Some(&index), "alpha.write").unwrap_err();
+    assert_eq!(ask(Some(&index), "alpha.ask").unwrap(), known);
 }

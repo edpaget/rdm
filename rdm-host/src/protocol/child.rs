@@ -21,26 +21,28 @@ use serde_json::Value;
 
 use super::methods::{
     CallParams, ContributedParams, DeleteParams, DeletePathParams, EdgesParams, EventParams,
-    FragmentsParams, GetParams, InitializeResult, ListDirParams, ListParams, NoParams,
-    OpCallParams, OpRenderParams, OpRenderResult, OpViewParams, OpViewResult, PathExistsParams,
-    PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams, RelocateParams,
-    RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams,
-    RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReadParams,
-    RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
-    WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
-    WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
-    WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
+    FragmentsParams, GetParams, InitializeResult, LastChangesParams, ListDirParams, ListParams,
+    NoParams, OpCallParams, OpRenderParams, OpRenderResult, OpViewParams, OpViewResult,
+    PathExistsParams, PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams,
+    RelocateParams, RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams,
+    RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
+    RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
+    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
+    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
+    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
+    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
-    WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
-    WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc, decode_doc_ref,
-    decode_path, encode_doc, encode_doc_ref, encode_path,
+    WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
+    WireRegistry, WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc,
+    decode_doc_ref, decode_path, encode_doc, encode_doc_ref, encode_path,
 };
 use super::{Message, RpcError, code, decode_line, encode_line, method};
 use crate::context::CallContext;
 use crate::contributed::Contributed;
 use crate::error::{Error, Result};
 use crate::extension::{Extension, ExtensionError, RenderRequest, ViewRequest, Warning};
+use crate::history_index::LastChanges;
 use crate::host_api::{EdgeQuery, Host};
 use crate::ui::{Fragment, SlotQuery};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
@@ -573,6 +575,25 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
                     .map_err(|why| self.bad_answer(method::EDGES, &why))
             })
             .collect()
+    }
+
+    fn last_changes(&self, project: &str, docs: &[DocRef]) -> Result<LastChanges> {
+        let changes: WireLastChanges = self.host(
+            method::LAST_CHANGES,
+            &LastChangesParams {
+                project: project.to_string(),
+                docs: docs.iter().map(encode_doc_ref).collect(),
+            },
+        )?;
+        let bad = |why: &str| self.bad_answer(method::LAST_CHANGES, why);
+        match changes.decode().map_err(|why| bad(&why))? {
+            LastChanges::Known(changes) if changes.len() != docs.len() => Err(bad(&format!(
+                "it has {} answers for {} documents",
+                changes.len(),
+                docs.len()
+            ))),
+            changes => Ok(changes),
+        }
     }
 
     fn tag_counts(&self, project: &str, kinds: &[String]) -> Result<Vec<TagUse>> {

@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.11`.** It is the host API version,
+**Protocol version: `0.1.12`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -116,6 +116,12 @@ and `unknown-slot`. An operation that fills a slot is sent as an ordinary
 Each is absent from the encoding when empty, so the change is additive, but an
 older host ignores a manifest's — so an extension that declares either should
 require `"^0.1.11"`.
+
+`0.1.12` adds [`host/last-changes`](#documents), which gives the last commit
+that changed each of several documents and whether each has uncommitted
+changes. It is additive: an older child never sends it, and an older host
+refuses it as an unknown method. An extension that asks should require
+`"^0.1.12"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -1320,6 +1326,7 @@ it does not know.
 | `host/relocate` | `{project, doc, to_layout}` | `null` |
 | `host/edges` | `{project, filter?, from?, to?}` | array of **Edge** |
 | `host/tag-counts` | `{project, kinds?}` | array of **TagUse** |
+| `host/last-changes` | `{project, docs}` | **LastChanges** (`0.1.12`) |
 | `host/contributed` | `{kind, content}` | array of **Contributed** (`0.1.10`) |
 
 ```json
@@ -1383,6 +1390,40 @@ it does not know.
   "properties": { "project": { "type": "string" },
                   "kinds": { "type": "array", "items": { "type": "string" } } } }
 ```
+
+```json
+{ "$comment": "host/last-changes params",
+  "type": "object", "required": ["project", "docs"],
+  "properties": { "project": { "type": "string" },
+                  "docs": { "type": "array", "items": { "$comment": "DocRef" } } } }
+```
+
+```json
+{ "$comment": "LastChanges: docs only when state is known, one for each document asked, in the order asked",
+  "type": "object", "required": ["state"],
+  "properties": {
+    "state": { "enum": ["not-indexed", "reading", "known"] },
+    "docs": { "type": "array", "items": {
+      "type": "object", "required": ["uncommitted"],
+      "properties": {
+        "commit": { "$comment": "Revision: the last commit that changed the document" },
+        "uncommitted": { "type": "boolean" } } } } } }
+```
+
+`not-indexed` says that the host keeps no index of the plan repo's history: a
+command's host does not, and neither does `rdm serve` over a plan root that is
+no git repository. `reading` says that it is reading the history for the first
+time, or afresh after the repo's HEAD went to a commit that does not descend
+from the one before; the answer will be known later, and the host does not wait
+for it. Neither is an error: go on without the dates.
+
+In a `known` answer, `commit` is absent for a document no commit ever changed.
+A document moved between its kind's layouts (archived) has one history over all
+of them; one that was deleted has the commit that deleted it. `uncommitted` is
+whether what is stored of the document now, by any session and in this call,
+differs from what is committed. A `docs` entry that names no document path fails
+the whole request (`invalid-doc-ref`), in every state
+([`extension-host.md`](extension-host.md#last-commits-kept-between-calls)).
 
 ```json
 { "$comment": "host/contributed params: a document of a kind, already read",
@@ -1552,7 +1593,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.11"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.12"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

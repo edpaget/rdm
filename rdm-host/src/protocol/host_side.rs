@@ -7,19 +7,19 @@ use serde_json::Value;
 
 use super::methods::{
     CallParams, ContributedParams, DeleteParams, DeletePathParams, EdgesParams, FragmentsParams,
-    GetParams, ListDirParams, ListParams, NoParams, PathExistsParams, PathRevisionsParams,
-    PutParams, ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams,
-    RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams, RepoItemParams,
-    RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReadParams, RepoRevParseParams,
-    ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
+    GetParams, LastChangesParams, ListDirParams, ListParams, NoParams, PathExistsParams,
+    PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams, RelocateParams,
+    RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams,
+    RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReadParams,
+    RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
     WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
     WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
     WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
-    WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
-    WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc, decode_doc_ref,
-    decode_path, decode_rel_path, encode_doc, encode_doc_ref, encode_path,
+    WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
+    WireRegistry, WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc,
+    decode_doc_ref, decode_path, decode_rel_path, encode_doc, encode_doc_ref, encode_path,
 };
 use super::{RpcError, code, method};
 use crate::error::Error;
@@ -149,6 +149,18 @@ pub(crate) fn answer(
                 .edges(&project, &query)
                 .map_err(|err| host_error(&err))?;
             result(edges.iter().map(WireEdge::encode).collect::<Vec<_>>())
+        }
+        method::LAST_CHANGES => {
+            let LastChangesParams { project, docs } = params(raw)?;
+            let docs = docs
+                .iter()
+                .map(|doc| decode_doc_ref(doc))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(RpcError::invalid_params)?;
+            let changes = host
+                .last_changes(&project, &docs)
+                .map_err(|err| host_error(&err))?;
+            result(WireLastChanges::encode(&changes))
         }
         method::TAG_COUNTS => {
             let TagCountsParams { project, kinds } = params(raw)?;

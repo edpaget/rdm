@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 use crate::error::Error;
 use crate::event::{EventFailure, EventName};
 use crate::extension::ExtensionError;
+use crate::history_index::{LastChange, LastChanges};
 use crate::schema::Violation;
 use crate::workspace::{RepoFacet, RepoRole};
 
@@ -707,6 +708,75 @@ impl WireRevision {
                 .parse()
                 .map_err(|err: ParseTimestampError| err.to_string())?,
             summary: self.summary,
+        })
+    }
+}
+
+/// What `host/last-changes` answers: `{state: "not-indexed"}`, `{state:
+/// "reading"}`, or `{state: "known", docs: [{commit?, uncommitted}]}`, one for
+/// each document asked, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum WireLastChanges {
+    /// The host keeps no index of the history.
+    NotIndexed,
+    /// The host is still reading the history.
+    Reading,
+    /// The answers.
+    Known {
+        /// One for each document asked, in order.
+        docs: Vec<WireLastChange>,
+    },
+}
+
+/// The last change of one document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireLastChange {
+    /// The last commit that changed it, absent when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<WireRevision>,
+    /// Whether it has changes that are not committed.
+    pub uncommitted: bool,
+}
+
+impl WireLastChanges {
+    /// `changes` in its wire form.
+    #[must_use]
+    pub fn encode(changes: &LastChanges) -> WireLastChanges {
+        match changes {
+            LastChanges::NotIndexed => WireLastChanges::NotIndexed,
+            LastChanges::Reading => WireLastChanges::Reading,
+            LastChanges::Known(changes) => WireLastChanges::Known {
+                docs: changes
+                    .iter()
+                    .map(|change| WireLastChange {
+                        commit: change.commit.as_ref().map(WireRevision::encode),
+                        uncommitted: change.uncommitted,
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    /// The answer.
+    ///
+    /// # Errors
+    ///
+    /// When a commit's time is not RFC 3339.
+    pub fn decode(self) -> Result<LastChanges, DecodeError> {
+        Ok(match self {
+            WireLastChanges::NotIndexed => LastChanges::NotIndexed,
+            WireLastChanges::Reading => LastChanges::Reading,
+            WireLastChanges::Known { docs } => LastChanges::Known(
+                docs.into_iter()
+                    .map(|change| {
+                        Ok(LastChange {
+                            commit: change.commit.map(WireRevision::decode).transpose()?,
+                            uncommitted: change.uncommitted,
+                        })
+                    })
+                    .collect::<Result<_, DecodeError>>()?,
+            ),
         })
     }
 }

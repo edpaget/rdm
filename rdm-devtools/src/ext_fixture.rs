@@ -132,7 +132,7 @@
 //! links, which it asks the host for ([`Host::edges`]), each as `<li>SOURCE
 //! REL TARGET</li>`.
 //!
-//! It requires host API `^0.1.11`, the first that knows every host method it
+//! It requires host API `^0.1.12`, the first that knows every host method it
 //! calls.
 //!
 //! Its event handler records the event, refuses a document of any kind whose
@@ -147,8 +147,8 @@ use std::time::{Duration, Instant};
 
 use rdm_host::http::{request_schema, response_schema};
 use rdm_host::protocol::wire::{
-    WireDirEntry, WireEdge, WireLinkedWorktree, WireListedDoc, WireRegistry, WireRevision,
-    WireSourceEntry, WireSourceListing, WireTagUse, encode_doc, encode_path,
+    WireDirEntry, WireEdge, WireLastChanges, WireLinkedWorktree, WireListedDoc, WireRegistry,
+    WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, encode_doc, encode_path,
 };
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::ui::{slot_answer_schema, slot_request_schema};
@@ -706,6 +706,17 @@ fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
             json!(used.iter().map(WireTagUse::encode).collect::<Vec<_>>())
         }),
     );
+    let last_changes = |host: &dyn Host, docs: &[DocRef]| {
+        reported(host.last_changes(project, docs), |changes| {
+            json!(WireLastChanges::encode(&changes))
+        })
+    };
+    let never = DocRef::new(kind, "never-made");
+    out.insert("last_changes", last_changes(&*host, &[doc.clone(), never]));
+    out.insert(
+        "last_changes_invalid",
+        last_changes(&*host, &[doc.clone(), DocRef::new("nope", "x")]),
+    );
     if let Ok(Some(content)) = host.get(project, &doc, None) {
         out.insert(
             "contributed",
@@ -1012,7 +1023,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.11").expect("a valid range"),
+            api: VersionReq::parse("^0.1.12").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),

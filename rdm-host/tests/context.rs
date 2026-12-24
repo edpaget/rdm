@@ -58,6 +58,7 @@ fn context_entry_is_visible_to_every_operation_and_subscriber() {
             workspace: Default::default(),
             context: support::context(),
             edge_cache: None,
+            history: None,
         },
         "alpha.outer",
         json!({}),
