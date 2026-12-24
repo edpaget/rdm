@@ -171,16 +171,17 @@ pub trait Place {
     fn name(&self) -> &str;
 
     /// The arguments that start `agent` on `request` here, without the
-    /// program: the agent's own, unless the place needs others.
+    /// program: the agent's own, unless the place needs others. The request
+    /// must have passed [`agent::check`](crate::agent::check), which no place
+    /// repeats.
     ///
     /// # Errors
     ///
-    /// Those of [`Agent::arguments`], and
     /// [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
     /// place is [`Background`](background::Background) and the agent has no
     /// [`BackgroundMode`](crate::agent::BackgroundMode).
     fn arguments(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-        agent.arguments(request)
+        Ok(agent.arguments(request))
     }
 
     /// Whether a session of `agent` can start from here, and the handle one

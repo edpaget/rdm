@@ -5,11 +5,11 @@ use std::ffi::OsString;
 use serde_json::Value;
 
 use super::{
-    Activity, Agent, BackgroundMode, Entry, LaunchOption, LaunchRequest, ListedState, Reports,
-    StartAnswer, Store,
+    Activity, Agent, BackgroundMode, Entry, LaunchOption, LaunchRequest, ListedState, Misreading,
+    Reports, StartAnswer, Store,
 };
+use crate::Environment;
 use crate::place::{background::Background, tmux::Tmux};
-use crate::{Environment, Error, Result};
 
 /// Claude Code, the `claude` program.
 #[derive(Debug, Default, Clone, Copy)]
@@ -20,29 +20,8 @@ impl Claude {
     pub const NAME: &'static str = "claude";
 
     /// `<own> [--name …] [--model …] [--permission-mode …] -- <prompt>`. The
-    /// `--` makes a prompt that begins with `-` arrive as the prompt. It does
-    /// not keep Claude from reading a prompt that is exactly a subcommand's
-    /// name as that subcommand, so one lowercase word is refused.
-    fn command_line(self, own: &[&str], request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-        if is_single_word(request.prompt) {
-            return Err(Error::SingleWordPrompt {
-                agent: Claude::NAME.to_string(),
-                prompt: request.prompt.to_string(),
-            });
-        }
-        if let Some(mode) = request.permission_mode
-            && !self.permission_modes().contains(&mode)
-        {
-            return Err(Error::UnknownPermissionMode {
-                agent: Claude::NAME.to_string(),
-                mode: mode.to_string(),
-                modes: self
-                    .permission_modes()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            });
-        }
+    /// `--` makes a prompt that begins with `-` arrive as the prompt.
+    fn command_line(own: &[&str], request: &LaunchRequest<'_>) -> Vec<OsString> {
         let mut arguments: Vec<OsString> = own.iter().map(OsString::from).collect();
         for (flag, value) in [
             ("--name", request.name),
@@ -54,7 +33,7 @@ impl Claude {
             }
         }
         arguments.extend(["--".into(), request.prompt.into()]);
-        Ok(arguments)
+        arguments
     }
 }
 
@@ -88,9 +67,19 @@ impl Agent for Claude {
         &[Tmux::NAME, Background::NAME]
     }
 
+    /// The `--` before the prompt does not keep Claude from reading one that
+    /// is exactly a subcommand's name as that subcommand.
+    fn misreads(&self, prompt: &str) -> Option<Misreading> {
+        is_single_word(prompt).then_some(Misreading {
+            form: "is a single lowercase word",
+            taken_for: "one of its subcommands",
+            remedy: "add a word to it",
+        })
+    }
+
     /// The id is rdm's own, so the session is found again by it.
-    fn arguments(&self, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-        self.command_line(&["--session-id", request.id], request)
+    fn arguments(&self, request: &LaunchRequest<'_>) -> Vec<OsString> {
+        Claude::command_line(&["--session-id", request.id], request)
     }
 
     fn background(&self) -> Option<&dyn BackgroundMode> {
@@ -105,8 +94,8 @@ impl Agent for Claude {
 /// `claude --bg`: Claude hands the session to a service of its own, which
 /// runs every background session of the user, and prints an id for it.
 impl BackgroundMode for Claude {
-    fn arguments(&self, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-        self.command_line(&["--bg"], request)
+    fn arguments(&self, request: &LaunchRequest<'_>) -> Vec<OsString> {
+        Claude::command_line(&["--bg"], request)
     }
 
     /// Claude marks its own children with this one, and an interactive
@@ -220,7 +209,9 @@ fn is_single_word(prompt: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::check;
     use super::*;
+    use crate::Error;
 
     fn request(prompt: &str) -> LaunchRequest<'_> {
         LaunchRequest {
@@ -232,13 +223,13 @@ mod tests {
         }
     }
 
-    fn launch(request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
+    fn launch(request: &LaunchRequest<'_>) -> Vec<OsString> {
         Agent::arguments(&Claude, request)
     }
 
     #[test]
     fn a_bare_launch_passes_only_the_id_and_the_prompt() {
-        let arguments = launch(&request("fix the bug")).unwrap();
+        let arguments = launch(&request("fix the bug"));
         assert_eq!(arguments, ["--session-id", "the-id", "--", "fix the bug"]);
     }
 
@@ -249,8 +240,7 @@ mod tests {
             model: Some("opus"),
             permission_mode: Some("plan"),
             ..request("fix it")
-        })
-        .unwrap();
+        });
         assert_eq!(
             arguments,
             [
@@ -270,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_prompt_that_begins_with_a_dash_follows_the_separator() {
-        let arguments = launch(&request("--help me")).unwrap();
+        let arguments = launch(&request("--help me"));
         assert_eq!(arguments[2..], ["--", "--help me"]);
     }
 
@@ -278,21 +268,24 @@ mod tests {
     fn a_prompt_that_could_be_a_subcommand_is_refused() {
         for prompt in ["mcp", "setup-token"] {
             assert!(matches!(
-                launch(&request(prompt)),
-                Err(Error::SingleWordPrompt { prompt: refused, .. }) if refused == prompt
+                check(&Claude, &request(prompt)),
+                Err(Error::MisreadPrompt { agent, .. }) if agent == "claude"
             ));
         }
         for prompt in ["mcp now", "Fix", "/review", "-x", "fix!"] {
-            assert!(launch(&request(prompt)).is_ok(), "{prompt}");
+            assert!(check(&Claude, &request(prompt)).is_ok(), "{prompt}");
         }
     }
 
     #[test]
     fn an_unknown_permission_mode_is_refused_with_the_known_ones() {
-        let err = launch(&LaunchRequest {
-            permission_mode: Some("yolo"),
-            ..request("fix it")
-        })
+        let err = check(
+            &Claude,
+            &LaunchRequest {
+                permission_mode: Some("yolo"),
+                ..request("fix it")
+            },
+        )
         .unwrap_err();
         let message = err.to_string();
         assert!(matches!(err, Error::UnknownPermissionMode { .. }));
@@ -303,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn a_background_start_takes_the_same_options_and_checks() {
+    fn a_background_start_takes_the_same_options() {
         let arguments = BackgroundMode::arguments(
             &Claude,
             &LaunchRequest {
@@ -312,8 +305,7 @@ mod tests {
                 permission_mode: Some("plan"),
                 ..request("--fix it")
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             arguments,
             [
@@ -328,20 +320,6 @@ mod tests {
                 "--fix it"
             ]
         );
-        assert!(matches!(
-            BackgroundMode::arguments(&Claude, &request("mcp")),
-            Err(Error::SingleWordPrompt { .. })
-        ));
-        assert!(matches!(
-            BackgroundMode::arguments(
-                &Claude,
-                &LaunchRequest {
-                    permission_mode: Some("yolo"),
-                    ..request("fix it")
-                }
-            ),
-            Err(Error::UnknownPermissionMode { .. })
-        ));
     }
 
     #[test]

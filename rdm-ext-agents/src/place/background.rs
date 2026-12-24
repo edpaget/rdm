@@ -229,7 +229,7 @@ impl Place for Background {
         agent: &dyn Agent,
         request: &LaunchRequest<'_>,
     ) -> Result<Vec<std::ffi::OsString>> {
-        mode_of(agent)?.arguments(request)
+        Ok(mode_of(agent)?.arguments(request))
     }
 
     fn check(&self, agent: &dyn Agent) -> Result<Handle> {
@@ -849,14 +849,11 @@ mod tests {
         fn options(&self) -> &[LaunchOption] {
             &[]
         }
-        fn permission_modes(&self) -> &[&str] {
-            &[]
-        }
         fn places(&self) -> &[&str] {
             &["tmux"]
         }
-        fn arguments(&self, _request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-            Ok(Vec::new())
+        fn arguments(&self, _request: &LaunchRequest<'_>) -> Vec<OsString> {
+            Vec::new()
         }
         fn background(&self) -> Option<&dyn BackgroundMode> {
             self.background.then_some(self)
@@ -864,8 +861,8 @@ mod tests {
     }
 
     impl BackgroundMode for Other {
-        fn arguments(&self, _request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-            Ok(vec!["detach".into()])
+        fn arguments(&self, _request: &LaunchRequest<'_>) -> Vec<OsString> {
+            vec!["detach".into()]
         }
         fn removed_variables(&self) -> &[&str] {
             &[]

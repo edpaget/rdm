@@ -7,18 +7,20 @@ use std::path::PathBuf;
 use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
 
+use crate::agent::Misreading;
+
 /// Errors the launcher returns.
 #[derive(Debug)]
 pub enum Error {
     /// The prompt is empty, or blank.
     EmptyPrompt,
-    /// The prompt is one lowercase word, which the agent could take for one
-    /// of its subcommands.
-    SingleWordPrompt {
+    /// The agent would take the prompt for something else, such as one of its
+    /// subcommands.
+    MisreadPrompt {
         /// The agent asked for.
         agent: String,
-        /// The prompt.
-        prompt: String,
+        /// What it would take the prompt for, and what to do about it.
+        misreading: Misreading,
     },
     /// A value that may not be empty is.
     EmptyValue {
@@ -219,10 +221,17 @@ impl fmt::Display for Error {
             Error::EmptyPrompt => {
                 f.write_str("the prompt is empty: say what the session is to do with `--prompt`")
             }
-            Error::SingleWordPrompt { agent, prompt } => write!(
+            Error::MisreadPrompt {
+                agent,
+                misreading:
+                    Misreading {
+                        form,
+                        taken_for,
+                        remedy,
+                    },
+            } => write!(
                 f,
-                "the prompt is the single word `{prompt}`, which {agent} would take for one of \
-                 its subcommands: add a word to it"
+                "the prompt {form}, which {agent} would take for {taken_for}: {remedy}"
             ),
             Error::EmptyValue { option } => {
                 write!(f, "`{option}` is empty: give it a value")
@@ -424,7 +433,7 @@ impl Error {
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::EmptyPrompt
-            | Error::SingleWordPrompt { .. }
+            | Error::MisreadPrompt { .. }
             | Error::EmptyValue { .. }
             | Error::ControlCharacter { .. }
             | Error::UnknownPermissionMode { .. }

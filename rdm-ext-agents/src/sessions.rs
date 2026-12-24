@@ -9,7 +9,7 @@ use rdm_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::claude::Claude;
-use crate::agent::{Activity, LaunchOption, LaunchRequest};
+use crate::agent::{self, Activity, LaunchOption, LaunchRequest};
 use crate::config::Defaults;
 use crate::place::background::Background;
 use crate::place::tmux::Tmux;
@@ -160,8 +160,8 @@ impl<'a> Sessions<'a> {
     /// - [`Error::UnsupportedPair`] when the agent cannot run in the place;
     /// - [`Error::UnsupportedOption`] when the agent does not take an option
     ///   that was given;
-    /// - [`Error::SingleWordPrompt`] when the prompt is one lowercase word,
-    ///   which the agent could take for one of its subcommands;
+    /// - [`Error::MisreadPrompt`] when the agent would take the prompt for
+    ///   something else, such as one of its subcommands;
     /// - [`Error::UnknownPermissionMode`] when the agent has no such mode.
     ///
     /// Of the defaults, when no agent or no place was given:
@@ -222,6 +222,10 @@ impl<'a> Sessions<'a> {
             model: launch.model.as_deref(),
             permission_mode: launch.permission_mode.as_deref(),
         };
+        // docs/agent-sessions.md#when-nothing-is-started: a prompt or a mode
+        // the agent cannot take is refused here, for every place, before the
+        // arguments are written and anything is recorded or opened.
+        agent::check(agent, &request)?;
         let arguments = place.arguments(agent, &request)?;
 
         let listings = Listings::new(self.environment);
@@ -737,7 +741,7 @@ fn resolve_directory(cwd: &Path, directory: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::Agent;
+    use crate::agent::{Agent, Misreading};
     use crate::place::Focused;
     use std::cell::RefCell;
     use std::ffi::OsString;
@@ -855,14 +859,18 @@ mod tests {
         fn options(&self) -> &[LaunchOption] {
             &self.options
         }
-        fn permission_modes(&self) -> &[&str] {
-            &[]
-        }
         fn places(&self) -> &[&str] {
             &self.places
         }
-        fn arguments(&self, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-            Ok(vec![request.id.into(), request.prompt.into()])
+        fn misreads(&self, prompt: &str) -> Option<Misreading> {
+            (prompt == "misread").then_some(Misreading {
+                form: "is `misread`",
+                taken_for: "something else",
+                remedy: "write another",
+            })
+        }
+        fn arguments(&self, request: &LaunchRequest<'_>) -> Vec<OsString> {
+            vec![request.id.into(), request.prompt.into()]
         }
     }
 
@@ -1243,6 +1251,24 @@ mod tests {
         ));
         assert!(fx.calls().is_empty() && fx.recorded().is_empty());
         fx.started(&prompt("several\n\tlines"));
+    }
+
+    #[test]
+    fn a_prompt_the_agent_would_misread_starts_nothing() {
+        let fx = Fixture::of(["one", "other"], ["tmux", "background"]);
+        for (agent, place) in [("one", "tmux"), ("other", "background")] {
+            let refused = fx.launch(&Launch {
+                prompt: "misread".to_string(),
+                agent: Some(agent.to_string()),
+                place: Some(place.to_string()),
+                ..plain()
+            });
+            assert!(matches!(
+                refused,
+                Err(Error::MisreadPrompt { agent: named, .. }) if named == agent
+            ));
+            assert!(fx.calls().is_empty() && fx.recorded().is_empty());
+        }
     }
 
     #[test]
