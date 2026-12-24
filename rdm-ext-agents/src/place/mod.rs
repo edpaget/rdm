@@ -80,15 +80,28 @@ pub trait Place {
     ///
     /// # Errors
     ///
-    /// What is missing.
+    /// - [`Error::ProgramMissing`](crate::Error::ProgramMissing) when a
+    ///   program the place needs is not on `PATH`;
+    /// - [`Error::OutsideTmux`](crate::Error::OutsideTmux) when the place is
+    ///   [`Tmux`](tmux::Tmux) and the caller is not in a tmux window;
+    /// - [`Error::UnreadableTmuxVariable`](crate::Error::UnreadableTmuxVariable)
+    ///   when the place is [`Tmux`](tmux::Tmux) and `TMUX` names no socket.
     fn check(&self) -> Result<Handle>;
 
     /// Starts `start`, without a shell and without moving the caller.
     ///
     /// # Errors
     ///
-    /// Why it did not start. Then nothing is left running, or the error says
-    /// that something may be.
+    /// Nothing of the session is left running, unless the message of
+    /// [`Error::StartFailed`](crate::Error::StartFailed) says that something
+    /// may be.
+    ///
+    /// - [`Error::NoArguments`](crate::Error::NoArguments) when there are no
+    ///   arguments, and the place would run the program through a shell;
+    /// - [`Error::PromptTooLong`](crate::Error::PromptTooLong) when the command
+    ///   is longer than the place takes;
+    /// - [`Error::StartFailed`](crate::Error::StartFailed) when the place could
+    ///   not be asked, or did not start the session for another reason.
     fn start(&self, start: &Start<'_>) -> Result<()>;
 
     /// The state of each of `sessions`, in their order.
@@ -99,8 +112,12 @@ pub trait Place {
     ///
     /// # Errors
     ///
-    /// When the session has ended, cannot be asked about, or cannot be
-    /// brought to the front.
+    /// - [`Error::SessionGone`](crate::Error::SessionGone) when the session has
+    ///   ended;
+    /// - [`Error::SessionUnknown`](crate::Error::SessionUnknown) when the place
+    ///   cannot say whether it is running;
+    /// - [`Error::FocusFailed`](crate::Error::FocusFailed) when it is running,
+    ///   but the place could not bring it to the front.
     fn focus(&self, session: Located<'_>) -> Result<Option<String>>;
 
     /// Ends `session` and waits until it has: `false` when it had ended
@@ -108,6 +125,10 @@ pub trait Place {
     ///
     /// # Errors
     ///
-    /// When the session cannot be asked about, or does not end.
+    /// - [`Error::SessionUnknown`](crate::Error::SessionUnknown) when the place
+    ///   cannot say whether the session is running;
+    /// - [`Error::StopFailed`](crate::Error::StopFailed) when it is still
+    ///   running after the place tried to end it, or the place cannot say that
+    ///   it is not.
     fn stop(&self, session: Located<'_>) -> Result<bool>;
 }

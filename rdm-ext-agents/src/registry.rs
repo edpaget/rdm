@@ -42,8 +42,13 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// When either does not exist or they do not go together, with the pairs
-    /// that do; and when the agent does not take one of `options`.
+    /// - [`Error::UnknownAgent`] when there is no agent called `agent`;
+    /// - [`Error::UnknownPlace`] when there is no place called `place`;
+    /// - [`Error::UnsupportedPair`] when that agent cannot run in that place;
+    /// - [`Error::UnsupportedOption`] when the agent does not take one of
+    ///   `options`, naming the first such.
+    ///
+    /// The first three carry the pairs that work.
     pub fn pair(
         &self,
         agent: &str,

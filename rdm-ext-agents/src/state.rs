@@ -69,7 +69,8 @@ impl StateDirectory {
     ///
     /// # Errors
     ///
-    /// When neither variable holds an absolute path.
+    /// [`Error::NoStateDirectory`] when neither variable holds an absolute
+    /// path.
     pub fn locate(environment: &Environment) -> Result<StateDirectory> {
         let absolute = |value: &Option<std::ffi::OsString>| {
             value
@@ -96,8 +97,9 @@ impl StateDirectory {
     ///
     /// # Errors
     ///
-    /// [`Error::Busy`] when the wait ran out, and an I/O error on the lock
-    /// file or its directory.
+    /// - [`Error::Busy`] when another holder still has the lock after `wait`;
+    /// - [`Error::State`] when the directory cannot be created, or the lock
+    ///   file cannot be opened or locked.
     pub fn lock(&self, wait: Duration) -> Result<FileLock> {
         self.create()?;
         let path = self.dir.join("lock");
@@ -111,7 +113,7 @@ impl StateDirectory {
     ///
     /// # Errors
     ///
-    /// When the directory exists but cannot be listed.
+    /// [`Error::State`] when the directory exists but cannot be listed.
     pub fn read(&self) -> Result<(Vec<Record>, Vec<Skipped>)> {
         let failed = |source| Error::State {
             path: self.dir.clone(),
@@ -144,7 +146,8 @@ impl StateDirectory {
     ///
     /// # Errors
     ///
-    /// The I/O error, when the file cannot be written.
+    /// [`Error::State`] when the directory cannot be created, or the file
+    /// cannot be written. No part of the record is then left under its name.
     pub fn write(&self, record: &Record) -> Result<()> {
         self.create()?;
         let path = self.file(&record.id);
@@ -170,7 +173,7 @@ impl StateDirectory {
     ///
     /// # Errors
     ///
-    /// The I/O error, when the file is there and cannot be removed.
+    /// [`Error::State`] when the file is there and cannot be removed.
     pub fn remove(&self, id: &str) -> Result<()> {
         let path = self.file(id);
         match std::fs::remove_file(&path) {

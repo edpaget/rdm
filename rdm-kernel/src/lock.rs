@@ -50,9 +50,14 @@
 //! `docs/principles.md` § 1 — *out-of-band coordination state*. It is
 //! mechanism, not plan data: it knows no domain type, holds no
 //! [`Store`](crate::store::Store), and its lock files live outside the plan
-//! tree and are never committed. It cannot route through a `Store` even in
-//! principle: [`FileLock`]'s caller is the filesystem store's own flush,
-//! and a lock taken through the flush it guards would be circular.
+//! tree and are never committed.
+//!
+//! The locks of a plan repo cannot route through a `Store` even in
+//! principle: they guard its flushes, commits and syncs, and the tree lock,
+//! taken through the flush it guards, would be circular. That is not the
+//! reason for the agent launcher's lock, which has no store it could go
+//! through: it guards records of one machine, outside every plan repo, whose
+//! direct I/O is `rdm-ext-agents`' own carve-out in the same section.
 
 use std::fs::{File, TryLockError};
 use std::io::{ErrorKind, Write};

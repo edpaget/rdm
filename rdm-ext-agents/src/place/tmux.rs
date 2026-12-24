@@ -1,10 +1,10 @@
 //! tmux as a [`Place`]: a session is a window of a tmux server.
 //!
-//! The pane of a session carries the user option [`TAG`]: the session's id
-//! and the process id of the pane when it was opened. A pane is the session's
-//! while its tag has the id, that process is still the pane's, and the pane
-//! is not dead. tmux numbers windows and panes anew after a restart, so their
-//! ids are read and used at once, never stored.
+//! The pane of a session carries the user option `@rdm_agent_session`: the
+//! session's id and the process id of the pane when it was opened. A pane is
+//! the session's while that option has the id, that process is still the
+//! pane's, and the pane is not dead. tmux numbers windows and panes anew after
+//! a restart, so their ids are read and used at once, never stored.
 
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;

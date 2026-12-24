@@ -11,7 +11,7 @@ use crate::sessions::Session;
 ///
 /// # Errors
 ///
-/// The decode error, when `output` is not a launch's.
+/// [`serde_json::Error`] when `output` is not a launch's.
 pub fn launch(output: &Value) -> Result<View, serde_json::Error> {
     #[derive(Deserialize)]
     struct Launched {
@@ -42,7 +42,7 @@ pub fn launch(output: &Value) -> Result<View, serde_json::Error> {
 ///
 /// # Errors
 ///
-/// The decode error, when `output` is not a list of sessions.
+/// [`serde_json::Error`] when `output` is not a list of sessions.
 pub fn list(output: &Value) -> Result<View, serde_json::Error> {
     #[derive(Deserialize)]
     struct Listed {
@@ -84,7 +84,7 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
 ///
 /// # Errors
 ///
-/// The decode error, when `output` is not a session.
+/// [`serde_json::Error`] when `output` is not a session.
 pub fn focus(output: &Value) -> Result<View, serde_json::Error> {
     let session: Session = serde_json::from_value(output.clone())?;
     Ok(View::new().paragraph(format!("Session {} is in front.", session.id)))
@@ -94,7 +94,7 @@ pub fn focus(output: &Value) -> Result<View, serde_json::Error> {
 ///
 /// # Errors
 ///
-/// The decode error, when `output` is not a stopped session.
+/// [`serde_json::Error`] when `output` is not a stopped session.
 pub fn stop(output: &Value) -> Result<View, serde_json::Error> {
     #[derive(Deserialize)]
     struct Stopped {

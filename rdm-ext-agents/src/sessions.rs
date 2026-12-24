@@ -126,10 +126,52 @@ impl<'a> Sessions<'a> {
     ///
     /// # Errors
     ///
-    /// A refusal of the input, of the pair of agent and place or of an
-    /// option; a label whose session cannot be asked about, or that a record
-    /// nobody can read may hold; a missing program; a place that cannot
-    /// start the session; and an I/O error on the records.
+    /// No session is left running or recorded then, unless the message of
+    /// [`Error::StartFailed`] or a notice says that one may be.
+    ///
+    /// Of the input:
+    ///
+    /// - [`Error::EmptyPrompt`] when the prompt is empty or blank;
+    /// - [`Error::ControlCharacter`] when the prompt holds a NUL byte, or
+    ///   another value a control character;
+    /// - [`Error::EmptyValue`] when the directory is empty, or an option that
+    ///   was given is empty or blank;
+    /// - [`Error::UnusableDirectory`] when the directory does not exist, is no
+    ///   directory, cannot be entered or has a path that is not UTF-8;
+    /// - [`Error::UnknownAgent`] when there is no such agent;
+    /// - [`Error::UnknownPlace`] when there is no such place;
+    /// - [`Error::UnsupportedPair`] when the agent cannot run in the place;
+    /// - [`Error::UnsupportedOption`] when the agent does not take an option
+    ///   that was given;
+    /// - [`Error::SingleWordPrompt`] when the prompt is one lowercase word,
+    ///   which the agent could take for one of its subcommands;
+    /// - [`Error::UnknownPermissionMode`] when the agent has no such mode.
+    ///
+    /// Of the records:
+    ///
+    /// - [`Error::Busy`] when another launch or stop held the lock for as long
+    ///   as this one was to wait;
+    /// - [`Error::State`] when the lock cannot be taken, the records cannot be
+    ///   listed or the new one cannot be written;
+    /// - [`Error::LabelUndecided`] when no session with the label is known to
+    ///   run, but one may;
+    /// - [`Error::UnreadableRecord`] when every session with the label has
+    ///   ended, but a record that cannot be read may hold it too.
+    ///
+    /// Of the place:
+    ///
+    /// - [`Error::ProgramMissing`] when the agent's program or one the place
+    ///   needs is not on `PATH`;
+    /// - [`Error::OutsideTmux`] when the place is tmux and the caller is not in
+    ///   a tmux window;
+    /// - [`Error::UnreadableTmuxVariable`] when the place is tmux and `TMUX`
+    ///   names no socket;
+    /// - [`Error::NoArguments`] when the agent gave no arguments, and the
+    ///   place would run it through a shell;
+    /// - [`Error::PromptTooLong`] when the command, with the prompt in it, is
+    ///   longer than the place takes;
+    /// - [`Error::StartFailed`] when the place could not be asked, or did not
+    ///   start the session for another reason.
     pub fn launch(&mut self, cwd: &Path, launch: &Launch) -> Result<(Session, bool)> {
         check_input(launch)?;
         let directory = resolve_directory(cwd, &launch.directory)?;
@@ -199,7 +241,9 @@ impl<'a> Sessions<'a> {
     ///
     /// # Errors
     ///
-    /// An I/O error on the directory of the records.
+    /// [`Error::State`] when the directory of the records exists but cannot be
+    /// listed. A record that cannot be read is left out, and a state that
+    /// cannot be found out is `unknown`; either is a notice, not an error.
     pub fn list(&mut self) -> Result<Vec<Session>> {
         let records = self.records()?;
         let states = self.states(&records);
@@ -229,9 +273,16 @@ impl<'a> Sessions<'a> {
     ///
     /// # Errors
     ///
-    /// When no session, or more than one, answers to `selector`, and when
-    /// that session has ended, cannot be asked about or cannot be brought to
-    /// the front.
+    /// - [`Error::State`] when the directory of the records exists but cannot
+    ///   be listed;
+    /// - [`Error::SessionNotFound`] when no session answers to `selector`;
+    /// - [`Error::AmbiguousSession`] when more than one does, and not exactly
+    ///   one of them is running;
+    /// - [`Error::SessionGone`] when the session has ended;
+    /// - [`Error::SessionUnknown`] when its place cannot say whether it is
+    ///   running, or the registry has no such place;
+    /// - [`Error::FocusFailed`] when it is running, but its place could not
+    ///   bring it to the front.
     pub fn focus(&mut self, selector: &str) -> Result<Session> {
         let (record, state) = self.select(selector)?.ok_or(Error::SessionNotFound {
             session: selector.to_string(),
@@ -260,9 +311,20 @@ impl<'a> Sessions<'a> {
     ///
     /// # Errors
     ///
-    /// When no session, or more than one, answers to `selector`, and when
-    /// that session cannot be asked about or does not end. Its record is
-    /// then kept.
+    /// The record is kept, so the session can be stopped again.
+    ///
+    /// - [`Error::Busy`] when another launch or stop held the lock for as long
+    ///   as this one was to wait;
+    /// - [`Error::NotLaunched`] when no session answers to `selector`;
+    /// - [`Error::AmbiguousSession`] when more than one does, and not exactly
+    ///   one of them is running;
+    /// - [`Error::SessionUnknown`] when its place cannot say whether the
+    ///   session is running, or the registry has no such place;
+    /// - [`Error::StopFailed`] when it is still running after its place tried
+    ///   to end it, or the place cannot say that it is not;
+    /// - [`Error::State`] when the lock cannot be taken or the records cannot
+    ///   be listed, and also when the record cannot be removed: the session
+    ///   **has ended** by then.
     pub fn stop(&mut self, selector: &str) -> Result<(Session, bool)> {
         let _lock = self.state.lock(self.lock_wait)?;
         let (record, state) = self.select(selector)?.ok_or(Error::NotLaunched {

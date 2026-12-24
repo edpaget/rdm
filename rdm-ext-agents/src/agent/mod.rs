@@ -65,7 +65,13 @@ pub trait Agent {
     ///
     /// # Errors
     ///
-    /// The refusal of a value the agent would not take as it is meant: an
-    /// unknown permission mode, or a prompt it would read as something else.
+    /// A value the agent would not take as it is meant:
+    ///
+    /// - [`Error::SingleWordPrompt`](crate::Error::SingleWordPrompt) when the
+    ///   prompt is one lowercase word, which the agent could take for one of
+    ///   its subcommands;
+    /// - [`Error::UnknownPermissionMode`](crate::Error::UnknownPermissionMode)
+    ///   when the permission mode is none of
+    ///   [`permission_modes`](Self::permission_modes).
     fn arguments(&self, request: &LaunchRequest<'_>) -> Result<Vec<OsString>>;
 }

@@ -39,6 +39,11 @@ The prompt reaches the agent as you wrote it: quotes, line breaks and `$` stay
 as they are, once your own shell has passed them on. For a long prompt, keep it
 in a file and pass `--prompt "$(cat prompt.md)"`.
 
+**The prompt is not secret.** The agent gets it as an argument of its command,
+so for as long as the session runs, other users of the machine can read it in
+the process list (`ps`). Put a password or a token in a file that only you can
+read, and name that file in the prompt instead.
+
 | Option | Meaning |
 |---|---|
 | `--dir <DIR>` | the directory to run in; it must exist, and you must be able to enter it |
@@ -162,7 +167,8 @@ and a file `lock` that keeps two launches apart.
 
 A session's file holds its id, agent, place, directory, name, label, the time
 it was launched and the path of its tmux server's socket. It holds neither the
-prompt nor the state. If you delete it, rdm forgets the session; the agent
+prompt nor the state, though others can see the prompt [while the session
+runs](#launching). If you delete the file, rdm forgets the session; the agent
 goes on running.
 
 `rdm serve` refuses these four operations: they act on the machine they run on,
