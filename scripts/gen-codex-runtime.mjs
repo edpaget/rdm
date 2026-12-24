@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'rdm-ext-agent-config/src/templates/codex-runtime');
 const files = [
   ['scripts/rdm-codex.mjs', 'rdm-codex.mjs'],
-  ...['codex-runtime', 'codex-runtime-estimate', 'codex-runtime-state', 'codex-process']
+  ...['codex-runtime', 'codex-runtime-estimate', 'codex-runtime-state', 'codex-process', 'json-schema']
     .map(name => [`scripts/lib/${name}.mjs`, `lib/${name}.mjs`]),
   ...['review', 'plan-review', 'estimate']
     .map(name => [`.claude/workflows/lib/${name}.mjs`, `shared/${name}.mjs`]),

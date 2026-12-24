@@ -395,6 +395,10 @@ pub fn generate_codex_runtime() -> Vec<WorkflowFile> {
             include_str!("templates/codex-runtime/lib/codex-process.mjs"),
         ),
         (
+            "lib/json-schema.mjs",
+            include_str!("templates/codex-runtime/lib/json-schema.mjs"),
+        ),
+        (
             "shared/review.mjs",
             include_str!("templates/codex-runtime/shared/review.mjs"),
         ),
