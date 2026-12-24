@@ -156,6 +156,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
     pub(crate) fn all(&self) -> Result<Findings> {
         let mut findings = Findings::default();
         for (path, kind) in &self.files {
+            // docs/citations.md#which-files-are-read
             // A link's target is read under its own path, and a submodule is
             // another repository.
             if *kind == ListedKind::File && !is_markdown_path(path) {

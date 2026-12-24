@@ -2,6 +2,7 @@
 //!
 //! # What is a citation
 //!
+//! docs/citations.md#writing-a-citation says how to write one. Exactly, it is
 //! `<path>#<heading>`, where
 //!
 //! - the path is the longest run before the `#` that holds no white space,
@@ -62,14 +63,14 @@ pub struct Citation {
 /// use rdm_ext_citations::language::CommentLine;
 /// use rdm_extkit::glob::Pattern;
 ///
-/// let lines = ["docs/landing.md#refuse-a-stale-review", "Compares the heads."];
+/// let lines = ["specs/landing.md#refuse-a-stale-review", "Compares the heads."];
 /// let lines: Vec<CommentLine> = (7..)
 ///     .zip(lines)
 ///     .map(|(number, text)| CommentLine { number, text: text.to_string() })
 ///     .collect();
-/// let found = find(&lines, &Pattern::new("docs/**/*.md").unwrap());
+/// let found = find(&lines, &Pattern::new("specs/**/*.md").unwrap());
 /// assert_eq!(found.len(), 1);
-/// assert_eq!((found[0].line, found[0].document.as_str()), (7, "docs/landing.md"));
+/// assert_eq!((found[0].line, found[0].document.as_str()), (7, "specs/landing.md"));
 /// assert_eq!(found[0].heading, "refuse-a-stale-review");
 /// assert_eq!(found[0].text, "Compares the heads.");
 /// ```

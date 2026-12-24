@@ -5,7 +5,7 @@
 //! A citation is a document's path and a heading, written in a comment:
 //!
 //! ```text
-//! // docs/landing.md#refuse-a-stale-review
+//! // specs/landing.md#refuse-a-stale-review
 //! // Compares the reviewed head with the branch tip.
 //! ```
 //!

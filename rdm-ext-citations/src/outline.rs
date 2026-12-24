@@ -3,7 +3,8 @@
 //!
 //! # What a comment covers
 //!
-//! The first of these that applies:
+//! docs/citations.md#what-a-comment-covers is decided by the first of these
+//! that applies:
 //!
 //! 1. A comment that documents what is around it (Rust's `//!`) covers the
 //!    innermost item around it, else the file.
