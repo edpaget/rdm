@@ -246,7 +246,7 @@ Every refusal exits 1. The refusals of [`rdm citation`](citations.md#errors) abo
 | `citations.no-common-base` | No base was given, and the head has no commit in common with the default branch |
 | `citations.no-review-source` | `--on` in a build without worktrees, or where there are none, such as over HTTP |
 
-A refusal of `rdm review source --on` is passed on as it is, such as the one for an item without a worktree.
+A refusal of `rdm review source --on` is passed on under its own code, such as the one for an item without a worktree.
 
 ## What it does not do
 

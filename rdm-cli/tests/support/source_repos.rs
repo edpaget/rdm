@@ -136,3 +136,21 @@ pub fn write(dir: &Path, files: &[(&str, &str)]) {
 pub fn json_of(stdout: &str) -> Value {
     serde_json::from_str(stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"))
 }
+
+/// The characters that change the direction of text.
+pub const DIRECTIONS: [char; 12] = [
+    '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// `x<c>y` for each of [`DIRECTIONS`].
+pub fn directions() -> String {
+    DIRECTIONS.map(|c| format!("x{c}y")).join(" ")
+}
+
+/// [`directions`], written out.
+pub fn directions_shown() -> String {
+    DIRECTIONS
+        .map(|c| format!("x\\u{{{:x}}}y", u32::from(c)))
+        .join(" ")
+}

@@ -1419,6 +1419,24 @@ fn an_item_without_a_review_source_is_refused() {
 }
 
 #[test]
+fn a_refusal_passed_on_writes_out_what_steers_a_terminal() {
+    let mut tour = Tour::new(&[], &[]);
+    tour.review_source = Some(Err(ExtensionError::new(
+        "reviews.wrong-branch",
+        "on `a\u{1b}[2J`,\nnot `b\u{202e}c`",
+        ErrorClass::Refused,
+    )));
+    assert_eq!(
+        tour.refusal(json!({ "on": "task/a" })),
+        ExtensionError::new(
+            "reviews.wrong-branch",
+            "on `a\\u{1b}[2J`,\nnot `b\\u{202e}c`",
+            ErrorClass::Refused,
+        )
+    );
+}
+
+#[test]
 fn a_question_that_cannot_be_answered_is_refused() {
     let tour = Tour::new(&[], &[]);
     for with in ["base", "head"] {

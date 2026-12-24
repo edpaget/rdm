@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::KIT;
 use crate::error::{Error, Result};
+use crate::present::visible_lines;
 use crate::revision;
 
 /// What names a range. An item goes with neither revision.
@@ -129,12 +130,15 @@ fn reviewed(
     let source = host
         .call("review.source", input)
         .map_err(ExtensionError::from)
-        .map_err(|err| {
+        .map_err(|mut err| {
             if rdm_extkit::items::is_unoffered(&err) {
-                none("this rdm has no extension that knows it")
-            } else {
-                err
+                return none("this rdm has no extension that knows it");
             }
+            // docs/tours.md#json
+            // It can name a branch or a path of the source repository, and does
+            // not become an `Error`, whose conversion writes them out.
+            err.message = visible_lines(&err.message);
+            err
         })?;
     KIT.input(source)
 }

@@ -9,7 +9,7 @@ mod sandbox;
 #[path = "support/source_repos.rs"]
 mod source_repos;
 use sandbox::git_test_support::git;
-use source_repos::{Repos, commit, json_of, write};
+use source_repos::{DIRECTIONS, Repos, commit, directions, directions_shown, json_of, write};
 
 const LANDING: &str = "# Landing\n\n## Refuse a stale review\n\n## Notes\n";
 
@@ -237,29 +237,12 @@ fn a_project_without_a_source_repository_is_refused() {
     }
 }
 
-/// The characters that change the direction of text.
-const DIRECTIONS: [char; 12] = [
-    '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
-    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
-];
-
-/// `x<c>y` for each of [`DIRECTIONS`].
-fn directions() -> String {
-    DIRECTIONS.map(|c| format!("x{c}y")).join(" ")
-}
-
-/// [`directions`], written out.
-fn directions_shown() -> String {
-    DIRECTIONS
-        .map(|c| format!("x\\u{{{:x}}}y", u32::from(c)))
-        .join(" ")
-}
-
 const STEERING_DOCUMENT: &str = "docs/a\u{1b}c.md";
 const STEERING_FILE: &str = "src/wipe\u{1b}c.rs";
 
 /// A source repo with characters that steer a terminal in a comment, in the
-/// name of a file, of a document and of an item, and in a heading's title.
+/// name of a file, of a document and of an item, in a heading's title, and in
+/// the extension of a file no language definition covers.
 fn steering() -> Repos {
     let source = format!(
         "impl [u8; \"\u{1b}[2J\".len()] {{\n    // {STEERING_DOCUMENT}#cited\n    // Wipes \
@@ -271,6 +254,7 @@ fn steering() -> Repos {
         &[
             (STEERING_DOCUMENT, "# Cited\n\n## Un\u{1b}[2Jcited\n"),
             (STEERING_FILE, &source),
+            ("tool.p\u{1b}y", "pass\n"),
         ],
     )
 }
@@ -294,6 +278,9 @@ fn what_steers_a_terminal_is_written_out_in_every_format() {
                 "docs/a\\u{1b}c.md#gone (no such heading)",
                 "Wipes \\u{1b}[2J",
             ];
+            if query[0] != "from" {
+                named.push("1 `.p\\u{1b}y` file");
+            }
             if query == ["list"] {
                 named.push("Un\\u{1b}[2Jcited");
             }
