@@ -40,6 +40,7 @@ Print the ones that apply to what you are about to change:
 | [Acceptance criteria](acceptance-criteria.md) | What a criterion may ask for | `PRINCIPLE-15` |
 | [Commits and the changelog](commits.md) | Commit messages and changelog entries | `PRINCIPLE-13` |
 | [Documentation](documentation.md) | The kinds of document, and how each is written | `DOC-1` to `DOC-7` |
+| [Spec pages](spec-pages.md) | How a page of a spec is laid out | `DOC-8` to `DOC-10` |
 | [Generated files](generated-files.md) | Which command regenerates what | `GEN-1` |
 | [Workflows and skills](workflows.md) | Which of the two to write, and what a shipped file may assume | `LANE-1`, `LANE-2`, `LANE-3` |
 | [What gets built](shipping.md) | Nothing for this repository alone | `PRINCIPLE-16` |

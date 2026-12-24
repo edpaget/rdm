@@ -79,7 +79,7 @@ A spec says what goes in, what comes out, what always holds and how it fails. Th
 | Messages and error codes a caller sees | Tests |
 | Crates, as components of the architecture | The change that introduced a behavior |
 
-Code cites the section it implements, as [`RUST-6`](code-comments.md#rust-6--code-cites-the-spec-section-it-implements) says. The spec never points back at the code.
+Code cites the section it implements, as [`RUST-6`](code-comments.md#rust-6--code-cites-the-spec-section-it-implements) says. The spec never points back at the code. [Spec pages](spec-pages.md) says how a page is laid out.
 
 #### Why
 
