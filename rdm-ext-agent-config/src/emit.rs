@@ -308,6 +308,11 @@ pub struct SkillOptions {
 /// `relative_path`; `generate_skills_returns_eleven_files` asserts the count
 /// so a one-sided addition fails CI.
 ///
+/// # Panics
+///
+/// Panics on a malformed host block in one of this crate's own templates. No
+/// option reaches one.
+///
 /// # Examples
 ///
 /// ```
@@ -322,17 +327,60 @@ pub struct SkillOptions {
 pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
     let proj_flag = proj_flag_str(opts.project.as_deref());
     vec![
-        skill_roadmap(&proj_flag),
+        skill_roadmap(SkillHost::Claude, &proj_flag),
         skill_do(&proj_flag),
-        skill_review(&proj_flag),
+        skill_review(SkillHost::Claude, &proj_flag),
         skill_document(&proj_flag),
-        skill_estimate(&proj_flag),
+        skill_estimate(SkillHost::Claude, &proj_flag),
         skill_dispatch_phase(&proj_flag),
         skill_autopilot(&proj_flag),
-        skill_land(&proj_flag),
-        skill_revise(&proj_flag),
-        skill_plan_review(&proj_flag),
+        skill_land(SkillHost::Claude, &proj_flag),
+        skill_revise(SkillHost::Claude, &proj_flag),
+        skill_plan_review(SkillHost::Claude, &proj_flag),
         skill_backlog(&proj_flag),
+    ]
+}
+
+/// The skills of [`generate_skills`] that [`generate_pi_skills`] leaves out,
+/// because pi lacks the tools or the workflow scripts they work with.
+pub const PI_WITHHELD_SKILLS: [&str; 5] = [
+    "rdm-do",
+    "rdm-dispatch-phase",
+    "rdm-autopilot",
+    "rdm-backlog",
+    "rdm-document",
+];
+
+/// Generates the skills that the pi coding agent can run.
+///
+/// They come from the templates of [`generate_skills`], with the text that
+/// depends on the agent running them written for pi: its `Workflow` tool is
+/// the one of [`generate_pi_extension`], and models resolve for the host `pi`.
+/// Those left out are [`PI_WITHHELD_SKILLS`].
+///
+/// # Panics
+///
+/// Panics on a malformed host block in one of this crate's own templates. No
+/// option reaches one.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_ext_agent_config::{SkillOptions, generate_pi_skills};
+///
+/// let skills = generate_pi_skills(&SkillOptions { project: None });
+/// assert_eq!(skills.len(), 6);
+/// assert_eq!(skills[0].relative_path, "rdm-roadmap/SKILL.md");
+/// ```
+pub fn generate_pi_skills(opts: &SkillOptions) -> Vec<SkillFile> {
+    let proj_flag = proj_flag_str(opts.project.as_deref());
+    vec![
+        skill_roadmap(SkillHost::Pi, &proj_flag),
+        skill_plan_review(SkillHost::Pi, &proj_flag),
+        skill_review(SkillHost::Pi, &proj_flag),
+        skill_estimate(SkillHost::Pi, &proj_flag),
+        skill_revise(SkillHost::Pi, &proj_flag),
+        skill_land(SkillHost::Pi, &proj_flag),
     ]
 }
 
@@ -1447,7 +1495,7 @@ pub fn generate_plugin_manifest() -> String {
 /// from [`PLUGIN_SKILL_NAMES`]. That is a programmer error meaning the two
 /// have drifted — a twelfth skill was added without a plugin-mode name —
 /// and panicking is preferable to silently shipping a plugin directory that
-/// still carries the `rdm-` prefix.
+/// still carries the `rdm-` prefix. Panics as [`generate_skills`] does, too.
 ///
 /// # Examples
 ///
@@ -1560,8 +1608,7 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
 ///
 /// # Panics
 ///
-/// Panics under the same skill-table drift condition as
-/// [`generate_plugin_skills`].
+/// Panics under the same conditions as [`generate_plugin_skills`].
 ///
 /// # Examples
 ///
@@ -1585,15 +1632,66 @@ pub fn generate_plugin_files(opts: &SkillOptions) -> Vec<PluginFile> {
     files
 }
 
-fn render_skill(template: &str, proj_placeholder: &str, proj_value: &str) -> String {
-    template.replace(proj_placeholder, proj_value)
+/// The agent a skill is rendered for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkillHost {
+    Claude,
+    Pi,
 }
 
-fn skill_roadmap(proj_flag: &str) -> SkillFile {
+/// Renders a skill template: its host blocks for `host`, then the project.
+///
+/// # Panics
+///
+/// Panics as [`resolve_host_blocks`] does.
+fn render_skill(
+    template: &str,
+    host: SkillHost,
+    proj_placeholder: &str,
+    proj_value: &str,
+) -> String {
+    resolve_host_blocks(template, host).replace(proj_placeholder, proj_value)
+}
+
+/// `template` with each `{{claude}}…{{/}}` and `{{pi}}…{{/}}` replaced by its
+/// text when it is `host`'s, and by nothing otherwise. All other text is for
+/// every host.
+///
+/// # Panics
+///
+/// Panics on a block of another name, and on one that is not closed before
+/// the next one or the end.
+fn resolve_host_blocks(template: &str, host: SkillHost) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((before, block)) = rest.split_once("{{") {
+        out.push_str(before);
+        let (block_host, block) = if let Some(block) = block.strip_prefix("claude}}") {
+            (SkillHost::Claude, block)
+        } else if let Some(block) = block.strip_prefix("pi}}") {
+            (SkillHost::Pi, block)
+        } else {
+            panic!("unknown host block in a skill template: {{{{{block:.40}");
+        };
+        let (text, after) = block
+            .split_once("{{/}}")
+            .filter(|(text, _)| !text.contains("{{"))
+            .unwrap_or_else(|| panic!("unclosed host block in a skill template: {block:.40}"));
+        if block_host == host {
+            out.push_str(text);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn skill_roadmap(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-roadmap/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-roadmap-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1605,6 +1703,7 @@ fn skill_do(proj_flag: &str) -> SkillFile {
         relative_path: "rdm-do/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-do-cli.md"),
+            SkillHost::Claude,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1616,28 +1715,31 @@ fn skill_document(proj_flag: &str) -> SkillFile {
         relative_path: "rdm-document/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-document-cli.md"),
+            SkillHost::Claude,
             "{proj_flag}",
             proj_flag,
         ),
     }
 }
 
-fn skill_review(proj_flag: &str) -> SkillFile {
+fn skill_review(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-review/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-review-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
     }
 }
 
-fn skill_estimate(proj_flag: &str) -> SkillFile {
+fn skill_estimate(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-estimate/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-estimate-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1649,6 +1751,7 @@ fn skill_dispatch_phase(proj_flag: &str) -> SkillFile {
         relative_path: "rdm-dispatch-phase/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-dispatch-phase-cli.md"),
+            SkillHost::Claude,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1660,28 +1763,31 @@ fn skill_autopilot(proj_flag: &str) -> SkillFile {
         relative_path: "rdm-autopilot/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-autopilot-cli.md"),
+            SkillHost::Claude,
             "{proj_flag}",
             proj_flag,
         ),
     }
 }
 
-fn skill_land(proj_flag: &str) -> SkillFile {
+fn skill_land(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-land/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-land-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
     }
 }
 
-fn skill_revise(proj_flag: &str) -> SkillFile {
+fn skill_revise(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-revise/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-revise-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1693,17 +1799,19 @@ fn skill_backlog(proj_flag: &str) -> SkillFile {
         relative_path: "rdm-backlog/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-backlog-cli.md"),
+            SkillHost::Claude,
             "{proj_flag}",
             proj_flag,
         ),
     }
 }
 
-fn skill_plan_review(proj_flag: &str) -> SkillFile {
+fn skill_plan_review(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-plan-review/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-plan-review-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1985,6 +2093,55 @@ mod tests {
         assert_eq!(skills[8].relative_path, "rdm-revise/SKILL.md");
         assert_eq!(skills[9].relative_path, "rdm-plan-review/SKILL.md");
         assert_eq!(skills[10].relative_path, "rdm-backlog/SKILL.md");
+    }
+
+    #[test]
+    fn host_blocks_keep_only_the_text_of_their_host() {
+        let template = "a{{claude}} b\n{{/}}{{pi}} {c}{{/}} d{{pi}}{{/}}\n";
+        let render = |host| resolve_host_blocks(template, host);
+        assert_eq!(render(SkillHost::Claude), "a b\n d\n");
+        assert_eq!(render(SkillHost::Pi), "a {c} d\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "unclosed host block")]
+    fn an_unclosed_host_block_panics() {
+        resolve_host_blocks("a {{pi}}b {{claude}}c{{/}}", SkillHost::Claude);
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown host block")]
+    fn an_unknown_host_block_panics() {
+        resolve_host_blocks("a {{codex}}b{{/}}", SkillHost::Claude);
+    }
+
+    #[test]
+    fn pi_skills_are_those_not_withheld_with_frontmatter_pi_reads() {
+        let opts = SkillOptions { project: None };
+        let names = |skills: &[SkillFile]| -> std::collections::BTreeSet<String> {
+            skills
+                .iter()
+                .map(|skill| skill.relative_path.replace("/SKILL.md", ""))
+                .collect()
+        };
+        let pi = generate_pi_skills(&opts);
+        assert_eq!(pi.len(), 6);
+        let mut all = names(&pi);
+        for withheld in PI_WITHHELD_SKILLS {
+            assert!(all.insert(withheld.to_string()), "{withheld} is emitted");
+        }
+        assert_eq!(all, names(&generate_skills(&opts)));
+
+        for skill in &pi {
+            let yaml = skill.content.split("---\n").nth(1).unwrap();
+            let meta: serde_json::Value = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
+            let keys: Vec<_> = meta.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["description", "name"], "{}", skill.relative_path);
+            assert_eq!(
+                format!("{}/SKILL.md", meta["name"].as_str().unwrap()),
+                skill.relative_path
+            );
+        }
     }
 
     // --- Workflow generation tests ---

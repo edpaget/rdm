@@ -1,22 +1,24 @@
 ---
 name: rdm-roadmap
 description: Create an rdm roadmap with phases for a topic
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Glob
   - Grep
   - AskUserQuestion
----
+{{/}}---
 
-Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-roadmap`, which pi adds below the skill.
+
+{{/}}Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
 
 ## Steps
 
 1. **Explore the codebase** to understand the current state relevant to `$ARGUMENTS`. Read key files, search for related code, and build context. Also run `rdm search <topic> {proj_flag}` for related existing plan items — an overlapping roadmap, phase, or task you should link to or build on rather than duplicate.
 2. **Interview the operator — human-in-the-loop only.** Before designing phases, run a short, bounded interview so the plan is shaped by the operator's actual intent instead of being reconciled against it afterward:
    - Ask at most 3-5 questions, one at a time, selected by impact x uncertainty — only where the answer would change how the work is broken into phases.
-   - Each question is closed-form: 2-4 mutually exclusive options with a recommended default, or a short answer with a suggested value, so the operator can reply in one token. Use the question-asking tool available in your environment (e.g. `AskUserQuestion`, granted in this skill's `allowed-tools`).
+   - Each question is closed-form: 2-4 mutually exclusive options with a recommended default, or a short answer with a suggested value, so the operator can reply in one token. {{claude}}Use the question-asking tool available in your environment (e.g. `AskUserQuestion`, granted in this skill's `allowed-tools`).{{/}}{{pi}}Ask it in your reply, then stop and wait for the answer.{{/}}
    - Cover, in priority order: the goal as an observable end state; what is explicitly NOT wanted; and one operator-testable "done looks like" signal. Stop as soon as all three are unambiguous — don't ask a fourth question just to reach the cap.
    - Terminate early the moment the operator signals they're finished ("done", "that's it", "no more").
    - Record every answer **verbatim** under `Interview.` in a `## Intent` section — never a paraphrase.

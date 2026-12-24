@@ -1,7 +1,7 @@
 ---
 name: rdm-review
 description: Review implementation of an rdm phase or task
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Write
@@ -10,15 +10,17 @@ allowed-tools:
   - Grep
   - Agent
   - Workflow
----
+{{/}}---
 
-Review the implementation of an rdm phase or task. `$ARGUMENTS` should be `<roadmap-slug> <phase-number>` for a phase, or `--task <task-slug>` for a task, optionally followed by `--run-reproductions` (see step 1.4) and/or `--models <preset>` (see step 1.1).
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-review`, which pi adds below the skill.
+
+{{/}}Review the implementation of an rdm phase or task. `$ARGUMENTS` should be `<roadmap-slug> <phase-number>` for a phase, or `--task <task-slug>` for a task, optionally followed by `--run-reproductions` (see step 1.4) and/or `--models <preset>` (see step 1.1).
 
 The review runs as a pipeline: **find → check → verdict → act → gate**. A finding holds the work back only when a *separate* agent has confirmed it: a defect by running its reproduction, a broken rule or a structural problem by reading what it cites. An observation is recorded and never checked. The agent that finds an issue is never the agent that confirms it.
 
 The specification of that pipeline — which dimensions run, how findings are graded, and what each outcome means — is **generated from the canonical review source** and is identical across every rdm surface (the interactive skill, `rdm-dispatch-phase`, and `rdm-autopilot`). It appears under "Review specification" below.
 
-The finding and checking mechanics (step 2 below) are performed deterministically by the `rdm-wf-review-refute-fix` Workflow (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`) — this skill does not re-derive them by hand. It stays interactive: this skill, not the workflow, presents the report to you for discussion, decides how to act on findings, and owns the status gate. The workflow is invoked with `gate: false` — it is a read-only find/verdict pass; this skill performs the actual source-bound status write itself, in step 5 (Gate).
+The finding and checking mechanics (step 2 below) are performed deterministically by the `rdm-wf-review-refute-fix` Workflow {{claude}}(`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`){{/}}{{pi}}(run by the `Workflow` tool of rdm's pi extension, which `rdm agent-config pi --skills` installs with this skill){{/}} — this skill does not re-derive them by hand. It stays interactive: this skill, not the workflow, presents the report to you for discussion, decides how to act on findings, and owns the status gate. The workflow is invoked with `gate: false` — it is a read-only find/verdict pass; this skill performs the actual source-bound status write itself, in step 5 (Gate).
 
 ## Steps
 
@@ -28,7 +30,7 @@ The finding and checking mechanics (step 2 below) are performed deterministicall
    - If the first argument is `--task`, the next argument is a task slug.
    - Otherwise, the first argument is a roadmap slug and the second is a phase number.
    - Strip `--run-reproductions` before reading the target; it answers the question of step 4. An agent that starts this skill passes it on only when its user gave it.
-   - Strip `--models <preset>` (and its value) before reading the target; keep it for step 5. `--models <preset>` — optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error.
+   - Strip `--models <preset>` (and its value) before reading the target; keep it for step 5. `--models <preset>` — optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show{{pi}} --host pi{{/}}` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error.
 2. **Read the acceptance criteria**:
    - For a phase: `rdm phase show <phase-number> --roadmap <slug> {proj_flag}`
    - For a task: `rdm task show <slug> {proj_flag}`
@@ -74,12 +76,12 @@ The finding and checking mechanics (step 2 below) are performed deterministicall
 5. **Resolve the three review profiles** — a model plus a reasoning effort each — so every finder, refuter and the consolidator runs on an explicitly resolved profile, never the inherited session model. `<preset-flag>` below is ` --preset <preset>` when `--models` was given, otherwise nothing at all (never an empty `--preset` value):
 
    ```bash
-   rdm model resolve review-find --tier <hint><preset-flag> --format json   # {"step","host","tier","model","effort"}
-   rdm model resolve review-verify<preset-flag> --format json               # default tier already floored to the top review tier
-   rdm model resolve review-consolidate<preset-flag> --format json          # default tier already floored to the top review tier
+   rdm model resolve review-find{{pi}} --host pi{{/}} --tier <hint><preset-flag> --format json   # {"step","host","tier","model","effort"}
+   rdm model resolve review-verify{{pi}} --host pi{{/}}<preset-flag> --format json               # default tier already floored to the top review tier
+   rdm model resolve review-consolidate{{pi}} --host pi{{/}}<preset-flag> --format json          # default tier already floored to the top review tier
    ```
 
-   Resolution reads the `[models]` config table (per-host profiles, review floor, and per-step overrides) and the selected preset, if any, falling back to the built-in profile table when unset — run `rdm model show` to see the effective table. The workflow applies them itself: it passes the model and effort into every finder and refuter agent it dispatches.
+   Resolution reads the `[models]` config table (per-host profiles, review floor, and per-step overrides) and the selected preset, if any, falling back to the built-in profile table when unset — run `rdm model show{{pi}} --host pi{{/}}` to see the effective table. The workflow applies them itself: it passes the model and effort into every finder and refuter agent it dispatches.
 
 ### 2. Review — invoke the canonical pipeline (find → check → verdict)
 

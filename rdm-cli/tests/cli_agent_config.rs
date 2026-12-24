@@ -814,98 +814,140 @@ fn agent_config_pi_user_writes_to_dot_pi_agent() {
     assert!(content.contains("# rdm"));
 }
 
-#[test]
-fn agent_config_pi_skills_out_writes_skills_scripts_and_extension() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("pi")
-        .arg("--skills")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Wrote").count(20));
+/// The skills pi gets, in alphabetical order.
+const PI_SKILLS: [&str; 6] = [
+    "rdm-estimate",
+    "rdm-land",
+    "rdm-plan-review",
+    "rdm-review",
+    "rdm-revise",
+    "rdm-roadmap",
+];
 
-    let extension = dir.path().join(".pi/extensions/rdm");
-    assert!(extension.join("index.js").exists());
-    assert!(extension.join("workflows/rdm-wf-estimate.js").exists());
-    let skills_dir = dir.path().join(".pi/skills");
-    assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-do/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-review/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-document/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-estimate/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-dispatch-phase/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-autopilot/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-land/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-revise/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-plan-review/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-backlog/SKILL.md").exists());
+/// Every file under `dir`, relative to it, in alphabetical order.
+fn files_under(dir: &std::path::Path) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(at) = left.pop() {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                left.push(path);
+            } else {
+                files.push(path_str(path.strip_prefix(dir).unwrap()).to_string());
+            }
+        }
+    }
+    files.sort();
+    files
 }
 
 #[test]
-fn agent_config_pi_skills_have_valid_frontmatter() {
+fn pi_skills_writes_six_skills_the_scripts_and_the_extension() {
+    let mut expected: Vec<String> = [
+        "agent.mjs",
+        "child.mjs",
+        "index.js",
+        "json-schema.mjs",
+        "processes.mjs",
+        "workflow.mjs",
+        "workflows/rdm-wf-estimate.js",
+        "workflows/rdm-wf-plan-review.js",
+        "workflows/rdm-wf-review-refute-fix.js",
+    ]
+    .iter()
+    .map(|file| format!("extensions/rdm/{file}"))
+    .collect();
+    expected.extend(PI_SKILLS.map(|name| format!("skills/{name}/SKILL.md")));
+
     let dir = TempDir::new().unwrap();
     rdm()
-        .arg("agent-config")
-        .arg("pi")
-        .arg("--skills")
-        .arg("--out")
+        .args(["agent-config", "pi", "--skills", "--out"])
         .arg(dir.path())
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("Wrote").count(expected.len()));
+    assert_eq!(files_under(&dir.path().join(".pi")), expected);
 
-    for name in &[
-        "rdm-roadmap",
+    let home = TempDir::new().unwrap();
+    rdm()
+        .env("HOME", home.path())
+        .args(["agent-config", "pi", "--skills", "--user"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Wrote").count(expected.len()));
+    assert_eq!(files_under(&home.path().join(".pi/agent")), expected);
+}
+
+#[test]
+fn pi_skills_names_withheld_and_leftover_skills() {
+    let dir = TempDir::new().unwrap();
+    let emit = || {
+        let out = rdm()
+            .args(["agent-config", "pi", "--skills", "--out"])
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let leftover = dir.path().join(".pi/skills/rdm-do/SKILL.md");
+
+    let fresh = emit();
+    for name in [
         "rdm-do",
-        "rdm-review",
-        "rdm-document",
-        "rdm-estimate",
         "rdm-dispatch-phase",
         "rdm-autopilot",
-        "rdm-land",
-        "rdm-plan-review",
+        "rdm-backlog",
+        "rdm-document",
     ] {
-        let path = dir.path().join(format!(".pi/skills/{name}/SKILL.md"));
-        let content = std::fs::read_to_string(&path).unwrap();
         assert!(
-            content.starts_with("---\n"),
-            "{name} missing frontmatter start"
-        );
-        assert!(content.contains("name:"), "{name} missing name field");
-        assert!(
-            content.contains("allowed-tools:"),
-            "{name} missing allowed-tools"
+            fresh.contains(&format!("Withheld {name} ")),
+            "{name}: {fresh}"
         );
     }
+    assert!(!fresh.contains(path_str(&leftover)), "{fresh}");
+
+    std::fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+    std::fs::write(&leftover, "edited").unwrap();
+    let again = emit();
+    assert!(again.contains(path_str(&leftover)), "{again}");
+    assert_eq!(std::fs::read_to_string(&leftover).unwrap(), "edited");
+}
+
+#[test]
+fn pi_skills_prints_the_acp_settings() {
+    let dir = TempDir::new().unwrap();
+    let out = rdm()
+        .args(["agent-config", "pi", "--skills", "--out"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let settings: Value = serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap();
+    let claude = &settings["acp"]["agents"]["claude"];
+    assert_eq!(claude["command"], "claude-agent-acp");
+    assert_eq!(
+        claude["env"],
+        serde_json::json!({
+            "MCP_TOOL_TIMEOUT": "604800000",
+            "MCP_TIMEOUT": "604800000",
+            "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0",
+        })
+    );
 }
 
 #[test]
 fn agent_config_pi_skills_embed_project_flag() {
     let dir = TempDir::new().unwrap();
     rdm()
-        .arg("agent-config")
-        .arg("pi")
-        .arg("--skills")
-        .arg("--project")
-        .arg("myproj")
+        .args(["agent-config", "pi", "--skills", "--project", "myproj"])
         .arg("--out")
         .arg(dir.path())
         .assert()
         .success();
 
-    for name in &[
-        "rdm-roadmap",
-        "rdm-do",
-        "rdm-review",
-        "rdm-document",
-        "rdm-estimate",
-        "rdm-dispatch-phase",
-        "rdm-autopilot",
-        "rdm-land",
-        "rdm-plan-review",
-    ] {
+    for name in PI_SKILLS {
         let path = dir.path().join(format!(".pi/skills/{name}/SKILL.md"));
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(
@@ -913,36 +955,6 @@ fn agent_config_pi_skills_embed_project_flag() {
             "{name} missing project flag"
         );
     }
-}
-
-#[test]
-fn agent_config_pi_skills_user_writes_to_pi_agent_skills() {
-    let home = TempDir::new().unwrap();
-    rdm()
-        .env("HOME", home.path())
-        .arg("agent-config")
-        .arg("pi")
-        .arg("--skills")
-        .arg("--user")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Wrote").count(20));
-
-    let extension = home.path().join(".pi/agent/extensions/rdm");
-    assert!(extension.join("index.js").exists());
-    assert!(extension.join("workflows/rdm-wf-estimate.js").exists());
-    let skills_dir = home.path().join(".pi/agent/skills");
-    assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-do/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-review/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-document/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-estimate/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-dispatch-phase/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-autopilot/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-land/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-revise/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-plan-review/SKILL.md").exists());
-    assert!(skills_dir.join("rdm-backlog/SKILL.md").exists());
 }
 
 // --- --plugin: the new emission mode this phase adds ------------------------

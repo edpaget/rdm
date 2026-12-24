@@ -13,13 +13,14 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::{
-    AgentConfigOptions, CommandReference, ModelAgentFile, Platform, SkillOptions,
-    SupersededOutcome, SupersededWorkflow, generate_agent_config, generate_agents,
+    AgentConfigOptions, CommandReference, ModelAgentFile, PI_WITHHELD_SKILLS, Platform,
+    SkillOptions, SupersededOutcome, SupersededWorkflow, generate_agent_config, generate_agents,
     generate_codex_runtime, generate_codex_skills, generate_guidance_starters,
-    generate_pi_extension, generate_pi_workflows, generate_plugin_files, generate_skills,
-    generate_workflows, resolve_superseded_workflows,
+    generate_pi_extension, generate_pi_skills, generate_pi_workflows, generate_plugin_files,
+    generate_skills, generate_workflows, resolve_superseded_workflows,
 };
 
 /// Why an emission stopped.
@@ -48,6 +49,17 @@ pub(crate) struct Emission {
     /// The instruction guide, when it was not written to a file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) content: Option<String>,
+    /// The names of the skills the platform does not get because it cannot
+    /// run them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) withheld: Vec<String>,
+    /// The `SKILL.md` of each withheld skill that the target has all the
+    /// same, from an older emission, left as it was.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) leftover: Vec<String>,
+    /// Settings the user has to add to the platform's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) settings: Option<Value>,
 }
 
 /// One superseded-workflow cleanup outcome ([`SupersededOutcome`]).
@@ -186,6 +198,23 @@ pub(crate) fn write_model_agents(
     Ok(())
 }
 
+/// The settings with which pi runs Claude over ACP, for `settings.json`.
+///
+/// Claude gives up on a call of an MCP tool after a minute, and on a silent
+/// one after five. One of rdm's builds or `Workflow` calls takes longer, so
+/// the limits are 7 days and none.
+fn pi_acp_settings() -> Value {
+    const SEVEN_DAYS_MS: &str = "604800000";
+    json!({ "acp": { "agents": { "claude": {
+        "command": "claude-agent-acp",
+        "env": {
+            "MCP_TOOL_TIMEOUT": SEVEN_DAYS_MS,
+            "MCP_TIMEOUT": SEVEN_DAYS_MS,
+            "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0",
+        },
+    } } } })
+}
+
 /// Writes the Claude Code, Codex or Pi skill files.
 ///
 /// When the target is [`Platform::Claude`] and the output is a project
@@ -201,7 +230,10 @@ pub(crate) fn write_model_agents(
 /// A Pi emission, for a project or a user, also writes the extension
 /// `extensions/rdm/` beside its skills, with the scripts it runs in its
 /// `workflows/`, and runs the same cleanup there: the extension offers every
-/// script it finds.
+/// script it finds. It records the skills pi does not get
+/// ([`PI_WITHHELD_SKILLS`]), those among them that an older emission left in
+/// the target, which may have been edited and so stay, and the settings that
+/// connect Claude to pi.
 ///
 /// `superseded_table` is a parameter, not [`crate::SUPERSEDED_WORKFLOWS`]
 /// read directly, so a test can inject a table; the operation passes the
@@ -240,10 +272,10 @@ pub(crate) fn write_skills(
         })?;
         (dir.join(sub), dir.to_path_buf())
     };
-    let skill_files = if platform == Platform::Codex {
-        generate_codex_skills(opts)
-    } else {
-        generate_skills(opts)
+    let skill_files = match platform {
+        Platform::Codex => generate_codex_skills(opts),
+        Platform::Pi => generate_pi_skills(opts),
+        _ => generate_skills(opts),
     };
     for skill in &skill_files {
         emission.write(
@@ -282,6 +314,14 @@ pub(crate) fn write_skills(
             )?;
         }
         emission.clean(&workflows_dir, superseded_table);
+        emission.withheld = PI_WITHHELD_SKILLS.map(String::from).to_vec();
+        emission.leftover = PI_WITHHELD_SKILLS
+            .iter()
+            .map(|name| skills_root.join(name).join("SKILL.md"))
+            .filter(|path| path.exists())
+            .map(|path| path.display().to_string())
+            .collect();
+        emission.settings = Some(pi_acp_settings());
     }
     if platform == Platform::Claude && !user {
         let workflows_dir = base_dir.join(".claude/workflows");

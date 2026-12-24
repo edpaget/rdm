@@ -1,14 +1,16 @@
 ---
 name: rdm-revise
 description: Act on document reviews requesting changes — work each comment and drive the review to addressed
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Glob
   - Grep
----
+{{/}}---
 
-Act on submitted document reviews with verdict `request-changes`: work through each comment, apply the requested edits through `rdm` update commands, and drive the review to `addressed`. This is not `rdm-review` (which reviews *implementations*) — this skill acts on *document* reviews of roadmaps, phases, and tasks.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-revise`, which pi adds below the skill.
+
+{{/}}Act on submitted document reviews with verdict `request-changes`: work through each comment, apply the requested edits through `rdm` update commands, and drive the review to `addressed`. This is not `rdm-review` (which reviews *implementations*) — this skill acts on *document* reviews of roadmaps, phases, and tasks.
 
 `$ARGUMENTS` may name a specific review id; when empty, work every review in the queue.
 

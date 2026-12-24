@@ -4,13 +4,14 @@
 //!
 //! The crate owns everything `rdm agent-config` writes: the platform
 //! instruction guide ([`generate_agent_config`]), the skills
-//! ([`generate_skills`], [`generate_codex_skills`]), the Workflow-tool
-//! scripts ([`generate_workflows`]), the custom agent definitions
-//! ([`generate_agents`], [`render_model_agents`]), the Codex runtime
-//! ([`generate_codex_runtime`]), the pi extension and the scripts it runs
-//! ([`generate_pi_extension`], [`generate_pi_workflows`]), the Claude Code
-//! plugin tree ([`generate_plugin_files`]) and the starter guidance documents
-//! ([`generate_guidance_starters`]), together with every template they embed.
+//! ([`generate_skills`], [`generate_codex_skills`], [`generate_pi_skills`]),
+//! the Workflow-tool scripts ([`generate_workflows`]), the custom agent
+//! definitions ([`generate_agents`], [`render_model_agents`]), the Codex
+//! runtime ([`generate_codex_runtime`]), the pi extension and the scripts it
+//! runs ([`generate_pi_extension`], [`generate_pi_workflows`]), the Claude
+//! Code plugin tree ([`generate_plugin_files`]) and the starter guidance
+//! documents ([`generate_guidance_starters`]), together with every template
+//! they embed.
 //! The guide's `## Command reference` section lists the operations
 //! registered with the running rdm beside the commands that run them
 //! ([`CommandReference`]); the adapter knows that pairing and hands it to

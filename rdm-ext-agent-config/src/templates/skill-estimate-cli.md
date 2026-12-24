@@ -1,12 +1,14 @@
 ---
 name: rdm-estimate
 description: Rate each phase's difficulty and assign a model tier from its body
-allowed-tools:
+{{claude}}allowed-tools:
   - Bash
   - Workflow
----
+{{/}}---
 
-Rate the difficulty of an rdm roadmap's phases by invoking the **`rdm-wf-estimate` Workflow** (`.claude/workflows/rdm-wf-estimate.js`, provisioned automatically by `rdm agent-config claude --skills`). This skill is a **thin shim**: it parses the invocation, hands off to the workflow, and prints the summary the workflow returns. All the loop logic — filtering to the unestimated phases, the parallel rating fan-out, and building the difficulty writeback — lives in the workflow, not in this prose.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-estimate`, which pi adds below the skill.
+
+{{/}}Rate the difficulty of an rdm roadmap's phases by invoking the **`rdm-wf-estimate` Workflow** {{claude}}(`.claude/workflows/rdm-wf-estimate.js`, provisioned automatically by `rdm agent-config claude --skills`){{/}}{{pi}}(run by the `Workflow` tool of rdm's pi extension, which `rdm agent-config pi --skills` installs with this skill){{/}}. This skill is a **thin shim**: it parses the invocation, hands off to the workflow, and prints the summary the workflow returns. All the loop logic — filtering to the unestimated phases, the parallel rating fan-out, and building the difficulty writeback — lives in the workflow, not in this prose.
 
 ## Contract
 
@@ -14,7 +16,7 @@ Rate the difficulty of an rdm roadmap's phases by invoking the **`rdm-wf-estimat
 
 The workflow rates only phases whose **difficulty is unset** and **skips** any phase that already has a difficulty (idempotent — re-running never re-rates or overwrites a human-set or previously-estimated value). The model **tier derives in rdm-core** from the difficulty (`trivial`/`easy` → small, `moderate` → medium, `hard` → large); the returned writeback sets `--difficulty` only, never `--model`. Estimation writes **nothing to the phase body** — there is no audit note, and no body is read, carried or rewritten anywhere in this lane. To force a re-estimate, a human first clears the difficulty (`rdm phase update <phase> --clear-difficulty --no-edit --roadmap <slug> {proj_flag}`).
 
-This skill is **non-interactive**. Launch unattended runs with `--permission-mode auto` (or `bypassPermissions` in a sandbox) so the workflow's dispatched agents and bash commands don't block on permission prompts.
+This skill is **non-interactive**.{{claude}} Launch unattended runs with `--permission-mode auto` (or `bypassPermissions` in a sandbox) so the workflow's dispatched agents and bash commands don't block on permission prompts.{{/}}
 
 ## What to do
 

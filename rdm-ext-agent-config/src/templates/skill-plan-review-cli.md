@@ -1,7 +1,7 @@
 ---
 name: rdm-plan-review
 description: Review the plan for an rdm roadmap, phase, or task before implementation begins
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Glob
@@ -9,19 +9,21 @@ allowed-tools:
   - Agent
   - Workflow
   - AskUserQuestion
----
+{{/}}---
 
-Review the *plan* of an rdm roadmap, phase, or task — not its implementation. This skill is a thin shim over the **`rdm-wf-plan-review` Workflow** (`.claude/workflows/rdm-wf-plan-review.js`, provisioned automatically by `rdm agent-config claude --skills`), which runs the whole pipeline end to end. Invoke that workflow and report its result; the domain notes below exist so a human reader understands what it does and can drive it interactively when the workflow is unavailable.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-plan-review`, which pi adds below the skill.
+
+{{/}}Review the *plan* of an rdm roadmap, phase, or task — not its implementation. This skill is a thin shim over the **`rdm-wf-plan-review` Workflow** {{claude}}(`.claude/workflows/rdm-wf-plan-review.js`, provisioned automatically by `rdm agent-config claude --skills`){{/}}{{pi}}(run by the `Workflow` tool of rdm's pi extension, which `rdm agent-config pi --skills` installs with this skill){{/}}, which runs the whole pipeline end to end. Invoke that workflow and report its result; the domain notes below exist so a human reader understands what it does and can drive it interactively when the workflow is unavailable.
 
 
 ## Invoke the workflow
 
-Pass `$ARGUMENTS` through to the `rdm-wf-plan-review` Workflow with any `--rdm-bin <path>` and `--project <name>` pairs removed first — they travel only as the structured `rdmBin`/`project` keys below, because the workflow's tokenizer would read their values as target slugs. Remove any `--models <preset>` pair too — it is **not** forwarded as a workflow key at all; it is consumed by this skill's own model resolutions (the `findModel` … `consolidateEffort` bullet below). `--models <preset>` — optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error. It accepts the same four target forms:
+Pass `$ARGUMENTS` through to the `rdm-wf-plan-review` Workflow with any `--rdm-bin <path>` and `--project <name>` pairs removed first — they travel only as the structured `rdmBin`/`project` keys below, because the workflow's tokenizer would read their values as target slugs. Remove any `--models <preset>` pair too — it is **not** forwarded as a workflow key at all; it is consumed by this skill's own model resolutions (the `findModel` … `consolidateEffort` bullet below). `--models <preset>` — optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show{{pi}} --host pi{{/}}` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error. It accepts the same four target forms:
 
 - `--task <slug>` — review a task's plan.
 - `--roadmap <slug>` — review the whole roadmap: its own body plus **every phase, each with its own outcome**. A phase whose status is exactly `done` or `wont-fix` is **excluded from this sweep** — there is no implementation left to vet — and the exclusion is **reported, never silently dropped**: the run names every skipped phase (stem + status) in its summary and log. A phase with a missing, blank, or unrecognized status is **kept in the sweep** (fail-open) rather than skipped. This filter applies only to the aggregate `--roadmap` sweep — targeting a terminal phase explicitly (see the next bullet) still reviews it.
 - `<roadmap-slug> [phase-number]` — a single phase when the phase arg is present; with no phase arg it behaves exactly like `--roadmap <slug>`. An explicitly-targeted phase is **always reviewed regardless of its status** — the terminal-phase exclusion above applies only to the `--roadmap`-wide sweep, never to a single-unit target.
-- `--implementation-plan` — review an `rdm-do` plan document handed over in context, ahead of implementation. There is **no persisted rdm item** behind this mode, so it is report-only (see the carve-out below). Also pass `task`, or `roadmap` + `phase`, naming the item the plan implements — the `implements` field of `rdm plan show <slug> {proj_flag} --format json` — so the `confirmation` reviewer can read that item's acceptance criteria. The item is reference material, not a second review target.
+- `--implementation-plan` — review {{claude}}an `rdm-do` plan document{{/}}{{pi}}an implementation plan{{/}} handed over in context, ahead of implementation. There is **no persisted rdm item** behind this mode, so it is report-only (see the carve-out below). Also pass `task`, or `roadmap` + `phase`, naming the item the plan implements — the `implements` field of `rdm plan show <slug> {proj_flag} --format json` — so the `confirmation` reviewer can read that item's acceptance criteria. The item is reference material, not a second review target.
 
 The workflow runs the shared `find → refute → filter → verdict → act → gate` pipeline (`buildReviewPipeline('plan')`) and returns a per-unit outcome (`reviewed` | `rework` | `escalated`) with its findings.
 
@@ -78,9 +80,9 @@ never parsed out of the `$ARGUMENTS` flag string:
   report-only.
 - **`findModel` / `findEffort`**, **`verifyModel` / `verifyEffort`** and
   **`consolidateModel` / `consolidateEffort`** — the `model` and `effort` fields
-  printed by `rdm model resolve review-find<preset-flag> --format json`,
-  `... review-verify<preset-flag> --format json` and
-  `... review-consolidate<preset-flag> --format json`, where `<preset-flag>` is
+  printed by `rdm model resolve review-find{{pi}} --host pi{{/}}<preset-flag> --format json`,
+  `... review-verify{{pi}} --host pi{{/}}<preset-flag> --format json` and
+  `... review-consolidate{{pi}} --host pi{{/}}<preset-flag> --format json`, where `<preset-flag>` is
   ` --preset <preset>` when `--models` was given and nothing otherwise (never an
   empty `--preset` value); the workflow passes them into every finder, refuter and
   consolidator agent it dispatches. Each is
@@ -154,7 +156,7 @@ Human-in-the-loop only. Skip this step entirely in `--implementation-plan` mode 
 2. **Skip silently** if the section already reads `(not captured)` — that is a deliberate prior opt-out, not an omission, and must never be re-prompted.
 3. **If the section is absent entirely**, the target predates the artifact. Run the same bounded interview used at roadmap-authoring time:
    - Ask at most 3-5 questions, one at a time, selected by impact x uncertainty.
-   - Each question is closed-form: 2-4 mutually exclusive options with a recommended default, or a short answer with a suggested value. Use the question-asking tool available in your environment (e.g. `AskUserQuestion`, granted in this skill's `allowed-tools`).
+   - Each question is closed-form: 2-4 mutually exclusive options with a recommended default, or a short answer with a suggested value. {{claude}}Use the question-asking tool available in your environment (e.g. `AskUserQuestion`, granted in this skill's `allowed-tools`).{{/}}{{pi}}Ask it in your reply, then stop and wait for the answer.{{/}}
    - Cover, in priority order: the goal as an observable end state; what is explicitly NOT wanted; and one operator-testable "done looks like" signal. Stop as soon as all three are unambiguous.
    - Terminate early the moment the operator signals they're finished ("done", "that's it", "no more").
    - Record every answer **verbatim** under `Interview.`; put an unresolved high-impact question under `Open`, never guessed at.

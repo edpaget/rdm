@@ -118,7 +118,10 @@ fn operations() -> Vec<OperationSpec> {
                         }
                     }
                 },
-                "content": string()
+                "content": string(),
+                "withheld": { "type": "array", "items": string() },
+                "leftover": { "type": "array", "items": string() },
+                "settings": { "type": "object" }
             }
         }),
         mutates: false,
@@ -377,8 +380,9 @@ fn reference(host: &dyn Host) -> Result<CommandReference, ExtensionError> {
 
 /// The view of an emission: the instruction guide itself, when it was not
 /// written to a file, else one `Wrote <path>` line per file written, one
-/// `Kept <path>` line per file that already existed and one line per
-/// superseded-workflow cleanup outcome.
+/// `Kept <path>` line per file that already existed, one line per
+/// superseded-workflow cleanup outcome, one per skill the platform does not
+/// get and one per such skill it has all the same, then the settings to add.
 fn view(output: &Value) -> Result<View, serde_json::Error> {
     #[derive(Deserialize)]
     struct Cleaned {
@@ -393,6 +397,11 @@ fn view(output: &Value) -> Result<View, serde_json::Error> {
         kept: Vec<String>,
         cleanup: Vec<Cleaned>,
         content: Option<String>,
+        #[serde(default)]
+        withheld: Vec<String>,
+        #[serde(default)]
+        leftover: Vec<String>,
+        settings: Option<Value>,
     }
     let emitted: Emitted = serde_json::from_value(output.clone())?;
     if let Some(content) = emitted.content {
@@ -425,11 +434,29 @@ fn view(output: &Value) -> Result<View, serde_json::Error> {
             c.path
         ),
     }));
-    Ok(if lines.is_empty() {
-        View::new()
-    } else {
-        View::new().list(lines)
-    })
+    lines.extend(
+        emitted
+            .withheld
+            .iter()
+            .map(|name| format!("Withheld {name} (pi cannot run it yet)")),
+    );
+    lines.extend(emitted.leftover.iter().map(|path| {
+        format!("Left {path} from an older installation: pi still offers it, so remove it unless you need it")
+    }));
+    let mut view = View::new();
+    if !lines.is_empty() {
+        view = view.list(lines);
+    }
+    if let Some(settings) = emitted.settings {
+        view = view
+            .paragraph(
+                "To run Claude in pi over ACP, add this to pi's settings.json. Without the three \
+                 time limits, Claude takes every command and workflow longer than a minute for a \
+                 failure. See https://github.com/edpaget/rdm/blob/main/docs/pi-support.md",
+            )
+            .body(serde_json::to_string_pretty(&settings)?);
+    }
+    Ok(view)
 }
 
 #[cfg(test)]
@@ -552,5 +579,17 @@ mod tests {
         );
         let nothing = view(&json!({ "written": [], "cleanup": [] })).unwrap();
         assert_eq!(nothing.text(&NoSpell), "");
+        let settings = json!({ "acp": { "agents": {} } });
+        let pi = view(&json!({
+            "written": ["d/a.md"], "cleanup": [], "withheld": ["rdm-do"],
+            "leftover": ["d/rdm-do/SKILL.md"], "settings": settings
+        }))
+        .unwrap();
+        let text = pi.text(&NoSpell);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[1].contains("rdm-do"), "{text}");
+        assert!(lines[2].contains("d/rdm-do/SKILL.md"), "{text}");
+        let printed = &text[text.find('{').unwrap()..];
+        assert_eq!(serde_json::from_str::<Value>(printed).unwrap(), settings);
     }
 }

@@ -15,8 +15,8 @@ use assert_cmd::Command;
 use rdm_ext_agent_config::{
     AgentConfigOptions, CommandReference, ModelAgent, Platform, SkillOptions,
     generate_agent_config, generate_agents, generate_codex_runtime, generate_codex_skills,
-    generate_pi_extension, generate_pi_workflows, generate_plugin_files, generate_skills,
-    generate_workflows, render_model_agents,
+    generate_pi_extension, generate_pi_skills, generate_pi_workflows, generate_plugin_files,
+    generate_skills, generate_workflows, render_model_agents,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -217,7 +217,7 @@ fn skills_write_the_generators_files() {
 
     let mut pi = under(
         &skills(Platform::Pi),
-        generate_skills(&opts)
+        generate_pi_skills(&opts)
             .into_iter()
             .map(|f| (f.relative_path.to_string(), f.content.as_bytes().to_vec())),
     );

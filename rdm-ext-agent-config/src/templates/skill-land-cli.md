@@ -1,25 +1,27 @@
 ---
 name: rdm-land
 description: Land a reviewed rdm item to `main` with linear history (rebase + merge --ff-only), re-running CI-equivalent checks first, then clean up its worktree — aborting and escalating on conflict or failure instead of force-merging
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Glob
   - Grep
   - Agent
----
+{{/}}---
 
-Land **one** `reviewed` rdm item onto `main` with **linear history** and then clean up after it. This is the landing tail of autonomous execution: `rdm-dispatch-phase` / `rdm-autopilot` drive an item to `reviewed` on its `roadmap/<slug>` (or `task/<slug>`) branch but deliberately **never touch `main`**. This skill performs that final, consequential integration — rebasing the branch onto `main` and fast-forwarding — and then marks the landed item(s) `done` itself, directly.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-land`, which pi adds below the skill.
+
+{{/}}Land **one** `reviewed` rdm item onto `main` with **linear history** and then clean up after it. {{claude}}This is the landing tail of autonomous execution: `rdm-dispatch-phase` / `rdm-autopilot` drive an item to `reviewed` on its `roadmap/<slug>` (or `task/<slug>`) branch but deliberately **never touch `main`**.{{/}}{{pi}}An item is implemented and reviewed on its `roadmap/<slug>` (or `task/<slug>`) branch, and nothing before this skill touches `main`.{{/}} This skill performs that final, consequential integration — rebasing the branch onto `main` and fast-forwarding — and then marks the landed item(s) `done` itself, directly.
 
 ## Contract
 
 **Input** (`$ARGUMENTS`): an **item ref** — `<roadmap>/<phase>`, `task/<slug>`, or a bare `<roadmap>` (lands the whole roadmap's shared branch). This names the single item to land.
 
-This skill is non-interactive. Launch unattended runs with `--permission-mode auto` (or `bypassPermissions` in a sandbox) so the git commands don't block on permission prompts.
+This skill is non-interactive.{{claude}} Launch unattended runs with `--permission-mode auto` (or `bypassPermissions` in a sandbox) so the git commands don't block on permission prompts.{{/}}
 
 ## Safety posture
 
-Landing is the one step that **writes to `main`**. It runs **only on explicit invocation** — when you run `/rdm-land`, or when `rdm-autopilot` is given its opt-in `--land` flag. It **never auto-lands**: nothing in the normal review flow reaches `main` on its own. After the fast-forward, this skill marks the landed item(s) `done` itself — no trailer, no hook dependency.
+Landing is the one step that **writes to `main`**. It runs **only on explicit invocation** — {{claude}}when you run `/rdm-land`, or when `rdm-autopilot` is given its opt-in `--land` flag{{/}}{{pi}}when the user starts it with `/skill:rdm-land` or asks for an item to be landed{{/}}. It **never auto-lands**: nothing in the normal review flow reaches `main` on its own. After the fast-forward, this skill marks the landed item(s) `done` itself — no trailer, no hook dependency.
 
 The history guarantee is **linear**: rebase onto `main`, then `git merge --ff-only`. A fast-forward merge creates **no merge commit**. If a fast-forward is not possible, that is a signal to abort — never fall back to a merge commit and never force.
 
