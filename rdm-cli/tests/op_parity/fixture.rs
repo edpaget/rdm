@@ -703,7 +703,8 @@ fn runs(fixture: &SeededPlan, meta: &mut BTreeMap<String, String>) -> Result<(),
     Ok(())
 }
 
-/// Commits `src/lib.rs` to the code repo; returns the commit's SHA.
+/// Commits `src/lib.rs`, a guidance document, and a document with a source
+/// file citing it to the code repo; returns the commit's SHA.
 fn code_commit(fixture: &SeededPlan, code: &Path) -> Result<String, Failure> {
     std::fs::create_dir_all(code.join("src")).map_err(infra)?;
     std::fs::write(
@@ -718,7 +719,17 @@ fn code_commit(fixture: &SeededPlan, code: &Path) -> Result<String, Failure> {
          reviewers: [tests]\n---\n\n### TDD-1 — Test first\n\nWrite the test first.\n",
     )
     .map_err(infra)?;
-    fixture.sandbox.git(code, &["add", "src/lib.rs", "docs"])?;
+    std::fs::write(
+        code.join("docs/answer.md"),
+        "# Answers\n\n## The answer\n\nIt is 42.\n",
+    )
+    .map_err(infra)?;
+    std::fs::write(
+        code.join("src/answer.rs"),
+        "// docs/answer.md#the-answer: never computed.\npub const ANSWER: u32 = 42;\n",
+    )
+    .map_err(infra)?;
+    fixture.sandbox.git(code, &["add", "src", "docs"])?;
     fixture
         .sandbox
         .git(code, &["commit", "--quiet", "-m", "feat: the answer"])?;

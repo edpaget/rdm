@@ -13,8 +13,9 @@
 //!    included) → `<SNAPSHOT>`.
 //! 7. `rdm info`'s running-binary identity: `version` (a semver) →
 //!    `<VERSION>` and `binary` (the build's executable path) → `<BINARY>`.
-//! 8. A guidance selection's `revision`, a full 40-digit SHA → `<REVISION>`;
-//!    an abbreviated one is left as it is, and so drifts.
+//! 8. The source `revision` a guidance selection or a citation lookup read, a
+//!    full 40-digit SHA → `<REVISION>`; an abbreviated one is left as it is,
+//!    and so drifts.
 
 use std::collections::BTreeMap;
 use std::path::Path;

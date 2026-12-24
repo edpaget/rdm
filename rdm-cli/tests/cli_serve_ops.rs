@@ -38,6 +38,7 @@ fn reads() -> BTreeMap<&'static str, (&'static str, Value)> {
             "gates",
             ("gate.check", json!({ "project": "p", "item": task })),
         ),
+        ("citations", ("citation.list", json!({ "project": "p" }))),
         ("guidance", ("guidance.list", json!({ "project": "p" }))),
         ("links", ("link.check", json!({ "project": "p" }))),
         ("models", ("model.show", json!({}))),
@@ -70,7 +71,8 @@ fn page_request(path: &str) -> Value {
 }
 
 /// Gives the fixture's project `p` a source repository holding one guidance
-/// document, which `guidance.list` reads.
+/// document, which `guidance.list` reads and `citation.list` lists as
+/// uncited.
 fn attach_source(fx: &Fixture) {
     let source = fx.dir("source");
     create_source(&source);

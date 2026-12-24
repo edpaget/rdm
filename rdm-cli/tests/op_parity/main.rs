@@ -39,6 +39,7 @@ mod fixture;
 #[macro_use]
 mod harness;
 
+mod citations;
 mod guidance;
 mod links;
 mod models;

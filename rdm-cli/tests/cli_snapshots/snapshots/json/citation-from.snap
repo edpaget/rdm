@@ -1,0 +1,48 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "citations": [
+    {
+      "broken": null,
+      "covers": {
+        "kind": "function",
+        "lines": {
+          "end": 4,
+          "start": 2
+        },
+        "name": "Landing::refuse"
+      },
+      "document": "docs/landing.md",
+      "heading": "refuse-a-stale-review",
+      "line": 2,
+      "path": "src/land.rs",
+      "text": "Compares the reviewed head with the branch tip.",
+      "title": "Refuse a stale review"
+    },
+    {
+      "broken": "heading-missing",
+      "covers": {
+        "kind": "function",
+        "lines": {
+          "end": 8,
+          "start": 7
+        },
+        "name": "undo"
+      },
+      "document": "docs/landing.md",
+      "heading": "undo",
+      "line": 7,
+      "path": "src/land.rs",
+      "text": "",
+      "title": null
+    }
+  ],
+  "documents": "docs/**/*.md",
+  "not_analysed": null,
+  "partly_parsed": [],
+  "path": "src/land.rs",
+  "revision": "<REVISION>"
+}
+--- end

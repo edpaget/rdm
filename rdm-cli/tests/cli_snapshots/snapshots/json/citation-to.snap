@@ -1,0 +1,47 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "citations": [
+    {
+      "broken": null,
+      "covers": {
+        "kind": "function",
+        "lines": {
+          "end": 4,
+          "start": 2
+        },
+        "name": "Landing::refuse"
+      },
+      "document": "docs/landing.md",
+      "heading": "refuse-a-stale-review",
+      "line": 2,
+      "path": "src/land.rs",
+      "text": "Compares the reviewed head with the branch tip.",
+      "title": "Refuse a stale review"
+    }
+  ],
+  "documents": "docs/**/*.md",
+  "not_analysed": [
+    {
+      "count": 1,
+      "extension": "py",
+      "reason": "no-language"
+    }
+  ],
+  "partly_parsed": [
+    {
+      "line": 3,
+      "path": "src/part.rs"
+    }
+  ],
+  "revision": "<REVISION>",
+  "target": {
+    "broken": null,
+    "document": "docs/landing.md",
+    "heading": "refuse-a-stale-review",
+    "title": "Refuse a stale review"
+  }
+}
+--- end

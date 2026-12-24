@@ -1504,6 +1504,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages, and `web.layout`, which no route has ([Extension pages](#extension-pages)); no command (see below) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
+| `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -1699,7 +1700,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (101)
+### In scope (107)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1788,6 +1789,9 @@ rows, run on two copies of one seeded repo).
 | worktree throwaway-remove | local: removes a disposable checkout | `worktree.throwaway-remove` | worktrees |
 | guidance list | JSON read; source | `guidance.list` | guidance |
 | guidance show | JSON read; source | `guidance.show` | guidance |
+| citation to | JSON read; source | `citation.to` | citations |
+| citation from | JSON read; source | `citation.from` | citations |
+| citation list | JSON read; source | `citation.list` | citations |
 | describe | JSON read | `describe.show` | projects |
 | agent-config | local: writes the guide, skills, plugin tree, agents or starter guidance into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
 | status | JSON read (bare) | `repo.status` | rdm-host |

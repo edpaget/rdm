@@ -1,0 +1,116 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "citations": [
+    {
+      "broken": null,
+      "covers": {
+        "kind": "function",
+        "lines": {
+          "end": 4,
+          "start": 2
+        },
+        "name": "Landing::refuse"
+      },
+      "document": "docs/landing.md",
+      "heading": "refuse-a-stale-review",
+      "line": 2,
+      "path": "src/land.rs",
+      "text": "Compares the reviewed head with the branch tip.",
+      "title": "Refuse a stale review"
+    },
+    {
+      "broken": "heading-missing",
+      "covers": {
+        "kind": "function",
+        "lines": {
+          "end": 8,
+          "start": 7
+        },
+        "name": "undo"
+      },
+      "document": "docs/landing.md",
+      "heading": "undo",
+      "line": 7,
+      "path": "src/land.rs",
+      "text": "",
+      "title": null
+    },
+    {
+      "broken": "heading-missing",
+      "covers": {
+        "kind": "function",
+        "lines": {
+          "end": 4,
+          "start": 1
+        },
+        "name": "a"
+      },
+      "document": "docs/landing.md",
+      "heading": "undo",
+      "line": 1,
+      "path": "src/part.rs",
+      "text": "",
+      "title": null
+    }
+  ],
+  "documents": "docs/**/*.md",
+  "not_analysed": [
+    {
+      "count": 1,
+      "extension": "py",
+      "paths": [
+        "src/land.py"
+      ],
+      "reason": "no-language"
+    }
+  ],
+  "partly_parsed": [
+    {
+      "line": 3,
+      "path": "src/part.rs"
+    }
+  ],
+  "revision": "<REVISION>",
+  "uncited": [
+    {
+      "document": "docs/guidance/layout.md",
+      "heading": "layout-1--one-crate-per-feature",
+      "lines": {
+        "end": 9,
+        "start": 7
+      },
+      "title": "LAYOUT-1 — One crate per feature"
+    },
+    {
+      "document": "docs/guidance/testing.md",
+      "heading": "tdd-1--write-the-failing-test-first",
+      "lines": {
+        "end": 12,
+        "start": 9
+      },
+      "title": "TDD-1 — Write the failing test first"
+    },
+    {
+      "document": "docs/guidance/testing.md",
+      "heading": "tdd-2--test-behaviour",
+      "lines": {
+        "end": 15,
+        "start": 13
+      },
+      "title": "TDD-2 — Test behaviour"
+    },
+    {
+      "document": "docs/landing.md",
+      "heading": "landing",
+      "lines": {
+        "end": 5,
+        "start": 1
+      },
+      "title": "Landing"
+    }
+  ]
+}
+--- end

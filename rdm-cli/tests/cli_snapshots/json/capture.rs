@@ -1,4 +1,4 @@
-//! Builds the fixture and runs the 33-command `--format json`
+//! Builds the fixture and runs the 36-command `--format json`
 //! inventory against it.
 //!
 //! The fixture is [`SeededPlan`] plus a code repo, then, in this order: one
@@ -13,8 +13,9 @@
 //! `worktree remove` removes it from the code repo.
 //!
 //! The three `create` snapshots come after every read, so no other sees
-//! what they create. The two `guidance` snapshots follow, over a code repo that
-//! gains two guidance documents and becomes the project's source only then.
+//! what they create. The two `guidance` and three `citation` snapshots follow,
+//! over a code repo that gains two guidance documents, then a document and the
+//! source files citing it, and becomes the project's source only then.
 //! `status`, `commit` and `discard` come last of all: an
 //! uncaptured `rdm commit` first lands everything seeded so far (including the
 //! review, whose file path is volatile), and each captured command then acts
@@ -67,6 +68,37 @@ fn seed_guidance(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
         .git(code, &["commit", "--quiet", "-m", "docs: guidance"])?;
     let source = code.to_string_lossy().into_owned();
     fixture.ok(&["project", "update", PROJECT, "--source-repo", &source])?;
+    Ok(())
+}
+
+/// Commits to `code` a document, a source file citing it — once where a
+/// section is, once where none is — one no language definition reads and one
+/// that does not parse.
+fn seed_citations(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(code.join("src")).map_err(infra)?;
+    for (path, text) in [
+        (
+            "docs/landing.md",
+            "# Landing\n\n## Refuse a stale review\n\nNothing lands unreviewed.\n",
+        ),
+        (
+            "src/land.rs",
+            "impl Landing {\n    // docs/landing.md#refuse-a-stale-review\n    \
+             // Compares the reviewed head with the branch tip.\n    \
+             fn refuse() {}\n}\n\n// docs/landing.md#undo\nfn undo() {}\n",
+        ),
+        ("src/land.py", "# docs/landing.md#landing\n"),
+        (
+            "src/part.rs",
+            "// docs/landing.md#undo\nfn a() {\n    let = ;\n}\n",
+        ),
+    ] {
+        std::fs::write(code.join(path), text).map_err(infra)?;
+    }
+    fixture.sandbox.git(code, &["add", "docs", "src"])?;
+    fixture
+        .sandbox
+        .git(code, &["commit", "--quiet", "-m", "feat: landing"])?;
     Ok(())
 }
 
@@ -393,11 +425,22 @@ pub fn capture() -> Result<Capture, Failure> {
     }
 
     seed_guidance(&fixture, &code)?;
+    seed_citations(&fixture, &code)?;
     for verb in ["list", "show"] {
         raw.insert(
             format!("guidance-{verb}"),
             fixture.ok(&["guidance", verb, "--format", "json", "--project", p])?,
         );
+    }
+    for query in [
+        &["to", "docs/landing.md#refuse-a-stale-review"][..],
+        &["from", "src/land.rs"],
+        &["list"],
+    ] {
+        let mut args = vec!["citation"];
+        args.extend(query);
+        args.extend(["--format", "json", "--project", p]);
+        raw.insert(format!("citation-{}", query[0]), fixture.ok(&args)?);
     }
 
     // Land everything seeded so far, uncaptured, so the working-tree snapshots

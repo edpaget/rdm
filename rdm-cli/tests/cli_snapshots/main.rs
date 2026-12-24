@@ -3,7 +3,7 @@
 //! and stderr, and any files the case reads back, with a stored snapshot.
 //!
 //! One module per command family holds its plan files and its cases;
-//! [`harness`] runs them. The `json` family instead runs 33 commands with
+//! [`harness`] runs them. The `json` family instead runs 36 commands with
 //! `--format json` in one fixed order, and records only their stdout.
 //! docs/dev-harnesses.md § "Accepting a change in CLI output" says how to
 //! change a snapshot and how to add a case.
