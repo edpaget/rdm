@@ -425,6 +425,16 @@ pub fn split_of(id: &str) -> &'static str {
 pub(crate) mod tests {
     use super::*;
 
+    /// An approved plan with the text `body`.
+    pub(crate) fn plan_snapshot(body: &str) -> PlanSnapshot {
+        PlanSnapshot {
+            slug: "a-plan".to_owned(),
+            approved_at: "2026-10-01T00:00:00Z".parse().unwrap(),
+            sha: "abc".to_owned(),
+            body: body.to_owned(),
+        }
+    }
+
     /// An item of project `p`.
     pub(crate) fn item(id: &str, era: &str, outcome: Outcome) -> CorpusItem {
         CorpusItem {

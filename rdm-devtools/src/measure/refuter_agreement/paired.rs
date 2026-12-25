@@ -77,6 +77,13 @@ pub fn mdd_paired(n: f64, p_d: f64) -> Option<f64> {
     Some(0.5 * (lo + hi))
 }
 
+/// `mdd` when it is estimable: a zero or non-finite MDD comes from a
+/// degenerate input (a single cluster, or no discordance, collapses every
+/// bootstrap resample onto the same Δ) and is `None`, never a threshold.
+pub fn estimable_mdd(mdd: Option<f64>) -> Option<f64> {
+    mdd.filter(|m| m.is_finite() && *m > 0.0)
+}
+
 /// Kish's effective sample size `(Σw)² / Σw²` (0 for no weights).
 pub fn kish_n_eff(weights: &[f64]) -> f64 {
     let s: f64 = weights.iter().sum();
@@ -172,6 +179,16 @@ mod tests {
         }
         assert_eq!(mdd_paired(100.0, 0.0), None, "no discordance");
         assert_eq!(mdd_paired(2.0, 0.1), None, "too few items");
+    }
+
+    #[test]
+    fn a_zero_or_non_finite_mdd_is_not_estimable() {
+        assert_eq!(estimable_mdd(Some(0.0)), None);
+        assert_eq!(estimable_mdd(Some(-0.0)), None);
+        assert_eq!(estimable_mdd(Some(f64::NAN)), None);
+        assert_eq!(estimable_mdd(Some(f64::INFINITY)), None);
+        assert_eq!(estimable_mdd(None), None);
+        assert_eq!(estimable_mdd(Some(0.1)), Some(0.1));
     }
 
     #[test]

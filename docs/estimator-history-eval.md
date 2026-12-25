@@ -303,6 +303,112 @@ mined was dispatched. Entries are counted from 1 in the order of the file, with
 the `--exclude-window` ones after them. An entry for a project the run does not
 mine is among them.
 
+## Two targets
+
+A rating can predict how an item's planning went, and how its implementation
+went. The two are scored apart, over different items and with nothing summed
+between them, so that a prompt can be adopted for one and not for the other.
+
+| | An item is eligible when | Burden | Effort read from |
+|---|---|---|---|
+| `planning` | `planning.observed` | `planning.changesRequested + outcome.supersededPlans` | `planner.effort` |
+| `implementation` | `implementation.observed` and its `plan` is recorded | `implementation.burden` | `implementer.effort` |
+
+**Rework** is a burden above zero, so the two outcomes scored, whether there
+was rework and how much, never disagree.
+
+The planning burden is made from its parts, because `planning.burden` also
+counts parks and escalations, which are not rework of the plan. An
+implementation without a recorded plan is left out for every prompt: a prompt
+that reads the plan could not rate it, and a comparison needs the same items on
+both sides.
+
+## Project groups
+
+Prompts are tuned on some projects, and some projects are held out whole. Which
+is which follows from the corpora's counts alone, before anything is rated.
+Over the eligible items of both splits:
+
+1. rdm is always a tuning project.
+2. Another project *qualifies* when it has at least 5 items with rework and 5
+   without, for **each** target.
+3. Of those that qualify, the one with the most rework items over both targets
+   is a tuning project too. On a tie it is the one with more items, then the
+   one whose label comes first. It gives the comparison most of its pairs.
+4. Every other project that qualifies is held out whole, for both targets.
+5. A project that does not qualify is in neither group and is not used.
+
+```sh
+cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval select \
+  --corpus ~/rdm-bench/estimator/corpus.jsonl \
+  --corpus ~/rdm-bench/estimator/corpus-other-projects.jsonl \
+  --projects ~/rdm-bench/estimator/study/projects.json \
+  --out tests/fixtures/estimate-history/heldout-projects.json
+```
+
+`--projects` is a local JSON object that maps each project's name to its label,
+as in the [Coverage](#coverage) table. Every output has the labels only, and a
+project without one is refused. `rdm` needs none.
+
+## Statistics
+
+Everything here is computed for one target at a time. `estimate-eval score`
+does not use it yet.
+
+### AUC and rho
+
+The **AUC** is the probability that an item with rework is rated above an item
+without, a tie counting half: 0.5 is chance and 1 is a perfect order. It is the
+primary outcome. It is undefined without at least one item of each kind.
+
+**Rho** is Spearman's rank correlation of the rating with the burden, ties
+sharing their average rank. It is undefined for fewer than 3 items, or when all
+have the same rating or the same burden. It is secondary, and given for each
+stratum only.
+
+### Strata and weights
+
+A **stratum** is one project in one era. Projects differ in how strictly and
+how often they were reviewed, so items are compared only within a stratum and
+never pooled.
+
+The combined AUC, and the combined difference between two ratings, is the mean
+over the strata, each weighted by its number of (rework, no rework) pairs of
+items. A stratum without both kinds has no AUC and no weight, and is listed.
+
+### Bootstrap
+
+An interval is the 2.5th to the 97.5th percentile of 10,000 bootstrap draws.
+
+- What is resampled, with replacement and within the stratum, is the
+  **roadmap**; a task is a unit of its own. The items of one roadmap are not
+  independent: the intraclass correlation of implementation rework in the
+  tuning projects is 0.12, and of planning rework 0.02. Resampling items would
+  make the intervals too narrow.
+- The draws are paired: one resample gives the candidate's value, the
+  baseline's and their difference.
+- In a combined draw a stratum is weighted by the pairs it has in that draw, so
+  one that lost a kind drops out by itself.
+- Each stratum has a random stream of its own, seeded from the names of the
+  target and the stratum. The same input gives the same intervals, and another
+  stratum moves none of them.
+
+There is no interval (`n/a`) when the statistic is undefined in more than 5% of
+the draws, or when there are fewer than 5 items with rework or 5 without: with
+2 to 4 the draws take only a few values, and an interval could exclude zero by
+accident. For the combined figures the items of the strata combined count.
+
+### Minimum detectable effect
+
+`(1.960 + 0.842) x SE` of the combined difference is the true difference that
+these items would show with 80% power at two-sided 5%. SE is the standard
+deviation of the draws. A smaller difference will most likely not be shown,
+which is not evidence that there is none.
+
+For one rating alone the SE of its own combined AUC is used. It equals the SE
+of a difference when the two ratings correlate at 0.5 and vary alike. The
+effect is `n/a` when there is no SE or it is zero.
+
 ## Stated gaps
 
 - **Collapsed dispatches are excluded, not measured.** When the exclusion was

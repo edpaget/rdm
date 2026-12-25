@@ -15,7 +15,7 @@
 //! | `label-refuter-corpus` | — (new) | [`refuter_agreement::labels`], [`refuter_agreement::checkout`] |
 //! | `index-dispatch` | — (new) | [`estimate_history::dispatch_index`] |
 //! | `mine-estimate-corpus` | — (new) | [`estimate_history::miner`] |
-//! | `estimate-eval prompts` / `rate` / `score` | — (new) | [`estimate_history`] |
+//! | `estimate-eval select` / `prompts` / `rate` / `score` | — (new) | [`estimate_history`] |
 //! | `scbench run` | — (new) | [`scbench`] |
 //! | `scbench report` | — (new) | [`scbench::report`] |
 //! | `scbench ladder` | — (new) | [`scbench::ladder`] |

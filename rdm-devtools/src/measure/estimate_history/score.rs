@@ -50,7 +50,7 @@ pub fn difficulty_ordinal(d: &str) -> Option<u8> {
 }
 
 /// Average (1-based) ranks, ties sharing the mean of their positions.
-fn ranks(xs: &[f64]) -> Vec<f64> {
+pub(super) fn ranks(xs: &[f64]) -> Vec<f64> {
     let mut order: Vec<usize> = (0..xs.len()).collect();
     order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
     let mut out = vec![0.0; xs.len()];

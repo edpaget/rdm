@@ -37,6 +37,7 @@
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--tier-era-start TIME] [--effort-era-start TIME]
 //!                                   [--concurrency N] [--out PATH]
+//! rdm-measure estimate-eval select --corpus PATH... --projects PATH [--out PATH]
 //! rdm-measure estimate-eval prompts --corpus PATH [--split heldout|dev|all]
 //!                                   [--estimator-lib PATH] [--out PATH]
 //! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD [--out PATH]
@@ -126,7 +127,7 @@ use rdm_devtools::measure::args::{
 };
 use rdm_devtools::measure::estimate_history::{
     corpus as est_corpus, dispatch_index as est_index, miner as est_miner, prompt as est_prompt,
-    rate as est_rate, report as est_report, score as est_score,
+    rate as est_rate, report as est_report, score as est_score, study as est_study,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -444,6 +445,10 @@ enum JsonOrMarkdown {
 
 #[derive(Subcommand)]
 enum EstimateEvalCmd {
+    /// Sort the corpora's projects into those that tune a prompt, those that
+    /// are held out whole and those left out, by a rule on their counts.
+    /// Its output is committed as heldout-projects.json. Spends nothing.
+    Select(EstSelectArgs),
     /// Build each corpus item's estimator prompt with the estimator module's
     /// own buildEstimatorPrompt (needs Node). Spends nothing.
     Prompts(EstPromptsArgs),
@@ -454,6 +459,33 @@ enum EstimateEvalCmd {
     /// Score ratings against the corpus per era: Spearman rho against the
     /// burden (and tokens), the historical reference, and the misrated tails.
     Score(EstScoreArgs),
+}
+
+#[derive(clap::Args)]
+struct EstCorporaArgs {
+    /// Corpus JSONL from `mine-estimate-corpus`; repeatable. An item may occur
+    /// in them once.
+    #[arg(long, value_name = "PATH", value_parser = flag_value, required = true)]
+    corpus: Vec<String>,
+    /// A local JSON object that maps each project's name to the label it has
+    /// in every output. `rdm` needs none.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    projects: String,
+}
+
+impl EstCorporaArgs {
+    fn corpora(&self) -> Vec<PathBuf> {
+        self.corpus.iter().map(PathBuf::from).collect()
+    }
+}
+
+#[derive(clap::Args)]
+struct EstSelectArgs {
+    #[command(flatten)]
+    corpora: EstCorporaArgs,
+    /// Write the selection here instead of stdout.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -1413,8 +1445,18 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
     Ok(())
 }
 
+fn estimate_select(a: &EstSelectArgs) -> Result<est_study::Selection, est_study::StudyError> {
+    let labels = est_study::Labels::load(std::path::Path::new(&a.corpora.projects))?;
+    est_study::select(&est_study::load_corpora(&a.corpora.corpora())?, &labels)
+}
+
 fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
     match &a.command {
+        EstimateEvalCmd::Select(s) => {
+            let selection = estimate_select(s).map_err(|e| e.to_string())?;
+            let json = serde_json::to_string_pretty(&selection).map_err(|e| e.to_string())?;
+            emit(s.out.as_deref(), &(json + "\n"))
+        }
         EstimateEvalCmd::Prompts(p) => {
             let corpus = est_corpus::load_corpus(std::path::Path::new(&p.corpus))?;
             let lib = p

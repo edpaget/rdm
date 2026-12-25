@@ -45,8 +45,8 @@
 use std::collections::BTreeMap;
 
 use super::paired::{
-    Z80, Z975, cluster_resample, kish_n_eff, mcnemar_exact, mdd_paired, percentile_interval,
-    std_dev,
+    Z80, Z975, cluster_resample, estimable_mdd, kish_n_eff, mcnemar_exact, mdd_paired,
+    percentile_interval, std_dev,
 };
 use super::replay::{
     Arm, CLASSES, MODES, Plan, ReplayItem, ReplayOptions, SKIP_REASONS, World, decided,
@@ -625,13 +625,6 @@ pub struct Power {
 /// (`None` when either is unknown).
 pub fn exceeds(delta: Option<f64>, mdd: Option<f64>) -> Option<bool> {
     Some(delta?.abs() > mdd?)
-}
-
-/// `mdd` when it is estimable: a zero or non-finite MDD comes from a
-/// degenerate input (one review cluster, or no discordance, collapses every
-/// bootstrap resample onto the same Δ) and is `None`, never a threshold.
-pub fn estimable_mdd(mdd: Option<f64>) -> Option<f64> {
-    mdd.filter(|m| m.is_finite() && *m > 0.0)
 }
 
 impl Power {
@@ -2186,16 +2179,6 @@ mod tests {
         assert_eq!(exceeds(Some(0.05), Some(0.1)), Some(false));
         assert_eq!(exceeds(None, Some(0.1)), None);
         assert_eq!(exceeds(Some(0.2), None), None);
-    }
-
-    #[test]
-    fn a_zero_or_non_finite_mdd_is_not_estimable() {
-        assert_eq!(estimable_mdd(Some(0.0)), None);
-        assert_eq!(estimable_mdd(Some(-0.0)), None);
-        assert_eq!(estimable_mdd(Some(f64::NAN)), None);
-        assert_eq!(estimable_mdd(Some(f64::INFINITY)), None);
-        assert_eq!(estimable_mdd(None), None);
-        assert_eq!(estimable_mdd(Some(0.1)), Some(0.1));
     }
 
     #[test]

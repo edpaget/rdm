@@ -12,6 +12,9 @@
 //! - `rdm-measure index-dispatch` joins the run records to archived
 //!   transcripts, one record per dispatch unit with its tokens by role
 //!   ([`dispatch_index`]).
+//! - `estimate-eval select` sorts the corpora's projects into those a prompt is
+//!   tuned on and those held out ([`study`]), by the rework each [`target`]
+//!   counts.
 //! - `estimate-eval prompts` builds each item's prompt with the estimator
 //!   module's own `buildEstimatorPrompt` ([`prompt`]); it spends nothing.
 //! - `estimate-eval rate` pipes each prompt into a rater command the caller
@@ -19,7 +22,8 @@
 //!   that can spend, and only with an explicit `--rater-cmd`.
 //! - `estimate-eval score` is pure: per-era Spearman correlation of the
 //!   ratings with the burden of rework and escalation, and the misrated
-//!   tails ([`score`], [`report`]).
+//!   tails ([`score`], [`report`]). [`stats`] has the statistics for scoring
+//!   each target apart, with intervals.
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
@@ -32,3 +36,6 @@ pub mod prompt;
 pub mod rate;
 pub mod report;
 pub mod score;
+pub mod stats;
+pub mod study;
+pub mod target;
