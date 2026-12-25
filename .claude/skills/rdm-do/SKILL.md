@@ -76,8 +76,7 @@ first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
    `passThrough` is every pass-through flag from "Argument forms" that `$ARGUMENTS` set — including
    `--models <preset>` — appended unchanged, and nothing for one that was not given. It MUST be `Skill`: an
    `Agent`-spawned subagent has no `Workflow` tool at all, so the orchestrator's two review-engine
-   calls could not be made there (`docs/workflow-schemas.md` § "Orchestrator /
-   Workflow-reachability spike"). The orchestrator owns everything from that point: the worktree,
+   calls could not be made there (`docs/decisions/the-driver-runs-in-the-main-session.md`). The orchestrator owns everything from that point: the worktree,
    the in-progress stamp, the plan, the plan review and its approval wait, the implementer,
    verification, the persisted `change/<sha>` review, per-comment triage with reasoned replies, and
    the gated `--status reviewed` write.

@@ -24,7 +24,7 @@ A shipped file names no fixed binary path and no project name. Both reach it as 
 
 The shipped files are the templates in `rdm-ext-agent-config/src/templates/`, the plugin tree `plugins/rdm/` and the workflow scripts, which are shipped as they stand in `.claude/workflows/`. The local copies in `.claude/skills/` and `.agents/skills/` are not shipped: they are this repository's own, and name its binary or its project on purpose.
 
-Some shipped skills link documents of this repository, which other projects do not have. The rule binds new and changed text.
+A shipped file names a document of this repository by its whole web address, or not at all, because other projects do not have it. The rule binds new and changed text.
 
 #### Why
 

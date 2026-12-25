@@ -37,8 +37,7 @@ which still holds `Workflow`. **You MUST NOT dispatch this skill to an `Agent` s
 deferred tool lists, so the call cannot even be formed), and the same-named Skill route inside a
 subagent returns only a shim carrying an unsatisfiable `Invoke: Workflow(...)` directive. The two
 review-engine calls below can therefore only be made by a session that already holds the tool. See
-[`docs/workflow-schemas.md`](docs/workflow-schemas.md) § "Orchestrator / Workflow-reachability
-spike".
+[`docs/decisions/the-driver-runs-in-the-main-session.md`](docs/decisions/the-driver-runs-in-the-main-session.md).
 
 ### Delegation boundary — fixed, not a preference
 
@@ -321,8 +320,7 @@ agent}` record, read from the one JSON call (never a second text call). `provide
 5), the plan reviser (step 7), the implementer (step 10) and the rework implementer (step 13). The
 `Agent` tool's `model` parameter carries only an alias model (`opus`, `sonnet`, `haiku`, `fable`)
 and has no effort parameter; a custom agent definition's `model:` and `effort:` frontmatter carry
-any id and any effort (`docs/workflow-schemas.md` § "Planner/implementer effort route spike";
-`docs/model-profiles.md` § "Agent definitions for non-alias models"). The profile's `agent` field
+any id and any effort (`docs/specs/lane/agent-definitions.md` § "Efforts" and § "Other models"). The profile's `agent` field
 names the definition to dispatch through, and the rule branches on it:
 
 - **`agent` starts with `rdm-m-`** — a generated definition for a non-alias model id (a full or
@@ -1347,7 +1345,7 @@ it dispatches MUST follow these rules:
 
 ## Escalation protocol
 
-This skill follows the shared escalation protocol (`docs/escalation-protocol.md`):
+This skill follows the shared escalation protocol (`docs/specs/lane/escalation.md`):
 
 - **Routine findings never escalate.** Bugs, missing tests, doc gaps are fixed in triage or filed as
   a task; they never reach the user mid-run.
@@ -1369,5 +1367,4 @@ written (operator, 2026-09-20), and there is no live-smoke-run gate. What does g
 real-binary machinery it stands on: the `rdm-cli` nextest binary `distribution` over the emitted
 templates and the checked-in plugin tree, the `workflow_review` nextest binary
 over the two review engines, and `cargo nextest run` over the gate, plan and review surfaces this
-prose drives. See [`docs/workflow-vs-prose-boundary.md`](docs/workflow-vs-prose-boundary.md) and
-[`docs/autonomous-loop.md`](docs/autonomous-loop.md).
+prose drives. See [`docs/specs/lane/dispatch.md`](docs/specs/lane/dispatch.md).

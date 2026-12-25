@@ -61,6 +61,6 @@ On **rebase conflict**, **failing checks**, or **no CI-equivalent checks determi
 
 - `git rebase --abort` (or `git merge --abort` if a merge was in flight) to return the branch to its pre-landing state.
 - **Leave the worktree intact** — never `git reset --hard`, force-push, force-merge, or discard the work.
-- Surface an **actionable escalation** per `docs/escalation-protocol.md`: state which precondition or step failed, the conflicting files or failing check, and that `main` was left untouched. The item stays `reviewed`, ready for a human to resolve the conflict and re-run landing.
+- Surface an **actionable escalation** per `docs/specs/lane/escalation.md`: state which precondition or step failed, the conflicting files or failing check, and that `main` was left untouched. The item stays `reviewed`, ready for a human to resolve the conflict and re-run landing.
 
 `main` is only ever advanced by a clean fast-forward of fully-checked, reviewed work. Anything less aborts.

@@ -1736,8 +1736,9 @@ const PLACE_SCHEMA = {
   },
 };
 
-// FINDING_PROPERTIES — the properties of one finding (see docs/workflow-schemas.md
-// § FINDING): those of either mode, then those only one of them has. A finding is one
+// FINDING_PROPERTIES — the properties of one finding:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/finding.md#fields
+// Those of either mode, then those only one of them has. A finding is one
 // flat object and not an `anyOf` by kind, because the Codex transport sends only the
 // first branch of an `anyOf`. What a kind needs beyond the required fields is
 // therefore checked on receipt, by `intakeFinding`.
@@ -1941,8 +1942,8 @@ function unwrapFindings(reply) {
 // in it: the reviewer is asked once more and then counts as one that did not run.
 const COULD_NOT_START = { type: 'string', minLength: 1 };
 
-// findingsSchema(mode, dim) — JSON Schema of a finder's whole reply (see
-// docs/workflow-schemas.md § FINDING).
+// findingsSchema(mode, dim) — JSON Schema of a finder's whole reply:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/finding.md#fields
 function findingsSchema(mode, dim) {
   return {
     type: 'object',
@@ -1962,8 +1963,9 @@ function returnsCriteria(mode, dim) {
   return dim.key === (mode === 'plan' ? 'acceptance-criteria' : 'ac');
 }
 
-// acEntrySchema(mode) — JSON Schema of one row of that table, one for each criterion (see
-// docs/workflow-schemas.md § AC_ENTRY). Like a finding it is one flat object, and what a
+// acEntrySchema(mode) — JSON Schema of one row of that table, one for each criterion:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/criteria.md#fields
+// Like a finding it is one flat object, and what a
 // verdict needs beyond the required fields is checked on receipt, by `criterionFinding`.
 function acEntrySchema(mode) {
   const text = { type: 'string' };
@@ -1988,8 +1990,9 @@ function acEntrySchema(mode) {
   };
 }
 
-// acReviewSchema(mode) — the whole reply of the reviewer that owes the table (see
-// docs/workflow-schemas.md § AC_REVIEW): `ac`, and OPTIONAL `findings` for what no
+// acReviewSchema(mode) — the whole reply of the reviewer that owes the table:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/criteria.md#fields
+// `ac`, and OPTIONAL `findings` for what no
 // single criterion covers.
 function acReviewSchema(mode) {
   return {
@@ -2090,7 +2093,8 @@ function finderSchema(mode, dim) {
 }
 
 // verdictsSchema(verdicts, extra) — the reply of a refuter: one entry for each finding
-// of its call, each with one of `verdicts` (see docs/workflow-schemas.md § VERDICT).
+// of its call, each with one of `verdicts`:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/verdicts.md#fields
 // `extra` holds the properties only this refuter is asked for.
 function verdictsSchema(verdicts, extra) {
   return {
@@ -2494,7 +2498,7 @@ function rankFindings(findings) {
 }
 
 // The reasoning efforts an `agent()` call accepts — the same five
-// `rdm model resolve` can return for the `claude` host (docs/model-profiles.md).
+// `rdm model resolve` can return for the `claude` host.
 const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // resolveEffort(value, name) — validate an optional per-step reasoning effort.
@@ -3145,7 +3149,7 @@ const PERSIST_DEGRADED_REASONS = ['path-missing', 'outside-hunk', 'start-fallbac
 // finding; `anchor` is one of `PERSIST_ANCHOR_STATES`; `disposition` is what became
 // of the finding: one of DISPOSITIONS or DROPPED_DISPOSITIONS, `correction` for a
 // refuter's correction, or `gate` for the gate comment, whose `kind` is `gate` too.
-// Documented in docs/workflow-schemas.md § "Persisted review comment body".
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/comment-format.md#the-first-lines
 const PERSIST_HEADER_KEYS = ['kind', 'verdict', 'dimension', 'finding-id', 'anchor', 'disposition'];
 
 // THE LEGACY HEADERS — the shapes of the reviews written while a finding had a
@@ -3886,8 +3890,8 @@ function persistAnchorFor(finding, target, opts) {
 }
 
 // PERSIST_ANCHOR_STATES — the closed vocabulary for a persisted comment's
-// `anchor` header value (see `persistAnchorState` below and § "Persisted
-// review comment body" in docs/workflow-schemas.md).
+// `anchor` header value (see `persistAnchorState` below):
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/comment-format.md#anchors
 const PERSIST_ANCHOR_STATES = ['path', 'quote', 'line', 'wholeDocumentIntended', 'degraded', 'document'];
 
 // persistAnchorState(finding, target, opts) — the `anchor` header value for
@@ -3950,8 +3954,8 @@ function persistPreDegradedAnchors(result, target, opts) {
 // Composed into `persistReviewCommands`' `--body` text so a review whose
 // anchors all degraded states that in its OWN persisted summary: it cannot
 // read as clean persistence merely because `classifyOutcome`/`outcome` stay
-// independent of anchor plumbing (a deliberate, recorded design decision — see
-// docs/workflow-schemas.md § "Persisting a review").
+// independent of anchor plumbing (a deliberate design decision):
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/recorded-reviews.md#anchors-that-do-not-hold
 function persistDegradationClause(result, target, opts) {
   const degraded = persistPreDegradedAnchors(result, target, opts);
   if (degraded.length === 0) return '';
@@ -4417,7 +4421,7 @@ function persistReviewCommands(result, target, cfg, opts) {
   // requested and every one of them degraded, whichever half caused it;
   // `partial` covers 1..N-1 of N; `none` covers zero degraded (including the
   // common case of zero anchors requested at all). See `persistDegradedSummary`
-  // and docs/workflow-schemas.md § "Persisting a review".
+  // and https://github.com/edpaget/rdm/blob/main/docs/specs/lane/recorded-reviews.md#anchors-that-do-not-hold
   //
   // The total is printed, never written into the review: a lost anchor is a
   // fact about the review that core derives from each comment's stored
@@ -4814,9 +4818,8 @@ function classifyOutcome(input) {
 //   remove(): Promise<void>                            once, whenever create was tried
 //
 // `preamble` goes in front of the refuter's prompt and `options` into its
-// agent() options. Only a call that runs reproductions gets them. Canonical write-up, with what each failure leads to:
-// docs/workflow-schemas.md § "`deps.worktree`: one throwaway worktree per
-// review".
+// agent() options. Only a call that runs reproductions gets them. What each failure leads to:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/reproductions.md#when-it-cannot-be-made
 
 // runInWorktree(lifecycle, jobs, log) — runs `jobs` one after another in one
 // worktree, each called as `job(worktree, labelSuffix)`, and returns their
@@ -5114,8 +5117,7 @@ function buildReviewPipeline(mode, deps) {
     // Optional explicit models for the two review steps. Callers that have no
     // tier context (the standalone review-refute-fix consumer) simply omit them
     // and the agents inherit the session model exactly as before. Passing
-    // `model: undefined` is INERT — verified by the agent() model spike recorded
-    // in docs/workflow-schemas.md § "agent() options" — so always-assigning the
+    // `model: undefined` is INERT, so always-assigning the
     // key is safe and needs no conditional-assignment helper.
     const findModel = ctx.findModel;
     const verifyModel = ctx.verifyModel;
@@ -5461,9 +5463,6 @@ function buildReviewPipeline(mode, deps) {
 // contract, not a second one: the three helpers below were copied in shape from
 // the retired dispatch engine's own copies (only the thrown-message prefix
 // differed), and the runtime cannot import, so a per-consumer copy is expected.
-// Canonical write-up (rationale, table, why an emit-time placeholder is not
-// workable): docs/workflow-schemas.md § "Environment args: `rdmBin` and
-// `project`" — not restated here.
 //
 // Allow-list, in one line: `rdm model resolve` / `rdm commit` / `rdm status` /
 // `rdm discard` reject a project flag and must carry NONE; every other
@@ -5492,8 +5491,7 @@ function projectFlag(cfg) {
 // the dispatch engine in agent-orchestrated-dispatch phase 7, and
 // CLAUDE.md's development-build rule states it now). A present-but-wrong-
 // TYPE value still throws rather than silently degrading to PATH. No existence
-// preflight — a plain fallback only. See docs/workflow-schemas.md § "Environment
-// args: `rdmBin` and `project`" for the full contract and resolution order.
+// preflight — a plain fallback only.
 function resolveRdmBin(value) {
   if (typeof value === 'string' && value.trim() !== '') return value;
   if (value === undefined || value === null || typeof value === 'string') return 'rdm';
@@ -5863,7 +5861,8 @@ let persistCommands = null
 // The build-time degradation preview, computed from the SAME
 // { result, target, opts } the writer builds `persistCommands` from — see
 // `persistDegradedSummary` in the stamped block above and
-// docs/workflow-schemas.md § "Persisting a review". THIS IS A BUILD-TIME
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/recorded-reviews.md#anchors-that-do-not-hold
+// THIS IS A BUILD-TIME
 // PREVIEW ONLY: it can under-report a run where an anchor degrades at RUN
 // TIME (a quote outside a hunk the change touches, a path outside the
 // reviewed range) — core stores such a refusal whole-document and the

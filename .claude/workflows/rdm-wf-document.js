@@ -26,7 +26,7 @@
 // Invoke with args: { roadmap: '<roadmap-slug>', out: '<optional path>' }.
 //
 // This script embeds ONE copied block, because the Workflow runtime cannot load
-// helper modules at run time (docs/workflow-schemas.md § "Import spike"): the
+// helper modules at run time: the
 // document-core block, copied BYTE-IDENTICAL from lib/document.mjs by
 // scripts/gen-workflow-document.sh, whose --check fails on drift. Unlike
 // plan-review, this workflow does NOT consume the canonical review block —
@@ -56,8 +56,7 @@ export const meta = {
 //
 // The CANONICAL contract every engine in this lane implements, adopted verbatim
 // rather than re-invented — only the error-message prefix differs from
-// lib/estimate.mjs's copy. Canonical write-up: docs/workflow-schemas.md §
-// "Environment args: `rdmBin` and `project`".
+// lib/estimate.mjs's copy.
 
 // resolveRdmBin(value) — resolve the rdm executable the two read commands name.
 // An ABSENT value DEFAULTS to a plain `rdm` on PATH, because a plugin-installed

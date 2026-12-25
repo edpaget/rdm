@@ -17,8 +17,7 @@
 //
 // Its pure estimate core lives once in `.claude/workflows/lib/estimate.mjs` and
 // is copied BYTE-IDENTICAL into the marked block below (the Workflow runtime
-// cannot load helper modules at run time — see docs/workflow-schemas.md §
-// "Import spike"); `scripts/gen-workflow-estimate.sh` stamps it, and its
+// cannot load helper modules at run time); `scripts/gen-workflow-estimate.sh` stamps it, and its
 // `--check` fails the build on drift.
 
 export const meta = {
@@ -58,9 +57,6 @@ export const meta = {
 // `agent-orchestrated-dispatch` phase 7 deleted; the runtime cannot import, so a
 // per-consumer copy is expected and this one is now the surviving statement of
 // the shape.
-// Canonical write-up (rationale, table, why an emit-time placeholder is not
-// workable): docs/workflow-schemas.md § "Environment args: `rdmBin` and
-// `project`" — not restated here.
 //
 // Allow-list, in one line: `rdm model resolve` / `rdm commit` / `rdm status` /
 // `rdm discard` reject a project flag and must carry NONE; every other
@@ -82,8 +78,7 @@ function projectFlag(cfg) {
 // the dispatch engine in agent-orchestrated-dispatch phase 7, and
 // CLAUDE.md's development-build rule states it now). A present-but-wrong-
 // TYPE value still throws rather than silently degrading to PATH. No existence
-// preflight — a plain fallback only. See docs/workflow-schemas.md § "Environment
-// args: `rdmBin` and `project`" for the full contract and resolution order.
+// preflight — a plain fallback only.
 function resolveRdmBin(value) {
   if (typeof value === 'string' && value.trim() !== '') return value;
   if (value === undefined || value === null || typeof value === 'string') return 'rdm';

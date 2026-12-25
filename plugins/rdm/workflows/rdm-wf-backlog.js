@@ -15,8 +15,7 @@
 //
 // Its pure control core lives once in `.claude/workflows/lib/backlog.mjs` and is
 // copied BYTE-IDENTICAL into the marked block below (the Workflow runtime cannot
-// load helper modules at run time — see docs/workflow-schemas.md § "Import
-// spike") by `scripts/gen-workflow-backlog.sh`, whose `--check` fails the build
+// load helper modules at run time) by `scripts/gen-workflow-backlog.sh`, whose `--check` fails the build
 // on drift.
 
 export const meta = {
@@ -47,8 +46,7 @@ export const meta = {
 //
 // The CANONICAL contract every engine in this lane implements, adopted verbatim
 // rather than re-invented — only the error-message prefix differs from
-// lib/estimate.mjs's copy. Canonical write-up: docs/workflow-schemas.md §
-// "Environment args: `rdmBin` and `project`". `projectFlag` (this block's own,
+// lib/estimate.mjs's copy. `projectFlag` (this block's own,
 // declared below) is the third member of the same set.
 
 // resolveRdmBin(value) — resolve the rdm executable this pass NAMES in the
@@ -472,7 +470,8 @@ function buildBacklogPipeline(deps) {
 }
 // >>> backlog-groom:end <<<
 
-// --- Schemas (backlog-specific; see docs/workflow-schemas.md) ----------------
+// --- Schemas (backlog-specific) -----------------------------------------------
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/batch-engines.md#the-backlog-report
 
 // BACKLOG_REPORT — the parsed `rdm backlog report --format json` object the
 // one Bash-executing agent is forced to return. Optional per-item fields

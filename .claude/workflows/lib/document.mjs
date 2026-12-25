@@ -5,8 +5,7 @@
 //! and the has-SHA-vs-body-only fallback check that decides whether a phase's
 //! per-phase gather step runs `git log`/`git diff --stat` or falls back to
 //! phase-body-only. Because the Claude Code Workflow runtime cannot
-//! `import`/`require` (see docs/workflow-schemas.md § "Import spike"), the marked
-//! block below is copied BYTE-IDENTICAL into `.claude/workflows/rdm-wf-document.js`
+//! `import`/`require`, the marked block below is copied BYTE-IDENTICAL into `.claude/workflows/rdm-wf-document.js`
 //! by `scripts/gen-workflow-document.sh` (it is unique to the one `document`
 //! consumer). The generator's `--check`, run under `cargo nextest run` by
 //! `rdm-cli/tests/workflow_passes/document.rs`, fails on drift.
@@ -31,8 +30,7 @@
 //
 // The CANONICAL contract every engine in this lane implements, adopted verbatim
 // rather than re-invented — only the error-message prefix differs from
-// lib/estimate.mjs's copy. Canonical write-up: docs/workflow-schemas.md §
-// "Environment args: `rdmBin` and `project`".
+// lib/estimate.mjs's copy.
 
 // resolveRdmBin(value) — resolve the rdm executable the two read commands name.
 // An ABSENT value DEFAULTS to a plain `rdm` on PATH, because a plugin-installed

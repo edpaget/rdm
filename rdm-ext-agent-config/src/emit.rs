@@ -3621,7 +3621,9 @@ mod tests {
             // why it is the TOKEN count that is pinned here, not the spelling.
             // 1 -> 12: `sync-dogfood-and-shipped-skills` shipped autopilot's
             // estimate pre-pass and turned `rdm-estimate` into a shim over it.
-            ("rdm-wf-estimate", 12),
+            // 12 -> 11: autopilot lost a sentence that pointed to a document
+            // other projects do not have.
+            ("rdm-wf-estimate", 11),
             // 1 -> 0: the autopilot shim's only mention was inside a stale
             // rationale claiming `rdm-wf-estimate` resolves
             // `agentType: 'rdm-mechanical'` and that a downstream tree receives

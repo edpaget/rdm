@@ -10,9 +10,8 @@
 //! reviewable, propose-only batch — or short-circuits to "Nothing to groom"
 //! when the report carries no signals at all.
 //!
-//! Because the Claude Code Workflow runtime cannot `import`/`require` (see
-//! docs/workflow-schemas.md § "Import spike"), the marked block below is copied
-//! BYTE-IDENTICAL into `.claude/workflows/rdm-wf-backlog.js` by
+//! Because the Claude Code Workflow runtime cannot `import`/`require`, the
+//! marked block below is copied BYTE-IDENTICAL into `.claude/workflows/rdm-wf-backlog.js` by
 //! `scripts/gen-workflow-backlog.sh`; its `--check`, run under `cargo nextest run`
 //! by `rdm-cli/tests/workflow_passes/backlog.rs`, fails on drift.
 //!
@@ -54,8 +53,7 @@
 //
 // The CANONICAL contract every engine in this lane implements, adopted verbatim
 // rather than re-invented — only the error-message prefix differs from
-// lib/estimate.mjs's copy. Canonical write-up: docs/workflow-schemas.md §
-// "Environment args: `rdmBin` and `project`". `projectFlag` (this block's own,
+// lib/estimate.mjs's copy. `projectFlag` (this block's own,
 // declared below) is the third member of the same set.
 
 // resolveRdmBin(value) — resolve the rdm executable this pass NAMES in the

@@ -8,9 +8,8 @@
 //! `rdm ... show` command its prompt names (`--numbered` for the document under
 //! review, `--format json` for a parent roadmap); every write the driver
 //! used to make is returned as ready-to-run Bash for the orchestrator to run. Because the
-//! Claude Code Workflow runtime cannot `import`/`require` (see
-//! docs/workflow-schemas.md § "Import spike"), the marked block below is copied
-//! BYTE-IDENTICAL into `.claude/workflows/rdm-wf-plan-review.js` by
+//! Claude Code Workflow runtime cannot `import`/`require`, the
+//! marked block below is copied BYTE-IDENTICAL into `.claude/workflows/rdm-wf-plan-review.js` by
 //! `scripts/gen-workflow-review.sh`, which stamps it alongside the
 //! review-refute-fix block (it is unique to the one plan-review consumer). The
 //! generator's `--check`, run under `cargo nextest run` by
@@ -77,8 +76,7 @@ import {
 //
 // The CANONICAL contract every engine in this lane implements, adopted verbatim
 // rather than re-invented — only the error-message prefix differs from
-// lib/estimate.mjs's copy. Canonical write-up: docs/workflow-schemas.md §
-// "Environment args: `rdmBin` and `project`".
+// lib/estimate.mjs's copy.
 //
 // `persistRdmBin` / `persistProjectFlag` in the stamped review block ABOVE this
 // one are the same contract under distinct names (that block is stamped
@@ -405,8 +403,9 @@ function parsePlanArgs(rawArgs) {
   // `project` yields '' and therefore no flag at all, never a default.
   const rdmBin = resolveRdmBin(a.rdmBin)
   const project = parseProjectArg(a.project)
-  // The PERSIST switch — record this review as a REAL rdm review (see
-  // docs/workflow-schemas.md § "Persisting a review"). Read from a STRUCTURED
+  // The PERSIST switch — record this review as a REAL rdm review:
+  // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/recorded-reviews.md
+  // Read from a STRUCTURED
   // key only: a positional target slug must never be able to turn writing into
   // the plan repo on. Default ON for a target with an rdm item behind it (a
   // roadmap, phase or task, or a plan named by `planSlug`), and `persist: false`

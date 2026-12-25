@@ -9,13 +9,13 @@ allowed-tools:
 
 Drive **one** rdm roadmap from `not-started` to `reviewed` with no per-phase human approval. This skill drives the loop **itself**, in prose. The one Workflow-tool call it makes is `rdm-wf-estimate` (the difficulty pre-pass, a real parallel fan-out); each per-phase unit is the `rdm-dispatch-phase` orchestrator, entered with the `Skill` tool into this same session (see step 4). Every other step — fetching `rdm next`, persisting an advance or a park, reading a write back to confirm it landed — is a plain Bash command this skill runs directly in its own context, because it is already a live agent with Bash access and the repo in context.
 
-**Why `Skill` and not `Agent` for the per-phase unit:** an `Agent`-spawned subagent has no `Workflow` tool at all, so the orchestrator's code-review call could not be made there. `Skill` loads the procedure into this turn and keeps the tool; `Agent` would silently strand the call. See [`docs/workflow-vs-prose-boundary.md`](docs/workflow-vs-prose-boundary.md) for why the drive loop and the per-phase driver are both prose while `rdm-wf-estimate` and the review engine stay Workflow scripts (a fixed mechanism over a real fan-out).
+**Why `Skill` and not `Agent` for the per-phase unit:** an `Agent`-spawned subagent has no `Workflow` tool at all, so the orchestrator's code-review call could not be made there. `Skill` loads the procedure into this turn and keeps the tool; `Agent` would silently strand the call. See [`docs/standards/workflows.md`](docs/standards/workflows.md) for what is a skill and what a Workflow script.
 
-A phase that cannot be advanced is parked `blocked`, not raised as a mid-run question — parking is still non-interactive, so the run never stops to ask the user anything. But a park now **ends the run immediately**: the loop never dispatches a later phase on top of one already known to be defective on the shared `roadmap/<slug>` worktree. This was observed on 2026-09-22 — a phase escalated with real defects, and autopilot parked it and dispatched the next phase on top of it anyway. See [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "Budgets and stop conditions" for the full rationale.
+A phase that cannot be advanced is parked `blocked`, not raised as a mid-run question — parking is still non-interactive, so the run never stops to ask the user anything. But a park now **ends the run immediately**: the loop never dispatches a later phase on top of one already known to be defective on the shared `roadmap/<slug>` worktree. See [`docs/specs/lane/autopilot.md`](docs/specs/lane/autopilot.md) § "When it stops".
 
 ## Contract
 
-**Input** (`$ARGUMENTS`): a **required roadmap slug**, optionally followed by `--rdm-bin <path>`, `--project <name>`, `--max-phases N`, `--plan-only`, `--max-plan-revise N`, and/or `--models <preset>`. The slug names the single roadmap this run drives. If no slug is given, stop before invoking anything and say so — do not attempt a partial estimate or drive-loop start. `--rdm-bin` is **optional** and has no pre-flight stop of its own; when it is not supplied, use `$RDM_BIN` if it is set (this repo's `.mise.toml` sets it to the local development build, so a bare invocation here still uses that build rather than a stale global one), otherwise a plain `rdm` on `PATH`. `docs/workflow-schemas.md` § "Environment args: `rdmBin` and `project`" is the canonical resolution order — do not restate it here.
+**Input** (`$ARGUMENTS`): a **required roadmap slug**, optionally followed by `--rdm-bin <path>`, `--project <name>`, `--max-phases N`, `--plan-only`, `--max-plan-revise N`, and/or `--models <preset>`. The slug names the single roadmap this run drives. If no slug is given, stop before invoking anything and say so — do not attempt a partial estimate or drive-loop start. `--rdm-bin` is **optional** and has no pre-flight stop of its own; when it is not supplied, use `$RDM_BIN` if it is set (this repo's `.mise.toml` sets it to the local development build, so a bare invocation here still uses that build rather than a stale global one), otherwise a plain `rdm` on `PATH`. [`docs/specs/lane/engines.md`](docs/specs/lane/engines.md) § "The binary and the project" has the resolution order — do not restate it here.
 
 Every Bash command and Workflow payload below is written against two placeholders resolved once in step 1: `<rdmBin>` — the executable resolved by that order — and `<proj-flag>` — ` --project <project>` for the project resolved there (never an empty `--project` value).
 
@@ -161,7 +161,7 @@ that agent no longer exists, so such a payload now falls through to `unparseable
 - `--max-phases N` — bounded run: dispatch at most `N` phases this pass, then stop and summarize. Use it to take a roadmap a few phases at a time.
 - `--plan-only` — dry-run the planning half: each dispatch stops after its plan gate, so you get cheap plan vetting without writing any code.
 - `--models <preset>` — run the whole roadmap on one model preset: forwarded unchanged to every `rdm-dispatch-phase` unit, which adds `--preset <preset>` to each of its model resolutions. Absent, nothing is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select.
-- `--max-plan-revise N` — override the orchestrator's **in-run** plan-revise budget, which defaults to **2** (N revise rounds after the original plan, i.e. N + 1 attempts). `0` is legal and means "terminate on the first blocking plan review". Code rework has no flag: the orchestrator goes on while each round makes progress, for at most four fix rounds without a person's decision. The plan-revise budget is distinct from this skill's global step budget (step 4.1, default 50); see [`docs/escalation-protocol.md`](docs/escalation-protocol.md) § Budgets.
+- `--max-plan-revise N` — override the orchestrator's **in-run** plan-revise budget, which defaults to **2** (N revise rounds after the original plan, i.e. N + 1 attempts). `0` is legal and means "terminate on the first blocking plan review". Code rework has no flag: the orchestrator goes on while each round makes progress, for at most four fix rounds without a person's decision. The plan-revise budget is distinct from this skill's global step budget (step 4.1, default 50); see [`docs/specs/lane/escalation.md`](docs/specs/lane/escalation.md) § "Bounds".
 
 ## Recovering a crashed dispatch
 
@@ -174,7 +174,7 @@ Three `Workflow` runs remain in this lane: step 3's `rdm-wf-estimate` pre-pass, 
 - **A cached result can be empty** — if the crashed agent produced nothing before dying, the resume replays that emptiness; check the run's `journal.jsonl` before assuming there is something to recover.
 - **Conservative prefix** — resume replays only the longest unchanged prefix of the call sequence; the first edited-or-new call, and every call after it, run live. Do not plan around a specific savings figure.
 
-See [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "Recovering a crashed run" for the full contract.
+See [`docs/specs/lane/autopilot.md`](docs/specs/lane/autopilot.md) § "After an interruption".
 
 ## Relation to the other lanes
 
@@ -187,4 +187,4 @@ See [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "Recovering a crashe
 - No `Done:` line is ever written here (guardrail 3 above); `rdm-land` marks the item `done` itself, at
   land time, with the landed tip's commit.
 
-See [`docs/autonomous-loop.md`](docs/autonomous-loop.md), [`docs/workflow-schemas.md`](docs/workflow-schemas.md), and [`docs/workflow-vs-prose-boundary.md`](docs/workflow-vs-prose-boundary.md) for the full contract and the reasoning behind this migration.
+See [`docs/specs/lane/autopilot.md`](docs/specs/lane/autopilot.md) for the full contract.

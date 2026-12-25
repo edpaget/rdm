@@ -40,9 +40,6 @@ this is roughly **half** the 19894 (−42 %) the `claude -p` 2×2 measures; a Wo
 default floor is already much leaner than a CLI session's, so the margin is smaller. Quote 8907
 for these call sites.
 
-See `docs/workflow-schemas.md` § "agentType / effort options spike" for the evidence tables and
-the disposition.
-
 Two deliberate choices:
 
 - **No `model:` key.** Every mechanical `agent()` call site already passes
