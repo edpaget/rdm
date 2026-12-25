@@ -77,6 +77,13 @@ pub fn mdd_paired(n: f64, p_d: f64) -> Option<f64> {
     Some(0.5 * (lo + hi))
 }
 
+/// The minimum detectable difference of a comparison whose difference has the
+/// standard error `se`: `(z_{.975} + z_{.80})·se`, at 80% power and two-sided
+/// α = 0.05.
+pub fn mdd_of_se(se: f64) -> f64 {
+    (Z975 + Z80) * se
+}
+
 /// `mdd` when it is estimable: a zero or non-finite MDD comes from a
 /// degenerate input (a single cluster, or no discordance, collapses every
 /// bootstrap resample onto the same Δ) and is `None`, never a threshold.

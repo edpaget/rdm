@@ -17,9 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::corpus::{CorpusItem, to_jsonl};
 use super::dispatch_index::DispatchRecord;
 use super::prompt::default_estimator_lib;
-use super::report::{Figure, round4};
 use super::score::{Side, TargetScore, load_sides, score_target};
-use super::stats::{Aucs, Estimate, StrataStats};
+use super::stats::{Aucs, Estimate, Figure, StrataStats, round4};
 use super::study::{
     CANDIDATES_FILE, Candidate, Place, Role, Split, Study, StudyError, load_candidates,
 };

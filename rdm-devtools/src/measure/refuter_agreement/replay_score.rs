@@ -45,7 +45,7 @@
 use std::collections::BTreeMap;
 
 use super::paired::{
-    Z80, Z975, cluster_resample, estimable_mdd, kish_n_eff, mcnemar_exact, mdd_paired,
+    cluster_resample, estimable_mdd, kish_n_eff, mcnemar_exact, mdd_of_se, mdd_paired,
     percentile_interval, std_dev,
 };
 use super::replay::{
@@ -647,7 +647,7 @@ fn power_tokens(rows: &[&Row], delta: &Estimate) -> Power {
         n_eff: kish_n_eff(&w),
         discordance: None,
         mdd: None,
-        mdd_bootstrap: delta.se.map(|se| (Z975 + Z80) * se),
+        mdd_bootstrap: delta.se.map(mdd_of_se),
         ..Power::default()
     }
     .with_observed(delta.value)
@@ -669,7 +669,7 @@ fn power(rows: &[&Row], delta: &Estimate) -> Power {
         n_eff,
         discordance: disc,
         mdd: disc.and_then(|p| mdd_paired(n_eff, p)),
-        mdd_bootstrap: delta.se.map(|se| (Z975 + Z80) * se),
+        mdd_bootstrap: delta.se.map(mdd_of_se),
         ..Power::default()
     }
     .with_observed(delta.value)

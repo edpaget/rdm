@@ -1,6 +1,7 @@
 //! The statistics of the estimator's evaluation, as pure functions: the AUC of
-//! a rating against rework, its combination over strata, the paired bootstrap
-//! over roadmaps, and the difference that could have been detected.
+//! a rating against rework, its combination over strata, Spearman's rho, the
+//! paired bootstrap over roadmaps, and the difference that could have been
+//! detected.
 //!
 //! `docs/estimator-history-eval.md` § "Statistics" defines them. Nothing here
 //! reads a file or a clock, and every random stream is seeded from the name of
@@ -8,10 +9,11 @@
 
 use std::collections::BTreeMap;
 
-use super::score::{ranks, spearman};
+use serde::{Deserialize, Serialize};
+
 use crate::measure::jsnum::percentile;
 use crate::measure::refuter_agreement::paired::{
-    Z80, Z975, cluster_resample, estimable_mdd, percentile_interval, std_dev,
+    cluster_resample, estimable_mdd, mdd_of_se, percentile_interval, std_dev,
 };
 use crate::measure::scbench::stats::{SplitMix64, keyed_seed};
 
@@ -33,6 +35,51 @@ pub const MIN_DEFINED_PERCENT: usize = 95;
 #[must_use]
 pub fn median_rating(graded: &[f64], repeats: usize) -> Option<f64> {
     (graded.len() * 2 > repeats).then(|| percentile(graded, 0.5))
+}
+
+/// Average (1-based) ranks, ties sharing the mean of their positions.
+fn ranks(xs: &[f64]) -> Vec<f64> {
+    let mut order: Vec<usize> = (0..xs.len()).collect();
+    order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+    let mut out = vec![0.0; xs.len()];
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i;
+        while j + 1 < order.len() && xs[order[j + 1]] == xs[order[i]] {
+            j += 1;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let avg = (i + j) as f64 / 2.0 + 1.0;
+        for &k in &order[i..=j] {
+            out[k] = avg;
+        }
+        i = j + 1;
+    }
+    out
+}
+
+/// Spearman's rho: the Pearson correlation of average ranks (so ties are
+/// handled). `None` when the lengths differ, n < 3, or either side has no
+/// variance.
+#[must_use]
+pub fn spearman(xs: &[f64], ys: &[f64]) -> Option<f64> {
+    if xs.len() != ys.len() || xs.len() < 3 {
+        return None;
+    }
+    let (rx, ry) = (ranks(xs), ranks(ys));
+    #[allow(clippy::cast_precision_loss)]
+    let n = xs.len() as f64;
+    let (mx, my) = (rx.iter().sum::<f64>() / n, ry.iter().sum::<f64>() / n);
+    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+    for (a, b) in rx.iter().zip(&ry) {
+        sxy += (a - mx) * (b - my);
+        sxx += (a - mx) * (a - mx);
+        syy += (b - my) * (b - my);
+    }
+    if sxx == 0.0 || syy == 0.0 {
+        return None;
+    }
+    Some(sxy / (sxx * syy).sqrt())
 }
 
 /// How well the repeated ratings of the same items agree.
@@ -114,6 +161,34 @@ pub struct Estimate {
     pub interval: Option<(f64, f64)>,
     /// The standard deviation of the defined draws.
     pub se: Option<f64>,
+}
+
+/// `x` to four decimals.
+#[must_use]
+pub fn round4(x: f64) -> f64 {
+    // Adding zero turns a negative zero into zero.
+    (x * 10_000.0).round() / 10_000.0 + 0.0
+}
+
+/// A value with its 95% interval, rounded to four decimals.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Figure {
+    /// The value; `null` where it is undefined.
+    pub value: Option<f64>,
+    /// The interval's lower end; `null` where there is no interval.
+    pub low: Option<f64>,
+    /// Its upper end.
+    pub high: Option<f64>,
+}
+
+impl From<Estimate> for Figure {
+    fn from(e: Estimate) -> Self {
+        Self {
+            value: e.value.map(round4),
+            low: e.interval.map(|(low, _)| round4(low)),
+            high: e.interval.map(|(_, high)| round4(high)),
+        }
+    }
 }
 
 /// The AUC of a rating, and in a comparison the baseline's and the difference.
@@ -361,7 +436,7 @@ pub fn score_strata(target: &str, strata: &[Stratum]) -> StrataStats {
 // docs/estimator-history-eval.md#minimum-detectable-effect
 #[must_use]
 pub fn minimum_detectable(se: Option<f64>) -> Option<f64> {
-    estimable_mdd(se.map(|se| (Z975 + Z80) * se))
+    estimable_mdd(se.map(mdd_of_se))
 }
 
 #[cfg(test)]
@@ -624,6 +699,24 @@ mod tests {
         };
         assert_eq!(with(4), [None; 3]);
         assert_eq!(with(3), [Some((1.0, 1.0)); 3]);
+    }
+
+    #[test]
+    fn spearman_known_values() {
+        let up = [1.0, 2.0, 3.0, 4.0, 5.0];
+        assert_eq!(spearman(&up, &[2.0, 4.0, 6.0, 8.0, 10.0]), Some(1.0));
+        assert_eq!(spearman(&up, &[5.0, 4.0, 3.0, 2.0, 1.0]), Some(-1.0));
+        // Hand-computed tie case: x ranks [1.5,1.5,3,4], y ranks [1,2,3,4];
+        // Pearson of those = 4.5 / sqrt(4.5 * 5) = 0.948683...
+        let rho = spearman(&[1.0, 1.0, 2.0, 3.0], &[1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert!((rho - 0.948_683_298).abs() < 1e-6, "{rho}");
+    }
+
+    #[test]
+    fn spearman_is_none_for_tiny_or_constant_inputs() {
+        assert_eq!(spearman(&[1.0, 2.0], &[1.0, 2.0]), None);
+        assert_eq!(spearman(&[1.0, 1.0, 1.0], &[1.0, 2.0, 3.0]), None);
+        assert_eq!(spearman(&[1.0, 2.0, 3.0], &[1.0, 2.0]), None);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Pure scoring: the burden composite, Spearman rank correlation, and the
-//! score of a file of blind ratings against what happened to the items.
+//! Pure scoring: the burden composite, and the score of a file of blind ratings
+//! against what happened to the items.
 //!
 //! Each [`Target`] is scored alone. A stratum is one project in one era, and
 //! items are compared only within one: the models and the review pipeline
@@ -15,7 +15,7 @@ use super::corpus::{CorpusItem, DIFFICULTIES, Outcome, StageOutcome, item_label}
 use super::dispatch_index::DispatchRecord;
 use super::rate::{Rating, load_ratings};
 use super::stats::{
-    Agreement, Aucs, Row, StrataStats, Stratum, agreement, median_rating, score_strata,
+    Agreement, Aucs, Row, StrataStats, Stratum, agreement, median_rating, score_strata, spearman,
 };
 use super::study::{Place, Split, Study, StudyError};
 use super::target::{Target, UNKNOWN_EFFORT, planning_stopped_without_rework};
@@ -54,51 +54,6 @@ pub fn difficulty_ordinal(d: &str) -> Option<u8> {
         .iter()
         .position(|x| *x == d)
         .and_then(|p| u8::try_from(p).ok())
-}
-
-/// Average (1-based) ranks, ties sharing the mean of their positions.
-pub(super) fn ranks(xs: &[f64]) -> Vec<f64> {
-    let mut order: Vec<usize> = (0..xs.len()).collect();
-    order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
-    let mut out = vec![0.0; xs.len()];
-    let mut i = 0;
-    while i < order.len() {
-        let mut j = i;
-        while j + 1 < order.len() && xs[order[j + 1]] == xs[order[i]] {
-            j += 1;
-        }
-        #[allow(clippy::cast_precision_loss)]
-        let avg = (i + j) as f64 / 2.0 + 1.0;
-        for &k in &order[i..=j] {
-            out[k] = avg;
-        }
-        i = j + 1;
-    }
-    out
-}
-
-/// Spearman's rho: the Pearson correlation of average ranks (so ties are
-/// handled). `None` when the lengths differ, n < 3, or either side has no
-/// variance.
-#[must_use]
-pub fn spearman(xs: &[f64], ys: &[f64]) -> Option<f64> {
-    if xs.len() != ys.len() || xs.len() < 3 {
-        return None;
-    }
-    let (rx, ry) = (ranks(xs), ranks(ys));
-    #[allow(clippy::cast_precision_loss)]
-    let n = xs.len() as f64;
-    let (mx, my) = (rx.iter().sum::<f64>() / n, ry.iter().sum::<f64>() / n);
-    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
-    for (a, b) in rx.iter().zip(&ry) {
-        sxy += (a - mx) * (b - my);
-        sxx += (a - mx) * (a - mx);
-        syy += (b - my) * (b - my);
-    }
-    if sxx == 0.0 || syy == 0.0 {
-        return None;
-    }
-    Some(sxy / (sxx * syy).sqrt())
 }
 
 /// The ratings one estimator gave to the items of a study.
@@ -640,23 +595,5 @@ mod tests {
         assert_eq!(difficulty_ordinal("trivial"), Some(0));
         assert_eq!(difficulty_ordinal("hard"), Some(3));
         assert_eq!(difficulty_ordinal("medium"), None);
-    }
-
-    #[test]
-    fn spearman_known_values() {
-        let up = [1.0, 2.0, 3.0, 4.0, 5.0];
-        assert_eq!(spearman(&up, &[2.0, 4.0, 6.0, 8.0, 10.0]), Some(1.0));
-        assert_eq!(spearman(&up, &[5.0, 4.0, 3.0, 2.0, 1.0]), Some(-1.0));
-        // Hand-computed tie case: x ranks [1.5,1.5,3,4], y ranks [1,2,3,4];
-        // Pearson of those = 4.5 / sqrt(4.5 * 5) = 0.948683...
-        let rho = spearman(&[1.0, 1.0, 2.0, 3.0], &[1.0, 2.0, 3.0, 4.0]).unwrap();
-        assert!((rho - 0.948_683_298).abs() < 1e-6, "{rho}");
-    }
-
-    #[test]
-    fn spearman_is_none_for_tiny_or_constant_inputs() {
-        assert_eq!(spearman(&[1.0, 2.0], &[1.0, 2.0]), None);
-        assert_eq!(spearman(&[1.0, 1.0, 1.0], &[1.0, 2.0, 3.0]), None);
-        assert_eq!(spearman(&[1.0, 2.0, 3.0], &[1.0, 2.0]), None);
     }
 }

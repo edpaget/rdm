@@ -7,44 +7,16 @@
 
 use std::fmt::Write as _;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::holdout::{Check, Condition, Decision, Ruling, Sealed};
 use super::score::{Coverage, EffortScore, Scored, Side, SizeScore, TargetScore};
-use super::stats::{Agreement, Aucs, Estimate};
+use super::stats::{Agreement, Aucs, Figure, round4};
 use super::study::Role;
 use super::target::Target;
 
 /// The `instrument` value of a score report.
 pub const INSTRUMENT: &str = "rdm-measure estimate-eval score";
-
-/// `x` to four decimals.
-#[must_use]
-pub fn round4(x: f64) -> f64 {
-    // Adding zero turns a negative zero into zero.
-    (x * 10_000.0).round() / 10_000.0 + 0.0
-}
-
-/// A value with its 95% interval, rounded to four decimals.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Figure {
-    /// The value; `null` where it is undefined.
-    pub value: Option<f64>,
-    /// The interval's lower end; `null` where there is no interval.
-    pub low: Option<f64>,
-    /// Its upper end.
-    pub high: Option<f64>,
-}
-
-impl From<Estimate> for Figure {
-    fn from(e: Estimate) -> Self {
-        Self {
-            value: e.value.map(round4),
-            low: e.interval.map(|(low, _)| round4(low)),
-            high: e.interval.map(|(_, high)| round4(high)),
-        }
-    }
-}
 
 /// Who rated.
 #[derive(Debug, Clone, Serialize)]
