@@ -16,9 +16,25 @@ target/debug/rdm-measure archive-transcripts --to ~/rdm-transcript-archive \
   --exclude-project-slug "$EXCLUDE"
 ```
 
-A project's slug is its directory with every character but ASCII letters and digits replaced by `-`. The flag matches the start of a slug, so it leaves out the project's worktrees too. It also leaves out a run started elsewhere whose recorded source is that project.
+A project's slug is its directory with every character but ASCII letters and digits replaced by `-`. The flag matches the start of a slug, so it leaves out the project's worktrees too. It also leaves out every session with a run that was started elsewhere and whose recorded source is that project.
 
-The archive only grows. Running the command again adds what is new and changes nothing that is there.
+Run the command again whenever you like. It adds what is new and deletes nothing, so the archive keeps what Claude Code has dropped. It replaces an archived file only when the source has grown: it has to begin with exactly the archived bytes, and go on after them. So the transcripts of a session that was still running are brought up to date. The record of a workflow run that was still going (`wf_*.json`) is not, because Claude Code rewrites it.
+
+A line on stderr counts what was done:
+
+| Count | Holds |
+|---|---|
+| `sessionsNew`, `sessionsPresent` | Sessions that were not in the archive before, and those that were |
+| `filesCopied` | New files |
+| `filesUpdated` | Files replaced because the source had grown |
+| `kept` | Files left as they were |
+| `keptDiffering` | Those of them whose size is not that of the source |
+| `excludedProjects`, `excludedSessions` | What `--exclude-project-slug` left out |
+| `skippedSymlinks` | Symbolic links, which are not followed |
+
+`--all-sessions` also archives the sessions without a workflow run, which the corpus does not need. Then `--exclude-project-slug` leaves out such a session too when its transcript shows that it worked in a directory of that project.
+
+**Who can read the archive.** A transcript holds whatever its session read. On Unix only you can read what the command writes: a file gets the mode 0600, also when it is replaced, and a directory that the command creates gets 0700. Everything else keeps its mode. To close an archive that an older version or another program filled, run `chmod -R go-rwx ~/rdm-transcript-archive` once.
 
 ## 2. Mine the corpus
 

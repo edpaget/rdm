@@ -122,7 +122,7 @@ they are written later.
 Claude Code deletes its local transcripts after `cleanupPeriodDays` (30 by
 default), and they are the only record of what a dispatch cost by role.
 `archive-transcripts` copies every session into an archive and never deletes
-one; [its document](bench/refuter-precision-corpus.md) says what it does with
+one; [its document](guides/refuter-benchmark.md#1-archive-the-transcripts) says what it does with
 a file it already holds. `index-dispatch` then writes what each dispatch unit
 cost. Both commands are under
 [Reproducing the figures](#reproducing-the-figures).
@@ -156,7 +156,7 @@ A unit is identified by its project, run id, unit and attempt. What a session
 spent belongs to it when the run names that session and the spend falls in the
 unit's `[started, ended)` window: an agent by the main-transcript line that
 launched or returned it, the main session request by request. This is the rule
-of [`rdm cost report`](run-accounting.md#cost-report-joining-runs-to-spend),
+of [`rdm cost report`](specs/lane/roadmap-costs.md#joining-runs-to-spend),
 applied to the runs of tasks as well. No label takes part in it.
 
 A rater is the exception, because it runs before the unit starts. It is matched

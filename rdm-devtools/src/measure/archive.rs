@@ -243,7 +243,7 @@ fn create_partial(dest: &Path) -> Result<(PathBuf, fs::File), String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(err_at("cannot remove stale", &partial, &e)),
     }
-    // docs/bench/refuter-precision-corpus.md#who-can-read-the-archive: the
+    // docs/guides/refuter-benchmark.md#1-archive-the-transcripts: the
     // staged file becomes the archived one, so its mode is set as it is
     // created, before it holds anything.
     let file = create_private_file(&partial).map_err(|e| err_at("cannot create", &partial, &e))?;
@@ -301,8 +301,8 @@ fn archive_file(src: &Path, dest: &Path, summary: &mut ArchiveSummary) -> Result
     };
     match fs::symlink_metadata(dest) {
         Ok(m) => {
-            // docs/bench/refuter-precision-corpus.md#procedure: a grown source
-            // replaces the archived file. Its length only makes it a
+            // docs/guides/refuter-benchmark.md#1-archive-the-transcripts:
+            // a grown source replaces the archived file. Its length only makes it a
             // candidate; the bytes, compared as they are copied, decide.
             let grown = m.is_file() && m.len() < src_meta.len();
             if grown && extend_archived(src, &src_meta, dest)? {
@@ -408,8 +408,8 @@ pub fn archive(opts: &ArchiveOptions) -> Result<ArchiveSummary, String> {
         }
         let main_name = format!("{}.jsonl", session.session_id);
         let main = from.join(&session.project_slug).join(&main_name);
-        // docs/bench/refuter-precision-corpus.md#exclusion: a run names the
-        // checkout it read; without a run, only the lines' `cwd` tells.
+        // docs/guides/refuter-benchmark.md#1-archive-the-transcripts: a run
+        // names the checkout it read; without a run, only the lines' `cwd` tells.
         let excluded = if filter.exclude.is_empty() {
             false
         } else if runs.is_empty() {
