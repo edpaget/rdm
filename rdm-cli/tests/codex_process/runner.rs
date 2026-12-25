@@ -108,7 +108,12 @@ impl Fixture {
             Self::git(&root, &plans, &["commit", "-qam", "test: codex profile"])?;
         }
         let mut expected = BTreeMap::new();
-        for step in ["review-find", "review-verify", "review-consolidate", "plan"] {
+        for step in [
+            "review-find",
+            "review-verify",
+            "review-consolidate",
+            "estimate",
+        ] {
             let text = Self::rdm(
                 &root,
                 &plans,
@@ -472,8 +477,8 @@ fn starts<'a>(events: &'a [Event], role: Option<&str>) -> Vec<&'a Event> {
         .collect()
 }
 
-fn call_of(run: &RuntimeRun, pid: u32) -> Result<&Call, Failure> {
-    run.calls
+fn call_of(calls: &[Call], pid: u32) -> Result<&Call, Failure> {
+    calls
         .iter()
         .find(|c| c.pid == pid)
         .ok_or_else(|| Failure::Infra(format!("no recorded call for pid {pid}")))
@@ -481,13 +486,14 @@ fn call_of(run: &RuntimeRun, pid: u32) -> Result<&Call, Failure> {
 
 /// Each judgment ran at exactly the model and effort core resolves for its
 /// role: finders at `review-find`, the refuter at `review-verify`, the
-/// consolidator at `review-consolidate`.
-pub fn check_models(fx: &Fixture, run: &RuntimeRun) -> Outcome {
-    for start in starts(&run.events, None) {
-        let call = call_of(run, start.pid)?;
+/// consolidator at `review-consolidate`, the estimator at `estimate`.
+pub fn check_models(fx: &Fixture, events: &[Event], calls: &[Call]) -> Outcome {
+    for start in starts(events, None) {
+        let call = call_of(calls, start.pid)?;
         let step = match start.role.as_str() {
             "refuter" => "review-verify",
             "consolidator" => "review-consolidate",
+            "estimator" => "estimate",
             _ => "review-find",
         };
         let profile = &fx.expected[step];
@@ -573,9 +579,9 @@ pub fn check_review(fx: &Fixture, run: &RuntimeRun, operation: &str) -> Outcome 
         "every finder must finish before the first refuter starts: {:?}",
         run.events
     );
-    check_models(fx, run)?;
+    check_models(fx, &run.events, &run.calls)?;
     for start in &all {
-        let call = call_of(run, start.pid)?;
+        let call = call_of(&run.calls, start.pid)?;
         // Only a code review's refuter runs anything (see `check_worktree_use`).
         let executes = operation == "code-review" && start.role == "refuter";
         check_eq!(
@@ -651,7 +657,7 @@ fn review_runner_takes_finder_effort_from_the_codex_profile(operation: &str) {
     let finders = starts(&run.events, Some("finder"));
     assert!(!finders.is_empty());
     for start in finders {
-        let call = call_of(&run, start.pid).unwrap_or_else(|f| panic!("{f}"));
+        let call = call_of(&run.calls, start.pid).unwrap_or_else(|f| panic!("{f}"));
         assert!(
             call.configs().contains(&"model_reasoning_effort=\"low\""),
             "{:?}",
@@ -889,6 +895,7 @@ fn check_preview(fx: &Fixture, run: &PreviewRun) -> Outcome {
     stems.sort_unstable();
     stems.dedup();
     check_eq!(stems.len(), 5, "five distinct targets: {stems:?}");
+    check_models(fx, &run.events, &run.calls)?;
     for call in &run.calls {
         let descendant = call
             .descendant

@@ -44,7 +44,7 @@ The rest depends on [the operation](#targets). A key that the runtime does not k
 
 ## Models
 
-Each agent has the [profile](model-profiles.md) that `rdm model resolve <step> --host codex` prints. An estimate uses the step `plan`.
+Each agent has the [profile](model-profiles.md) that `rdm model resolve <step> --host codex` prints. An estimate uses the step `estimate`.
 
 - `tier` is the tier to ask for. That of the phase in `item` comes first.
 - `host` can list the models and efforts that may be used: `{"capabilities": {"gpt-6-sol": ["high"]}}`. Any other combination is then refused.

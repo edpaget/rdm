@@ -631,7 +631,7 @@ fn judgment_preaborted_signal_creates_no_child_evidence() {
     let fixture = Fixture::new();
     let mut context = fixture.ctx();
     context["record"] = json!({"$callback":"record"});
-    let error=bridge::invoke_request(json!({"module":bridge::repository().join(RUNTIME),"export":"createJudgmentAgent","args":[context,{"plan":{"model":"gpt-6-astra","effort":"medium"}},{"signal":{"$builtin":"abortedSignal"}}],"callArgs":["Rate fixture",{"agentType":"estimator","label":"estimate:rate:fixture","schema":{"type":"object","additionalProperties":false,"properties":{},"required":[]}}]}),|_,_|panic!("preaborted call must not record agent-started")).unwrap_err();
+    let error=bridge::invoke_request(json!({"module":bridge::repository().join(RUNTIME),"export":"createJudgmentAgent","args":[context,{"estimate":{"model":"gpt-6-astra","effort":"medium"}},{"signal":{"$builtin":"abortedSignal"}}],"callArgs":["Rate fixture",{"agentType":"estimator","label":"estimate:rate:fixture","schema":{"type":"object","additionalProperties":false,"properties":{},"required":[]}}]}),|_,_|panic!("preaborted call must not record agent-started")).unwrap_err();
     assert!(
         error.contains("cancel") || error.contains("abort"),
         "{error}"
@@ -857,7 +857,7 @@ fn judgment_process_receives_selected_plan_and_session_identity() {
     let mut ctx = fixture.ctx();
     ctx["identity"]["planRoot"] = json!(fixture.root.join("plan"));
     ctx["session"] = json!("owned-session");
-    let error=bridge::invoke_request(json!({"module":bridge::repository().join(RUNTIME),"export":"createJudgmentAgent","args":[ctx,{"plan":{"model":"gpt-6-astra","effort":"medium"}},{}],"callArgs":["Rate fixture",{"agentType":"estimator","label":"estimate:rate:fixture","schema":{"type":"object","additionalProperties":false,"properties":{},"required":[]}}],"env":{"PATH":format!("{}:{}",fixture.root.display(),std::env::var("PATH").unwrap()),"RDM_ROOT":"/wrong-root","RDM_PROJECT":"wrong-project","RDM_SESSION":"wrong-session","RDM_BIN":"wrong-binary","RDM_EXTRA":"must-remove"}}),|_,_|panic!()).unwrap_err();
+    let error=bridge::invoke_request(json!({"module":bridge::repository().join(RUNTIME),"export":"createJudgmentAgent","args":[ctx,{"estimate":{"model":"gpt-6-astra","effort":"medium"}},{}],"callArgs":["Rate fixture",{"agentType":"estimator","label":"estimate:rate:fixture","schema":{"type":"object","additionalProperties":false,"properties":{},"required":[]}}],"env":{"PATH":format!("{}:{}",fixture.root.display(),std::env::var("PATH").unwrap()),"RDM_ROOT":"/wrong-root","RDM_PROJECT":"wrong-project","RDM_SESSION":"wrong-session","RDM_BIN":"wrong-binary","RDM_EXTRA":"must-remove"}}),|_,_|panic!()).unwrap_err();
     assert!(error.contains("exit 99"), "{error}");
     let env = fs::read_to_string(fixture.root.join("captured-env")).unwrap();
     assert!(

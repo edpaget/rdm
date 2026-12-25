@@ -71,7 +71,8 @@ export function createJudgmentAgent(ctx, models, spec) {
     const label = opts.label ?? '';
     const role = opts.agentType ?? (label.startsWith('find:') ? 'finder' : label.startsWith('refute:') ? 'refuter' : label.startsWith('consolidate:') ? 'consolidator' : undefined);
     if (!['finder','refuter','consolidator','estimator'].includes(role)) throw new Error('Unsupported judgment role');
-    const step = role === 'finder' ? 'review-find' : role === 'refuter' ? 'review-verify' : role === 'consolidator' ? 'review-consolidate' : 'plan';
+    // Implements docs/specs/lane/codex-runtime.md#models: the dispatch step whose profile each role runs on.
+    const step = role === 'finder' ? 'review-find' : role === 'refuter' ? 'review-verify' : role === 'consolidator' ? 'review-consolidate' : 'estimate';
     const binding = models[step];
     if (!binding) throw new Error(`Missing model configuration for ${step}`);
     const executes = opts.worktree !== undefined;
@@ -275,7 +276,7 @@ export async function runRuntime(spec) {
     const item=spec.operation==='code-review' && spec.item ? await readItem(ctx,spec.item) : null;
     const tier=item?.model ?? spec.tier;
     if (tier !== undefined && !tiers.includes(tier)) throw new Error('Invalid core tier hint');
-    const models=await resolveModels(ctx,spec.host,spec.operation==='estimate'?['plan']:['review-find','review-verify','review-consolidate'],tier);
+    const models=await resolveModels(ctx,spec.host,spec.operation==='estimate'?['estimate']:['review-find','review-verify','review-consolidate'],tier);
     const rawAgent=createJudgmentAgent(ctx,models,{...spec,signal});
     // Every canonical parallel boundary shares the configured bound. Estimate uses
     // its own Promise.all, so the agent itself also uses this FIFO semaphore.
