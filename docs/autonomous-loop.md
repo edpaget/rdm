@@ -24,8 +24,9 @@ generated skills:
 rdm agent-config claude --skills --project <proj> --out .
 ```
 
-pi does not get `rdm-autopilot` and `rdm-dispatch-phase`, because it cannot run
-them yet (see [pi support](./pi-support.md)).
+pi gets `rdm-dispatch-phase`, for one phase or task at a time, but not
+`rdm-autopilot`, which is not written for it yet (see
+[pi support](./pi-support.md)).
 
 It is invoked with a **required roadmap slug** (from `$ARGUMENTS`), optionally
 followed by flags. The loop never roams to another roadmap — choosing *which*

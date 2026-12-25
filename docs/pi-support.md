@@ -2,11 +2,12 @@
 
 With `rdm agent-config pi --skills`, the
 [pi coding agent](https://github.com/earendil-works/pi) can write roadmaps,
-review plans and code, estimate phases, act on document reviews and land
-reviewed work, with any model that pi offers. The model can also be another
-agent, such as Claude Code, connected over the Agent Client Protocol (ACP).
+take a phase or a task from its plan to `reviewed`, review plans and code,
+estimate phases, act on document reviews and land reviewed work, with any model
+that pi offers. The model can also be another agent, such as Claude Code,
+connected over the Agent Client Protocol (ACP).
 
-pi cannot implement a phase or task with rdm's skills yet.
+pi cannot drive a whole roadmap by itself yet, one phase after another.
 
 ## Installing
 
@@ -19,9 +20,9 @@ rdm agent-config pi --skills --user                            # all projects, i
 
 Each writes:
 
-- **Six skills:** `rdm-roadmap`, `rdm-plan-review`, `rdm-review`,
-  `rdm-estimate`, `rdm-revise` and `rdm-land`. Start one with
-  `/skill:rdm-review`, for example, or ask for what it does.
+- **Eight skills:** `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`,
+  `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`.
+  Start one with `/skill:rdm-do`, for example, or ask for what it does.
 - **An extension**, in `extensions/rdm/`, with three tools:
   - `Workflow` runs rdm's workflow scripts, the same files that Claude Code runs,
     and starts each of their agents as a `pi` process of its own.
@@ -39,22 +40,18 @@ warns that each skill exists twice. If another extension of yours has a tool
 called `Workflow`, `Agent` or `Skill`, pi does not start and names the two
 extensions: remove one of them.
 
-**Five skills are withheld** because pi cannot run them: `rdm-do`,
-`rdm-dispatch-phase`, `rdm-autopilot`, `rdm-backlog` and `rdm-document`. Older
-versions of rdm did install them. The command names those it finds but leaves
-them alone, because you may have edited them. pi still offers them until you
-delete them.
+**Three skills are withheld** because pi cannot run them: `rdm-autopilot`,
+`rdm-backlog` and `rdm-document`. Older versions of rdm did install them. The
+command names those it finds but leaves them alone, because you may have edited
+them. pi still offers them until you delete them.
 
 ### Skills for Codex
 
 pi also reads `.agents/skills`, where rdm installs its skills for Codex. For a
-skill that both installations have, such as `rdm-revise`, the extension makes
-sure that pi's copy runs: when you type `/skill:rdm-revise`, when the model uses
-`Skill`, and in the list of skills that the model sees. A version of your own in
-the project's `.pi/skills` comes before both.
-
-A skill that only Codex has stays as it is, and pi offers it. Such a skill is
-`rdm-do`, which is not written for pi.
+skill that both installations have, such as `rdm-do`, the extension makes sure
+that pi's copy runs: when you type `/skill:rdm-do`, when the model uses `Skill`,
+and in the list of skills that the model sees. A version of your own in the
+project's `.pi/skills` comes before both.
 
 ### Trust
 
@@ -146,6 +143,54 @@ rdm treats a model specially when its provider is called `acp`, the name under
 which pi-acp-provider registers: the agent behind it, such as Claude Code, reads
 the project's instruction files itself, so pi does not send them a second time.
 An ACP agent under another provider name gets them twice.
+
+## Doing one phase or task
+
+```
+/skill:rdm-do <roadmap> <phase>
+/skill:rdm-do --task <task>
+```
+
+Your session leads the work. It starts one agent that writes a plan, and after
+the plan is approved another one that implements it, in the worktree of the
+roadmap or the task. Then it runs the project's checks, has the change reviewed,
+has confirmed defects fixed, and marks the item `reviewed`. It does not touch
+`main`: `/skill:rdm-land` does that when you ask for it. The plan, the reviews
+and what became of each comment are in the plan repo.
+
+**You approve the plan.** pi prints the commands for that and ends its reply. Run
+them in another terminal, or in pi with `!` in front, then tell pi to go on. You
+can also ask for changes there. Then pi has the plan revised and asks you again.
+pi also asks before it records what it did about the comments of a code review.
+While it waits for you, the item keeps its status, and you can end the session. To
+go on in a new one, give the same command again: it finds the plan and continues
+from there. With `pi -p`, each such wait ends the run.
+
+**With `--auto`, nobody is asked.** The plan is reviewed by agents instead, and
+pi works on until the item is `reviewed` or it cannot go on:
+
+```bash
+pi -p --approve "/skill:rdm-do <roadmap> <phase> --auto"
+```
+
+**When pi cannot go on, it parks the item** in either mode: it sets it to
+`blocked` with the reason. That happens, for example, when
+
+- the plan contradicts the intent of the roadmap, or is still not approved after
+  two revisions,
+- the project's checks fail in the same way after a fix, or no command for them is
+  known,
+- a reviewer's claim could not be checked, or a serious defect is still there
+  after four rounds of fixes,
+- pi does not offer the model, or an agent failed for a reason that another
+  attempt does not remove,
+- the plan repo requires approved reviews for `reviewed`, and one is missing.
+
+`rdm review blocked` lists what is parked, with the reasons. When you have dealt
+with one, start the item again with the same command.
+
+In both modes, pi asks nothing before it runs a command (see
+[No sandbox](#no-sandbox)).
 
 ## Time limits
 

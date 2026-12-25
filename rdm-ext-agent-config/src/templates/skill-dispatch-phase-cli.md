@@ -1,7 +1,7 @@
 ---
 name: rdm-dispatch-phase
 description: Drive one rdm phase or task end-to-end from the main session — plan, review the plan, implement, verify, code-review, triage every comment with a reasoned reply, then write the gated terminal status — leaving a persisted plan-and-review trail
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Glob
@@ -13,9 +13,11 @@ allowed-tools:
   - Skill
   - EnterPlanMode
   - ExitPlanMode
----
+{{/}}---
 
-Drive **one** rdm phase (or task) from its plan to a gated `reviewed`, and leave behind the trail
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-dispatch-phase`, or the `args` given to `Skill`. It stands below the skill.
+
+{{/}}Drive **one** rdm phase (or task) from its plan to a gated `reviewed`, and leave behind the trail
 that explains why it ended where it did: an approved `plan/<slug>`, a persisted plan review, a
 persisted `change/<sha>` review, and one `addressed`/`wont-fix` resolution — each with a reasoned
 reply — for every comment on it. That trail is the archeology. A Workflow journal lives outside the
@@ -24,13 +26,17 @@ the same commands the orchestrator does.
 
 ## How this skill must be entered
 
-**You MUST be running this in the session that loaded it with the `Skill` tool** — the main session,
+{{claude}}**You MUST be running this in the session that loaded it with the `Skill` tool** — the main session,
 which still holds `Workflow`. **You MUST NOT dispatch this skill to an `Agent` subagent.** An
 `Agent`-spawned subagent has no `Workflow` tool at all (it is absent from both its loaded and its
 deferred tool lists, so the call cannot even be formed), and the same-named Skill route inside a
 subagent returns only a shim carrying an unsatisfiable `Invoke: Workflow(...)` directive. The two
 review-engine calls below can therefore only be made by a session that already holds the tool.
-
+{{/}}{{pi}}**You MUST be running this in the session the user started.** Its `Workflow` and `Agent` tools come from
+rdm's pi extension, which is installed with this skill. **You MUST NOT** hand this skill to a subagent that
+you start with `Agent`: a subagent has neither tool, so it could not make the two review-engine calls below.
+If this session has no `Workflow` tool, the extension is not loaded: say so and stop.
+{{/}}
 ### Delegation boundary — fixed, not a preference
 
 | Role | Where it runs | Why |
@@ -41,7 +47,7 @@ review-engine calls below can therefore only be made by a session that already h
 | Rework implementer | dispatched `Agent` subagent | fixes triaged comments on the resolved `implement-rework` profile; makes no Workflow call |
 | Plan review | **this session**, `Workflow` | needs the `Workflow` tool |
 | Code review | **this session**, `Workflow` | needs the `Workflow` tool |
-| Verification, triage, every status write, every gate read | **this session**, `Bash` | judgment, and the tool is already here |
+| Verification, triage, every status write, every gate read | **this session**, {{claude}}`Bash`{{/}}{{pi}}`bash`{{/}} | judgment, and the tool is already here |
 
 **You MUST NOT** collapse the planner, the implementer, the plan reviser or the rework implementer
 into your own context ("inline-collapse"): a planner that also reviews its own plan, an implementer
@@ -49,17 +55,26 @@ that also decides whether its diff is acceptable, or a reviser running on this s
 instead of its resolved profile, provides no independent check and no escalation at all. **You MUST NOT** delegate a Workflow call, a gate
 read, or a status write to a subagent.
 
-`Agent` dispatch is **fire-and-forget**: the call returns a background-launch acknowledgement and
+{{claude}}`Agent` dispatch is **fire-and-forget**: the call returns a background-launch acknowledgement and
 the child's result arrives as a later notification. Every dispatch step below MUST drive its
 subagent forward on each notification until it converges — never assume the call blocked.
+{{/}}{{pi}}`Agent` **waits** for the subagent to end and returns its final message. That can take hours, and there is
+no time limit. Set `timeout_minutes` only when the user asked for a limit.
 
+**When a call of `Agent` fails**, its message names the cause. The subagent may have done part of its work, so
+look at what it left: the commits and the uncommitted files in the checkout, and the records in the plan repo.
+When the cause was passing, such as a network error or an overloaded model provider, start the subagent
+**once** more and tell it what is there already. Otherwise, and when that call fails too, park `blocked` with
+the message as the reason, tagged `[plan]` or `[code]` by the stage the run is in, as "Reasons and replies
+are data" says.
+{{/}}
 ## Contract
 
 **Input** (`$ARGUMENTS`):
 
 - `<roadmap-slug> <phase>` (stem or number) — phase mode; or `--task <slug>` — task mode.
 - `--interactive` — the human-in-the-loop mode `rdm-do` (without `--auto`) selects. It changes
-  exactly three things, named in step 6, step 7 and step 13 (see "Interactive mode"). Nothing else.
+  {{claude}}exactly three things, named in step 6, step 7 and step 13 (see "Interactive mode"). Nothing else.{{/}}{{pi}}what "Interactive mode" lists, and nothing else.{{/}}
 - `--plan-only` — stop after the plan is approved. Stamps nothing, implements nothing, writes no
   status, records no change review.
 - `--max-plan-revise N` (default 2). `0` is legal and distinct from unset: terminate on the first plan
@@ -68,10 +83,10 @@ subagent forward on each notification until it converges — never assume the ca
   without a person's decision (steps 11 to 14).
 - `--models <preset>` — optional. The name of a model preset for this run. When given, every
   `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and
-  `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the
+  `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show{{pi}} --host pi{{/}}` for the
   selectable names). The name is passed through verbatim and never interpreted here; an unknown name
   fails at the first resolve with rdm's own error.
-- `--run <id>` — optional. The id of an open run record, passed by the autopilot driver. With it, this
+- `--run <id>` — optional. The id of an open run record, {{claude}}passed by the autopilot driver{{/}}{{pi}}given by a driver{{/}}. With it, this
   unit writes its `unit-start`/`unit-end` entries into that record and never opens or closes a run of
   its own. Without it (standalone, or entered through the do shim), this unit opens a single-unit run in
   step 1 and closes it in its final step.
@@ -93,8 +108,8 @@ Resolve once, in step 1, and use everywhere after:
 - `<item>` — `phase/<roadmap>/<stem>` or `task/<slug>`. Every `--on`/`--implements` ref uses this
   exact string.
 
-**Output** — your final message is this object, the shape `rdm-autopilot`'s advance/park handling
-reads:
+**Output** — your final message is this object{{claude}}, the shape `rdm-autopilot`'s advance/park handling
+reads{{/}}:
 
 ```json
 {
@@ -119,7 +134,7 @@ no trailer is written by anyone in this flow.
 
 Keep these for the whole run: `identity` (the pinned checkout: `repository`, `path`, `branch`,
 `base`, `head`), `profiles` (`plan`, `implement`, `reviewFind`, `reviewVerify`, `reviewConsolidate`,
-`reviewFindCross` — possibly unset — each a `{model, effort, provider, agent}` record resolved in
+`reviewFindCross` — possibly unset — each a `{model, effort, provider{{claude}}, agent{{/}}}` record resolved in
 step 4; the escalating `plan-revise` and `implement-rework` profiles are instead resolved afresh
 before each round, in steps 7 and 13), `planId` plus any
 superseded predecessors, `reviewIds` (**additive** — a rework pass keeps resolving comments on the
@@ -211,7 +226,11 @@ that is still `submitted` and holds open comments is **not** one: that is the no
 plan approval (step 7) and the terminal write, and step 15 resolves those comments. It never sends a
 resumed run to triage.
 
-- An open review **of the change**, and a plan that supersedes the one it implements → resume step 13's
+{{pi}}**A new session runs steps 3 and 4 first, whichever of these cases holds.** The steps named below use the
+checkout and the profiles that step 4 records, and only this session's own step 4 has recorded them. Both
+steps can be repeated: they find the existing worktree and pin it again.
+
+{{/}}- An open review **of the change**, and a plan that supersedes the one it implements → resume step 13's
   re-plan route: at that plan's review while it is not `approved`, at its implementation when it is and no
   commit was made after the review's head, and at resolving the comments otherwise.
 - Otherwise, an `approved` plan for `<item>` **and** an open review **in that set** → **resume at triage (step
@@ -231,7 +250,9 @@ resumed run to triage.
   implementer dispatch, and recording a start now would wrongly exclude commits already made. `review
   source` falls back to the merge-base for such an item if it never got a recorded `started_head`,
   which is safe (wider, not narrower).
-- Nothing → continue to step 3.
+{{pi}}- Under `--interactive`, a plan for `<item>` that is `draft` or `changes-requested` → go on with that plan at
+  **step 7**. It waits for its approval or for a revise. Do not write a second plan.
+{{/}}- Nothing → continue to step 3.
 
 This is what makes a parked run resumable from the plan repo alone, with no session context.
 
@@ -296,19 +317,19 @@ comes from. Do not issue a second one.
 
 ```bash
 # T non-empty (phase mode with a recorded tier):
-<rdmBin> model resolve plan --tier <T><preset-flag> --format json
-<rdmBin> model resolve implement --tier <T><preset-flag> --format json
+<rdmBin> model resolve plan{{pi}} --host pi{{/}} --tier <T><preset-flag> --format json
+<rdmBin> model resolve implement{{pi}} --host pi{{/}} --tier <T><preset-flag> --format json
 # T empty/missing, or task mode (a task carries no tier at all):
-<rdmBin> model resolve plan<preset-flag> --format json
-<rdmBin> model resolve implement<preset-flag> --format json
+<rdmBin> model resolve plan{{pi}} --host pi{{/}}<preset-flag> --format json
+<rdmBin> model resolve implement{{pi}} --host pi{{/}}<preset-flag> --format json
 ```
 
-Each prints `{"step", "host", "preset", "tier", "model", "effort", "provider", "agent"}`. Record
-the two results as `profiles.plan` / `profiles.implement` — each a `{model, effort, provider,
-agent}` record, read from the one JSON call (never a second text call). `provider` may be null.
+Each prints `{"step", "host", "preset", "tier", "model", "effort", "provider"{{claude}}, "agent"{{/}}}`. Record
+the two results as `profiles.plan` / `profiles.implement` — each a `{model, effort, provider{{claude}},
+agent{{/}}}` record, read from the one JSON call (never a second text call). `provider` may be null.
 
 **The dispatch rule** — how a resolved profile reaches an `Agent`-dispatched role: the planner (step
-5), the plan reviser (step 7), the implementer (step 10) and the rework implementer (step 13). The
+5), the plan reviser (step 7), the implementer (step 10) and the rework implementer (step 13). {{claude}}The
 `Agent` tool's `model` parameter carries only an alias model (`opus`, `sonnet`, `haiku`, `fable`)
 and has no effort parameter; a custom agent definition's `model:` and `effort:` frontmatter carry
 any id and any effort. The profile's `agent` field names the definition to dispatch through, and
@@ -336,7 +357,19 @@ type … not found" (for example, a session that started before the agent defini
 — Claude Code only watches agent directories that existed at session start), re-dispatch that one
 role as `general-purpose` with the model only, and **name the effort gap in the run report** — never
 silently. That fallback still runs the resolved model.
+{{/}}{{pi}}The
+`Agent` tool takes the profile's `model` and `effort` as they were printed, and the pinned checkout as `cwd`:
 
+```js
+Agent({ description: '<role>', prompt: '<the brief>', cwd: '<identity.path>',
+        model: '<profile.model>', effort: '<profile.effort>' })
+```
+
+The subagent knows only what the brief says. When pi does not offer the model, or the model does not have the
+effort, the call fails before anything has started: park `blocked` with that message, tagged `[plan]` or
+`[code]` by the stage the run is in. **Never** pick another model or effort: that would silently run a
+different one.
+{{/}}
 Then read what this session — and only this session — can supply. **The plan-review engine reads
 nothing:** every reviewer fetches the document it needs from the command its prompt names. What is
 left to gather is the four judgment-site profiles, which are yours to resolve, the list of rules a
@@ -344,10 +377,10 @@ plan is judged by, and the wont-fix corpus, which no document records.
 
 ```bash
 <rdmBin> roadmap show <slug><proj-flag> --format json    # for STEP 5's planner — SKIP in task mode
-<rdmBin> model resolve review-find<preset-flag> --format json
-<rdmBin> model resolve review-verify --item-tier <T><preset-flag> --format json   # T empty/missing, or task mode: no --item-tier
-<rdmBin> model resolve review-consolidate<preset-flag> --format json
-<rdmBin> model resolve review-find-cross<preset-flag> --format json
+<rdmBin> model resolve review-find{{pi}} --host pi{{/}}<preset-flag> --format json
+<rdmBin> model resolve review-verify{{pi}} --host pi{{/}} --item-tier <T><preset-flag> --format json   # T empty/missing, or task mode: no --item-tier
+<rdmBin> model resolve review-consolidate{{pi}} --host pi{{/}}<preset-flag> --format json
+<rdmBin> model resolve review-find-cross{{pi}} --host pi{{/}}<preset-flag> --format json
 cd <identity.path> && <rdmBin> guidance list --stage plan --at <identity.base><proj-flag> --format json   # the rules a plan is judged by
 <rdmBin> task list --tag plan-review --status wont-fix<proj-flag> --format json   # record each result's `title`
 ```
@@ -375,7 +408,7 @@ unset `review-find-cross` reports `"model": null`, which means the cross-provide
   `--limit 20` and its JSON carries no `body` field.
 
 **Self-check before proceeding:** state the pinned `path`, `branch`, `head`, the two resolved
-`profiles.plan` / `profiles.implement` (model, effort and `agent` each), the three resolved
+`profiles.plan` / `profiles.implement` ({{claude}}model, effort and `agent`{{/}}{{pi}}model and effort{{/}} each), the three resolved
 `profiles.reviewFind` / `profiles.reviewVerify` / `profiles.reviewConsolidate` (model and effort
 each), `profiles.reviewFindCross` (model and effort, or "unset") and the selected preset (the `--models`
 value, or `none — env/config`), and confirm you captured the item's `body`, the roadmap `body` (phase
@@ -414,8 +447,8 @@ a fresh pass, otherwise a later one, or step 16's closing commit. They are best-
 ### 5. Dispatch the planner subagent
 
 **Declare** that you are dispatching the planner on `profiles.plan`, then dispatch **one** `Agent`
-subagent on `profiles.plan` by the dispatch rule (step 4), which sets its `subagent_type` and
-whether a per-call `model` is passed, and:
+subagent on `profiles.plan` by the dispatch rule (step 4), which sets its {{claude}}`subagent_type` and
+whether a per-call `model` is passed{{/}}{{pi}}`model`, `effort` and `cwd`{{/}}, and:
 
 - the item body (`phase show`/`task show`) and the parent roadmap's `## Intent` section verbatim;
 - the pinned `identity.path` as its working directory;
@@ -442,7 +475,8 @@ whether a per-call `model` is passed, and:
   implementing the item, and a stale second one makes it throw.
 - a required `## Verification command` heading in the plan body holding the project's verification
   command as **a single line**, discovered in this order: `.github/workflows/`, `docs/principles.md`,
-  then `CLAUDE.md`/`AGENTS.md`. It goes in the plan, **never** into config — `rdm config set
+  then `CLAUDE.md`/`AGENTS.md`.{{pi}} These are files of the project that the item is about, and one that it does
+  not have is skipped.{{/}} It goes in the plan, **never** into config — `rdm config set
   dispatch.verify` is an operator act, not something a dispatch writes.
 
 **Self-check before proceeding:** confirm the planner subagent returned and that `plan show
@@ -465,9 +499,13 @@ Read the reviews the plan already has, on **every** pass, a pass after a revise 
 Pass the whole array as printed in `priorReviews`; `[]` on a plan's first pass. From it the engine
 knows which rules the round before confirmed and which ones the planner disputed.
 
-Invoke the **`rdm-wf-plan-review` Workflow** (`.claude/workflows/rdm-wf-plan-review.js`, provisioned automatically by `rdm agent-config claude --skills`)
+{{claude}}Invoke the **`rdm-wf-plan-review` Workflow** (`.claude/workflows/rdm-wf-plan-review.js`, provisioned automatically by `rdm agent-config claude --skills`)
 via the Workflow tool, passing `args` as a JSON object (never a stringified value):
-
+{{/}}{{pi}}Call `Workflow({ name: 'rdm-wf-plan-review', args })`, passing `args` as a JSON object (never a stringified
+value). The call waits for the result, which can take hours. The tool also writes the result to a JSON file and
+names it, and it shows a long result only there. Take `persistScript` and the other fields from that file with a
+program that reads JSON, such as `node` or `jq`, instead of copying a long script by hand.
+{{/}}
 ```js
 {
   implementationPlan: true,
@@ -585,12 +623,12 @@ nothing drives the plan further toward a comment-free review: the comments an ap
 leaves open are **not** triaged or revised here. They stay open on the review, go to the implementer
 in step 10, and are resolved in step 15.
 
-Poll with a bounded number of attempts, logging one visible line per attempt. On exhaustion park
+{{claude}}Poll{{/}}{{pi}}Without `--interactive`, poll{{/}} with a bounded number of attempts, logging one visible line per attempt. On exhaustion park
 `blocked` with reason `[plan] plan approval not recorded on plan/<plan-slug>` — **never** proceed on
 an unapproved plan.
 
-While waiting, print the commands a human uses to satisfy this wait (and under `--interactive`,
-**pause here** until they have):
+While waiting, print the commands a human uses to satisfy this wait{{claude}} (and under `--interactive`,
+**pause here** until they have){{/}}:
 
 ```bash
 <rdmBin> review start --on plan/<plan-slug> --no-edit<proj-flag>
@@ -600,14 +638,39 @@ While waiting, print the commands a human uses to satisfy this wait (and under `
 ```
 
 (`<created_commit>` is the review's, from `review show <id> --format json`.)
+{{pi}}
+**Under `--interactive`, to wait is to end your reply.** Do it so here, and wherever this procedure waits for a
+person:
 
+1. End this unit's entry, and under `ownsRun` close and commit the run, with the commands of step 16 and
+   `waiting` as both the outcome and the stop reason. This session may not come back, and a later one cannot
+   go on with its run record.
+2. End the reply with what you need from the user. It is not a return of this skill: it has no OUTCOME object,
+   parks nothing, and leaves the item's status as it is.
+3. When the user has answered, open a new run entry with the commands of step 1, and go on. When the session
+   ends instead, as `pi -p` always does here, a later call for the same item goes on from step 2.
+
+For the approval of the plan, ask the user to approve it, or to ask for changes, with the commands above and
+these two:
+
+```bash
+<rdmBin> review submit <id> --verdict approve --body "<summary>" --no-edit<proj-flag>   # a review without a comment needs a summary
+<rdmBin> commit -m "docs(plan): review <plan-slug>"
+```
+
+They run them themselves, in another terminal or in pi with the prefix `!`, and they need the commit because their
+review is staged apart from this session's changes. You **MUST NOT** submit that review for them. When they
+answer, read the plan's status again before you open a run entry. The plan still waits while it is `draft`, and
+also while it is `changes-requested` with no open request-changes review (item 3 below): then it was revised, and
+the next review is due. Say so and ask again.
+{{/}}
 **`changes-requested` → revise:** a plan review's comments are plan-**document** comments, which is
 exactly what the `rdm-revise` skill is for, and each revise round runs it in a dispatched plan
 reviser on its own resolved profile. If `planReviseCount < --max-plan-revise`, increment it, then:
 
 1. Resolve the round's profile:
    ```bash
-   <rdmBin> model resolve plan-revise --tier <T> --prior-escalations <planReviseEscalations> --blocking-finding<preset-flag> --format json   # T empty/missing, or task mode: no --tier
+   <rdmBin> model resolve plan-revise{{pi}} --host pi{{/}} --tier <T> --prior-escalations <planReviseEscalations> --blocking-finding<preset-flag> --format json   # T empty/missing, or task mode: no --tier
    ```
    `--tier` follows step 4's rule for `T`. `--blocking-finding` is always passed here:
    `changes-requested` means a review requested changes, which is the signal, whoever wrote it.
@@ -632,7 +695,7 @@ reviser on its own resolved profile. If `planReviseCount < --max-plan-revise`, i
    the resolved one.
 6. Go back to step 6 and review the revised plan: a revise writes no verdict and leaves the plan's
    status as it was. After that pass, re-read this same `plan show`. Under `--interactive`, where no
-   engine reviews, wait for the human's next review instead.
+   engine reviews, wait for the human's next review instead{{pi}}, by ending your reply as above{{/}}.
 
 On exhaustion park `blocked` with `[plan] plan-revise budget exhausted; open review(s): <ids>; plan:
 plan/<plan-slug>`.
@@ -677,7 +740,7 @@ write (already recorded, or a resumed pass with prior commits), `identity.base` 
 **Declare** it, then dispatch **one** `Agent` subagent on `profiles.implement` by the dispatch
 rule (step 4), with the approved plan body verbatim, the item body, and
 `identity.path` as its working directory. Require it to commit in that worktree and return the
-commit SHA. Follow the `--permission-mode auto` rules below. **You MUST NOT** implement inline.
+commit SHA. Follow the {{claude}}`--permission-mode auto` rules{{/}}{{pi}}rules under "Safe operations"{{/}} below. **You MUST NOT** implement inline.
 
 Brief it to run this itself before editing, with one `--path` for each path it will touch, on step
 5's terms:
@@ -788,9 +851,11 @@ because the range is what this unit's own implementers committed, and it makes t
 reported reproduction in a throwaway worktree under that id. Without it nothing is run, and every claimed
 defect ends the review `escalated`.
 
-Invoke the **`rdm-wf-review-refute-fix` Workflow** (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`)
+{{claude}}Invoke the **`rdm-wf-review-refute-fix` Workflow** (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`)
 via the Workflow tool, passing `args` as a JSON object (never a stringified value):
-
+{{/}}{{pi}}Call `Workflow({ name: 'rdm-wf-review-refute-fix', args })`, passing `args` as a JSON object (never a
+stringified value). It waits, and gives its result, as the call of step 6 does:
+{{/}}
 ```js
 {
   mode: 'code', roadmap: '<slug>', phase: '<phase>',     // or task: '<slug>'
@@ -970,7 +1035,7 @@ Before a pass's **first** implementer dispatch:
    polishing and decides nothing.
 2. Resolve the round's profile:
    ```bash
-   <rdmBin> model resolve implement-rework --tier <T> --prior-escalations <codeReworkEscalations> [--blocking-finding | --verify-failed]<preset-flag> --format json   # T empty/missing, or task mode: no --tier
+   <rdmBin> model resolve implement-rework{{pi}} --host pi{{/}} --tier <T> --prior-escalations <codeReworkEscalations> [--blocking-finding | --verify-failed]<preset-flag> --format json   # T empty/missing, or task mode: no --tier
    ```
    Pass `--blocking-finding` when the review being triaged has verdict `request-changes` (the
    engine's `rework` with a finding that gates, or a human's request-changes), and
@@ -1116,7 +1181,8 @@ Every `[replan]` reason quotes a finding: pass it as "Reasons and replies are da
 
 Under `--interactive`, **present each decision (1) for confirmation before running (3)**. Otherwise,
 apply them without pausing. Nothing else differs — **you MUST NOT** fork the triage procedure, skip a
-confirmation in `--interactive`, or add one without it.
+confirmation in `--interactive`, or add one without it.{{pi}} Put all the decisions of a review into one reply, ask
+whether to record them so, and end the reply, as step 7 does. Record them when the user has answered.{{/}}
 
 Close each review and land the batch:
 
@@ -1261,8 +1327,8 @@ RDM_TEXT
 
 and return `outcome: 'escalated'` with that same text in `reason`. Surface a `GateWorktreeDirty`
 refusal verbatim rather than cleaning the tree: worktrees are per-roadmap, so a sibling phase's
-uncommitted edit trips it even when this item is clean, and `git reset --hard`/`git clean -fdx`/
-`git stash -u` are denied under `--permission-mode auto` anyway.
+uncommitted edit trips it even when this item is clean, and {{claude}}`git reset --hard`/`git clean -fdx`/
+`git stash -u` are denied under `--permission-mode auto` anyway{{/}}{{pi}}cleaning the tree would destroy that edit{{/}}.
 
 On success, read the status back (`phase show --format json` → `status == "reviewed"`) and treat a
 mismatch as an escalation, not a success. In the block above that read-back runs immediately after
@@ -1297,37 +1363,49 @@ For a `--plan-only` return, pass `--outcome plan-only-vetted`, which keeps it di
 
 That commit also lands any park status this procedure staged. **Under `--run`**, do not close or
 commit here. The entry stays staged and lands in the caller's next commit: the next dispatch's start
-commit, or autopilot's `chore(plan): close run <id>` commit, which always follows a park or stop.
+commit, or {{claude}}autopilot's `chore(plan): close run <id>` commit, which always follows a park or stop{{/}}{{pi}}the one in which the driver closes the run{{/}}.
 
 Produce the object from the Contract above as your final message, `planId` and `reviewIds` included.
 
 ## Interactive mode (`rdm-do` without `--auto`)
 
-Identical procedure, three differences only:
+Identical procedure, {{claude}}three differences only{{/}}{{pi}}with these differences only{{/}}:
 
 1. **Step 6** is skipped: no plan-review Workflow runs, so no workflow-persisted approve exists.
 2. **Step 7** prints the human plan-review commands and waits for a human-submitted approve review
-   (step 6 recorded none). An `--interactive` run abandoned at that
+   (step 6 recorded none). {{claude}}An `--interactive` run abandoned at that
    wait MUST park with a durable reason rather than spin, and the poll MUST NOT treat `draft` as
-   `changes-requested`.
+   `changes-requested`.{{/}}{{pi}}A reply that ends there is not an abandoned run and
+   parks nothing: park only when the user gives the item up. You MUST NOT treat `draft` as
+   `changes-requested`.{{/}}
 3. **Step 13** presents each triage decision for confirmation before replying, and **step 15** does
    the same for each plan-review comment resolution. A human's approving plan review with comments
    is otherwise handled exactly like the Workflow's: step 10 briefs the implementer with them and
    step 15 resolves them.
-
-Apart from step 6's skipped plan-review Workflow, both modes run the same commands and produce the
+{{pi}}4. **Every wait** ends the reply, and with it this unit's run record. Whoever goes on opens a new one (step 7),
+   so one item can have several.
+5. **Step 2** goes on with a plan that still waits for its approval. Without `--interactive` it finds nothing to
+   resume there, and a new plan is written.
+{{/}}
+Apart from step 6's skipped plan-review Workflow{{pi}} and the waits{{/}}, both modes run the same commands and produce the
 same review-record shape.
 
-## Safe operations under --permission-mode auto
+## Safe operations{{claude}} under --permission-mode auto{{/}}
 
-Unattended runs (launched with `--permission-mode auto`, or `bypassPermissions` in a sandbox) stall
+{{claude}}Unattended runs (launched with `--permission-mode auto`, or `bypassPermissions` in a sandbox) stall
 forever if they trip the auto-mode destructive-action classifier. This procedure and every subagent
 it dispatches MUST follow these rules:
 
 - **Modify existing files with `Edit`, never `Write`.** A `Write` over an existing tracked file
   trips the classifier. Reserve `Write` for new files.
-- **Never run `git stash -u`, `git reset --hard`, or `git clean -fdx`.** They are classified as
-  irreversible local destruction and denied. Per-roadmap worktree isolation makes whole-tree resets
+{{/}}{{pi}}pi asks nothing before it runs a command, so nothing stops a harmful one. This procedure and every subagent
+it dispatches MUST follow these rules. Put them into each brief: a subagent does not see this skill.
+
+- **Change existing files with `edit` rather than `write`.** `write` replaces the whole file, and with it
+  whatever you did not know was there.
+{{/}}- **Never run `git stash -u`, `git reset --hard`, or `git clean -fdx`.** They {{claude}}are classified as
+  irreversible local destruction and denied{{/}}{{pi}}destroy uncommitted work, or
+  take it out of the tree, and that work may be another session's{{/}}. Per-roadmap worktree isolation makes whole-tree resets
   unnecessary; commit a `wip:` commit on the branch instead.
 - **Never run `rdm discard --force` in a shared plan repo.** It resets other sessions' uncommitted
   work. Commit each batch immediately instead — any `rdm commit` sweeps only your own session's

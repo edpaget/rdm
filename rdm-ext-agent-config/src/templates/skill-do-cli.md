@@ -1,7 +1,7 @@
 ---
 name: rdm-do
 description: Implement an rdm roadmap phase or work on an rdm task — plan, execute, then finalize through the canonical code review
-allowed-tools:
+{{claude}}allowed-tools:
   - Read
   - Bash
   - Glob
@@ -9,9 +9,11 @@ allowed-tools:
   - Skill
   - EnterPlanMode
   - ExitPlanMode
----
+{{/}}---
 
-Implement a roadmap phase or work on a task. This skill is a **shim**: it picks the target, then hands
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-do`, or the `args` given to `Skill`. It stands below the skill.
+
+{{/}}Implement a roadmap phase or work on a task. This skill is a **shim**: it picks the target, then hands
 the whole run to the **`rdm-dispatch-phase`** orchestrator, which is the single per-phase procedure for
 both modes — plan → plan review → implement → verify → code review → triage → the gated terminal
 write, with the plan and every review persisted in the plan repo as the record of why the run ended
@@ -29,14 +31,18 @@ identical.
 - **interactive** (default) → the orchestrator is entered with `--interactive`: it prints the
   `rdm review start --on plan/<slug>` … `rdm review submit <id> --verdict approve` commands, waits for
   a human-submitted approve review on the plan, and presents each triage decision for confirmation
-  before recording it.
+  before recording it.{{pi}} To wait, the orchestrator ends its reply. The run goes on when the user answers,
+  or when this skill is started again for the same item.{{/}}
 - **`--auto`** → the orchestrator is entered without `--interactive`: it invokes the plan-review
   workflow itself and applies its triage decisions without pausing.
 
-For unattended runs (no human present to approve permission prompts), launch with
+{{claude}}For unattended runs (no human present to approve permission prompts), launch with
 `--permission-mode auto` (or `bypassPermissions` in a sandbox) so the orchestrator's Bash commands and
 Workflow calls don't block on a prompt.
-
+{{/}}{{pi}}pi asks nothing before it runs a command, in either mode. So nothing blocks an unattended run, and
+nothing stops a harmful command: the run has the full rights of the account that started it. Only a
+container around pi limits them.
+{{/}}
 ## Argument forms
 
 - `<roadmap-slug> [phase-number]` → **phase flow**.
@@ -53,7 +59,7 @@ own `rdmBin` and `<proj-flag>` placeholders.
 
 `--models <preset>` — optional. The name of a model preset for this run. When given, every
 `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and
-`RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the selectable
+`RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show{{pi}} --host pi{{/}}` for the selectable
 names). The name is passed through verbatim and never interpreted here; an unknown name fails at the
 first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
 
@@ -76,26 +82,28 @@ first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
    `passThrough` is every pass-through flag from "Argument forms" that `$ARGUMENTS` set — including
    `--models <preset>` — appended unchanged, and nothing for one that was not given. It MUST be `Skill`: an
    `Agent`-spawned subagent has no `Workflow` tool at all, so the orchestrator's two review-engine
-   calls could not be made there. The orchestrator owns everything from that point: the worktree,
+   calls could not be made there.{{pi}} `Skill` returns the orchestrator in parts: call it again for each
+   further part, as every part says, and act only when you have read them all.{{/}} The orchestrator owns everything from that point: the worktree,
    the in-progress stamp, the plan, the plan review and its approval wait, the implementer,
    verification, the persisted `change/<sha>` review, per-comment triage with reasoned replies, and
    the gated `--status reviewed` write.
 
    The orchestrator runs its code review by invoking the **`rdm-wf-review-refute-fix` Workflow**
-   (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`)
+   {{claude}}(`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`){{/}}{{pi}}with the `Workflow` tool of rdm's pi extension, which is installed with this skill{{/}}
    — the same canonical find → refute → filter pipeline `rdm-review` runs — so every finalize is
    actively reviewed in either mode.
 4. **Return the orchestrator's OUTCOME verbatim** as your final message, including its `planId` and
    `reviewIds`. Do not paraphrase it, re-derive a status from it, or add a `Done:` line: the
    orchestrator already performed the gated status write; `writesCompletion: true` means `rdm-land`
-   will mark the item `done` directly at land time.
+   will mark the item `done` directly at land time.{{pi}} A reply in which the orchestrator only waits for the
+   user is not its end, and has no OUTCOME.{{/}}
 
 **No completion trailer is written in this flow.** The reviewed work is left on the
 `roadmap/<slug>` branch for `rdm-land`, which marks the item `done` directly, with the landed
 tip's commit, after fast-forwarding onto `main`.
 
 **Single-item scope.** This entry point runs one item and returns its OUTCOME — it does not loop over a
-roadmap. Use `rdm-autopilot` for that, or re-run this skill by hand to take another pass on a
+roadmap. {{claude}}Use `rdm-autopilot` for that, or re-run{{/}}{{pi}}Re-run{{/}} this skill by hand to take another pass on a
 `rework`/`escalated` outcome.
 
 ## Side-work

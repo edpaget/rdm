@@ -148,7 +148,7 @@ rdm ships with Claude Code skills covering the full lifecycle: planning (`rdm-ro
 
 For Claude Code, `--skills --out <dir>` also writes a `.claude/workflows/` directory alongside `.claude/skills/`, containing the Claude Code Workflow-tool script (`rdm-wf-review-refute-fix.js`) the autonomous `rdm-autopilot`/`rdm-dispatch-phase` lane calls for its reviews. The script is project- and binary-agnostic: it names no rdm executable and no rdm project of its own, taking an optional `rdmBin` runtime argument (the exact executable to invoke — an explicit value is used verbatim, and omitting it falls back to a plain `rdm` on `PATH`) and an optional `project` applied only to project-scoped subcommands — the emitted skill shims supply both from the `--project` you passed at emission time. This only applies with `--out` (not `--user`, since the scripts are project-scoped).
 
-For the [pi coding agent](https://github.com/earendil-works/pi), `--skills` writes the six skills pi can run (`rdm-roadmap`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`) and an extension whose `Workflow` tool runs rdm's review and estimate scripts, with `--out` and with `--user`. It also prints the settings for running Claude behind pi. See [pi support](docs/pi-support.md).
+For the [pi coding agent](https://github.com/earendil-works/pi), `--skills` writes the eight skills pi can run (`rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`) and an extension with the tools they need, which runs rdm's review and estimate scripts and starts planners and implementers, with `--out` and with `--user`. It also prints the settings for running Claude behind pi. See [pi support](docs/pi-support.md).
 
 #### Plan-review Stop hook (retired)
 
@@ -158,7 +158,7 @@ An earlier auto-review Stop hook / Pi extension pair, which reprompted whenever 
 
 #### Headless / unattended runs
 
-pi can review and estimate unattended in a non-interactive mode (`pi -p "<prompt>"`, or `--mode json` / `--mode rpc` for structured I/O). Add `--approve`, without which it does not load the project's skills. pi does not ask before it runs a command, so run it in a sandbox (OpenShell, Gondolin, or Docker).
+pi can implement a phase or task (`/skill:rdm-do … --auto`), review and estimate unattended in a non-interactive mode (`pi -p "<prompt>"`, or `--mode json` / `--mode rpc` for structured I/O). Add `--approve`, without which it does not load the project's skills. pi does not ask before it runs a command, so run it in a sandbox (OpenShell, Gondolin, or Docker).
 
 ### Claude Code web sandbox
 

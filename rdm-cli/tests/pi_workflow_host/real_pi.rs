@@ -416,6 +416,17 @@ fn tool_names(request: &Value) -> Vec<&str> {
     names
 }
 
+/// The tools that pi declares to the model of a user's session.
+pub fn declared_tools() -> Vec<String> {
+    let project = Project::new(vec![conversation("go", [Reply::Text("done")])]);
+    let mut pi = project.pi();
+    pi.prompt("go");
+    pi.next("the end of the prompt", |r| r["type"] == "agent_settled");
+    let request = &project.models.requests("go")[0];
+    let names = tool_names(request).into_iter().map(str::to_owned);
+    names.collect()
+}
+
 fn rdm_skills(commands: &Value) -> Vec<&str> {
     let mut names: Vec<_> = commands["commands"]
         .as_array()
@@ -429,12 +440,14 @@ fn rdm_skills(commands: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn pi_offers_exactly_the_six_skills() {
+fn pi_offers_exactly_the_eight_skills() {
     let project = Project::new(vec![]);
     let commands = project.pi().request("get_commands");
     assert_eq!(
         rdm_skills(&commands),
         [
+            "skill:rdm-dispatch-phase",
+            "skill:rdm-do",
             "skill:rdm-estimate",
             "skill:rdm-land",
             "skill:rdm-plan-review",
@@ -861,7 +874,7 @@ fn a_user_and_a_project_install_load_together() {
     .unwrap();
 
     let mut pi = project.pi();
-    assert_eq!(rdm_skills(&pi.request("get_commands")).len(), 6);
+    assert_eq!(rdm_skills(&pi.request("get_commands")).len(), 8);
     assert_eq!(pi.workflow_result(), json!({"count": 1}));
     let session = &project.models.requests("go")[0];
     let offered = tool_names(session);
@@ -1151,18 +1164,25 @@ fn a_long_skill_comes_in_parts() {
 
 #[test]
 fn the_installations_skill_wins_over_codexs() {
+    for name in ["rdm-revise", "rdm-do"] {
+        the_installed_copy_wins(name);
+    }
+}
+
+/// For a skill that Codex's installation has too.
+fn the_installed_copy_wins(name: &str) {
     // The session and the role each get the skill as typed text, by the tool
     // and in the list of the system prompt.
     let project = Project::new(vec![
         conversation(
             "for-the-role",
-            [skill("rdm-revise", json!({})), Reply::Text("Seen.")],
+            [skill(name, json!({})), Reply::Text("Seen.")],
         ),
         conversation(
             "for-the-session",
             [
-                skill("rdm-revise", json!({})),
-                role_reply("/skill:rdm-revise for-the-role", "."),
+                skill(name, json!({})),
+                role_reply(&format!("/skill:{name} for-the-role"), "."),
                 Reply::Text("done"),
             ],
         ),
@@ -1170,7 +1190,7 @@ fn the_installations_skill_wins_over_codexs() {
     fs::remove_dir_all(project.root.join("project/.pi")).unwrap();
     project.install_for_user();
     emit(&project.root, "codex", "project");
-    let file = |dir: &str| format!("{dir}/rdm-revise/SKILL.md");
+    let file = |dir: &str| format!("{dir}/{name}/SKILL.md");
     let codex = project.root.join(&file("project/.agents/skills"));
     assert!(codex.exists());
     let user = project.root.sandbox.home.join(file(".pi/agent/skills"));
@@ -1180,7 +1200,7 @@ fn the_installations_skill_wins_over_codexs() {
         let before = |when: &str| project.models.requests(when).len();
         let before = ["for-the-session", "for-the-role"].map(|when| (when, before(when)));
         let mut pi = project.pi();
-        pi.prompt("/skill:rdm-revise for-the-session");
+        pi.prompt(&format!("/skill:{name} for-the-session"));
         let (failed, text) = pi.tool_end("Agent");
         assert!(!failed, "{text}");
         for (when, before) in before {
@@ -1198,7 +1218,7 @@ fn the_installations_skill_wins_over_codexs() {
     given(&user);
 
     fs::create_dir_all(own.parent().unwrap()).unwrap();
-    let text = "---\nname: rdm-revise\ndescription: Mine.\n---\n\nMy own way.\n";
+    let text = format!("---\nname: {name}\ndescription: Mine.\n---\n\nMy own way.\n");
     fs::write(&own, text).unwrap();
     given(&own);
 }

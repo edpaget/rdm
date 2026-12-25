@@ -328,11 +328,11 @@ pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
     let proj_flag = proj_flag_str(opts.project.as_deref());
     vec![
         skill_roadmap(SkillHost::Claude, &proj_flag),
-        skill_do(&proj_flag),
+        skill_do(SkillHost::Claude, &proj_flag),
         skill_review(SkillHost::Claude, &proj_flag),
         skill_document(&proj_flag),
         skill_estimate(SkillHost::Claude, &proj_flag),
-        skill_dispatch_phase(&proj_flag),
+        skill_dispatch_phase(SkillHost::Claude, &proj_flag),
         skill_autopilot(&proj_flag),
         skill_land(SkillHost::Claude, &proj_flag),
         skill_revise(SkillHost::Claude, &proj_flag),
@@ -342,20 +342,16 @@ pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
 }
 
 /// The skills of [`generate_skills`] that [`generate_pi_skills`] leaves out,
-/// because pi lacks the tools or the workflow scripts they work with.
-pub const PI_WITHHELD_SKILLS: [&str; 5] = [
-    "rdm-do",
-    "rdm-dispatch-phase",
-    "rdm-autopilot",
-    "rdm-backlog",
-    "rdm-document",
-];
+/// because they are not written for pi, or work with workflow scripts that it
+/// does not get.
+pub const PI_WITHHELD_SKILLS: [&str; 3] = ["rdm-autopilot", "rdm-backlog", "rdm-document"];
 
 /// Generates the skills that the pi coding agent can run.
 ///
 /// They come from the templates of [`generate_skills`], with the text that
-/// depends on the agent running them written for pi: its `Workflow` tool is
-/// the one of [`generate_pi_extension`], and models resolve for the host `pi`.
+/// depends on the agent running them written for pi: its tools `Workflow`,
+/// `Agent` and `Skill` are those of [`generate_pi_extension`], and models
+/// resolve for the host `pi`.
 /// Those left out are [`PI_WITHHELD_SKILLS`].
 ///
 /// # Panics
@@ -369,13 +365,15 @@ pub const PI_WITHHELD_SKILLS: [&str; 5] = [
 /// use rdm_ext_agent_config::{SkillOptions, generate_pi_skills};
 ///
 /// let skills = generate_pi_skills(&SkillOptions { project: None });
-/// assert_eq!(skills.len(), 6);
+/// assert_eq!(skills.len(), 8);
 /// assert_eq!(skills[0].relative_path, "rdm-roadmap/SKILL.md");
 /// ```
 pub fn generate_pi_skills(opts: &SkillOptions) -> Vec<SkillFile> {
     let proj_flag = proj_flag_str(opts.project.as_deref());
     vec![
         skill_roadmap(SkillHost::Pi, &proj_flag),
+        skill_do(SkillHost::Pi, &proj_flag),
+        skill_dispatch_phase(SkillHost::Pi, &proj_flag),
         skill_plan_review(SkillHost::Pi, &proj_flag),
         skill_review(SkillHost::Pi, &proj_flag),
         skill_estimate(SkillHost::Pi, &proj_flag),
@@ -1703,12 +1701,12 @@ fn skill_roadmap(host: SkillHost, proj_flag: &str) -> SkillFile {
     }
 }
 
-fn skill_do(proj_flag: &str) -> SkillFile {
+fn skill_do(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-do/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-do-cli.md"),
-            SkillHost::Claude,
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -1751,12 +1749,12 @@ fn skill_estimate(host: SkillHost, proj_flag: &str) -> SkillFile {
     }
 }
 
-fn skill_dispatch_phase(proj_flag: &str) -> SkillFile {
+fn skill_dispatch_phase(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-dispatch-phase/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-dispatch-phase-cli.md"),
-            SkillHost::Claude,
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -2130,7 +2128,7 @@ mod tests {
                 .collect()
         };
         let pi = generate_pi_skills(&opts);
-        assert_eq!(pi.len(), 6);
+        assert_eq!(pi.len(), 8);
         let mut all = names(&pi);
         for withheld in PI_WITHHELD_SKILLS {
             assert!(all.insert(withheld.to_string()), "{withheld} is emitted");

@@ -22,6 +22,9 @@ mod sandbox;
 #[path = "../common/plan_fixture.rs"]
 mod plan_fixture;
 
+#[path = "../common/skill_commands.rs"]
+mod skill_commands;
+
 mod support;
 
 mod claude_skills;
