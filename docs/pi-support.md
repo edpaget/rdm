@@ -371,10 +371,11 @@ docker run --rm -it --init \
   the id that owns the repositories, or add them to git's `safe.directory` in the
   container.
 
-For a run without questions, leave out `-t` and add the prompt at the end:
+For a run without questions, leave out `-it` and add the prompt at the end. With
+`-i` but no `-t`, pi would wait for the end of its input before it does anything:
 
 ```bash
-docker run --rm -i --init … pi-rdm -p "/skill:rdm-do <roadmap> <phase> --auto"
+docker run --rm --init … pi-rdm -p "/skill:rdm-do <roadmap> <phase> --auto"
 ```
 
 You can approve a plan from your own machine, because it is the same plan repo. The
