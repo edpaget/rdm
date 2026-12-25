@@ -9,9 +9,13 @@ description: Drive one named rdm roadmap from not-started to reviewed autonomous
 
 {{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-autopilot`, or the `args` given to `Skill`. It stands below the skill.
 
-**Why `Skill` and not `Agent` for the per-phase unit:** an `Agent`-spawned subagent has no `Workflow` tool at all, so the orchestrator's code-review call could not be made there. `Skill` loads the procedure into this turn and keeps the tool; `Agent` would silently strand the call.
+{{/}}Drive **one** rdm roadmap from `not-started` to `reviewed` with no per-phase human approval. This skill drives the loop **itself**, in prose. The one Workflow-tool call it makes is `rdm-wf-estimate` (the difficulty pre-pass, a real parallel fan-out); each per-phase unit is the `rdm-dispatch-phase` orchestrator, entered with the `Skill` tool into this same session (see step 4). Every other step — fetching `rdm next`, persisting an advance or a park, reading a write back to confirm it landed — is a plain {{claude}}Bash{{/}}{{pi}}`bash`{{/}} command this skill runs directly in its own context, because it is already a live agent with {{claude}}Bash access{{/}}{{pi}}`bash`{{/}} and the repo in context.
 
-A phase that cannot be advanced is parked `blocked`, not raised as a mid-run question — parking is still non-interactive, so the run never stops to ask the user anything. But a park now **ends the run immediately**: the loop never dispatches a later phase on top of one already known to be defective on the shared `roadmap/<slug>` worktree.
+{{claude}}**Why `Skill` and not `Agent` for the per-phase unit:** an `Agent`-spawned subagent has no `Workflow` tool at all, so the orchestrator's code-review call could not be made there. `Skill` loads the procedure into this turn and keeps the tool; `Agent` would silently strand the call.
+
+{{/}}{{pi}}**Run this in the session the user started.** It works with the tools `bash`, `Workflow` and `Skill`. The last two come from rdm's pi extension, which is installed with this skill. An agent that you start with `Agent` has neither `Workflow` nor `Agent`, so it could run neither this loop nor `rdm-dispatch-phase`: never hand either of them to one. If this session has no `Workflow` tool, the extension is not loaded: say so and stop.
+
+{{/}}A phase that cannot be advanced is parked `blocked`, not raised as a mid-run question — parking is still non-interactive, so the run never stops to ask the user anything. But a park now **ends the run immediately**: the loop never dispatches a later phase on top of one already known to be defective on the shared `roadmap/<slug>` worktree.{{pi}} The next run does not step over it either (step 4, item 3).{{/}}
 
 ## Contract
 
@@ -190,7 +194,9 @@ Three `Workflow` runs remain in this lane: step 3's `rdm-wf-estimate` pre-pass, 
 - **A cached result can be empty** — if the crashed agent produced nothing before dying, the resume replays that emptiness; check the run's `journal.jsonl` before assuming there is something to recover.
 - **Conservative prefix** — resume replays only the longest unchanged prefix of the call sequence; the first edited-or-new call, and every call after it, run live. Do not plan around a specific savings figure.
 
-## Relation to the other lanes
+{{/}}{{pi}}Ask again with the same command. After a stop with `tool-failure`, only its cause has to be removed first. `rdm next` gives the unfinished phase, which is still `in-progress`, and the orchestrator reads the plan and the reviews on record first and picks up at the pending work, so an approved plan and an open review are never discarded or duplicated. A new session opens a run record of its own. The old one stays open, which says that its session ended before it could close it.
+
+{{/}}## Relation to the other lanes
 
 - **`rdm-land`** owns landing reviewed work to `main`; this skill never touches `main` (guardrail 2
   above). Run it after a run reaches `reviewed` if you want the work on `main`.

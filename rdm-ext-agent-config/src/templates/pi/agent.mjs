@@ -44,10 +44,10 @@ export class AnswerError extends Error {}
  * The result of a call of `Workflow` or `Agent` that failed. pi would lose the
  * `details` of an error that is thrown.
  *
- * docs/pi-support.md#when-a-call-fails: with `toolFailure`, the text and the
- * details say that nothing was decided about the work. Whether that is so
- * follows from where the error arose, which the caller knows, and never from
- * its wording.
+ * https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi-agents.md#when-a-call-fails
+ * With `toolFailure`, the text and the details say that nothing was decided
+ * about the work. Whether that is so follows from where the error arose, which
+ * the caller knows, and never from its wording.
  */
 export function failedCall(error, toolFailure, details) {
   const message = String(error?.message ?? error);

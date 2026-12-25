@@ -183,8 +183,8 @@ export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENT
       };
       const calls = new Set();
       const agent = (prompt, options = {}) => {
-        // docs/pi-support.md#when-a-call-fails: only an agent without a usable
-        // answer is left to the script.
+        // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi-agents.md#when-a-call-fails
+        // Only an agent without a usable answer is left to the script.
         const call = start(prompt, options).catch(error => {
           if (error instanceof ConfigurationError) throw fail(error);
           // An agent that was stopped with the run is no failure of its own.
