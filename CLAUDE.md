@@ -74,7 +74,7 @@ claude plugin marketplace add edpaget/rdm
 claude plugin install rdm@rdm
 ```
 
-**This repo does not install its own plugin.** It runs the local `.claude/` lane instead — a deliberately divergent surface that supports development and testing. See `docs/plugin-distribution.md` § "Which copy runs?" for the three surfaces and why this repo's configuration differs from downstream consumers.
+**This repo does not install its own plugin.** It runs the local `.claude/` lane instead — a deliberately divergent surface that supports development and testing. See `docs/guides/changing-the-lane.md`.
 
 ### Fallback: Raw Skills Emission
 
@@ -84,7 +84,7 @@ For users unable to use the plugin marketplace:
 rdm agent-config claude --skills --out <dir>
 ```
 
-Not the recommended path — see [`docs/plugin-distribution.md`](docs/plugin-distribution.md) § "Which copy runs?" for why the plugin marketplace above is preferred.
+Not the recommended path — see `docs/guides/changing-the-lane.md`.
 
 ## Dogfooding
 
@@ -101,20 +101,18 @@ Regression harnesses for this loop and the rest of the dogfooding/autonomous lan
 
 ### Workflow-tool orchestration (autonomous lane)
 
-The review pipeline is a deterministic **Claude Code Workflow-tool** script under `.claude/workflows/` (a sibling of `.claude/skills/` and `.claude/hooks/`); every driver above it is prose. `rdm agent-config claude --skills --out <dir>` emits the one shipped engine (`rdm-wf-review-refute-fix.js`) alongside the `rdm-dispatch-phase` skill that invokes it. Neither the autopilot drive loop nor the per-phase unit is a Workflow script — both are prose skills. See [`docs/workflow-schemas.md`](docs/workflow-schemas.md)'s Scope callout for the full shipped-vs-dogfood-only breakdown.
+The review pipeline is a deterministic **Claude Code Workflow-tool** script under `.claude/workflows/` (a sibling of `.claude/skills/` and `.claude/hooks/`); every driver above it is prose. See [`docs/specs/lane/README.md`](docs/specs/lane/README.md).
 
-- Script conventions: [`docs/standards/workflows.md`](docs/standards/workflows.md). Schema contracts: [`docs/workflow-schemas.md`](docs/workflow-schemas.md).
+- Script conventions: [`docs/standards/workflows.md`](docs/standards/workflows.md). Schema contracts: [`docs/specs/lane/README.md`](docs/specs/lane/README.md).
 - After editing the source of a generated file (a `lib/*.mjs`, a template), regenerate in the same commit: [`GEN-1`](docs/standards/generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand).
-- `.claude/workflows/lib/review.mjs` is the **single canonical review implementation** every surface consumes — find → refute → filter → verdict → gate policy, across `code` and `plan` modes. See [`docs/workflow-schemas.md`](docs/workflow-schemas.md) §§ `buildReviewPipeline(mode, deps?)`, `OUTCOME (review pipeline)`, and "Two projections, two `--check`-gated generators" for the mechanics.
+- `.claude/workflows/lib/review.mjs` is the **single canonical review implementation** every surface consumes — find → refute → filter → verdict → gate policy, across `code` and `plan` modes. See [`docs/specs/lane/review-pipeline.md`](docs/specs/lane/review-pipeline.md).
 
 #### `.claude/agents/` — the custom-agent registry, now a shipped emission surface
 
 `.claude/agents/` is the custom-agent registry `agent()`'s `opts.agentType` resolves against. It
-holds one definition, `rdm-mechanical.md`; no workflow references it (a workflow contains only
+holds the definitions; no workflow references `rdm-mechanical.md` (a workflow contains only
 judgment agents), but `rdm-ext-agent-config/src/emit.rs`'s `generate_agents()` still ships it into
 every `rdm agent-config claude --skills`-produced downstream tree, so a downstream caller can.
-Evidence, measurements and disposition live in `docs/workflow-schemas.md` § "agentType / effort
-options spike" — that section is canonical; do not restate its tables here.
 
 Note when adding an agent definition: Claude Code watches `.claude/agents/`, but the watcher
 covers only directories that existed at session start, so creating a scope's **first** agent
@@ -131,15 +129,13 @@ per dispatched agent, so keep additions here short and put the detail in `docs/`
 
 Decision rule for which surface to reach for: [`LANE-3`](docs/standards/workflows.md#lane-3--headless-fan-out-is-a-workflow-the-rest-is-a-skill).
 
-The per-phase driver is **prose** — `.claude/skills/rdm-dispatch-phase/SKILL.md` is the orchestrator, `rdm-do` is a shim onto it, and `rdm-autopilot` step 4 enters it with `Skill`. See [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "The per-phase unit: the prose orchestrator" for the full sequence, delegation boundary, and gate policy.
+The per-phase driver is **prose** — `.claude/skills/rdm-dispatch-phase/SKILL.md` is the orchestrator, `rdm-do` is a shim onto it, and `rdm-autopilot` step 4 enters it with `Skill`. See [`docs/specs/lane/dispatch.md`](docs/specs/lane/dispatch.md).
 
-Canonical: [`docs/workflow-vs-prose-boundary.md`](docs/workflow-vs-prose-boundary.md) — criteria, all eight scripts' dispositions, non-goals.
+Every review-producing lane runs the canonical review before its finalize step returns and persists the resulting status itself, so nothing is left parked in `needs-review` — see [`docs/specs/lane/dispatch.md`](docs/specs/lane/dispatch.md).
 
-Every review-producing lane runs the canonical review before its finalize step returns and persists the resulting status itself, so nothing is left parked in `needs-review` — see [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "Relation to the retired needs-review safety net".
+The dispatch runs a phase-time verification gate through the repo-only `dispatch.verify` config key (with a documented discovery fallback, and rework on failure) — see [verification](docs/specs/lane/dispatch.md#verification).
 
-The dispatch runs a phase-time verification gate through the repo-only `dispatch.verify` config key (with a documented discovery fallback, and rework on failure) — see [verification](docs/autonomous-loop.md).
-
-The dispatch also stamps the target phase/task `in-progress` itself, best-effort, before planning begins (skipped under `--plan-only`) — see [`docs/autonomous-loop.md`](docs/autonomous-loop.md).
+The dispatch also stamps the target phase/task `in-progress` itself, best-effort, before planning begins (skipped under `--plan-only`) — see [the sequence](docs/specs/lane/dispatch.md#the-sequence).
 
 ### *** DEVELOPMENT BUILD REQUIREMENT ***
 

@@ -270,7 +270,7 @@ pub struct SkillFile {
 /// byte-identity with this repo's own `.claude/workflows/` is a CONSEQUENCE of
 /// that design rather than a limitation. The scripts are also the
 /// already-stamped output of `scripts/gen-workflow-review.sh`. See
-/// `docs/workflow-schemas.md` § "Environment args: `rdmBin` and `project`".
+/// `docs/specs/lane/engines.md#the-binary-and-the-project`.
 pub struct WorkflowFile {
     /// Relative path within `.claude/workflows/` (e.g., "rdm-wf-review-refute-fix.js").
     pub relative_path: &'static str,
@@ -653,16 +653,16 @@ pub fn generate_workflows() -> Vec<WorkflowFile> {
 ///   `no-mechanical-agents-in-workflows` phase removed every `agentType` call
 ///   site from `.claude/workflows/`. It exists so a downstream tree has
 ///   somewhere for such a reference to resolve, should a consumer add one, and
-///   is emitted on `--skills` only. See `docs/workflow-schemas.md` §
-///   "agentType / effort options spike".
+///   is emitted on `--skills` only. See
+///   `docs/specs/lane/agent-definitions.md#rdm-mechanical`.
 /// - The five `rdm-effort-<level>` definitions, one per Claude reasoning
 ///   effort. Each is a role-agnostic general-purpose agent whose only job is
 ///   to carry `effort:` frontmatter — the `Agent` tool has no effort
 ///   parameter — so the dispatch skill runs its planner and implementer as
 ///   `subagent_type: rdm-effort-<effort>` plus an explicit `model`. They are
 ///   emitted on `--skills` **and**, via [`generate_plugin_agents`], on
-///   `--plugin`. See `docs/workflow-schemas.md` § "Planner/implementer effort
-///   route spike".
+///   `--plugin`. See
+///   `docs/specs/lane/agent-definitions.md#efforts`.
 ///
 /// These are the static definitions. The model-specific definitions a
 /// `[models]` policy with non-alias model ids needs are config-driven, so
@@ -1162,8 +1162,8 @@ pub fn resolve_superseded_workflows(
 // `generate_workflows`' already-rendered output. Nothing here is reachable
 // from `generate_skills`/`render_skill` or from any `templates/` file, which
 // is what makes raw `--skills` invariance structural rather than merely
-// tested. The naming decisions implemented here are recorded in
-// `docs/plugin-distribution.md`.
+// tested. The naming decisions implemented here are in
+// `docs/specs/lane/distribution.md#names`.
 
 /// The Claude Code plugin name, and therefore the namespace the runtime
 /// prefixes onto every skill and workflow the plugin ships (`rdm:<name>`).
@@ -1185,7 +1185,7 @@ const PLUGIN_DESCRIPTION: &str = "rdm's planning lane for Claude Code: skills fo
 ///
 /// Plugin mode drops the hand-rolled `rdm-` prefix because the plugin
 /// namespace already supplies that disambiguation — `rdm:roadmap` rather than
-/// `rdm:rdm-roadmap` (`docs/plugin-distribution.md`, Decision 1).
+/// `rdm:rdm-roadmap` (`docs/decisions/plugin-skills-drop-the-prefix.md`).
 ///
 /// The table is the ONLY thing that decides whether an `rdm-`-prefixed token
 /// is renamed. That is what keeps the rename exact as well as total: engine
@@ -1212,7 +1212,7 @@ const PLUGIN_SKILL_NAMES: [(&str, &str); 11] = [
 ///
 /// A plugin-installed shim has no repo-local `./target/debug/rdm` to assume,
 /// so it must resolve the binary at runtime
-/// (`docs/plugin-distribution.md`, Decision 4).
+/// (`docs/specs/lane/distribution.md#the-plugin`).
 const PLUGIN_RDM_BIN_NOTE: &str = "\n## Resolving `rdmBin` (plugin install)\n\nThis skill was installed from the `rdm` plugin, so there is no repo-local build path to assume. Resolve the `rdmBin` argument in this order and use the first that exists:\n\n1. an explicitly supplied `--rdm-bin <path>`;\n2. the `RDM_BIN` environment variable;\n3. a plain `rdm` on `PATH`.\n\nIf none resolves, stop and report: `rdm binary not found. Install rdm, then set RDM_BIN=/path/to/rdm, put rdm on your PATH, or pass --rdm-bin /path/to/rdm.` Never guess a path, and never invoke a workflow without one.\n";
 
 /// A generated plugin-tree file with its plugin-root-relative path and content.
@@ -1372,9 +1372,8 @@ fn namespace_engine_refs(body: &str, stem: &str) -> String {
 ///
 /// Plugin shims invoke engines by namespaced NAME —
 /// `` `rdm:rdm-wf-review-refute-fix` `` — rather than by a
-/// `${CLAUDE_PLUGIN_ROOT}/workflows/<name>.js` `scriptPath`
-/// (`docs/plugin-distribution.md`, Decision 3). Engine names keep their
-/// `rdm-wf-` prefix (Decision 2), which is exactly what keeps the emitted
+/// `${CLAUDE_PLUGIN_ROOT}/workflows/<name>.js` `scriptPath`. Engine names keep their
+/// `rdm-wf-` prefix (`docs/decisions/engine-names-keep-their-prefix.md`), which is exactly what keeps the emitted
 /// skill names and the emitted engine names disjoint.
 ///
 /// The rewrite is **total over every mention**, not just over the source-tree
@@ -1550,7 +1549,7 @@ pub fn generate_plugin_skills(opts: &SkillOptions) -> Vec<PluginFile> {
 ///
 /// Content passes through **verbatim** — there is deliberately no `meta.name`
 /// transform. Engine names keep their `rdm-wf-` prefix in plugin mode
-/// (`docs/plugin-distribution.md`, Decision 2), so the runtime renders them as
+/// (`docs/decisions/engine-names-keep-their-prefix.md`), so the runtime renders them as
 /// `/rdm:rdm-wf-review-refute-fix` and the emitted plugin bytes equal the raw
 /// emitted bytes, which in turn equal this repo's own `.claude/workflows/*.js`.
 /// That prefix is also the disambiguator that keeps the emitted skill-name set

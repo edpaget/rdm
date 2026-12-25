@@ -7,7 +7,7 @@
 
 ## Decision
 
-A refuter is the agent that tries to prove a finding wrong. It is given several findings at once, and returns a verdict for each. A failed call affects only the findings it held. [The verdicts](../workflow-schemas.md#the-verdicts) says how findings are grouped.
+A refuter is the agent that tries to prove a finding wrong. It is given several findings at once, and returns a verdict for each. A failed call affects only the findings it held. [Calls](../specs/lane/verdicts.md#calls) says how findings are grouped.
 
 ## Why
 

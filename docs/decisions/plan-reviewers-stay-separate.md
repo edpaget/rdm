@@ -7,7 +7,7 @@
 
 ## Decision
 
-Each thing a review looks for has a finder agent of its own. The ones that always run are not merged into one agent with several subjects. [Workflow schemas](../workflow-schemas.md#why-the-always-on-sets-are-not-collapsed-into-one-finder-per-mode) applies this to the reviewers rdm has now.
+Each thing a review looks for has a finder agent of its own. The ones that always run are not merged into one agent with several subjects. [Reviewers of a document](../specs/lane/reviewers.md#reviewers-of-a-document) lists the reviewers rdm has now.
 
 ## Why
 

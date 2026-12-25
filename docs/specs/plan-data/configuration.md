@@ -119,7 +119,7 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 | `[projects.<project>]` | `rdm.toml` | The values [for one project](#per-project) |
 | `[extensions.required]` | `rdm.toml` | The extensions the plan repo [needs](repo-requirements.md#required-extensions) |
 | `[extensions.trusted.<extension>]` | Global | The extensions the user [trusts](repo-requirements.md#trusted-extensions) |
-| `[models]` | Both | Which model does which [step of a dispatch](../../model-profiles.md) |
+| `[models]` | Both | Which model does which [step of a dispatch](../lane/model-settings.md) |
 
 ## Refusals
 

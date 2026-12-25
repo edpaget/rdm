@@ -16,7 +16,7 @@ The workflow scripts and the Codex runtime are JavaScript. Their tests are Rust 
 - **Node missing is a failure,** never a skipped test.
 - **No test uses a live model, an account or the user's configuration.**
 
-[Testing convention](../workflow-schemas.md#testing-convention) says how Node is found.
+[Running the scripts under Node](../guides/changing-the-lane.md#running-the-scripts-under-node) says how Node is found.
 
 ## Why
 

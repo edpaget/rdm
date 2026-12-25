@@ -62,7 +62,7 @@ verify: FAILED — the command was not run to completion (grep "failures >=" src
 # exit 3
 ```
 
-`rdm verify run` changes no status, and a status change does not run it. Who drives the work decides what follows from the result; the [autonomous loop](../../autonomous-loop.md) says what rdm's own skills do.
+`rdm verify run` changes no status, and a status change does not run it. Who drives the work decides what follows from the result; [Verification](../lane/dispatch.md#verification) says what rdm's own skills do.
 
 ## Not a task runner
 

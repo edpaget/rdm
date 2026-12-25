@@ -107,6 +107,6 @@ When a step fails before the main branch has moved to the work, the lander stops
 - In a conflict, `git rebase --abort` puts the branch back as it was.
 - The worktree and the commits stay. Nothing is reset, forced or thrown away.
 - The item stays `reviewed`, and the main branch has none of its commits.
-- The lander says which step failed, with the files in conflict or the failing check. The [escalation protocol](../../escalation-protocol.md) says how an agent does that.
+- The lander says which step failed, with the files in conflict or the failing check. [Escalation](../lane/escalation.md) says how an agent does that.
 
 If the rebase or a fix gave the work new commits, the approval names an older one. An item that is `reviewed` keeps its status. When `reviewed` is written again, [the gate](reviewed-gate.md#which-review-counts) asks for a review of the new `HEAD`. A [follow-up](follow-ups.md) is enough for a fix on top of the approved commits. If a rebase has replaced those, it has to be a full review.

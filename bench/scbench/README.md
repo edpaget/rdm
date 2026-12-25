@@ -1074,7 +1074,7 @@ the rdm lane without a hand-written prompt or arm. It copies its base's
 - **`models`**: a table written into the arm plan repo's `rdm.toml` as its
   `[models]` section (the model policy: `plan_floor`, `escalation`,
   `steps`, `profiles`, `presets`, `preset`, `cross_find`, `providers` and
-  the rest; see [`docs/model-profiles.md`](../../docs/model-profiles.md)),
+  the rest; see [the model settings](../../docs/specs/lane/model-settings.md)),
   so one arm expresses a multi-setting model policy no `rdm config set` key
   can. A variant's `models` deep-merges into its base's: sub-tables merge
   key by key, any other value replaces the base's. It is validated when the

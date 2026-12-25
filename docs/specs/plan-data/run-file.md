@@ -84,7 +84,7 @@ A round records which model did a step of the unit. `rdm run round` adds one to 
 
 | Field | Required | Values | Meaning |
 |---|---|---|---|
-| `step` | Yes | A step [`rdm model resolve`](../../model-profiles.md) knows, such as `implement` | What was done |
+| `step` | Yes | A step [`rdm model resolve`](../lane/model-profiles.md#steps) knows, such as `implement` | What was done |
 | `model` | Yes | Text | The model that was asked for, which may not be the one that answered |
 | `effort` | Yes | `low`, `medium`, `high`, `xhigh`, `max` | The effort that was asked for |
 | `round` | Yes | A whole number, from 0 | `0` for the first try of a step, more for its revisions |
@@ -94,7 +94,7 @@ rdm does not check that the numbers grow, and compares no rounds. In JSON every 
 
 ## Session
 
-`session_uuid` is `--session-uuid`, else the value of `CLAUDE_CODE_SESSION_ID`. It names a transcript of Claude Code, from which [run costs](../../run-accounting.md) are counted. It is not the id of [rdm's own session](sessions.md). A run without it has no known cost, and `rdm run record` warns of that. pi does not set that variable, so a run driven from pi has no `session_uuid`, unless one is given or its commands inherit the variable from Claude Code.
+`session_uuid` is `--session-uuid`, else the value of `CLAUDE_CODE_SESSION_ID`. It names a transcript of Claude Code, from which [run costs](../lane/run-costs.md#what-is-counted) are counted. It is not the id of [rdm's own session](sessions.md). A run without it has no known cost, and `rdm run record` warns of that. pi does not set that variable, so a run driven from pi has no `session_uuid`, unless one is given or its commands inherit the variable from Claude Code.
 
 ## Completeness
 

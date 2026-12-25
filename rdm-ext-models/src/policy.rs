@@ -174,8 +174,7 @@ pub struct Profile {
 /// A `pi` model is named as pi names it, `<provider>/<id>`; the defaults are
 /// Claude over ACP, at the `claude` host's efforts.
 ///
-/// See `docs/model-profiles.md` for the rationale and the Codex id
-/// confirmation.
+/// `docs/specs/lane/model-profiles.md#default-table` lists them for users.
 #[must_use]
 pub fn default_profile(host: Host, tier: ModelTier) -> (&'static str, Effort) {
     match (host, tier) {

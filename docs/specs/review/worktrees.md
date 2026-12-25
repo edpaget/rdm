@@ -107,7 +107,7 @@ task/fix-login  removed, branch kept (branch 'task/fix-login' not merged into HE
 0 removed, 1 branch kept, 0 skipped (dirty), 0 failed.
 ```
 
-`rdm worktree throwaway` makes a worktree of another kind, which belongs to no item and which `list` does not show, so that an agent can try something out at a given commit. [Workflow schemas](../../workflow-schemas.md#where-a-refuter-may-write-rdm-worktree-throwaway-not-isolation) says how it is used.
+`rdm worktree throwaway` makes a worktree of another kind, which belongs to no item and which `list` does not show, so that an agent can try something out at a given commit. [Reproductions](../lane/reproductions.md#the-worktree) says how it is used.
 
 ## Refusals
 

@@ -90,3 +90,5 @@ It needs the `claude` command with a login, and calls a model. It starts a new s
 - a script or a skill of this repository is missing from the list,
 - a script stands there without `rdm-wf-`,
 - a name has a prefix twice.
+
+`scripts/observe-plugin-install.sh` does the same for the plugin. It installs `plugins/rdm/` with `claude` into a temporary directory and compares what arrives there. It leaves your own configuration alone and calls no model.

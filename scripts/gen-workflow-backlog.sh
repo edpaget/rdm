@@ -3,8 +3,8 @@
 # the consumer's embedded rdm-ext-agent-config/src/templates/workflows/ copy and its
 # checked-in plugins/rdm/workflows/ copy to match.
 #
-# The Claude Code Workflow runtime cannot import/require a helper module (proven
-# by the P1 import spike — see docs/workflow-schemas.md § "Import spike"), so the
+# The Claude Code Workflow runtime cannot import/require a helper module
+# (see docs/decisions/shared-logic-is-copied-into-scripts.md), so the
 # pure control logic for the batched backlog-grooming pass is kept single-source
 # in `.claude/workflows/lib/backlog.mjs` (the canonical source) and copied
 # VERBATIM into `rdm-wf-backlog.js` between matching marker comments. Edit the
@@ -17,7 +17,7 @@
 # writes, as a whole-file copy, in the same run. There is no separate
 # regeneration step for either. (The rest of `plugins/rdm/` — skill markdown,
 # the manifest — still needs its own `agent-config claude --plugin` run; see
-# docs/plugin-distribution.md.)
+# docs/standards/generated-files.md.)
 #
 # Usage:
 #   scripts/gen-workflow-backlog.sh           # rewrite the consumer in place

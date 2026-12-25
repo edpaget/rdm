@@ -8,7 +8,7 @@
 
 ## Decision
 
-When rdm has Codex judge something, a Node program starts `codex exec` once for each judgment, with no memory of earlier calls. That parent program runs every command that writes plan data. [Codex runtime](../codex-runtime.md#operations-and-ownership) describes what it runs and with which permissions.
+When rdm has Codex judge something, a Node program starts `codex exec` once for each judgment, with no memory of earlier calls. That parent program runs every command that writes plan data. [Codex runtime](../specs/lane/codex-runtime.md#who-does-what) describes what it runs and with which permissions.
 
 ## Why
 

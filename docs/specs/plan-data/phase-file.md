@@ -44,7 +44,7 @@ Status: done
 | `review_branch` | No | A branch | The branch of that commit |
 | `started_head` | No | A full git commit | Where the work on this phase began, so that a review covers only its commits. `--start-commit` sets it once |
 | `difficulty` | No | `trivial`, `easy`, `moderate`, `hard` | How hard it is estimated to be |
-| `model` | No | `small`, `medium`, `large`, `frontier` | The [tier of model](../../model-profiles.md) that should do the work |
+| `model` | No | `small`, `medium`, `large`, `frontier` | The [tier of model](../lane/model-profiles.md#tiers) that should do the work |
 | `blocked_reason` | No | Text | Why it is or was blocked, from `--reason` |
 | `gate_override` | No | A mapping, described below | A recorded bypass of the `reviewed` gate |
 

@@ -12,7 +12,7 @@ What a run costs in tokens is counted from the transcripts of its agents:
 - each request once, by its request id, taking the last line written for it;
 - in four classes: output, uncached input, cache writes and cache reads.
 
-The totals that Claude Code records beside a workflow run are never used as the cost. [Run accounting](../run-accounting.md#what-is-counted) describes how `rdm cost` counts.
+The totals that Claude Code records beside a workflow run are never used as the cost. [Run costs](../specs/lane/run-costs.md#what-is-counted) describes how `rdm cost` counts.
 
 ## Why
 

@@ -45,7 +45,7 @@ An unknown key is ignored with a warning.
 | Code | `ac`, `correctness`, `tests`, `architecture`, `api-docs`, `changelog`, `security` |
 | A plan | `scope`, `specification`, `acceptance-criteria`, `intent-alignment`, `code-change`, `confirmation`, `architectural-fit` |
 
-What a review does with a broken rule, and with a premise that speaks against a finding, is in [the finding of the review pipeline](../../workflow-schemas.md#finding).
+What a review does with a broken rule is in [the kinds of a finding](../lane/finding.md#kinds), and with a premise that speaks against a finding in [premises](../lane/verdicts.md#premises).
 
 ## Anchors
 

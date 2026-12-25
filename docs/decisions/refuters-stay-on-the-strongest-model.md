@@ -7,7 +7,7 @@
 
 ## Decision
 
-rdm's defaults keep the refuter, the agent that tries to prove a finding wrong, on the strongest model. [Model and effort profiles](../model-profiles.md) says how an operator maps another, and how the refuter is kept from being weaker than the agent it checks.
+rdm's defaults keep the refuter, the agent that tries to prove a finding wrong, on the strongest model. [Model settings](../specs/lane/model-settings.md) says how to set another, and [the refuter's floor](../specs/lane/model-profiles.md#the-refuters-floor) how the refuter gets at least the tier of the agent it checks.
 
 ## Why
 
