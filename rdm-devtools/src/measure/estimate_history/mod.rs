@@ -25,12 +25,16 @@
 //!   reworked items from clean ones, each target apart, with intervals and the
 //!   paired difference to a baseline ([`score`], [`stats`], [`report`]), and
 //!   the misrated items for a local file.
+//! - `estimate-eval score --holdout` does so on the held-out set, once for each
+//!   registered candidate: it enters the result in a committed ledger and
+//!   decides by a fixed rule whether the candidate is adopted ([`holdout`]).
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
 
 pub mod corpus;
 pub mod dispatch_index;
+pub mod holdout;
 pub mod miner;
 pub mod outcome;
 pub mod prompt;

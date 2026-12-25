@@ -1,4 +1,5 @@
-//! JSON and Markdown renderings of a [`Scored`] ratings file.
+//! JSON and Markdown renderings of a score, on dev ([`Scored`]) or on the
+//! held-out set ([`Sealed`]).
 //!
 //! Both hold labels, eras, effort levels, model names and numbers only, never
 //! an item or a project's name, so that all of either may be copied into
@@ -6,10 +7,12 @@
 
 use std::fmt::Write as _;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use super::holdout::{Check, Condition, Decision, Ruling, Sealed};
 use super::score::{Coverage, EffortScore, Scored, Side, SizeScore, TargetScore};
 use super::stats::{Agreement, Aucs, Estimate};
+use super::study::Role;
 use super::target::Target;
 
 /// The `instrument` value of a score report.
@@ -23,7 +26,7 @@ pub fn round4(x: f64) -> f64 {
 }
 
 /// A value with its 95% interval, rounded to four decimals.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Figure {
     /// The value; `null` where it is undefined.
     pub value: Option<f64>,
@@ -148,39 +151,22 @@ struct EffectReport {
     from: &'static str,
 }
 
+/// The strata of a group of projects, each alone and combined.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct TargetReport<'a> {
-    target: Target,
+struct GroupReport<'a> {
     strata: Vec<RowReport<'a>>,
     combined: RowReport<'a>,
     /// The strata without an AUC, which the combined figures leave out.
     no_auc: &'a [String],
     minimum_detectable: EffectReport,
-    effort: Vec<RowReport<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    size: Option<Vec<SizeReport<'a>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stopped_without_rework: Option<usize>,
 }
 
-impl<'a> TargetReport<'a> {
+impl<'a> GroupReport<'a> {
     fn of(score: &'a TargetScore, compared: bool) -> Self {
         let stats = &score.stats;
         let strata = stats.strata.iter().zip(&score.coverage);
-        let effort = |e: &'a EffortScore| RowReport {
-            effort: Some(e.effort),
-            items: e.items,
-            rework: e.rework,
-            ..RowReport::of(&e.combined)
-        };
-        let size = |s: &'a SizeScore| SizeReport {
-            stratum: &s.stratum,
-            items: s.items,
-            rho: s.rho.map(round4),
-        };
         Self {
-            target: score.target,
             strata: strata
                 .map(|(s, coverage)| {
                     RowReport {
@@ -201,18 +187,100 @@ impl<'a> TargetReport<'a> {
                     "auc"
                 },
             },
-            effort: score.effort.iter().map(effort).collect(),
-            size: score.size.as_ref().map(|s| s.iter().map(size).collect()),
-            stopped_without_rework: (score.target == Target::Planning)
-                .then_some(score.stopped_without_rework),
+        }
+    }
+}
+
+/// What a condition of the decision rule was held against.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckReport<'a> {
+    condition: Condition,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stratum: Option<&'a str>,
+    difference: Option<Figure>,
+}
+
+impl<'a> From<&'a Check> for CheckReport<'a> {
+    fn from(c: &'a Check) -> Self {
+        Self {
+            condition: c.condition,
+            stratum: c.stratum.as_deref(),
+            difference: c.difference.map(Figure::from),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RulingReport<'a> {
+    decision: Decision,
+    failed: Vec<CheckReport<'a>>,
+    untested: Vec<CheckReport<'a>>,
+}
+
+impl<'a> From<&'a Ruling> for RulingReport<'a> {
+    fn from(r: &'a Ruling) -> Self {
+        Self {
+            decision: r.decision,
+            failed: r.failed.iter().map(CheckReport::from).collect(),
+            untested: r.untested.iter().map(CheckReport::from).collect(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Report<'a> {
+struct TargetReport<'a> {
+    target: Target,
+    /// Of the tuning projects.
+    #[serde(flatten)]
+    tuning: GroupReport<'a>,
+    effort: Vec<RowReport<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<Vec<SizeReport<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stopped_without_rework: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    heldout_projects: Option<GroupReport<'a>>,
+    #[serde(flatten)]
+    ruling: Option<RulingReport<'a>>,
+}
+
+impl<'a> TargetReport<'a> {
+    fn of(score: &'a TargetScore, compared: bool) -> Self {
+        let effort = |e: &'a EffortScore| RowReport {
+            effort: Some(e.effort),
+            items: e.items,
+            rework: e.rework,
+            ..RowReport::of(&e.combined)
+        };
+        let size = |s: &'a SizeScore| SizeReport {
+            stratum: &s.stratum,
+            items: s.items,
+            rho: s.rho.map(round4),
+        };
+        Self {
+            target: score.target,
+            tuning: GroupReport::of(score, compared),
+            effort: score.effort.iter().map(effort).collect(),
+            size: score.size.as_ref().map(|s| s.iter().map(size).collect()),
+            stopped_without_rework: (score.target == Target::Planning)
+                .then_some(score.stopped_without_rework),
+            heldout_projects: None,
+            ruling: None,
+        }
+    }
+}
+
+/// A score as it is printed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report<'a> {
     instrument: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    candidate: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<Role>,
     ratings: SideReport<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline: Option<SideReport<'a>>,
@@ -222,22 +290,45 @@ struct Report<'a> {
 }
 
 impl<'a> Report<'a> {
-    fn of(scored: &'a Scored) -> Self {
-        let baseline = scored.baseline.as_ref();
-        let differ = baseline.is_some_and(|b| b.models != scored.side.models);
+    fn new(side: &'a Side, baseline: Option<&'a Side>, targets: Vec<TargetReport<'a>>) -> Self {
+        let differ = baseline.is_some_and(|b| b.models != side.models);
         Self {
             instrument: INSTRUMENT,
-            ratings: SideReport::of(&scored.side),
+            candidate: None,
+            role: None,
+            ratings: SideReport::of(side),
             baseline: baseline.map(SideReport::of),
             // Not refused: a rater that is no model differs by design.
             warning: differ.then_some(
                 "the two sides were rated by different models, so their difference is not the prompt's alone",
             ),
-            targets: scored
-                .targets
-                .iter()
-                .map(|t| TargetReport::of(t, baseline.is_some()))
-                .collect(),
+            targets,
+        }
+    }
+}
+
+impl<'a> From<&'a Scored> for Report<'a> {
+    fn from(scored: &'a Scored) -> Self {
+        let baseline = scored.baseline.as_ref();
+        let targets = scored.targets.iter();
+        let targets = targets.map(|t| TargetReport::of(t, baseline.is_some()));
+        Self::new(&scored.side, baseline, targets.collect())
+    }
+}
+
+impl<'a> From<&'a Sealed> for Report<'a> {
+    fn from(sealed: &'a Sealed) -> Self {
+        let baseline = sealed.baseline.as_ref();
+        let compared = baseline.is_some();
+        let targets = sealed.targets.iter().map(|t| TargetReport {
+            heldout_projects: Some(GroupReport::of(&t.heldout_projects, compared)),
+            ruling: t.ruling.as_ref().map(RulingReport::from),
+            ..TargetReport::of(&t.tuning, compared)
+        });
+        Self {
+            candidate: Some(&sealed.candidate.name),
+            role: Some(sealed.candidate.role),
+            ..Self::new(&sealed.side, baseline, targets.collect())
         }
     }
 }
@@ -247,8 +338,8 @@ impl<'a> Report<'a> {
 /// # Errors
 ///
 /// When serialization fails.
-pub fn render_json(scored: &Scored) -> Result<String, String> {
-    serde_json::to_string_pretty(&Report::of(scored))
+pub fn render_json(report: &Report) -> Result<String, String> {
+    serde_json::to_string_pretty(report)
         .map(|s| s + "\n")
         .map_err(|e| e.to_string())
 }
@@ -290,18 +381,20 @@ fn aucs(row: &RowReport, compared: bool) -> Vec<String> {
     cells
 }
 
-fn target_section(out: &mut String, t: &TargetReport, compared: bool) {
-    let _ = writeln!(out, "### {}\n", t.target);
-    let auc_columns: &[&str] = if compared {
+fn auc_columns(compared: bool) -> &'static [&'static str] {
+    if compared {
         &["AUC", "Baseline AUC", "Difference"]
     } else {
         &["AUC"]
-    };
+    }
+}
+
+fn group_section(out: &mut String, group: &GroupReport, compared: bool) {
     let mut header = vec!["Stratum", "Items", "Rework", "Ungraded"];
     if compared {
         header.push("Uncompared");
     }
-    header.extend(auc_columns);
+    header.extend(auc_columns(compared));
     header.extend(["Rho", "Equal pairs", "All equal", "Levels apart"]);
     let row = |r: &RowReport| {
         let mut cells = vec![
@@ -328,25 +421,46 @@ fn target_section(out: &mut String, t: &TargetReport, compared: bool) {
         ]);
         cells
     };
-    table(out, &header, t.strata.iter().chain([&t.combined]).map(row));
+    let rows = group.strata.iter().chain([&group.combined]);
+    table(out, &header, rows.map(row));
 
-    if !t.no_auc.is_empty() {
+    if !group.no_auc.is_empty() {
         let _ = writeln!(
             out,
             "Without an AUC, and not in the combined figures: {}.\n",
-            t.no_auc.join(", ")
+            group.no_auc.join(", ")
         );
     }
     let _ = writeln!(
         out,
         "Minimum detectable difference: {}, from the standard error of {}.\n",
-        number(t.minimum_detectable.value),
-        if t.minimum_detectable.from == "auc" {
+        number(group.minimum_detectable.value),
+        if group.minimum_detectable.from == "auc" {
             "the combined AUC"
         } else {
             "the combined difference"
         }
     );
+}
+
+fn check_line(out: &mut String, outcome: &str, check: &CheckReport) {
+    let of = check.stratum.unwrap_or_default();
+    let condition = match check.condition {
+        Condition::CombinedBetter => {
+            "the combined interval of the tuning projects lies above 0".to_owned()
+        }
+        Condition::NoStratumWorse => format!("the interval of {of} does not lie below 0"),
+        Condition::HeldoutProjectsNotWorse => {
+            "the combined interval of the held-out projects does not lie below 0".to_owned()
+        }
+    };
+    let difference = figure(check.difference);
+    let _ = writeln!(out, "- {outcome}: {condition}. Difference: {difference}.");
+}
+
+fn target_section(out: &mut String, t: &TargetReport, compared: bool) {
+    let _ = writeln!(out, "### {}\n", t.target);
+    group_section(out, &t.tuning, compared);
     if let Some(n) = t.stopped_without_rework {
         let _ = writeln!(
             out,
@@ -355,7 +469,7 @@ fn target_section(out: &mut String, t: &TargetReport, compared: bool) {
     }
 
     let mut header = vec!["Effort", "Items", "Rework"];
-    header.extend(auc_columns);
+    header.extend(auc_columns(compared));
     let row = |r: &RowReport| {
         let effort = r.effort.unwrap_or_default().to_owned();
         let mut cells = vec![effort, r.items.to_string(), r.rework.to_string()];
@@ -368,6 +482,31 @@ fn target_section(out: &mut String, t: &TargetReport, compared: bool) {
         let row = |s: &SizeReport| vec![s.stratum.to_owned(), s.items.to_string(), number(s.rho)];
         let header = ["Stratum", "Items with a size", "Rho(size, peak context)"];
         table(out, &header, size.iter().map(row));
+    }
+
+    if let Some(projects) = &t.heldout_projects {
+        out.push_str("Held-out projects:\n\n");
+        group_section(out, projects, compared);
+    }
+    // docs/estimator-history-eval.md#the-decision-rule: the detectable
+    // difference stands beside the decision, so that `keep` is not read as
+    // "no better".
+    if let Some(ruling) = &t.ruling {
+        let _ = writeln!(
+            out,
+            "Decision: **{}**, where the minimum detectable difference is {}.\n",
+            ruling.decision.name(),
+            number(t.tuning.minimum_detectable.value)
+        );
+        for (outcome, checks) in [
+            ("Failed", &ruling.failed),
+            ("Could not be tested", &ruling.untested),
+        ] {
+            for check in checks {
+                check_line(out, outcome, check);
+            }
+        }
+        out.push('\n');
     }
 }
 
@@ -386,9 +525,11 @@ fn side_line(out: &mut String, name: &str, side: &SideReport) {
 
 /// The Markdown rendering: who rated, then a section for each target.
 #[must_use]
-pub fn render_markdown(scored: &Scored) -> String {
-    let report = Report::of(scored);
+pub fn render_markdown(report: &Report) -> String {
     let mut out = String::new();
+    if let Some(candidate) = report.candidate {
+        let _ = writeln!(out, "Held-out run of `{candidate}`.\n");
+    }
     side_line(&mut out, "Ratings", &report.ratings);
     if let Some(baseline) = &report.baseline {
         side_line(&mut out, "Baseline", baseline);

@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use jiff::civil::Date;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -73,8 +74,8 @@ pub enum StudyError {
     Ratings(String),
     /// A rating is of an item the corpora do not have.
     UnknownItem(String),
-    /// A rating is of an item outside the dev split.
-    NotDev {
+    /// A rating is of an item outside the split that is scored.
+    OutsideSplit {
         /// The item.
         item: String,
         /// Where it stands.
@@ -93,6 +94,72 @@ pub enum StudyError {
         path: PathBuf,
         /// The target.
         target: Target,
+    },
+    /// The misrated items of the held-out set were asked for.
+    HeldOutTails,
+    /// A held-out run does not say whose it is.
+    NoCandidate,
+    /// The candidate is not one of those named in advance.
+    UnknownCandidate {
+        /// The name given.
+        name: String,
+        /// The file that names the candidates.
+        path: PathBuf,
+    },
+    /// Held-out items lack some of their ratings.
+    Incomplete {
+        /// The ratings.
+        path: PathBuf,
+        /// Whether they are the baseline's.
+        baseline: bool,
+        /// The target.
+        target: Target,
+        /// How often the items were rated.
+        repeats: usize,
+        /// The fewest repeats there must be.
+        needed: usize,
+        /// The ratings that are missing or ungraded.
+        missing: usize,
+    },
+    /// The candidate has had its run for a target.
+    AlreadyScored {
+        /// The candidate.
+        candidate: String,
+        /// The target.
+        target: Target,
+        /// When.
+        date: Date,
+    },
+    /// The ledger has no baseline to compare with.
+    NoBaselineInPlace(Target),
+    /// The baseline given is not the one in place, or none was given.
+    NotTheBaseline {
+        /// The target.
+        target: Target,
+        /// The ratings given.
+        given: Option<PathBuf>,
+        /// The candidate whose ratings are the baseline.
+        in_place: String,
+        /// Whether the targets that are scored have different ones.
+        targets_differ: bool,
+    },
+    /// The baseline was scored against another one.
+    BaselineWithBaseline,
+    /// A baseline's prompts are not from the estimator in use.
+    NotTheEstimatorInUse {
+        /// The ratings.
+        path: PathBuf,
+        /// The estimator in use.
+        estimator: PathBuf,
+    },
+    /// The baseline's estimator and rater have had their run for a target.
+    BaselineAlreadyScored {
+        /// The candidate that run was of.
+        candidate: String,
+        /// The target.
+        target: Target,
+        /// When.
+        date: Date,
     },
 }
 
@@ -138,17 +205,20 @@ impl std::fmt::Display for StudyError {
                 f,
                 "there is a rating of {item}, which is not in the corpora; give every --corpus the prompts were built from"
             ),
-            Self::NotDev {
-                item,
-                place: Place::LeftOut,
-            } => write!(
-                f,
-                "there is a rating of {item}, whose project is left out of the study"
-            ),
-            Self::NotDev { item, .. } => write!(
-                f,
-                "there is a rating of {item}, which is held out; only ratings of the prompts of --split dev are scored"
-            ),
+            Self::OutsideSplit { item, place } => match place {
+                Place::LeftOut => write!(
+                    f,
+                    "there is a rating of {item}, whose project is left out of the study"
+                ),
+                Place::Dev => write!(
+                    f,
+                    "there is a rating of {item}, a dev item; --holdout scores the ratings of the prompts of --split heldout only"
+                ),
+                Place::HeldOutItem | Place::HeldOutProject => write!(
+                    f,
+                    "there is a rating of {item}, which is held out; pass --holdout to score a registered candidate on the held-out set, which it may do once"
+                ),
+            },
             Self::MixedRatings { path, what } => write!(
                 f,
                 "{} has ratings of two {what}; rate each into a file of its own",
@@ -158,6 +228,83 @@ impl std::fmt::Display for StudyError {
                 f,
                 "{} has no rating for the {target} target; score the targets it has with --target",
                 path.display()
+            ),
+            Self::HeldOutTails => f.write_str(
+                "--tails is for the dev split; a prompt that was mended by its misrated held-out items could not be judged on them",
+            ),
+            Self::NoCandidate => f.write_str(
+                "--holdout needs --candidate, the name of who is scored",
+            ),
+            Self::UnknownCandidate { name, path } => write!(
+                f,
+                "{name:?} is not among the candidates in {}; they are named there before any is scored",
+                path.display()
+            ),
+            Self::Incomplete {
+                path,
+                baseline,
+                target,
+                repeats,
+                needed,
+                missing,
+            } => write!(
+                f,
+                "the {} ratings in {} have {repeats} repeat(s), and {missing} of their ratings for the {target} target are missing or ungraded; run `estimate-eval rate` into it again with --repeats {needed}",
+                if *baseline { "baseline's" } else { "candidate's" },
+                path.display()
+            ),
+            Self::AlreadyScored {
+                candidate,
+                target,
+                date,
+            } => write!(
+                f,
+                "{candidate} was scored on the held-out set for the {target} target on {date}; it has one run for each target"
+            ),
+            Self::NoBaselineInPlace(target) => write!(
+                f,
+                "the ledger has no baseline for the {target} target; score the estimator in use with --candidate baseline first"
+            ),
+            Self::NotTheBaseline {
+                target,
+                given,
+                in_place,
+                targets_differ,
+            } => {
+                match given {
+                    Some(path) => write!(
+                        f,
+                        "{} does not have the ratings of the baseline in place for the {target} target; pass those of {in_place:?} as --baseline",
+                        path.display()
+                    )?,
+                    None => write!(
+                        f,
+                        "the {target} target is compared with the baseline in place; pass the ratings of {in_place:?} as --baseline"
+                    )?,
+                }
+                if *targets_differ {
+                    f.write_str(
+                        ". The two targets have different baselines, so score each in a command of its own with --target",
+                    )?;
+                }
+                Ok(())
+            }
+            Self::BaselineWithBaseline => f.write_str(
+                "the baseline is compared with nothing; leave out --baseline",
+            ),
+            Self::NotTheEstimatorInUse { path, estimator } => write!(
+                f,
+                "the prompts of {} were not built with {}, the estimator in use, so they cannot be the baseline's",
+                path.display(),
+                estimator.display()
+            ),
+            Self::BaselineAlreadyScored {
+                candidate,
+                target,
+                date,
+            } => write!(
+                f,
+                "the ledger has this estimator and rater for the {target} target already, scored as {candidate:?} on {date}"
             ),
         }
     }

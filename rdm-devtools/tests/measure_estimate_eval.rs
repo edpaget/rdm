@@ -949,12 +949,24 @@ impl Files {
     /// Builds the dev prompts, of today's estimator or of `module`, and rates
     /// them into the file `name`.
     fn rated(&self, name: &str, module: Option<&Path>, rater: &Rater, repeats: &str) -> PathBuf {
+        self.rated_split("dev", name, module, rater, repeats)
+    }
+
+    fn rated_split(
+        &self,
+        split: &str,
+        name: &str,
+        module: Option<&Path>,
+        rater: &Rater,
+        repeats: &str,
+    ) -> PathBuf {
         let prompts = self.path(&format!("{name}-prompts.jsonl"));
         let mut args = vec!["--out", s(&prompts)];
         args.extend(module.iter().flat_map(|m| ["--estimator-lib", s(m)]));
-        ok(&self.prompts("dev", &args));
+        ok(&self.prompts(split, &args));
         let out = self.path(name);
-        let how = ["--repeats", repeats, "--max-consecutive-failures", "99"];
+        let mut how = vec!["--repeats", repeats, "--concurrency", "8"];
+        how.extend(["--max-consecutive-failures", "99"]);
         ok(&rater.rate(&prompts, &out, &how));
         out
     }
@@ -982,6 +994,8 @@ fn point(x: f64) -> Value {
 #[test]
 fn a_candidate_is_compared_with_the_baseline_through_a_fake_rater() {
     let mut items = larger_study_items();
+    // With these, 5 of each class are held out in rdm and in orchard.
+    items.extend([held_out("rdm", 3, 2), held_out("orchard", 3, 2)].concat());
     // The baseline cannot tell the items apart. The candidate rates every
     // reworked item hard, except one of rdm's.
     mark(&mut items, |i| {
@@ -1073,6 +1087,46 @@ fn a_candidate_is_compared_with_the_baseline_through_a_fake_rater() {
         text.contains("| A/effort | 15 | 6 | 0 | 0 | 1.0000 [1.0000, 1.0000] | 0.5000 [0.5000, 0.5000] | 0.5000 [0.5000, 0.5000] | 1.0000 [1.0000, 1.0000] |"),
         "{text}"
     );
+
+    // The same two on the held-out set.
+    files.register();
+    let baseline = files.sealed("sealed-baseline.jsonl", None, &rater);
+    let candidate = files.sealed("sealed-candidate.jsonl", Some(&module), &rater);
+    let alone = json(&ok(&files.score_held_out("baseline", &baseline, &[])));
+    let args = ["--baseline", s(&baseline)];
+    let compared = json(&ok(&files.score_held_out("other", &candidate, &args)));
+    assert_eq!(
+        (&alone["role"], &compared["role"]),
+        (&value!("baseline"), &value!("decide"))
+    );
+    for target in ["planning", "implementation"] {
+        let t = of_target(&alone, target);
+        assert_eq!(t["heldoutProjects"]["combined"]["auc"], point(0.5));
+        assert_eq!(t.get("decision"), None, "a baseline is not decided on");
+
+        let t = of_target(&compared, target);
+        assert_eq!(t["strata"].as_array().map(Vec::len), Some(2));
+        for stratum in ["A/effort", "rdm/effort"] {
+            let r = named(&t["strata"], "stratum", stratum);
+            assert_eq!((&r["items"], &r["rework"]), (&value!(10), &value!(5)));
+            assert_eq!((&r["auc"], &r["baselineAuc"]), (&point(1.0), &point(0.5)));
+            assert_eq!((&r["difference"], &r["rho"]), (&point(0.5), &point(1.0)));
+        }
+        assert_eq!(t["combined"]["items"], 20);
+        assert_eq!(t["combined"]["difference"], point(0.5));
+        let projects = &t["heldoutProjects"];
+        assert_eq!(projects["strata"].as_array().map(Vec::len), Some(1));
+        assert_eq!(projects["strata"][0]["stratum"], "B/effort");
+        assert_eq!(
+            (
+                &projects["combined"]["items"],
+                &projects["combined"]["rework"]
+            ),
+            (&value!(12), &value!(5))
+        );
+        assert_eq!(projects["combined"]["difference"], point(0.5));
+        assert_eq!(t["decision"], "adopt");
+    }
 }
 
 #[test]
@@ -1530,6 +1584,7 @@ fn an_item_of_a_held_out_project_is_refused_on_dev() {
     ] {
         let e = refused(&score(project, n));
         assert!(e.contains(why) && e.contains(project), "{e}");
+        assert_eq!(e.contains("--holdout"), why == "is held out", "{e}");
     }
     // As a baseline they are refused too.
     let ours = files.write("ours.jsonl", &to_jsonl(&[rating("rdm", 1)]).expect("jsonl"));
@@ -1539,4 +1594,653 @@ fn an_item_of_a_held_out_project_is_refused_on_dev() {
     );
     let e = refused(&files.score(&ours, &["--baseline", s(&theirs)]));
     assert!(e.contains("is held out"), "{e}");
+}
+
+/// `rework` tasks of `project` that were reworked in both stages and `clean`
+/// that were not, all of them held out.
+fn held_out(project: &str, rework: usize, clean: usize) -> Vec<CorpusItem> {
+    let of = |i: usize| {
+        let n = Some(u32::from(i < rework));
+        let id = format!("task/kept-{project}-job-{i}");
+        item(project, &id, "heldout", n, n)
+    };
+    (0..rework + clean).map(of).collect()
+}
+
+/// The items of a study whose held-out strata all have an interval: 5 and 5 of
+/// rdm, 8 and 8 of orchard, and harbour whole. Beside them are 3 dev items.
+fn sealed_study_items() -> Vec<CorpusItem> {
+    let dev = |project: &str| item(project, "task/open-job", "dev", Some(0), Some(0));
+    let mut items = [
+        held_out("rdm", 5, 5),
+        held_out("orchard", 8, 8),
+        held_out("harbour", 5, 5),
+    ]
+    .concat();
+    items.extend(["rdm", "orchard", "quarry"].map(dev));
+    items
+}
+
+/// How many of them are held out and eligible, for either target.
+const HELD_OUT: usize = 36;
+
+impl Files {
+    /// Writes the candidates: `baseline`, `other` and four more to decide on,
+    /// and `measured` for reference.
+    fn register(&self) {
+        let of = |(name, role): (&str, &str)| value!({"name": name, "role": role});
+        let candidates = [
+            ("baseline", "baseline"),
+            ("other", "decide"),
+            ("spans", "decide"),
+            ("uneven", "decide"),
+            ("local", "decide"),
+            ("measured", "reference"),
+        ];
+        let text = Value::from_iter(candidates.map(of)).to_string();
+        self.write("registry/holdout-candidates.json", &text);
+    }
+
+    /// The held-out prompts of today's estimator or of `module`, rated three
+    /// times.
+    fn sealed(&self, name: &str, module: Option<&Path>, rater: &Rater) -> PathBuf {
+        self.rated_split("heldout", name, module, rater, "3")
+    }
+
+    fn score_held_out(&self, candidate: &str, ratings: &Path, extra: &[&str]) -> Output {
+        let who = ["--holdout", "--candidate", candidate];
+        self.score(ratings, &[&who, extra].concat())
+    }
+
+    /// The text of the ledger, empty when there is none.
+    fn ledger_text(&self) -> String {
+        std::fs::read_to_string(self.path("registry/holdout-ledger.jsonl")).unwrap_or_default()
+    }
+
+    /// `<candidate> <target> <decision>` of each ledger entry.
+    fn ledger(&self) -> Vec<String> {
+        let of = |e: Value| {
+            let text = |field: &str| e[field].as_str().unwrap_or("-").to_owned();
+            ["candidate", "target", "decision"].map(text).join(" ")
+        };
+        jsonl(&self.ledger_text()).into_iter().map(of).collect()
+    }
+
+    /// Asserts that a held-out run is refused and enters nothing.
+    fn sealed_refusal(&self, candidate: &str, ratings: &Path, extra: &[&str]) -> String {
+        let before = self.ledger_text();
+        let e = refused(&self.score_held_out(candidate, ratings, extra));
+        assert_eq!(self.ledger_text(), before, "{e}");
+        e
+    }
+}
+
+/// A candidate whose prompts are rated by the `<name=...>` answers.
+fn candidate_module(files: &Files, name: &str) -> PathBuf {
+    files.module(&format!("{name}.mjs"), &OTHER.replace("other", name))
+}
+
+/// The same with an implementation prompt that carries on the answer in the
+/// plan.
+fn candidate_module_by_plan(files: &Files, name: &str) -> PathBuf {
+    files.module(
+        &format!("{name}.mjs"),
+        &OTHER_BY_PLAN.replace("other", name),
+    )
+}
+
+fn right(item: &CorpusItem) -> &'static str {
+    if reworked(item) { "hard" } else { "easy" }
+}
+
+#[test]
+fn scoring_held_out_items_needs_the_flag() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| (right(i), "-"));
+    let files = Files::study(&items);
+    files.register();
+    let rater = Rater::new();
+    let ratings = files.sealed("ratings.jsonl", None, &rater);
+    let e = refused(&files.score(&ratings, &[]));
+    assert!(e.contains("is held out; pass --holdout"), "{e}");
+    let e = refused(&files.score(&ratings, &["--candidate", "baseline"]));
+    assert!(e.contains("--holdout"), "{e}");
+    assert_eq!(files.ledger_text(), "");
+
+    // Nor does the flag let in a dev item, or one of a project left out.
+    let dev = files.rated("dev.jsonl", None, &rater, "3");
+    let e = files.sealed_refusal("baseline", &dev, &[]);
+    assert!(e.contains("open-job, a dev item"), "{e}");
+    let mut lines = jsonl(&std::fs::read_to_string(&ratings).expect("ratings"));
+    lines[0]["project"] = value!("quarry");
+    lines[0]["id"] = value!("task/open-job");
+    let left_out = files.write("left-out.jsonl", &to_jsonl(&lines).expect("jsonl"));
+    let e = files.sealed_refusal("baseline", &left_out, &[]);
+    assert!(e.contains("left out of the study"), "{e}");
+    ok(&files.score_held_out("baseline", &ratings, &[]));
+}
+
+#[test]
+fn a_held_out_run_is_entered_in_the_ledger() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| ("moderate", right(i)));
+    // Of rdm's tier era one held-out item of each kind: too few for an
+    // interval.
+    for (id, body) in [("rework", "<other=hard>"), ("clean", "<other=easy>")] {
+        let n = Some(u32::from(id == "rework"));
+        items.push(CorpusItem {
+            era: "tier".to_owned(),
+            pre_dispatch_body: format!("<item=90> <base=moderate> {body}"),
+            ..item("rdm", &format!("task/earlier-{id}"), "heldout", n, n)
+        });
+    }
+    // Of harbour's two that are clean: no AUC.
+    for id in ["task/old-one", "task/old-two"] {
+        items.push(CorpusItem {
+            era: "tier".to_owned(),
+            pre_dispatch_body: "<item=91> <base=moderate> <other=easy>".to_owned(),
+            ..item("harbour", id, "heldout", Some(0), Some(0))
+        });
+    }
+    let files = Files::study(&items);
+    files.register();
+    let rater = Rater::new();
+    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    let candidate = files.sealed(
+        "candidate.jsonl",
+        Some(&candidate_module(&files, "other")),
+        &rater,
+    );
+
+    let o = files.score_held_out("baseline", &baseline, &[]);
+    assert_eq!(json(&ok(&o))["candidate"], "baseline");
+    let entries = jsonl(&files.ledger_text());
+    assert_eq!(
+        files.ledger(),
+        ["baseline planning -", "baseline implementation -"]
+    );
+    assert_eq!(entries[0]["baselineDefinitionSha256"], Value::Null);
+    assert_eq!(entries[0]["combined"]["difference"], Value::Null);
+    assert_eq!(entries[0]["untestedConditions"], value!([]));
+
+    let before = files.ledger_text();
+    let args = ["--baseline", s(&baseline), "--format", "markdown"];
+    let text = ok(&files.score_held_out("other", &candidate, &args));
+    assert!(text.starts_with("Held-out run of `other`."), "{text}");
+    let ledger = files.ledger_text();
+    assert!(ledger.starts_with(&before), "the ledger is only added to");
+    let entries = jsonl(&ledger);
+    assert_eq!(
+        files.ledger()[2..],
+        ["other planning adopt", "other implementation adopt"]
+    );
+    let lib =
+        &jsonl(&std::fs::read_to_string(&candidate).expect("ratings"))[0]["estimatorLibSha256"];
+    // The hash of the two fields without spaces, in this order.
+    let definition = rdm_devtools::measure::refuter_agreement::corpus::sha256(&format!(
+        r#"{{"estimatorLibSha256":{lib},"rater":{}}}"#,
+        value!(rater.command())
+    ));
+    let mut entry = entries[3].clone();
+    let date = entry["date"].take();
+    assert!(
+        date.as_str().is_some_and(|d| d.len() == "2026-01-02".len()),
+        "{date}"
+    );
+    let combined = value!({
+        "auc": point(1.0),
+        "baselineAuc": point(0.5),
+        "difference": point(0.5),
+        "minimumDetectable": null,
+    });
+    let stratum = |name: &str, items: usize, auc: Value, half: Value, rho: Value| {
+        value!({
+            "stratum": name, "items": items, "rework": items / 2,
+            "auc": auc, "baselineAuc": half, "difference": half, "rho": rho,
+        })
+    };
+    let bare = |x: f64| value!({"value": x, "low": null, "high": null});
+    assert_eq!(
+        entry,
+        value!({
+            "date": null,
+            "candidate": "other",
+            "role": "decide",
+            "target": "implementation",
+            "definitionSha256": definition,
+            "estimatorLibSha256": lib,
+            "raterModels": ["model-of-other"],
+            "repeats": 3,
+            "baselineDefinitionSha256": entries[0]["definitionSha256"],
+            "strata": [
+                stratum("A/effort", 16, point(1.0), point(0.5), point(1.0)),
+                stratum("rdm/effort", 10, point(1.0), point(0.5), point(1.0)),
+                stratum("rdm/tier", 2, bare(1.0), bare(0.5), value!({"value": null, "low": null, "high": null})),
+            ],
+            "combined": combined,
+            "heldoutProjects": combined,
+            "noAuc": ["B/tier"],
+            "untestedConditions": [{"condition": "no-stratum-worse", "stratum": "rdm/tier"}],
+            "decision": "adopt",
+        })
+    );
+    // What is committed names no item, no private project and no rater.
+    for private in ["orchard", "harbour", "task/", "kept-", &rater.command()] {
+        assert!(!ledger.contains(private), "{private}: {ledger}");
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+    assert!(
+        text.contains("- Could not be tested: the interval of rdm/tier does not lie below 0. Difference: 0.5000 [n/a]."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_second_run_of_a_candidate_is_refused_and_changes_no_file() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| ("moderate", right(i)));
+    let files = Files::study(&items);
+    files.register();
+    let rater = Rater::new();
+    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    let candidate = files.sealed(
+        "candidate.jsonl",
+        Some(&candidate_module(&files, "other")),
+        &rater,
+    );
+    let against = ["--baseline", s(&baseline)];
+    let planning = [&against[..], &["--target", "planning"]].concat();
+    ok(&files.score_held_out("baseline", &baseline, &[]));
+    ok(&files.score_held_out("measured", &candidate, &planning));
+    assert_eq!(
+        files.ledger()[2..],
+        ["measured planning -"],
+        "it is never adopted"
+    );
+
+    let registry = || {
+        let entries = std::fs::read_dir(files.path("registry")).expect("registry");
+        let read = |e: std::io::Result<std::fs::DirEntry>| {
+            let path = e.expect("entry").path();
+            (std::fs::read(&path).expect("file"), path)
+        };
+        let mut files: Vec<(Vec<u8>, PathBuf)> = entries.map(read).collect();
+        files.sort();
+        files
+    };
+    let before = registry();
+    for (name, ratings, extra, why) in [
+        (
+            "measured",
+            &candidate,
+            &planning[..],
+            "measured was scored on the held-out set for the planning target",
+        ),
+        // One of the two targets is enough.
+        (
+            "measured",
+            &candidate,
+            &against,
+            "has one run for each target",
+        ),
+        (
+            "baseline",
+            &baseline,
+            &[],
+            "this estimator and rater for the planning target already",
+        ),
+    ] {
+        let e = files.sealed_refusal(name, ratings, extra);
+        assert!(e.contains(why), "{e}");
+    }
+    assert_eq!(registry(), before);
+
+    // The other target still has its run.
+    let implementation = [&against[..], &["--target", "implementation"]].concat();
+    ok(&files.score_held_out("measured", &candidate, &implementation));
+    assert_eq!(files.ledger()[3..], ["measured implementation -"]);
+}
+
+#[test]
+fn a_result_that_cannot_be_entered_is_not_shown() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| (right(i), "-"));
+    let files = Files::study(&items);
+    files.register();
+    let ratings = files.sealed("ratings.jsonl", None, &Rater::new());
+    // It reads as a ledger that is not there yet, and cannot be made.
+    let ledger = files.path("registry/holdout-ledger.jsonl");
+    std::os::unix::fs::symlink(files.path("no-such-directory/ledger"), &ledger).expect("symlink");
+    let e = refused(&files.score_held_out("baseline", &ratings, &[]));
+    assert!(e.contains("cannot use the held-out ledger"), "{e}");
+    std::fs::remove_file(&ledger).expect("remove");
+    ok(&files.score_held_out("baseline", &ratings, &[]));
+}
+
+#[test]
+fn held_out_scoring_needs_the_selection_the_rule_gives() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| (right(i), "-"));
+    let files = Files::study(&items);
+    files.register();
+    let ratings = files.sealed("ratings.jsonl", None, &Rater::new());
+    let path = files.path("registry/heldout-projects.json");
+    let committed = std::fs::read_to_string(&path).expect("selection");
+    let refused_with = |edit: &dyn Fn(&mut Value)| {
+        let mut edited = json(&committed);
+        edit(&mut edited);
+        std::fs::write(&path, edited.to_string()).expect("write");
+        files.sealed_refusal("baseline", &ratings, &[])
+    };
+    let e = refused_with(&|v| v["projects"][2]["group"] = "tuning".into());
+    assert!(e.contains("B is [tuning, planning 5/5"), "{e}");
+    let e = refused_with(&|v| v["projects"][0]["implementation"]["rework"] = 9.into());
+    assert!(
+        e.contains("A is [tuning, planning 8/9, implementation 9/9]"),
+        "{e}"
+    );
+    std::fs::remove_file(&path).expect("remove");
+    let e = files.sealed_refusal("baseline", &ratings, &[]);
+    assert!(e.contains("does not exist; write it with"), "{e}");
+    assert_eq!(files.ledger_text(), "");
+    std::fs::write(&path, committed).expect("write");
+    ok(&files.score_held_out("baseline", &ratings, &[]));
+}
+
+#[test]
+fn held_out_scoring_needs_a_registered_candidate_and_the_right_baseline() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| ("moderate", right(i)));
+    let files = Files::study(&items);
+    let rater = Rater::new();
+    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    let candidate = files.sealed(
+        "candidate.jsonl",
+        Some(&candidate_module(&files, "other")),
+        &rater,
+    );
+    let e = files.sealed_refusal("baseline", &baseline, &[]);
+    assert!(e.contains("holdout-candidates.json"), "{e}");
+    files.register();
+
+    let e = refused(&files.score(&baseline, &["--holdout"]));
+    assert!(e.contains("--candidate"), "{e}");
+    let e = files.sealed_refusal("somebody", &baseline, &[]);
+    assert!(
+        e.contains("\"somebody\" is not among the candidates"),
+        "{e}"
+    );
+    let tails = files.path("tails.json");
+    let e = files.sealed_refusal("baseline", &baseline, &["--tails", s(&tails)]);
+    assert!(e.contains("--tails is for the dev split"), "{e}");
+    assert!(!tails.exists());
+
+    let against = |path: &'static str| ["--baseline".to_owned(), s(&files.path(path)).to_owned()];
+    let refusal = |name: &str, ratings: &Path, extra: &[String]| {
+        let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+        files.sealed_refusal(name, ratings, &extra)
+    };
+    // The baseline is the estimator in use, scored alone and first.
+    let e = refusal("other", &candidate, &against("baseline.jsonl"));
+    assert!(e.contains("no baseline for the planning target"), "{e}");
+    let e = refusal("baseline", &candidate, &[]);
+    assert!(e.contains("the estimator in use"), "{e}");
+    let e = refusal("baseline", &baseline, &against("candidate.jsonl"));
+    assert!(e.contains("leave out --baseline"), "{e}");
+    ok(&files.score_held_out("baseline", &baseline, &[]));
+
+    let e = refusal("other", &candidate, &[]);
+    assert!(
+        e.contains("pass the ratings of \"baseline\" as --baseline"),
+        "{e}"
+    );
+    let e = refusal("other", &candidate, &against("candidate.jsonl"));
+    assert!(
+        e.contains("not have the ratings of the baseline in place for the planning target"),
+        "{e}"
+    );
+    assert!(
+        !e.contains("--target"),
+        "both targets have the same baseline: {e}"
+    );
+    // The same module by another rater is another baseline.
+    let lines = std::fs::read_to_string(&baseline).expect("ratings");
+    files.write("another.jsonl", &lines.replace(&rater.command(), "another"));
+    let e = refusal("other", &candidate, &against("another.jsonl"));
+    assert!(e.contains("another.jsonl does not have the ratings"), "{e}");
+    assert_eq!(files.ledger().len(), 2);
+}
+
+#[test]
+fn held_out_scoring_needs_every_repeat_of_every_item() {
+    let mut items = sealed_study_items();
+    mark(&mut items, |i| ("moderate", right(i)));
+    let files = Files::study(&items);
+    files.register();
+    let baseline = files.sealed("baseline.jsonl", None, &Rater::new());
+    let lines = jsonl(&std::fs::read_to_string(&baseline).expect("ratings"));
+    assert_eq!(lines.len(), HELD_OUT * 3);
+    let refusal = |lines: Vec<Value>| {
+        let path = files.write("part.jsonl", &to_jsonl(&lines).expect("jsonl"));
+        files.sealed_refusal("baseline", &path, &[])
+    };
+    let twice = lines.iter().filter(|l| l["repeat"] != 3).cloned();
+    let e = refusal(twice.collect());
+    assert!(
+        e.contains("the candidate's ratings in") && e.contains("have 2 repeat(s), and 36 of"),
+        "{e}"
+    );
+    assert!(e.contains("again with --repeats 3"), "{e}");
+
+    // A fifth repeat of one item fails, which leaves four that agree.
+    let mut five = lines.clone();
+    for repeat in [4, 5] {
+        five.extend(
+            lines
+                .iter()
+                .filter(|l| l["repeat"] == 1)
+                .cloned()
+                .map(|mut l| {
+                    l["repeat"] = value!(repeat);
+                    l
+                }),
+        );
+    }
+    let whole = files.write("five.jsonl", &to_jsonl(&five).expect("jsonl"));
+    five.last_mut().expect("a line")["difficulty"] = Value::Null;
+    let e = refusal(five);
+    assert!(e.contains("have 5 repeat(s), and 1 of"), "{e}");
+    assert!(e.contains("again with --repeats 5"), "{e}");
+    // An item that was never rated.
+    let e = refusal(lines[3..].to_vec());
+    assert!(e.contains("have 3 repeat(s), and 3 of"), "{e}");
+
+    // Each side goes by its own number of repeats, and the baseline's have to
+    // be all there too.
+    ok(&files.score_held_out("baseline", &whole, &[]));
+    let mut candidate = lines.clone();
+    for l in &mut candidate {
+        l["estimatorLibSha256"] = value!("another");
+    }
+    let candidate = files.write("candidate.jsonl", &to_jsonl(&candidate).expect("jsonl"));
+    let part = files.path("part.jsonl");
+    let e = files.sealed_refusal("other", &candidate, &["--baseline", s(&part)]);
+    assert!(e.contains("the baseline's ratings in"), "{e}");
+    ok(&files.score_held_out("other", &candidate, &["--baseline", s(&whole)]));
+}
+
+/// Gives every item the answers to today's prompt and, for each of `names`, to
+/// that candidate's: for planning in the body, for implementation in the plan.
+fn mark_all(
+    items: &mut [CorpusItem],
+    names: &[&str],
+    answer: impl Fn(&str, &str, &CorpusItem) -> &'static str,
+) {
+    for (n, item) in items.iter_mut().enumerate() {
+        let answers = |target: &str| {
+            let of = |name: &&str| format!(" <{name}={}>", answer(name, target, item));
+            let of_all: String = names.iter().map(of).collect();
+            format!("<item={n}> <base=moderate>{of_all}")
+        };
+        let (body, plan) = (answers("planning"), answers("implementation"));
+        item.pre_dispatch_body = body;
+        item.plan.as_mut().expect("a plan").body = plan;
+    }
+}
+
+/// The right answer, except that for planning `spans` is wrong about half of
+/// every project, `uneven` about all of rdm, and `local` about all of the
+/// held-out project. So for planning each of them fails one condition of the
+/// rule, and for implementation none.
+fn wrong_somewhere(name: &str, target: &str, i: &CorpusItem) -> &'static str {
+    let number =
+        i.id.rsplit('-')
+            .next()
+            .and_then(|n| n.parse::<usize>().ok());
+    let fails = target == "planning"
+        && match name {
+            "spans" => number.is_some_and(|n| n % 2 == 0),
+            "uneven" => i.project == "rdm",
+            "local" => i.project == "harbour",
+            _ => false,
+        };
+    match reworked(i) != fails {
+        true => "hard",
+        false => "easy",
+    }
+}
+
+#[test]
+fn the_rule_adopts_or_keeps_each_target() {
+    let mut items = sealed_study_items();
+    let names = ["spans", "uneven", "local", "other"];
+    mark_all(&mut items, &names, wrong_somewhere);
+    let files = Files::study(&items);
+    files.register();
+    let rater = Rater::new();
+    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    let score = |name: &str, format: &str| {
+        // Each has a ledger of its own, or one that was adopted would be the
+        // baseline of the next.
+        let _ = std::fs::remove_file(files.path("registry/holdout-ledger.jsonl"));
+        ok(&files.score_held_out("baseline", &baseline, &[]));
+        let ratings = files.path(&format!("{name}.jsonl"));
+        let args = ["--baseline", s(&baseline), "--format", format];
+        ok(&files.score_held_out(name, &ratings, &args))
+    };
+    for (name, failed) in [
+        ("other", None),
+        ("spans", Some(value!({"condition": "combined-better"}))),
+        (
+            "uneven",
+            Some(value!({"condition": "no-stratum-worse", "stratum": "rdm/effort"})),
+        ),
+        (
+            "local",
+            Some(value!({"condition": "heldout-projects-not-worse"})),
+        ),
+    ] {
+        let module = candidate_module_by_plan(&files, name);
+        files.sealed(&format!("{name}.jsonl"), Some(&module), &rater);
+        let report = json(&score(name, "json"));
+        let [planning, implementation] =
+            ["planning", "implementation"].map(|t| of_target(&report, t));
+        for t in [planning, implementation] {
+            assert_eq!(t["untested"], value!([]), "{name}");
+        }
+        assert_eq!(implementation["decision"], "adopt", "{name}");
+        assert_eq!(implementation["failed"], value!([]), "{name}");
+        let decision = if failed.is_some() { "keep" } else { "adopt" };
+        assert_eq!(planning["decision"], decision, "{name}");
+        assert_eq!(
+            files.ledger()[2..],
+            [
+                format!("{name} planning {decision}"),
+                format!("{name} implementation adopt")
+            ]
+        );
+        let combined = &planning["combined"]["difference"];
+        let [low, high] = ["low", "high"].map(|k| combined[k].as_f64().expect("a number"));
+        let mut reasons = planning["failed"].as_array().expect("reasons").clone();
+        let Some(mut failed) = failed else {
+            assert_eq!(reasons, Vec::<Value>::new());
+            assert!(low > 0.0);
+            continue;
+        };
+        // Only the failed condition is named, with its interval.
+        if name == "spans" {
+            assert!(low < 0.0 && high > 0.0, "{combined}");
+            failed["difference"] = combined.clone();
+        } else {
+            assert!(low > 0.0, "{name}: {combined}");
+            failed["difference"] = point(-0.5);
+        }
+        assert_eq!(reasons.pop(), Some(failed), "{name}");
+        assert_eq!(reasons, Vec::<Value>::new(), "{name}");
+    }
+
+    let text = score("local", "markdown");
+    let (planning, implementation) = text.split_once("### implementation").expect("two targets");
+    assert!(
+        planning.contains("Decision: **keep**, where the minimum detectable difference is "),
+        "{text}"
+    );
+    assert!(
+        planning.contains("- Failed: the combined interval of the held-out projects does not lie below 0. Difference: -0.5000 [-0.5000, -0.5000]."),
+        "{text}"
+    );
+    assert!(implementation.contains("Decision: **adopt**"), "{text}");
+    assert!(!implementation.contains("Failed"), "{text}");
+}
+
+#[test]
+fn an_adopted_candidate_is_the_next_baseline() {
+    let mut items = sealed_study_items();
+    mark_all(&mut items, &["uneven", "other"], wrong_somewhere);
+    let files = Files::study(&items);
+    files.register();
+    let rater = Rater::new();
+    let rated = |name: &str| {
+        let module = candidate_module_by_plan(&files, name);
+        files.sealed(&format!("{name}.jsonl"), Some(&module), &rater)
+    };
+    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    let (uneven, other) = (rated("uneven"), rated("other"));
+    ok(&files.score_held_out("baseline", &baseline, &[]));
+    ok(&files.score_held_out("uneven", &uneven, &["--baseline", s(&baseline)]));
+    assert_eq!(
+        files.ledger()[2..],
+        ["uneven planning keep", "uneven implementation adopt"]
+    );
+
+    // Now each target has a baseline of its own, so they are scored apart,
+    // from the ratings there are.
+    let calls = rater.calls().len();
+    for (given, target, in_place) in [
+        (&baseline, "implementation", "\"uneven\""),
+        (&uneven, "planning", "\"baseline\""),
+    ] {
+        let e = files.sealed_refusal("other", &other, &["--baseline", s(given)]);
+        assert!(
+            e.contains(&format!("for the {target} target")) && e.contains(in_place),
+            "{e}"
+        );
+        assert!(e.contains("a command of its own with --target"), "{e}");
+    }
+    for (given, target) in [(&baseline, "planning"), (&uneven, "implementation")] {
+        let args = ["--baseline", s(given), "--target", target];
+        ok(&files.score_held_out("other", &other, &args));
+    }
+    assert_eq!(
+        files.ledger()[4..],
+        ["other planning adopt", "other implementation keep"]
+    );
+    let entries = jsonl(&files.ledger_text());
+    assert_eq!(
+        entries[5]["baselineDefinitionSha256"],
+        entries[3]["definitionSha256"]
+    );
+    let args = ["--baseline", s(&other), "--target", "planning"];
+    ok(&files.score_held_out("measured", &uneven, &args));
+    assert_eq!(rater.calls().len(), calls);
 }

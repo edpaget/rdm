@@ -49,6 +49,7 @@
 //!                                 --ratings PATH [--baseline PATH]
 //!                                 [--target planning|implementation]...
 //!                                 [--dispatch-index PATH]... [--tails PATH]
+//!                                 [--holdout --candidate NAME]
 //!                                 [--format json|markdown]
 //! rdm-measure scbench run --out DIR [--manifest PATH] [--cache-dir DIR]
 //!                         [--arms NAME,...] [--problems NAME,...] [--seeds N]
@@ -134,8 +135,9 @@ use rdm_devtools::measure::args::{
     self, comma_split, flag_value, int_at_least_two, parse_or_exit, positive_int,
 };
 use rdm_devtools::measure::estimate_history::{
-    corpus as est_corpus, dispatch_index as est_index, miner as est_miner, prompt as est_prompt,
-    rate as est_rate, report as est_report, score as est_score, study as est_study, target::Target,
+    corpus as est_corpus, dispatch_index as est_index, holdout as est_holdout, miner as est_miner,
+    prompt as est_prompt, rate as est_rate, report as est_report, score as est_score,
+    study as est_study, target::Target,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -461,6 +463,9 @@ enum EstimateEvalCmd {
     /// Score the ratings of the dev split for planning and implementation
     /// apart: the AUC against rework per project and era and combined, with
     /// intervals, and with --baseline the paired difference. No spend.
+    /// With --holdout, score a registered candidate on the held-out set, which
+    /// it may do once: the run is entered in the committed ledger, and a fixed
+    /// rule says whether the candidate is adopted.
     Score(EstScoreArgs),
 }
 
@@ -504,13 +509,15 @@ struct EstStudyArgs {
 }
 
 impl EstStudyArgs {
-    fn load(&self) -> Result<est_study::Study, String> {
-        let registry = self
-            .registry
+    fn registry(&self) -> PathBuf {
+        self.registry
             .as_ref()
-            .map_or_else(est_study::default_registry, PathBuf::from);
+            .map_or_else(est_study::default_registry, PathBuf::from)
+    }
+
+    fn load(&self) -> Result<est_study::Study, String> {
         let projects = std::path::Path::new(&self.corpora.projects);
-        est_study::Study::load(&self.corpora.corpora(), projects, &registry)
+        est_study::Study::load(&self.corpora.corpora(), projects, &self.registry())
             .map_err(|e| e.to_string())
     }
 }
@@ -572,10 +579,12 @@ struct EstRateArgs {
 struct EstScoreArgs {
     #[command(flatten)]
     study: EstStudyArgs,
-    /// Ratings JSONL from `estimate-eval rate`, of the dev split.
+    /// Ratings JSONL from `estimate-eval rate`, of the dev split, or with
+    /// --holdout of the held-out one.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     ratings: String,
-    /// The ratings of the estimator to compare with, of the same split.
+    /// The ratings of the estimator to compare with, of the same split. With
+    /// --holdout they must be those of the baseline in the ledger.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     baseline: Option<String>,
     /// Only this target; repeatable (default: every one the ratings are for).
@@ -586,9 +595,17 @@ struct EstScoreArgs {
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     dispatch_index: Vec<String>,
     /// Write the misrated items to this JSON file. It names items and quotes
-    /// titles, so keep it out of the repository.
+    /// titles, so keep it out of the repository. Not with --holdout.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     tails: Option<String>,
+    /// Score --candidate on the held-out set and append the run to the
+    /// registry's holdout-ledger.jsonl. A candidate has one run per target.
+    #[arg(long)]
+    holdout: bool,
+    /// Who is scored with --holdout: a name in the registry's
+    /// holdout-candidates.json.
+    #[arg(long, value_name = "NAME", value_parser = flag_value, requires = "holdout")]
+    candidate: Option<String>,
     /// Output format.
     #[arg(long, value_enum, default_value = "json")]
     format: JsonOrMarkdown,
@@ -1502,6 +1519,54 @@ fn estimate_select(a: &EstSelectArgs) -> Result<est_study::Selection, est_study:
     est_study::select(&est_study::load_corpora(&a.corpora.corpora())?, &labels)
 }
 
+/// Scores and returns the report. A held-out run is in the ledger by then.
+fn estimate_score(s: &EstScoreArgs) -> Result<String, String> {
+    let study = s.study.load()?;
+    let mut index = Vec::new();
+    for path in &s.dispatch_index {
+        index.extend(est_index::load_index(std::path::Path::new(path))?);
+    }
+    let index = (!s.dispatch_index.is_empty()).then_some(index.as_slice());
+    let ratings = std::path::Path::new(&s.ratings);
+    let baseline = s.baseline.as_ref().map(std::path::Path::new);
+    let render = |report: &est_report::Report| match s.format {
+        JsonOrMarkdown::Json => est_report::render_json(report),
+        JsonOrMarkdown::Markdown => Ok(est_report::render_markdown(report)),
+    };
+    if s.holdout {
+        let registry = s.study.registry();
+        let request = est_holdout::Request {
+            registry: &registry,
+            candidate: s.candidate.as_deref(),
+            ratings,
+            baseline,
+            targets: &s.target,
+            index,
+            tails: s.tails.is_some(),
+        };
+        let sealed = est_holdout::score(&study, &request).map_err(|e| e.to_string())?;
+        let report = render(&(&sealed).into())?;
+        // The date is only a note, so the local one will do.
+        let entries = sealed.entries(jiff::ZonedDateTime::now().date());
+        entries
+            .and_then(|entries| est_holdout::append(&registry, &entries))
+            .map_err(|e| e.to_string())?;
+        return Ok(report);
+    }
+    let scored = est_score::score_dev(&study, ratings, baseline, &s.target, index)
+        .map_err(|e| e.to_string())?;
+    if let Some(path) = &s.tails {
+        let tails: std::collections::BTreeMap<&str, &est_score::Tails> = scored
+            .targets
+            .iter()
+            .map(|t| (t.target.name(), &t.tails))
+            .collect();
+        let json = serde_json::to_string_pretty(&tails).map_err(|e| e.to_string())?;
+        fs::write(path, json + "\n").map_err(|e| format!("cannot write --tails {path:?}: {e}"))?;
+    }
+    render(&(&scored).into())
+}
+
 fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
     match &a.command {
         EstimateEvalCmd::Select(s) => {
@@ -1552,36 +1617,7 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
             )?;
             return Ok(ExitCode::from(code));
         }
-        EstimateEvalCmd::Score(s) => {
-            let study = s.study.load()?;
-            let mut index = Vec::new();
-            for path in &s.dispatch_index {
-                index.extend(est_index::load_index(std::path::Path::new(path))?);
-            }
-            let scored = est_score::score_dev(
-                &study,
-                std::path::Path::new(&s.ratings),
-                s.baseline.as_ref().map(std::path::Path::new),
-                &s.target,
-                (!s.dispatch_index.is_empty()).then_some(&index),
-            )
-            .map_err(|e| e.to_string())?;
-            if let Some(path) = &s.tails {
-                let tails: std::collections::BTreeMap<&str, &est_score::Tails> = scored
-                    .targets
-                    .iter()
-                    .map(|t| (t.target.name(), &t.tails))
-                    .collect();
-                let json = serde_json::to_string_pretty(&tails).map_err(|e| e.to_string())?;
-                fs::write(path, json + "\n")
-                    .map_err(|e| format!("cannot write --tails {path:?}: {e}"))?;
-            }
-            let body = match s.format {
-                JsonOrMarkdown::Json => est_report::render_json(&scored)?,
-                JsonOrMarkdown::Markdown => est_report::render_markdown(&scored),
-            };
-            emit(None, &body)?;
-        }
+        EstimateEvalCmd::Score(s) => emit(None, &estimate_score(s)?)?,
     }
     Ok(ExitCode::SUCCESS)
 }

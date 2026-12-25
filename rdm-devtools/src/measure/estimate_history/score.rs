@@ -116,17 +116,17 @@ pub struct Side {
 }
 
 impl Side {
-    /// Reads the ratings at `path` of the dev items of `study`.
+    /// Reads the ratings at `path` of the items of `split`.
     ///
     /// # Errors
     ///
     /// [`StudyError::Ratings`] when the file cannot be read or holds none;
-    /// [`StudyError::UnknownItem`] and [`StudyError::NotDev`] for a rating of
-    /// an item the study does not have or that is not a dev item; and
+    /// [`StudyError::UnknownItem`] and [`StudyError::OutsideSplit`] for a
+    /// rating of an item the study does not have or that is not in `split`; and
     /// [`StudyError::MixedRatings`] when the ratings are of more than one
     /// estimator module or rater, or of two prompts for one estimate.
     // docs/estimator-history-eval.md#scoring-a-candidate: what `score` refuses.
-    pub fn load(path: &Path, study: &Study) -> Result<Self, StudyError> {
+    pub fn load(path: &Path, study: &Study, split: Split) -> Result<Self, StudyError> {
         let read = load_ratings(path).map_err(StudyError::Ratings)?;
         let Some(first) = read.first() else {
             let message = format!("{} holds no rating", path.display());
@@ -152,8 +152,8 @@ impl Side {
             let item = || item_label(&rating.project, &rating.id);
             match places.get(&(rating.project.as_str(), rating.id.as_str())) {
                 None => return Err(StudyError::UnknownItem(item())),
-                Some(place) if !Split::Dev.holds(*place) => {
-                    return Err(StudyError::NotDev {
+                Some(place) if !split.holds(*place) => {
+                    return Err(StudyError::OutsideSplit {
                         item: item(),
                         place: *place,
                     });
@@ -202,6 +202,14 @@ impl Side {
         let level = |r: &Rating| r.difficulty.as_deref().and_then(difficulty_ordinal);
         let given = self.of(target, item).iter().filter_map(level);
         given.map(f64::from).collect()
+    }
+
+    /// How many of the first `repeats` ratings of `item` for `target` are
+    /// missing or ungraded.
+    #[must_use]
+    pub fn missing(&self, target: Target, item: &CorpusItem, repeats: usize) -> usize {
+        let graded = |r: &&Rating| r.difficulty.is_some() && (1..=repeats).contains(&r.repeat);
+        repeats - self.of(target, item).iter().filter(graded).count()
     }
 
     fn sizes(&self, target: Target, item: &CorpusItem) -> Vec<f64> {
@@ -530,22 +538,24 @@ pub struct Scored {
     pub targets: Vec<TargetScore>,
 }
 
-/// Scores the ratings at `ratings` of the dev items of `study` for `targets`,
-/// or for every target they have when that is empty.
+/// Reads the ratings at `ratings` and `baseline`, both of `split`, and the
+/// targets to score: `targets`, or every one `ratings` has when that is empty.
 ///
 /// # Errors
 ///
 /// As for [`Side::load`], and [`StudyError::NoTarget`] when a side has no
 /// ratings for a target that is scored.
-pub fn score_dev(
+pub fn load_sides(
     study: &Study,
+    split: Split,
     ratings: &Path,
     baseline: Option<&Path>,
     targets: &[Target],
-    index: Option<&[DispatchRecord]>,
-) -> Result<Scored, StudyError> {
-    let side = Side::load(ratings, study)?;
-    let theirs = baseline.map(|path| Side::load(path, study)).transpose()?;
+) -> Result<(Side, Option<Side>, Vec<Target>), StudyError> {
+    let side = Side::load(ratings, study, split)?;
+    let theirs = baseline
+        .map(|path| Side::load(path, study, split))
+        .transpose()?;
     let targets = if targets.is_empty() {
         side.targets()
     } else {
@@ -563,6 +573,23 @@ pub fn score_dev(
             });
         }
     }
+    Ok((side, theirs, targets))
+}
+
+/// Scores the ratings at `ratings` of the dev items of `study` for `targets`,
+/// or for every target they have when that is empty.
+///
+/// # Errors
+///
+/// As for [`load_sides`].
+pub fn score_dev(
+    study: &Study,
+    ratings: &Path,
+    baseline: Option<&Path>,
+    targets: &[Target],
+    index: Option<&[DispatchRecord]>,
+) -> Result<Scored, StudyError> {
+    let (side, theirs, targets) = load_sides(study, Split::Dev, ratings, baseline, targets)?;
     let dev: Vec<&CorpusItem> = study
         .items
         .iter()

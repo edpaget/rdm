@@ -445,6 +445,106 @@ The counts are of all items of the level, also of strata without an AUC.
 worked in, for each stratum. It is there only when the ratings have sizes and a
 [dispatch index](#the-dispatch-index) is given.
 
+## The decision rule
+
+The rule says whether a candidate takes the place of the baseline. It was
+written before any rating of this study. It applies to each target on its own,
+and only to the [held-out set](#the-held-out-set-and-its-ledger). Every
+difference is the candidate's AUC minus the baseline's on the same items. The
+answer is `adopt` when all of these hold, and `keep` otherwise:
+
+1. `combined-better`: the interval of the combined difference over the tuning
+   projects' held-out items lies entirely above 0.
+2. `no-stratum-worse`: no interval of one of their strata lies entirely below
+   0.
+3. `heldout-projects-not-worse`: the combined interval over the held-out
+   projects does not lie entirely below 0.
+
+The values are compared unrounded. Without an [interval](#bootstrap) the first
+condition fails, because a better candidate has to be shown. The two others
+then count as met. Every condition without an interval is named as untested, in
+the output and in the ledger, and every condition that fails is printed with
+its difference and interval.
+
+`keep` means that the candidate was not shown to be better, not that it is no
+better. The [minimum detectable difference](#minimum-detectable-effect) is
+printed beside the decision for that reason.
+
+## The held-out set and its ledger
+
+The held-out set is the held-out items of the tuning projects and every item of
+the held-out projects. It can judge a candidate only while no candidate was
+chosen by it, so each has one run for each target.
+
+```sh
+cargo run -q --release -p rdm-devtools --bin rdm-measure -- estimate-eval score \
+  --corpus ~/rdm-bench/estimator/corpus.jsonl \
+  --corpus ~/rdm-bench/estimator/corpus-other-projects.jsonl \
+  --projects ~/rdm-bench/estimator/study/projects.json \
+  --ratings heldout-ratings.jsonl --baseline baseline-heldout-ratings.jsonl \
+  --holdout --candidate judgment-prompt --format markdown
+```
+
+`holdout-candidates.json` in `--registry` names the candidates in advance, each
+with a role:
+
+| Role | What its run does |
+|---|---|
+| `baseline` | Scores the estimator in use, alone. Nothing is decided. |
+| `decide` | Is compared with the baseline in place, and adopted or not. |
+| `reference` | Is compared likewise, and never adopted. |
+
+The **baseline in place** for a target is the last one in the ledger with the
+role `baseline` or the decision `adopt`. The stored held-out ratings of an
+adopted candidate are therefore the next baseline, without another run. When a
+candidate was adopted for one target only, the targets have different
+baselines, and a later candidate is scored in two commands, one for each
+`--target`, from the same ratings.
+
+Besides what `score` [always refuses](#scoring-a-candidate), `--holdout`
+refuses, for all targets before anything is computed:
+
+- `--tails`, and a candidate that is not named in `holdout-candidates.json`;
+- a rating of a dev item;
+- ratings of fewer than 3 repeats, or in which an eligible item has a repeat
+  that is missing or ungraded, on either side;
+- a `decide` or `reference` candidate that has an entry for the target, or a
+  `--baseline` that is not the one in place;
+- a `baseline` run with `--baseline`, of another module than the checkout's
+  `estimate.mjs`, or of an estimator and rater that have an entry for the
+  target.
+
+A run appends one line for each target to `holdout-ledger.jsonl` in the
+registry, and only then prints its result. If the line cannot be written, there
+is no result. The ledger is committed, so a line has aggregates only: the date,
+the candidate and its role, the target, the models and repeats, the figures of
+each stratum of the tuning projects, of those combined and of the held-out
+projects combined, the strata without an AUC, the untested conditions and the
+decision. `definitionSha256` is the hash of the estimator module's hash and the
+rater command. The command itself is left out, because it can hold a local
+path.
+
+To look at a result again, copy the registry without its ledger, or with the
+lines before that run, and pass the copy as `--registry`. The same ratings give
+the same figures.
+
+**An item that never gets a rating.** A held-out run needs every repeat of
+every eligible item, and `rate` makes an ungraded call again each time it is
+run. When a held-out item still has an ungraded repeat after five runs of
+`rate` that no usage limit or outage stopped, stop there and do not score.
+Report the item and its `error` to whoever decides about the study. The item
+is not left out, fewer repeats are not accepted, and neither the prompt nor the
+rater is changed for it: by then the other ratings exist, and a rule that is
+relaxed after them could be chosen for its result. A change to this rule holds
+for every candidate, and is written here before the next one is rated.
+
+**When an entry may be replaced.** Entries are never edited or deleted, with
+one exception. When a commit changes what `score` computes after the baseline
+was scored, its entries are deleted, the baseline is scored again from the same
+ratings, and the figures in this document are corrected. This is allowed for
+the first baseline alone, and only until the first candidate is scored: it has
+no decision, and nothing has been compared with it yet.
+
 ## Stated gaps
 
 - **Collapsed dispatches are excluded, not measured.** When the exclusion was
@@ -507,7 +607,7 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval rate \
   --prompts prompts.jsonl --out ratings.jsonl \
   --rater-cmd 'claude -p --model opus --effort low --output-format json --tools ""'
 
-# 3. Score (pure, free, repeatable), and compare with the ratings of the
+# 3. Score on dev (pure, free, repeatable), and compare with the ratings of the
 #    estimator in place.
 cargo run -q --release -p rdm-devtools --bin rdm-measure -- estimate-eval score \
   --corpus ~/rdm-bench/estimator/corpus.jsonl \
@@ -560,9 +660,9 @@ names items, so it stays outside the repo.
 It refuses, with nothing printed:
 
 - a rating of an item that the corpora do not have;
-- a rating of an item outside the dev split. The held-out items are for judging
-  a finished candidate, and looking at their score while tuning would use them
-  up;
+- a rating of an item of a project left out of the study, and without
+  `--holdout` one of the held-out set, which is for judging a finished
+  candidate [once](#the-held-out-set-and-its-ledger);
 - a file with ratings of two estimator modules, two raters, or two prompts for
   one item and target;
 - a target that the ratings or the baseline have no rating for.
