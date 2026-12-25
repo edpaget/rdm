@@ -56,7 +56,7 @@ Each of `revisions` has:
 | `diff` | What changed since the entry below it. The oldest one has the whole document as added |
 | `problem` | Why `doc.get` cannot read this revision, if it cannot |
 
-- An answer has at most 20 commits, and fewer if their diffs are larger than 1 MiB together.
+- An answer has at most 20 commits, and fewer if their diffs are larger than 1 MiB together, but at least one.
 - The result is `null` if there is no such document and never was one. A document that was never committed has no `revisions`.
 - A file that somebody renamed by hand begins a new history.
 - Where two branches were merged, their commits follow each other in one list. The diff between two of them can then show changes of both.

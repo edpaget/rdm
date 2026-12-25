@@ -74,10 +74,23 @@ def send(message):
 def ask(method, params):
     """Asks rdm for something in the middle of a request, and gives the result."""
     send({"id": 1, "method": method, "params": params})
-    reply = json.loads(sys.stdin.readline())
+    line = sys.stdin.readline()
+    if not line:
+        sys.exit()  # rdm is gone
+    reply = json.loads(line)
     if "error" in reply:
-        raise Failure("acme.host", reply["error"]["message"], "refused")
+        data = reply["error"].get("data", {})
+        inner = data.get("error", {})  # of an operation that was called
+        code = inner.get("code") or ("host." + data["code"] if data else "acme.bad-request")
+        kind = inner.get("class") or classes.get(data.get("code"), "internal")
+        raise Failure(code, reply["error"]["message"], kind)
     return reply["result"]
+
+# What to answer for those errors of rdm that the caller can do something about.
+classes = {
+    "invalid-doc-ref": "invalid-input", "invalid-field": "invalid-input",
+    "document-not-found": "not-found", "no-repository": "refused", "write-refused": "refused",
+}
 
 def words(input):
     text = ask("host/get", {"project": input["project"], "doc": "task/" + input["task"]})
@@ -86,7 +99,7 @@ def words(input):
     return {"words": len(text.split("---\n", 2)[2].split())}
 
 manifest = {
-    "name": "acme", "version": "1.0.0", "api": "^0.1.15",
+    "name": "acme", "version": "1.0.0", "api": "^0.1.7",
     "operations": [{
         "name": "acme.words",
         "summary": "Count the words of a task",
@@ -130,5 +143,5 @@ words: 7
 
 ## How examples are written
 
-- **A `python` block is a part of `acme`.** Put it above the last loop, the line `for line in sys.stdin:`. A page with several of them builds on the earlier ones.
+- **A `python` block is a part of `acme`.** Put it above the last loop, the line `for line in sys.stdin:`. A page with several of them builds on the earlier ones. If it uses something that came [after `0.1.7`](manifest.md#api-versions), raise `api` too.
 - **A `text exchange` block shows messages** between rdm and an extension. One that rdm sends begins with `→`, one that the extension sends with `←`. A message is sent as one line, and is broken here only for reading. `…` stands for something left out: a text, a value, the rest of a list, or as `"…": "…"` further members.

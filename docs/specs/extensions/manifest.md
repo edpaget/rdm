@@ -8,7 +8,7 @@ The manifest is what an extension says of itself: its name, its versions, and wh
 |---|---|---|
 | `name` | Yes | The name of the extension, such as `acme` or `acme-tools`: lowercase letters and digits, starting with a letter, with single hyphens between parts. It is the name that the program is [trusted](trust.md#trusting-one) as |
 | `version` | Yes | The version of the extension, a semantic version such as `1.0.0` |
-| `api` | Yes | The [versions of the API](#api-versions) that it works with, such as `^0.1.15` |
+| `api` | Yes | The [versions of the API](#api-versions) that it works with, such as `^0.1.7` |
 | `requires` | No | Extensions that it needs: an object of names and version ranges, such as `{"tasks": "^0.25"}`. See [registration](registration.md#requirements) |
 | `operations` | No | A list of [operations](#an-operation) |
 | `subscriptions` | No | A list of [subscriptions](#a-subscription) to events |
@@ -46,7 +46,9 @@ There is one subscription for each event, with all its kinds.
 
 The contract of these pages has a version of its own, apart from the version of rdm. This is `0.1.15`. An extension names in `api` what it works with, and an rdm outside that range [refuses](registration.md#refusals) it. rdm also sends its version with `initialize`.
 
-Ask for the version that added what you use. An older rdm would otherwise take the extension and ignore the part that it does not know.
+Ask for the version that added the newest thing that you use. An older rdm would otherwise take the extension and ignore the part that it does not know. `^0.1.7` stands for `0.1.7` and every later version that begins with `0.1`. The same sign before a version from `1.0` on allows all with the same first number.
+
+What is not in this table was there before `0.1.1`:
 
 | Version | Added |
 |---|---|

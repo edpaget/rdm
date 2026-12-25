@@ -19,7 +19,7 @@ Keep nothing in memory that matters. The next command starts a new process, and 
 - Each message is one JSON object on one line, in UTF-8. Write a line completely and flush it.
 - A request has `jsonrpc`, `id`, `method` and `params`. An answer has `jsonrpc`, the `id` of its request, and either `result` or [`error`](errors.md#an-error).
 - `jsonrpc` is always `"2.0"`. `params` is an object, and `{}` for a method that needs nothing.
-- `id` is a whole number from 0 on. Each side counts its own requests, so both can use the same number. Messages without an `id` do not exist here.
+- `id` is a whole number from 0 on. Each side counts its own requests, so both can use the same number. An extension waits for each answer before it asks again, and can therefore use one number for all its requests, as the example does. Messages without an `id` do not exist here.
 - What `params` and `result` hold for each method is in [Messages](messages.md), [Document requests](document-requests.md) and [Repository requests](repository-requests.md). [Values](values.md) has what several of them share.
 - Ignore members that you do not know. A later rdm may send more. rdm ignores unknown ones too.
 

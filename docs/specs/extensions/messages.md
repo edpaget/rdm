@@ -34,7 +34,7 @@ The `result` has one member, `manifest`, with the [manifest](manifest.md).
 | `context` | The [call context](call-context.md) |
 | `deadline_ms` | How many milliseconds it has. See [Deadlines](deadlines.md) |
 
-The `result` is the output itself, any JSON value that fits the schema. Beside `result`, not in it, the answer can have `warnings`, a list of [warnings](operations.md#warnings) with `code` and `message` each. [The protocol](protocol.md#an-exchange) shows a whole exchange.
+The `result` is the output itself, any JSON value that fits the schema. Beside `result`, not in it, the answer can have `warnings`, a list of `code` and `message`. [Warnings](operations.md#warnings) shows such an answer, and [the protocol](protocol.md#an-exchange) shows a whole exchange.
 
 ## `event`
 

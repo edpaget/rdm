@@ -18,7 +18,7 @@ Each property of the input has a flag, `--due-date` for `due_date`. Its [schema]
 | Property | On the command line |
 |---|---|
 | In `required`, without a `default` | Has to be given. The [body](#the-body), and the property of the hint `project`, are checked later |
-| `string` | As it is |
+| `string` | As it is. An empty one, `""`, is passed on too |
 | `integer`, `number` | A number |
 | `boolean` | A flag without a value, which means `true`. If it is required or has an `env`, it takes `true` or `false` |
 | `enum` | One of its values |
@@ -100,7 +100,7 @@ operations["task.words"] = words
 
 ```console
 $ rdm ext doctor
-acme  ok  1.0.0  api ^0.1.15  task.words  …
+acme  ok  1.0.0  api ^0.1.7  task.words  …
   task.words is not a command: its group `task` is the rdm command `rdm task`, which an extension never extends — call it with rdm op call task.words --input '…'
 $ rdm op call task.words --input '{"project": "demo", "task": "fix-login"}'
 {

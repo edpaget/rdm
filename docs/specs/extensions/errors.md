@@ -1,12 +1,12 @@
 # Errors
 
-An extension fails with a message for people, a code for programs, and a class that says whose fault it is. When rdm refuses something that an extension asked for, it gets the same three things.
+An extension fails with a message for people, a code for programs, and a class that says whose fault it is. When rdm refuses something that an extension asked for, it [says so with a message and a code](#codes-of-the-host).
 
 ## An error
 
 | Member | Value |
 |---|---|
-| `code` | `<extension>.<what>`, such as `acme.no-task` |
+| `code` | `<extension>.<what>`, such as `acme.no-task`. Only an error that is [passed on](#passing-an-error-on) keeps the name of somebody else |
 | `message` | What is wrong, and what to do about it. It is printed as it is |
 | `class` | One of the classes below |
 
@@ -42,7 +42,7 @@ The server turns the class into a status:
 
 ## Codes of the host
 
-An answer to a `host/…` request can be an error too. `error.message` says what is wrong, and `error.data.code` which of these it is, without `host.`:
+An answer to a `host/…` request can be an error too. `error.message` says what is wrong, and `error.data.code` which of the codes below it is, without `host.`. The class is not in the answer:
 
 ```text exchange
 ← {"jsonrpc": "2.0", "id": 1, "method": "host/get", "params": {"project": "demo", "doc": "task/a/b"}}
@@ -112,4 +112,12 @@ The class of `host.kernel` depends on `data.kernel.error`:
 | `conflict` | `stale-write`: the file [has changed on disk](../plan-data/commit-and-discard.md#refusals) since it was read. It ends the outermost operation, so an extension cannot catch it |
 | `internal` | The others |
 
-**An error that is passed on keeps its class only if the extension keeps it.** The example program answers with the class `refused` for every error of the host, so that a call that the server does not allow gets the status 409 instead of 403. An extension with routes should pass on `host.<code>` as its own `code`, and the class of the table.
+## Passing an error on
+
+Often an extension cannot go on when a request to rdm has failed, and answers with that error as its own:
+
+- **An operation that was called failed:** `data.error` has all three members. Pass them on as they are.
+- **Any other error with `data`:** use `host.` and `data.code` as the code, the message as it is, and a class of your choice. The tables above have the class that rdm itself uses. `internal` is right if the program asked for something wrong, but a server then keeps the message to itself.
+- **An error without `data`** is a mistake in the program. Give it a code of your own and the class `internal`.
+
+The function `ask` of the [example](README.md#the-example-extension) does this, with a class of its own for the errors that a caller can do something about. The code matters in one case: an error with the code `host.call-not-served` gets the status 403 from the server, whatever its class is.

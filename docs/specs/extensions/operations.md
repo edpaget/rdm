@@ -64,10 +64,16 @@ An operation that succeeds can report problems that it worked around. It puts th
 ```python
 def close_quietly(input):
     result = close(input)
+    # `answer` is what the last loop of the example is about to send.
     answer["warnings"] = [{"code": "acme.no-review", "message": "the task was never reviewed"}]
     return result
 
 operations["acme.close"] = close_quietly
+```
+
+```text exchange
+← {"jsonrpc": "2.0", "id": 2, "result": {"closed": "fix-login"},
+   "warnings": [{"code": "acme.no-review", "message": "the task was never reviewed"}]}
 ```
 
 ```console

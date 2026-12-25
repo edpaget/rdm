@@ -6,7 +6,7 @@ These are the forms of the values that several messages have in common.
 
 A document is named `<kind>/<id>`, such as `task/fix-login` or `phase/auth/design`. The id of a phase has a `/` of its own, so split at the first one only.
 
-The document itself is always its whole text: the frontmatter between two lines of `---`, and the markdown after it. rdm does not parse it for you, so nothing of its spelling is lost. [Plan data](../plan-data/README.md) has what the files of each kind contain.
+The document itself is always its whole text: the frontmatter between two lines of `---`, and the markdown after it. rdm does not parse it for you, and each entry of the frontmatter keeps the spelling that it has in the file, but for [a comment after it](../plan-data/undeclared-keys.md). [Plan data](../plan-data/README.md) has what the files of each kind contain.
 
 ## An edge
 

@@ -19,6 +19,7 @@ The input and output of an operation, and a [contributed field](contributed-fiel
 - **Unnamed properties are allowed** unless `additionalProperties` says otherwise. For the input of a command it hardly matters, because a flag exists only for a named property.
 - **A place without `type` takes any value.** `{}` accepts everything.
 - **`1.0` is an integer**, as in JSON Schema.
+- **rdm checks before it asks the extension,** and with a message of its own. What needs a better message, or a look at the plan data, is for the program to check. Leave it out of the schema then.
 
 ## Where a problem is
 

@@ -44,8 +44,12 @@ task/fix-login
 | `host/kinds` | `{}` | The [kinds of documents](values.md#the-kinds) |
 | `host/contributed` | `kind`, `content`: a document that you have read | Its [contributed fields](contributed-fields.md#reading) |
 
-- **`host/list` finds what fits all conditions:** one of `kinds`, every one of `tags`, and every entry of `fields`, each with a `field` and the text that it `equals`. An unknown project or kind has no documents.
-- **`host/put` makes the document, or replaces it.** Read it first and change only what you mean to, so that the rest keeps its text. Only the frontmatter lines and [contributed fields](contributed-fields.md) are checked, but not whether the project exists or a status makes sense. For a task, a phase or a roadmap call the operation, such as `task.update`: it knows [what is allowed](../plan-data/frontmatter.md).
+- **`host/list` finds what fits all conditions:** one of `kinds`, every one of `tags`, and every entry of `fields`, each with a `field` and the text that it `equals`. The value is compared as YAML reads it, so `status: "open"` equals `open`. A field that is missing, empty or a list equals nothing. An unknown project or kind has no documents.
+- **[`doc.list`](kernel-operations.md#doclist) finds the same documents,** and gives the value of each entry of the frontmatter. Call it if you need the values, and use `host/list` if the text is enough.
+- **Archived documents are left out** of this list, and of edges and tags. `host/get` finds them.
+- **A document that rdm cannot read** makes the whole list fail, with the code `kernel`.
+- **To find out whether a project exists,** [call](#calling-an-operation) `project.show` with its `name`. It fails with the class `not-found` if there is none.
+- **`host/put` makes the document, or replaces it.** Read it first and change only what you mean to, so that the rest keeps its text. Only the frontmatter lines and [contributed fields](contributed-fields.md) are checked, but not whether the project exists or a status makes sense. For a task, a phase or a roadmap call the operation, such as `task.update`: it knows [what is allowed](../plan-data/frontmatter.md), such as which [statuses](../plan-data/statuses.md#tasks) there are.
 - **`host/relocate` moves a document** to another [place of its kind](values.md#the-kinds), as `archive` does with a roadmap.
 
 There is a second set for files of the plan repo that are no documents: see [Paths of the plan repo](repository-requests.md#paths-of-the-plan-repo).
