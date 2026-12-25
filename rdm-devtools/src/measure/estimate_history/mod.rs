@@ -28,12 +28,16 @@
 //! - `estimate-eval score --holdout` does so on the held-out set, once for each
 //!   registered candidate: it enters the result in a committed ledger and
 //!   decides by a fixed rule whether the candidate is adopted ([`holdout`]).
+//! - [`fit`] fits a small monotonic [`formula`] that turns a scorer model's
+//!   scores of an item into its difficulty.
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
 
 pub mod corpus;
 pub mod dispatch_index;
+pub mod fit;
+pub mod formula;
 pub mod holdout;
 pub mod miner;
 pub mod outcome;
