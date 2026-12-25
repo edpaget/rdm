@@ -1,0 +1,34 @@
+# The autonomous lane
+
+rdm comes with skills and workflow scripts with which a coding agent does planned work: it plans a phase or task, has the plan reviewed, implements it and has the change reviewed. These pages say what they take, what they return and how they fail.
+
+## Models
+
+| Page | Covers |
+|---|---|
+| [Model profiles](model-profiles.md) | Which model does a step of the work, and how hard it thinks |
+| [Escalating steps](escalating-steps.md) | How a step that has to be repeated gets a stronger profile |
+| [Model settings](model-settings.md) | The `[models]` table: other models, presets and reviewers of a second provider |
+| [Agent definitions](agent-definitions.md) | The files through which Claude Code runs an agent on such a profile |
+
+## The example plan repo
+
+The examples run in the plan repo this script makes, each page in a fresh copy and its commands in order in one shell. The working directory holds the plan repo, `plans/`, and a home directory, `home/`, in which Claude Code has recorded a session. The numbers in it are invented.
+
+```sh setup
+export HOME="$PWD/home" RDM_ROOT="$PWD/plans" RDM_SESSION=example
+rdm init --default-project demo
+rdm roadmap create auth --title "Auth" --no-edit
+rdm phase create design --title "Design" --no-edit --roadmap auth
+rdm phase create build --title "Build" --no-edit --roadmap auth
+rdm task create fix-login --title "Fix login" --no-edit --body "Lock the account after five wrong passwords."
+rdm commit -m "Example plans"
+
+# A Claude Code session with two requests, and a run of the phase `design` in it.
+session=11111111-2222-4333-8444-555555555555
+mkdir -p "$HOME/.claude/projects/example"
+cat > "$HOME/.claude/projects/example/$session.jsonl" <<'END'
+{"type":"assistant","sessionId":"11111111-2222-4333-8444-555555555555","timestamp":"2026-01-05T10:00:00.000Z","requestId":"r1","message":{"model":"claude-opus-4","usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}}
+{"type":"assistant","sessionId":"11111111-2222-4333-8444-555555555555","timestamp":"2026-01-05T10:05:00.000Z","requestId":"r2","message":{"model":"claude-opus-4","usage":{"input_tokens":50,"output_tokens":30,"cache_read_input_tokens":1200,"cache_creation_input_tokens":0}}}
+END
+```

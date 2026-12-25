@@ -137,9 +137,9 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Five cases differ:
 
 - `rdm serve` does not start when the global file is malformed, because access to the server may depend on it.
-- `rdm model` is refused when either file is malformed.
+- `rdm model` is refused when either file is malformed, or a value under `[models]` is [wrong](../lane/model-settings.md#refusals). So is `rdm agent-config claude` where it writes definitions for models.
 - `rdm config set` replaces a malformed `rdm.toml` by one that holds the new key alone.
 - A command that writes a roadmap [is refused](repo-requirements.md#when-rdm-raises-it) when `rdm.toml` is not valid TOML.
 - A wrong `min_rdm_version` or `[extensions]` in `rdm.toml` [refuses every command](repo-requirements.md#refusals).
 
-Any other key that rdm does not know is ignored in a file. Only under `[server]` and `[extensions]` of the global file it makes the file malformed.
+Any other key that rdm does not know is ignored in a file. For one under `[models]`, `rdm model` prints a warning. Only under `[server]` and `[extensions]` of the global file it makes the file malformed.
