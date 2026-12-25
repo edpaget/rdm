@@ -12,8 +12,9 @@ records each item's outcome: plan-review rounds, code-review verdicts,
 history into a corpus and scores a candidate estimator prompt by how
 well its **blind** ratings of historical bodies rank their outcomes.
 
-It is an analysis tool, not a gate. Its first use is to judge the planned
-new estimator prompt against the current one on evidence.
+It is an analysis tool, not a gate. Its first use was to judge a new
+estimator prompt against the current one on evidence. [The current one
+stays](#the-decision).
 
 ## Data sources and the access rule
 
@@ -590,6 +591,11 @@ decision. `definitionSha256` is the hash of the estimator module's hash and the
 rater command. The command itself is left out, because it can hold a local
 path.
 
+`judgment-prompt` was judged on 2026-12-25, for both targets, and [neither was
+adopted](#the-decision). So the baseline in place is still today's
+`estimate.mjs` for both, and `baseline-heldout-ratings.jsonl` is the `--baseline`
+of the next candidate.
+
 To look at a result again, copy the registry without its ledger, or with the
 lines before that run, and pass the copy as `--registry`. The same ratings give
 the same figures.
@@ -677,6 +683,9 @@ no decision, and nothing has been compared with it yet.
   prevent it. Both halves are two projects of one operator.
 - **What a body or a plan claims is taken as stated.** The rater cannot look
   whether the coupling it names is all there is.
+- **The judgment prompts may have learned project A's work.** What they gained
+  on dev came mostly from A, and [did not show in the other
+  projects](#on-the-held-out-items).
 - **Size was not validated** beyond the [effort and size](#effort-and-size)
   figures.
 
@@ -833,6 +842,7 @@ Real corpora, indexes, ratings and exclusions are kept in
 | `study/halves.json` | which half of dev each item is in, for the [judgment prompts](#judgment-prompts) |
 | `study/names.json` | the names that those prompts were searched for |
 | `study/planning-v*`, `study/implementation-v*` | the versions of those prompts, with their built prompts, ratings, logs and tails |
+| `study/judgment-heldout-*` | the held-out run of the candidate `judgment-prompt`: prompts, ratings, log and score; not for anchors |
 
 - It is outside git, and must stay there: the files quote private plan repos.
 - Nothing backs it up. The corpora and the indexes can be made again from the
@@ -920,7 +930,7 @@ By the [effort](#effort-and-size) the item's agent was given:
 ### On the held-out set
 
 The run is in the [ledger](#the-held-out-set-and-its-ledger), and is what the
-first candidate is compared with. `B/effort` is the held-out project. It is not
+[first candidate](#judgment-prompts) was compared with. `B/effort` is the held-out project. It is not
 part of the combined figures.
 
 Planning:
@@ -1092,8 +1102,8 @@ its rating would no longer be blind.
 
 The dev items are split in two by a hash of the project's label and the
 roadmap, or of the item for a task, so that a roadmap stays in one half. The
-*working* half is what the prompts were written from: only its misrated items
-were read, and only its figures decided between versions. The *check* half was
+*working* half is what the prompts were written from: only its items were
+read, and only its figures decided between versions. The *check* half was
 rated once, with the chosen version, and nothing was changed after it.
 
 | Half | Planning: items | Rework | Baseline AUC | Implementation: items | Rework | Baseline AUC |
@@ -1131,7 +1141,7 @@ first search:
 
 - **Accepted** is a name that is one word of letters and an ordinary one: a
   lower-case entry of `/usr/share/dict/words`, as it stands or without an
-  ending `s`, `es`, `d`, `ed` or `ing`. Also `json`, which the answer's format
+  ending `s`, `es`, `d`, `ed` or `ing` (`ies` counts as `y`). Also `json`, which the answer's format
   needs.
 - **Never accepted** is a project or crate name, any other word, and any name
   with a space, hyphen, underscore, dot, slash or digit.
@@ -1229,3 +1239,75 @@ The items without rework among all of a level, on all of dev:
   difference cannot be told from 0. The implementation prompt also has more to
   read than the baseline, which had the body alone, so this does not show how
   much the wording did and how much the plan and its reviews.
+
+### On the held-out items
+
+Rated and scored once, on 2026-12-25, with the module as committed. All 1,116
+calls were answered by `claude-opus-5-6` and graded.
+
+Planning:
+
+| Stratum | Items | Rework | AUC | Baseline AUC | Difference |
+|---|---|---|---|---|---|
+| A/effort | 82 | 13 | 0.6315 [0.5063, 0.7775] | 0.6031 [0.4706, 0.7254] | 0.0284 [-0.0898, 0.1583] |
+| rdm/effort | 56 | 10 | 0.5283 [0.3546, 0.6944] | 0.4967 [0.3296, 0.6593] | 0.0315 [-0.1021, 0.1475] |
+| rdm/tier | 9 | 3 | 0.6944 [n/a] | 0.6667 [n/a] | 0.0278 [n/a] |
+| combined | 147 | 26 | 0.5978 [0.4958, 0.6982] | 0.5684 [0.4622, 0.6646] | 0.0295 [-0.0562, 0.1179] |
+| B/effort | 39 | 7 | 0.5402 [0.3125, 0.7037] | 0.5089 [0.2606, 0.7278] | 0.0313 [-0.1314, 0.1526] |
+
+Implementation:
+
+| Stratum | Items | Rework | AUC | Baseline AUC | Difference |
+|---|---|---|---|---|---|
+| A/effort | 82 | 22 | 0.6390 [0.5173, 0.7524] | 0.5504 [0.4296, 0.6632] | 0.0886 [-0.0089, 0.1848] |
+| rdm/effort | 56 | 8 | 0.5469 [0.3557, 0.7639] | 0.5924 [0.3409, 0.7766] | -0.0456 [-0.2804, 0.2691] |
+| rdm/tier | 9 | 5 | 0.6500 [n/a] | 0.9500 [n/a] | -0.3000 [n/a] |
+| combined | 147 | 35 | 0.6186 [0.5172, 0.7177] | 0.5644 [0.4602, 0.6599] | 0.0542 [-0.0435, 0.1521] |
+| B/effort | 39 | 14 | 0.5914 [0.4455, 0.7345] | 0.6457 [0.5130, 0.7546] | -0.0543 [-0.1947, 0.0833] |
+
+`B/effort` is the held-out project and not part of the combined figures.
+`rdm/tier` has too few items of one kind for an interval. The item's criterion
+had asked for one in each stratum. On 2026-12-25 the operator amended it: such
+a stratum is reported with its score and no interval.
+
+### The decision
+
+**Keep today's prompt, for both targets.** By the three conditions of the
+[rule](#the-decision-rule):
+
+| Condition | Planning | Implementation |
+|---|---|---|
+| `combined-better` | **failed**: 0.0295 [-0.0562, 0.1179] | **failed**: 0.0542 [-0.0435, 0.1521] |
+| `no-stratum-worse` | met; `rdm/tier` untested | met; `rdm/tier` untested |
+| `heldout-projects-not-worse` | met: 0.0313 [-0.1314, 0.1526] | met: -0.0543 [-0.1947, 0.0833] |
+
+The minimum detectable difference is 0.1251 for planning and 0.1391 for
+implementation. So this does not show that the prompts are no better, only that
+nothing showed them to be better.
+
+What the figures suggest:
+
+- **Planning gained little anywhere.** The difference was 0.03 on dev and is
+  0.03 here. If that is the true size, this study could not have shown it. An
+  item's body may simply say little about how its planning will go.
+- **Implementation kept half of its gain**: 0.10 on dev and 0.05 here. The rest
+  is project A again (0.09). On rdm and on the held-out project the difference
+  is below 0, though neither can be told from 0. The prompt was tuned on two
+  projects, and the larger one gave most of the reworked items, so it probably
+  learned some of what goes wrong there and not in general.
+- **Neither prompt ranks well by itself.** The combined AUC here is 0.60 and
+  0.62. The interval for planning includes 0.5; the one for implementation lies
+  just above it.
+
+### What it cost
+
+| Target | Runs | Calls | Input tokens | Output tokens | Cost |
+|---|---|---|---|---|---|
+| planning | three versions, check half | 2,934 | 14.8M | 0.51M | $43.44 |
+| planning | held out | 558 | 2.8M | 0.09M | $8.00 |
+| implementation | three versions, check half | 2,922 | 47.6M | 0.37M | $132.51 |
+| implementation | held out | 558 | 9.8M | 0.07M | $27.41 |
+| all | | 6,972 | 75.0M | 1.05M | $211.35 |
+
+The input tokens include the cached ones. The cost is what the rater reports
+for each call.
