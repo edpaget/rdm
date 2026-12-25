@@ -1596,7 +1596,7 @@ fn a_merged_defect_is_confirmed_by_either_reproduction() {
 fn a_merged_reading_claim_hands_over_every_members_places() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let elsewhere = json!({ "path": "src/elsewhere.rs", "quote": "another hunk" });
+        let again = json!({ "path": "src/v1.rs", "quote": "another hunk" });
         let places = json!([
             { "path": "src/s2.rs", "quote": "a third copy" },
             { "path": "src/old.rs", "quote": "the old one" },
@@ -1606,7 +1606,7 @@ fn a_merged_reading_claim_hands_over_every_members_places() {
             json!({ "architecture": [
                 violation("v1", "docs/architecture.md", json!({})),
                 structural("s1", json!({})),
-                violation("v2", "docs/architecture.md", elsewhere),
+                violation("v2", "docs/architecture.md", again),
                 structural("s2", json!({ "places": places })),
             ] }),
             json!({}),
@@ -1621,7 +1621,7 @@ fn a_merged_reading_claim_hands_over_every_members_places() {
         check_eq!(
             handed,
             [
-                json!(["v1", [{ "location": "src/v2.rs:1", "path": "src/elsewhere.rs",
+                json!(["v1", [{ "location": "src/v2.rs:1", "path": "src/v1.rs",
                     "quote": "another hunk", "what_fails": "v2 breaks a rule" }]]),
                 json!(["s1", [{ "location": "src/s2.rs:1", "problem": "duplicated-logic",
                     "places": places, "what_fails": "s2 exists twice" }]]),
@@ -1668,6 +1668,72 @@ fn a_merged_structural_problem_is_judged_by_each_reports_own_problem() {
             find(&out, "survivors", "first").map(|f| f["disposition"].clone()),
             Some(json!("confirmed")),
             "{out}"
+        );
+        Ok(())
+    });
+}
+
+/// A unit has one verdict, so what may be old in one place and new in another
+/// is never one unit: each file, and each named place in it, is judged alone.
+/// A place that was left out is not the place outside every named item.
+#[test]
+fn violations_in_two_places_are_two_units() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let at = |id: &str, path: &str, symbol: Option<&str>| {
+            let place = json!({ "path": path });
+            let symbol = symbol.map_or_else(|| json!({}), |s| json!({ "symbol": s }));
+            violation(id, "docs/architecture.md", merge(&[place, symbol]))
+        };
+        let (out, agent) = clustered(
+            &mut js,
+            json!({ "architecture": [
+                at("open", "src/store.rs", Some("Store::open")),
+                at("elsewhere", "src/other.rs", Some("Store::open")),
+                at("close", "src/store.rs", Some("Store::close")),
+                at("file", "src/store.rs", Some("")),
+                at("unnamed", "src/store.rs", None),
+                at("open-again", "./src/store.rs:7", Some("  Store::open\n")),
+            ] }),
+            json!({ "elsewhere": { "verdict": "pre-existing" } }),
+        )?;
+        let mut kept: Vec<(String, Value)> = out["survivors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                let id = f["id"].as_str().unwrap_or_default().to_owned();
+                (id, json!([f["disposition"], f["mergedFrom"]]))
+            })
+            .collect();
+        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        check_eq!(
+            kept,
+            [
+                ("close", json!(["confirmed", null])),
+                ("elsewhere", json!(["observation", null])),
+                ("file", json!(["confirmed", null])),
+                ("open", json!(["confirmed", ["c0", "c5"]])),
+                ("unnamed", json!(["confirmed", null])),
+            ]
+            .map(|(id, of)| (id.to_owned(), of)),
+            "one unit for each place, with a verdict of its own"
+        );
+        let calls = agent.calls_with("refute:");
+        let handed: Vec<Value> = listed(&calls[0])
+            .iter()
+            .map(|f| json!([f["id"], f.get("symbol"), f["also"][0]["symbol"]]))
+            .collect();
+        check_eq!(
+            handed,
+            [
+                json!(["open", "Store::open", "Store::open"]),
+                json!(["elsewhere", "Store::open", null]),
+                json!(["close", "Store::close", null]),
+                json!(["file", "", null]),
+                json!(["unnamed", null, null]),
+            ],
+            "and the refuter is told the place of each"
         );
         Ok(())
     });

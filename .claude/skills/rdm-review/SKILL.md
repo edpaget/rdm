@@ -431,7 +431,7 @@ Each finding is reported as:
   premise: <document>#<anchor> — only when a premise of the project's guidance removes this finding's basis
   repeats: rdm:review/<id>#c<n> — only when this finding repeats a comment already settled on this item
   reproduction (defect): <command>, <expected>, <observed>
-  rule (violation): <document>#<anchor> and the rule's text; path and quote are the hunk of the diff that breaks it
+  rule (violation): <document>#<anchor> and the rule's text; path and quote are the hunk of the diff that breaks it, and symbol is the named item that encloses it, or "" when there is none
   problem and places (structural): one of the four problems, and the path and quote of every place that proves it
 ```
 
@@ -453,6 +453,8 @@ would resolve every member. Sharing a file, a location or a theme is not
 enough; when unsure, keep findings separate. A group is then split by kind, and
 violations by rule as well, so a merge can never turn an observation into
 something that holds the work back. The earliest member represents the unit.
+Violations are also split by file and `symbol`, because a unit has one verdict, and
+the change may have broken a rule in one place that was broken before in another.
 A merged defect carries every member's reproduction and is confirmed when one of
 them shows the failure.
 The unit's persisted comment names the contributing dimensions, the member

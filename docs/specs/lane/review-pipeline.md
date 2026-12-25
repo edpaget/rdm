@@ -76,9 +76,10 @@ The agent that merges returns groups of findings, and writes nothing about them 
 It is told to put findings together when one fix would resolve them all, and to keep them apart when in doubt. The script then splits a group further, because a merge must not change what holds the work back:
 
 - by [kind](finding.md#kinds), and broken rules also by rule;
+- in a change, broken rules also by file and `symbol`, since one place can be old and another new. One without a `symbol` is grouped only with others that have none;
 - in a document, passages that contradict each other from things that are missing.
 
-The first finding of a group stands for it. The refuter gets the evidence of all, and one that holds confirms the group. The [stored comment](comment-format.md) names every member and the reason.
+The first finding of a group stands for it. The refuter gets the evidence of all, and [one that holds](verdicts.md#calls) confirms the group. The [stored comment](comment-format.md) names every member and the reason.
 
 With fewer than two findings no agent is asked. Findings of earlier reviews are not merged with new ones.
 

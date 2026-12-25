@@ -8,7 +8,7 @@
   "cli-bare/rdm-estimate/SKILL.md": "38b0a6f8806f4a7eb8e766799bb616469d0fcd81fe2d05961d0615cb0a21851c",
   "cli-bare/rdm-land/SKILL.md": "6bc43fcdfb764f0930ffcbd8f7820212c5746b77be2675767b29e40d4e24094d",
   "cli-bare/rdm-plan-review/SKILL.md": "579d730f7352fe9d3b1077ac90120c43de9940300976ebcb10c3f836b5263211",
-  "cli-bare/rdm-review/SKILL.md": "68cc5be47ae0721373a3525568800913674adb74953bdb39588a47d2e59aa4c0",
+  "cli-bare/rdm-review/SKILL.md": "384aa7f2bd6f796989e7ee8209f4d639ba8fb8a8ea5c04ee6eeb87068d1cd26f",
   "cli-bare/rdm-revise/SKILL.md": "2845cd9cb98ce08764690b035d7a011d88f41d60c6036649d131bac96059408b",
   "cli-bare/rdm-roadmap/SKILL.md": "4afa53f953dec5922c556bdca4c447c638310a2de83f0b75dd58e665928fee74",
   "cli-full/CLAUDE.md": "37306aa42718333d1c60f822fe8c7a2ce5567ce6d48db59090c50ec17d774083",
@@ -20,12 +20,12 @@
   "cli-full/rdm-estimate/SKILL.md": "2cc829da1f3dca499ab98ef6a729d29e4be5d1ffc577a9699bd3794475c638be",
   "cli-full/rdm-land/SKILL.md": "721cafc223013659dd80820c42e1560be912a9de05637d0daebfee66ccc84b70",
   "cli-full/rdm-plan-review/SKILL.md": "f81d55c59f281c1dcf14f2fb14efb5cdbb2b60f41c4021d619fdde965546c975",
-  "cli-full/rdm-review/SKILL.md": "9fb80acf750bd3f628e310bcb0b0c9151b489e817eb0643f95aa22979acfa620",
+  "cli-full/rdm-review/SKILL.md": "aba0247c9f577affffd212d8e3ebd4cd78d69d141245f173584f776121be8969",
   "cli-full/rdm-revise/SKILL.md": "2419f71341bbff53eea23f0ffac11a183b10627438a3bcad13967dd90dd98b97",
   "cli-full/rdm-roadmap/SKILL.md": "3506f21d1bd14671cce52c907ee57e1ca9f1be00aeec1b0a24985cac34ae44e1",
   "workflows/rdm-wf-backlog.js": "1469f1cfe8bdeb59195f759e9ca6a7ec070c253f7849df568e118abd8b144bfc",
   "workflows/rdm-wf-document.js": "5a20860d7521fdd8f2a69c06cdef7685090ca728decebd8e775a44ca1fe8d0a0",
   "workflows/rdm-wf-estimate.js": "3fb85ab7723551e6de4ca676aff07582c76ce60cc6afb8c9f9daf6340cf97b9f",
-  "workflows/rdm-wf-plan-review.js": "7bf2c427dbdaff795be95b63e39deab2c48b88287ebe606eea60606838404948",
-  "workflows/rdm-wf-review-refute-fix.js": "685af5510cf4489ec606461e38d4aad4dd4d67fa63e6e436117fff263c960163"
+  "workflows/rdm-wf-plan-review.js": "bf3c4fc96670a542d3fc150264d0185131f136c8c475b5117dd74ebfc6344486",
+  "workflows/rdm-wf-review-refute-fix.js": "8f072eb32dc64d9d3f639de47deeff484946e306102b3eb0d6a110067fc273a1"
 }

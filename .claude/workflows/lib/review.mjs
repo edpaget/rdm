@@ -1100,7 +1100,7 @@ function planChangeClause(context) {
 //|   premise: <document>#<anchor> — only when a premise of the project's guidance removes this finding's basis
 //|code|   repeats: rdm:review/<id>#c<n> — only when this finding repeats a comment already settled on this item
 //|code|   reproduction (defect): <command>, <expected>, <observed>
-//|code|   rule (violation): <document>#<anchor> and the rule's text; path and quote are the hunk of the diff that breaks it
+//|code|   rule (violation): <document>#<anchor> and the rule's text; path and quote are the hunk of the diff that breaks it, and symbol is the named item that encloses it, or "" when there is none
 //|code|   problem and places (structural): one of the four problems, and the path and quote of every place that proves it
 //|plan|   places: the path and verbatim quote of each passage the kind asks for; the path is a document ref (plan/<slug>, phase/<roadmap>/<stem>, roadmap/<slug>, task/<slug>) or a repo-relative file
 //|plan|     defect, contradiction: two or more passages that cannot both hold
@@ -1179,6 +1179,11 @@ function declaredOrigin(context) {
 const STRUCTURAL_CLAUSE =
   '`problem`: `duplicated-logic` (logic that something else already does), `wrong-direction-dependency` (judged by how the surrounding code is layered), `second-mechanism` (for something the codebase already has one for) or `bypassed-boundary` (an existing one)';
 
+// SYMBOL_CLAUSE — how a finder of a code review names the place of a broken rule:
+// https://github.com/edpaget/rdm/blob/main/docs/specs/plan-data/task-file.md#the-fingerprint-of-a-deviation
+const SYMBOL_CLAUSE =
+  'Carry `symbol` as well: the name of the innermost named item that encloses the quoted code, such as a function, a method or a type, as the source writes it. Qualify it with the types, traits and functions around it, joined as the language joins them, such as `Store::commit`, and leave enclosing modules out. In a trait implementation the type qualifies it, not the trait. In a Markdown file it is the nearest heading above. Give `""` when nothing named encloses the code. It is never a line number.';
+
 // kindsBlock(mode, dim, context) — what a finder is told about the kinds it may raise.
 function kindsBlock(mode, dim, context) {
   const intro =
@@ -1205,7 +1210,8 @@ function kindsBlock(mode, dim, context) {
   return [
     intro,
     '- `defect`: the change behaves wrongly. Carry `reproduction`: `command`, a shell command or short script that shows the failure when run from the root of a clean checkout of the reviewed commit; `expected`; and `observed`. A test that fails is a defect, and so is a test that still passes when the code it guards is broken, with that edit as part of the command. You do NOT run the command, nor the project\'s code, build or tests: `observed` is what the code shows will happen, and another agent runs the command later in a throwaway worktree. The command uses no network and no credentials and writes nowhere outside that checkout and temporary directories; one that runs `rdm` on a plan repo first creates the plan repo in a temporary directory and sets `RDM_ROOT` to it.',
-    '- `violation`: the change breaks a rule the project has written down. Carry `rule`: `source`, the path of the document exactly as the guidance command heads it, or the repo-relative path of the principles or instructions file; `anchor`, the rule\'s anchor or section; and `text`, the rule itself, copied. Carry `path` and `quote` too: the hunk of the diff that breaks the rule. When what breaks it is something missing, such as a changelog entry, quote the hunk that made it necessary.',
+    '- `violation`: the change breaks a rule the project has written down. Carry `rule`: `source`, the path of the document exactly as the guidance command heads it, or the repo-relative path of the principles or instructions file; `anchor`, the rule\'s anchor or section; and `text`, the rule itself, copied. Carry `path` and `quote` too: the hunk of the diff that breaks the rule. When what breaks it is something missing, such as a changelog entry, quote the hunk that made it necessary. ' +
+      SYMBOL_CLAUSE,
     ...(mayRaiseStructural(dim)
       ? [
           '- `structural`: the change adds one of four structural problems, which need no written rule. Carry ' +
@@ -1332,6 +1338,8 @@ function findPrompt(mode, dim, context) {
 //| enough; when unsure, keep findings separate. A group is then split by kind, and
 //| violations by rule as well, so a merge can never turn an observation into
 //| something that holds the work back. The earliest member represents the unit.
+//|code| Violations are also split by file and `symbol`, because a unit has one verdict, and
+//|code| the change may have broken a rule in one place that was broken before in another.
 //|code| A merged defect carries every member's reproduction and is confirmed when one of
 //|code| them shows the failure.
 //|plan| Missing citations and contradictions are kept apart too, because only an
@@ -1523,6 +1531,7 @@ function refuterRows(units) {
       location: f.location,
       path: f.path,
       quote: f.quote,
+      symbol: f.symbol,
       start_line: f.start_line,
       end_line: f.end_line,
       what_fails: f.what_fails,
@@ -1542,6 +1551,7 @@ function refuterRows(units) {
               location: m.location,
               path: m.path,
               quote: m.quote,
+              symbol: m.symbol,
               problem: m.problem,
               missing: m.missing,
               places: m.places,
@@ -1611,9 +1621,12 @@ function defectRefutePrompt(units, context) {
   return lines.join('\n');
 }
 
-// ALSO_CLAUSE — how a merged unit is judged.
-const ALSO_CLAUSE =
-  'A finding with `also` was reported more than once. Judge each report by its own places, with its own `problem` or `missing`; the finding is `confirmed` when one of the reports is true.';
+// ALSO_CLAUSE — how a merged unit is judged: in a plan review, and by the reading
+// refuter of a code review, where a true report may be older than the change.
+const ALSO_CLAUSE = {
+  plan: 'A finding with `also` was reported more than once. Judge each report by its own places, with its own `problem` or `missing`; the finding is `confirmed` when one of the reports is true.',
+  code: 'A finding with `also` was reported more than once. Judge each report by its own places, with its own `problem`. The finding is `confirmed` when one of the reports is true and this change introduced what it describes. It is `pre-existing` when at least one is true and this change introduced none of the true ones.',
+};
 
 // readingRefutePrompt(units, context) — the prompt of the refuter that READS: every
 // violation and every structural problem of a review, in one call.
@@ -1632,7 +1645,7 @@ function readingRefutePrompt(units, context) {
     '- With a `kind`, the document is one of the project\'s review rules. Take its text from the output of the guidance command above and from nowhere else, never from the checkout or the diff, which the change may have edited. If the command does not print that document, it does not apply to the changed paths, and the verdict is `not-reproduced`.',
     '- Without a `kind`, use the guidance command\'s output if it prints the document, and otherwise read `rule.source` in the checkout.',
     'For a `structural` problem, open every quoted place, not only the first, and decide whether together they prove the `problem` named.',
-    ALSO_CLAUSE,
+    ALSO_CLAUSE.code,
     'In both cases find out whether the change introduced it: ' +
       (recheck.length ? 'for a finding without `recheck`, ' : '') +
       'compare with the base of the range.',
@@ -1682,7 +1695,7 @@ function planRefutePrompt(units, context) {
       ' Open the named item with the commands above and check that it does introduce the thing; if it does not, nothing is declared.',
     'For a `violation`, find the rule and the quoted step, and decide whether the step breaks that rule. With a `rule.kind`, the document is one of the project\'s plan rules: take its text from the output of the guidance command above and from nowhere else; if the command does not print that document, the verdict is `not-reproduced`. Without a `kind`, use the guidance command\'s output if it prints the document, and otherwise read `rule.source` in the tree.',
     'For a `structural` problem, decide whether the step and the existing code together prove the `problem` named.',
-    ALSO_CLAUSE,
+    ALSO_CLAUSE.plan,
     'The verdicts are:',
     '- `confirmed`: the finding is true. Carry `evidence`, `{ path, quote }` for each passage, which you copied yourself and did not take from the finding: the two passages that cannot both hold, the rule and the step, or the step and the existing code. For a missing citation, the step alone; `found` then says what you searched for and what you found.',
     '- `declared`: only for a `defect` with `missing`. The thing is absent and its absence is declared. Carry the declaration, quoted, in `evidence`.',
@@ -1910,6 +1923,10 @@ const FINDING_PROPERTIES = {
     // the hunk of the diff that breaks the rule.
     path: { type: 'string', minLength: 1 },
     quote: { type: 'string', minLength: 1 },
+    // `violation`: the named item that encloses `quote`. An empty one is an answer:
+    // nothing named encloses the code. So the schema admits it.
+    // https://github.com/edpaget/rdm/blob/main/docs/specs/plan-data/task-file.md#the-fingerprint-of-a-deviation
+    symbol: { type: 'string' },
     // The settled comment this finding repeats (see `settledRepeat`).
     repeats: { type: 'string', minLength: 1 },
     // `defect`
@@ -1982,6 +1999,8 @@ function intakeFinding(raw, mode, dim) {
   const finding = { id: nonBlank(r.id) || dim.key, kind: r.kind, concern: nonBlank(r.concern) || dim.key };
   const texts = ['category', 'location', 'what_fails', 'why', 'recommendation', 'assumed_attacker'].concat(plan ? ['missing'] : ['path', 'quote', 'repeats']);
   for (const key of texts) if (nonBlank(r[key]) !== undefined) finding[key] = r[key];
+  // An absent symbol stays absent: `''` would say that nothing named encloses the code.
+  if (!plan && typeof r.symbol === 'string') finding.symbol = r.symbol.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
   if (plan) {
     for (const key of ['start_line', 'end_line']) if (r[key] !== undefined && r[key] !== null) finding[key] = r[key];
   }
@@ -2812,7 +2831,8 @@ function mergedAnchor(findings) {
 }
 
 // mergeCluster(members, why) — assemble ONE unit from two or more ORIGINAL candidate
-// records of one kind (see `splitByKind`). Pure; never mutates a member.
+// records of one kind, and of one rule, file and symbol when they are violations of a
+// code review (see `splitByKind`). Pure; never mutates a member.
 //
 // The EARLIEST member represents the unit: its `concern`, its narrative, its evidence
 // and its anchor are the unit's, and `mergedAnchor` fills in an anchor it lacks. Nothing ranks one report above another, and
@@ -2863,16 +2883,22 @@ function mergeCluster(members, why) {
 
 // splitByKind(members) — the parts of a cluster that may be merged. It is split by
 // kind, and its violations by the rule they cite, so a merge can neither turn an
-// observation into something that gates nor hide a broken rule behind another. A plan's
+// observation into something that gates nor hide a broken rule behind another. The
+// violations of a code review are split by file and symbol as well, because the one
+// verdict of a unit would be wrong for some of its places when only some are old. A
+// member without a `symbol` does not say where it is, so it joins only others without
+// one. The findings of a plan review have neither and are split by rule alone. A plan's
 // missing citations are kept apart from its contradictions, because `declared` answers
 // only the first. A finding nobody judges for want of a trust model is kept apart from the
 // other observations, so that its reason is said of no other. Pure.
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/review-pipeline.md#merging
 function splitByKind(members) {
   const parts = new Map();
   for (const m of members) {
     const f = m.finding;
     let key = f.kind;
-    if (key === 'violation') key = 'violation ' + ruleKey(f.rule);
+    // JSON writes an absent symbol as `null` and an empty one as `""`.
+    if (key === 'violation') key = 'violation ' + JSON.stringify([ruleKey(f.rule), deviationPath(f) || f.path, f.symbol]);
     if (key === 'defect' && f.missing) key = 'missing citation';
     if (f.withoutTrustModel) key = 'without a trust model';
     parts.set(key, (parts.get(key) || []).concat(m));
@@ -3792,11 +3818,29 @@ function persistCapture(varName, value) {
 //
 // Pure and total: never throws, and returns false for any non-string input.
 function isRepoRelativePath(s) {
-  if (typeof s !== 'string' || s === '') return false;
+  if (typeof s !== 'string' || !staysInRepository(s)) return false;
   if (s.indexOf(' ') !== -1) return false;
-  if (s.charAt(0) === '/' || s.indexOf('\\') !== -1) return false;
-  if (s.split('/').indexOf('..') !== -1) return false;
   return s.indexOf('/') !== -1 || /\.[A-Za-z0-9]+$/.test(s);
+}
+
+// staysInRepository(path) — can a text be the path of a file of the repository at all?
+// It is not empty and not absolute, and has no backslash and no `..` segment. Pure.
+function staysInRepository(path) {
+  return path !== '' && path.charAt(0) !== '/' && path.indexOf('\\') === -1 && path.split('/').indexOf('..') === -1;
+}
+
+// deviationPath(finding) — the file in which a finding says that a rule is broken, from
+// the root of the repository, or null when its `path` names none: a plan document, a
+// path that leaves the repository, or one with a control character. It allows a space
+// and a bare name such as `Makefile`, which `isRepoRelativePath` refuses: that function
+// also has to tell a path from prose, and this one reads a field that holds nothing but
+// the path. Pure and total.
+function deviationPath(finding) {
+  const stated = finding && finding.path;
+  if (typeof stated !== 'string' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(stated)) return null;
+  const path = stripPathLineSuffix(ruleSource(stated));
+  if (!staysInRepository(path) || persistPlanDocumentRef(path.replace(/^rdm:/, '')) !== null) return null;
+  return path;
 }
 
 // stripPathLineSuffix(s) — drop a trailing `:<line>` or `:<start>-<end>`
@@ -5600,7 +5644,8 @@ function buildReviewPipeline(mode, deps) {
     // a fail-open one) is exactly the unconsolidated pipeline.
     //
     // CORRECTNESS OBLIGATION. A merged unit has one kind, and one rule if it is a
-    // violation (see splitByKind), so it gates exactly when its members would. The real
+    // violation, broken in one place of one file (see splitByKind), so it gates exactly
+    // when its members would. The real
     // exposure is ONE verdict replacing N: one `not-reproduced` drops the whole
     // cluster. That is sound only where the members really are the same defect, so a
     // FALSE MERGE IS A CORRECTNESS BUG, not a tuning question. Nothing here measures

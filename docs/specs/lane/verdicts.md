@@ -62,6 +62,8 @@ A reply is usable when it has exactly one verdict for each finding of the call, 
 - In the review of a document, `confirmed` has two passages in `evidence`, or one when something is missing. `declared` is for something missing alone, and quotes the declaration.
 - For a finding that an earlier review confirmed, `confirmed` comes with `unchanged`. `not-behavioral` and `pre-existing` are no answers for it.
 
+A [merged](review-pipeline.md#merging) finding gets one verdict. It is `confirmed` when one of its reports is. A broken rule or structural problem of a change is `pre-existing` when at least one report is true, and the change introduced none of the true ones.
+
 A call without a usable reply is made once more. If that fails too, its findings are `could-not-run`, with the error as `found`. The findings of other calls keep their verdicts.
 
 ## Premises

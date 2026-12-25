@@ -49,6 +49,7 @@ A rule is broken in a [guidance document](../review/guidance-documents.md) of th
 | `places[].quote` | all | yes | string, not empty | The passage, word for word |
 | `path` | `code` | no | string, not empty | The file `quote` is from, or the document the finding is about, such as `task/fix-login` |
 | `quote` | `code` | no | string, not empty | A passage of that file, word for word. The [comment](recorded-reviews.md) is anchored there |
+| `symbol` | `code` | no | string | For a `violation`: [the named item](../plan-data/task-file.md#the-fingerprint-of-a-deviation) that encloses `quote`. Empty when nothing named does. Left out, the finding does not say |
 | `repeats` | `code` | no | string, not empty | The link of a [settled comment](../review/gating-comments.md#settled-findings) this repeats. It is then an observation |
 | `reproduction` | `code` | no | object | How the failure is seen |
 | `reproduction.command` | `code` | yes | string, not empty | What to run, from the root of a clean checkout |
