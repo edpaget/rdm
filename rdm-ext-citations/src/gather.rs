@@ -402,7 +402,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             removed,
             unread,
         } = place;
-        // docs/tours.md#the-stops
+        // docs/specs/plan-data/tour-contents.md#the-stops
         // Of a section in a document that was not read nothing is claimed, not
         // even that it is there.
         if unread.is_some() {
@@ -608,7 +608,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             }
         }
 
-        // docs/tours.md#what-it-cannot-explain
+        // docs/specs/plan-data/tour-contents.md#added-and-deleted-files
         // A file only one side has is one entry there, named as the file. Its
         // lines come from `place` without their items, so they are one group.
         let whole = [&base_read, &head_read]
@@ -714,8 +714,8 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             self.changed_unplaced.extend(part.sections.into_keys());
             part.not_analysed.insert(Reason::TooManyChanges, part.runs);
         }
-        // docs/tours.md#bounds
-        // "Names": a file is listed with all its reasons or left out and
+        // docs/specs/plan-data/tour-bounds.md#names
+        // A file is listed with all its reasons or left out and
         // counted once, so that the number left out is one of files. The other
         // files cannot use up the room of the documents without room for their
         // headings. Such a document has no other reason, on neither side.
@@ -831,7 +831,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         let mut changed = changed.iter().peekable();
         for ((number, section), line) in (1..).zip(&by_line).zip(text.split_inclusive('\n')) {
             while changed.next_if(|lines| lines.end < number).is_some() {}
-            // docs/tours.md#json
+            // docs/specs/plan-data/tour-output.md#a-stop
             // A changed line is in its run and nowhere else.
             let is_changed = changed.peek().is_some_and(|lines| lines.start <= number);
             if is_changed || !wanted.contains(section) {

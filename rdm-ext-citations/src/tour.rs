@@ -184,8 +184,8 @@ fn texts<S: SourceRepo>(
             let own = gathered
                 .document(side, &place.document)?
                 .and_then(|document| document.own_text(number));
-            // docs/tours.md#bounds
-            // "Text": a changed line takes its room once, with its run.
+            // docs/specs/plan-data/tour-bounds.md#text
+            // A changed line takes its room once, with its run.
             let runs = gathered.shown[&place].runs.iter();
             let runs = runs.map(|&run| &gathered.runs[run]);
             let changed = runs.filter(|run| run.side == side).map(Held::text_bytes);
@@ -434,7 +434,7 @@ fn cited<'s, S: SourceRepo>(
         |_| true,
         |found| {
             let cited = found.citation.document.as_str();
-            // docs/tours.md#what-it-cannot-explain
+            // docs/specs/plan-data/tour-contents.md#what-it-cannot-explain
             // Nobody knows which sections a document has that was not read. So
             // a citation of it is counted, and never called broken.
             let citation = match gathered.outlines.of(Side::Head, cited)? {

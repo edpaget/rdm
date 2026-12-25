@@ -118,7 +118,7 @@ pub fn place(changes: &Changes, base: &Analysis<'_>, head: &Analysis<'_>) -> Pla
         (Side::Base, Owners::new(base)),
         (Side::Head, Owners::new(head)),
     ];
-    // docs/tours.md#what-it-cannot-explain
+    // docs/specs/plan-data/tour-contents.md#added-and-deleted-files
     // An added or deleted file is one entry there, not one for each item: its
     // lines come without their items, so neighbouring ones are one run.
     let whole = [base, head]
@@ -350,8 +350,8 @@ impl Code {
 /// text is not trusted: without a bound, a line that holds thousands of small
 /// functions of one name has each compared with each. More than this many
 /// around the same lines do not occur in real code.
-// docs/tours.md#bounds
-// "Items of one name": the first in the file are the ones compared.
+// docs/specs/plan-data/tour-bounds.md#limits
+// Of the items of one name the first in the file are the ones compared.
 const COMPARED: usize = 64;
 
 /// The items of the head with one kind and name.
@@ -392,7 +392,7 @@ fn shared(a: &Range<u32>, b: &Range<u32>) -> u32 {
 /// changed in it. Otherwise it is the item of that name that holds the most
 /// unchanged lines of its code, then the most of all its lines, then the first
 /// in the file. One that holds no unchanged line of it is another item.
-// docs/tours.md#where-a-changed-line-goes
+// docs/specs/plan-data/tours.md#where-a-changed-line-goes
 // This decides which item is "the same on both sides". Code comes before
 // comments: a comment that stays above a new item can be longer than the body
 // that moved down.

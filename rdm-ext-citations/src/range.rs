@@ -133,7 +133,7 @@ fn reviewed(
             if rdm_extkit::items::is_unoffered(&err) {
                 return none("this rdm has no extension that knows it");
             }
-            // docs/tours.md#json
+            // docs/specs/plan-data/citation-lookup.md#commands
             // It can name a branch or a path of the source repository, and does
             // not become an `Error`, whose conversion writes them out.
             err.message = visible_lines(&err.message);

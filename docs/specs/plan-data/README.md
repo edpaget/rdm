@@ -40,7 +40,7 @@ A plan repo is a git repository of markdown files that hold roadmaps, tasks, pla
 | [Tours](tours.md) | What `rdm tour` compares, and where each changed line goes |
 | [Tour contents](tour-contents.md) | What a tour shows |
 | [Tour bounds](tour-bounds.md) | How large a tour gets, and what is left out |
-| [Tour output](tour-output.md) | The JSON, the page and the errors of a tour |
+| [Tour output](tour-output.md) | The text, the JSON, the page and the errors of a tour |
 
 ## Sessions, commits and settings
 

@@ -4,7 +4,9 @@
 
 ## Commands
 
-Each takes `--project <project>` and `--at <rev>`, which is `HEAD` when left out.
+Each takes `--project <project>` and `--at <rev>`, which is `HEAD` when left out. `--format human` and `--format table` print the same text.
+
+The text shows control characters except tabs, and those that change the direction of text, as an escape such as `\u{1b}`. [JSON](#json) has them as they are. Warnings and refusals show them as an escape in every format.
 
 **`rdm citation to <document>[#<heading>]`** lists the citations of a document, or of one section without the headings beneath it:
 
@@ -109,8 +111,8 @@ The commands print the message and exit with 1. An extension that calls the oper
 |---|---|---|
 | `citations.project-not-found` | `project not found: <project> …` | The plan repo has no such project |
 | `citations.no-source-repo` | `citations are read from the project's source repository, and there is none to read …` | The project's source repository is not on this machine, or this rdm was built without `git` |
-| `citations.revision-missing` | `` the revision `<rev>` is not in … `` | The source repository does not have the revision |
-| `citations.revision-unreachable` | `` the revision `<rev>` is in … but on no branch, remote-tracking branch or tag … `` | See [which files are read](citations.md#which-files-are-read). Create a branch at the commit to read it |
+| `citations.revision-missing` | `` the revision `<rev>` is not in … `` | The source repository does not have the revision. A server also gives this answer for a commit that [no branch or tag leads to](../server/source-revisions.md#what-a-client-may-name) |
+| `citations.revision-unreachable` | `` the revision `<rev>` is in … but on no branch, remote-tracking branch or tag … `` | Only at the command line. [Which files are read](citations.md#which-files-are-read) has the rule. Create a branch at the commit to read it |
 | `citations.invalid-location` | `` `citations.documents` … `` | The key is no valid glob |
 | `citations.not-a-document` | `` `<path>` is not a document code can cite … `` | `to` was given something else than a document |
 | `citations.file-missing` | `` `<path>` is not in revision <sha> … `` | `from` was given a path the commit does not have |

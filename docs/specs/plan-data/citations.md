@@ -49,7 +49,7 @@ In Rust an item is a function, struct, enum, enum variant, union, field, trait, 
 
 ## Which files are read
 
-rdm reads one commit of the project's source repository, and never uncommitted changes. That is `HEAD`, or the revision that was asked for. A named revision has to be in the history of `HEAD`, a branch, a remote-tracking branch or a tag, so that nothing is shown that was not meant to be shared, such as a stash.
+rdm reads one commit of the project's source repository, and never uncommitted changes. That is `HEAD`, or the revision that was asked for. A named revision has to be in the history of `HEAD`, a branch, a remote-tracking branch or a tag, so that nothing is shown that was not meant to be shared, such as a stash. A server answers for such a commit [as if it were not there](../server/source-revisions.md#what-a-client-may-name).
 
 The repository is the checkout the command runs in, when it belongs to the project's `source.repo`, else that repository itself when it is a local path. In a worktree, `HEAD` is that of the worktree.
 

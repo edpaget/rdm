@@ -19,7 +19,7 @@ use crate::tour_json::{
 /// `text` with every control character but tab written out, and those that
 /// change the direction of the text around them. Source text is not trusted:
 /// it could steer a terminal, or show a line as another one.
-// docs/guidance/threat-model.md#trust-3--source-text-from-a-projects-outside-contributors-is-not-trusted
+// docs/standards/threat-model.md#trust-3--source-text-from-a-projects-outside-contributors-is-not-trusted
 // This alone decides what of such text is safe to show: every string from the
 // source repository passes it on its way to a reader. The JSON of an
 // operation keeps the text as it is.
@@ -134,7 +134,7 @@ pub(crate) fn above_changes(covers: &CoversJson) -> &'static str {
 pub(crate) fn unexplained(path: &str, found: &ItemChanges<'_>) -> String {
     let item = match found.item {
         None => "between items".to_string(),
-        // docs/tours.md#what-it-cannot-explain
+        // docs/specs/plan-data/tour-contents.md#added-and-deleted-files
         // Only an added or deleted file is an entry as a whole. Where fewer
         // lines follow than it has, a citation explains the others.
         Some(CoversJson { kind, lines, .. }) if kind == "file" => {
@@ -412,7 +412,7 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> Vec<(&'static str, Vec<
                 .collect()
         }),
     ];
-    // docs/tours.md#what-it-cannot-explain
+    // docs/specs/plan-data/tour-contents.md#what-it-cannot-explain
     // Few tours have one, so the others do not say `None.` of it.
     lists.retain(|(title, items)| *title != CITED_NOT_READ || !items.is_empty());
     lists
@@ -575,7 +575,7 @@ pub(crate) fn summary(tour: &TourJson) -> String {
     let explained = count(code.flat_map(|code| &code.changes));
     let items = left.code.iter().flat_map(|file| &file.items);
     let unexplained = count(items.flat_map(|item| &item.changes));
-    // docs/tours.md#what-it-cannot-explain
+    // docs/specs/plan-data/tour-contents.md#what-it-cannot-explain
     // The changed lines of the files beyond the end of their list count too.
     let unlisted = &tour.omitted.unlisted;
     let not_listed = unlisted.iter().map(|rest| rest.lines).sum::<u32>();
@@ -653,9 +653,9 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
     }
     for rest in unlisted {
         let what = match rest.list {
-            // docs/tours.md#bounds
-            // "Names": the two kinds of file end apart in one list, and a file
-            // of the one may be listed between the ends of the other.
+            // docs/specs/plan-data/tour-bounds.md#names
+            // The two kinds of file end apart in one list, and a file of the one
+            // may be listed between the ends of the other.
             List::NotAnalysed if rest.reason.is_some() => {
                 "changed documents without room for their headings"
             }
@@ -909,7 +909,7 @@ impl<'t> Changed<'t> {
     }
 
     /// What is shown of the text of `stop`.
-    // docs/tours.md#the-text-of-a-section
+    // docs/specs/plan-data/tour-contents.md#the-text-of-a-section
     // This alone decides, for the text and the page, whether a section is
     // shown whole or as its changed lines with what is around them, and counts
     // what that leaves out. Only lines that did not change are left out.

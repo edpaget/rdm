@@ -120,7 +120,7 @@ fn code(view: View, code: &CodeJson) -> View {
 /// `runs` a line each, with its sign and number, indented to be code in
 /// markdown. It is that only after a paragraph or a heading, so the caller puts
 /// one before it: after a list it would be text of the last item.
-// docs/tours.md#tours-of-a-change
+// docs/specs/plan-data/tour-output.md#text
 // This makes the changed lines code blocks in `--format markdown`. No line can
 // end a block that has no fence, whatever the source holds.
 fn changes<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> String {

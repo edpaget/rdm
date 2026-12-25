@@ -200,7 +200,7 @@ impl From<ParseError> for Error {
 
 /// The error as the extension reports it from an operation: a name in it may
 /// be copied from the source repository, so its message is safe to show.
-// docs/citations.md#the-commands
+// docs/specs/plan-data/citation-lookup.md#commands
 // A core error keeps its line feeds, as git's messages can have several lines;
 // an own refusal is one line.
 impl From<Error> for ExtensionError {

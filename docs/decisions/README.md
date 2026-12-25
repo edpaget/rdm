@@ -19,6 +19,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Phase files are never renamed](phase-files-are-never-renamed.md) | A phase is named by its file and ordered by a number in it. Old files keep their names |
 | [Commit links are source links](commit-links-are-source-links.md) | A commit is linked as `rdm:src@<sha>`, and has no link name of its own |
 | [Annotations of any revision](annotations-of-any-revision.md) | A path without a revision finds annotations of every revision, and lines are never translated |
+| [A tour ends its lists of names](a-tour-ends-its-lists-of-names.md) | The names in a tour are limited too. A list that ends says how many it leaves out, with the first and the last |
 
 ## Extensions
 

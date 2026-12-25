@@ -75,8 +75,8 @@ impl Parsing {
     /// The document whose base and head `sides` are, where it has them; `None`
     /// when there is no room for its headings. `most` says from the bytes of a
     /// side the most its [`size`](Document::size) can be.
-    // docs/tours.md#bounds
-    // "Headings": this is decided before the document is parsed, as the memory
+    // docs/specs/plan-data/tour-bounds.md#headings
+    // This is decided before the document is parsed, as the memory
     // that takes may stay with the process, and is several times what is kept.
     // Should `most` be too low all the same, that one document is dropped, and
     // no other is parsed.
@@ -173,9 +173,9 @@ impl<'s, 'a, S: SourceRepo> Outlines<'s, 'a, S> {
         };
         let base = self.base.document_content(path)?;
         let head = self.head.document_content(path)?;
-        // docs/tours.md#bounds
-        // "Reading" and "Headings": what became of a section takes both sides,
-        // so both are read or neither.
+        // docs/specs/plan-data/tour-bounds.md#documents-that-are-not-read
+        // What became of a section takes both sides, so both are read or
+        // neither.
         let too_large = |content: &Option<Vec<u8>>| {
             content
                 .as_ref()

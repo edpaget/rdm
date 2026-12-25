@@ -324,7 +324,7 @@ fn links(host: &dyn Host, project: &str) -> std::result::Result<Links, String> {
         {
             let document = edge.source.label();
             let known = links.entry((path, heading)).or_default();
-            // docs/tours.md#json
+            // docs/specs/plan-data/tour-output.md#a-stop
             // `linked_from` has one entry for each document and part. A
             // document's links are together, but those outside its parts can be
             // before and after those of a part.
@@ -538,7 +538,7 @@ impl Extension for CitationsExtension {
         view_of(request.op, request.output)
     }
 
-    // docs/citations.md#the-commands
+    // docs/specs/plan-data/citation-lookup.md#commands
     // `table` prints the text of the view, as `human` does. Other extensions leave
     // it to the adapter, which draws a view of one table; these are more than that,
     // and it would print its generic table, with the output's text as it is.

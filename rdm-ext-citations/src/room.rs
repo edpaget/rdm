@@ -108,8 +108,8 @@ pub(crate) fn citing_size(citing: &CitingJson) -> usize {
 
 /// Where a list, or the part of one with a room of its own, ends: at the first
 /// entry there is no room for.
-// docs/tours.md#bounds
-// "Names": nothing after that entry is listed, however short it is, so what is
+// docs/specs/plan-data/tour-bounds.md#names
+// Nothing after that entry is listed, however short it is, so what is
 // left out is one stretch of the list, from the first name to the last.
 pub(crate) struct End {
     list: List,
