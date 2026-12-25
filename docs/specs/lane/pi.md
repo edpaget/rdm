@@ -1,12 +1,12 @@
 # pi
 
-rdm brings [the lane](README.md) to the coding agent pi: with a version of most of its skills, and an extension with the tools that they need. pi can take a phase or a task from its plan to `reviewed`, with models of any provider that it knows.
+rdm brings [the lane](README.md) to the coding agent pi: with a version of most of its skills, and an extension with the tools that they need. pi can take a phase or a task from its plan to `reviewed`, and work through [a whole roadmap](autopilot.md), with models of any provider that it knows.
 
 ## Skills
 
-`rdm agent-config pi --skills` [installs](distribution.md) eight of them: `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`. A person starts one with `/skill:rdm-do`, for example, or asks for what it does.
+`rdm agent-config pi --skills` [installs](distribution.md) nine of them: `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`, `rdm-autopilot`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`. A person starts one with `/skill:rdm-do`, for example, or asks for what it does.
 
-`rdm-autopilot`, `rdm-backlog` and `rdm-document` are withheld, because pi cannot run them. If a copy from an older version of rdm is there, the command names it and leaves it, since it may have been changed. pi offers it until someone deletes it.
+`rdm-backlog` and `rdm-document` are withheld, because pi cannot run them. If a copy from an older version of rdm is there, the command names it and leaves it, since it may have been changed. pi offers it until someone deletes it.
 
 An installation for the user and one for the project can be there together. pi then uses the extension that it loads first.
 
@@ -34,7 +34,6 @@ If another extension has a tool with one of these names, pi does not start. One 
 
 ## What pi does not get
 
-- **A driver for a whole roadmap.** Someone has to start each phase with `rdm-do` or `rdm-dispatch-phase`.
 - **[Costs](run-costs.md).** They are counted from the files of Claude Code. A run that was driven from pi [is listed without any](roadmap-costs.md#runs-that-cannot-be-joined).
 - **A sandbox.** pi asks nobody before an agent runs a command.
 

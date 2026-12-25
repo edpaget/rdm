@@ -35,7 +35,7 @@ sequenceDiagram
 
 It is called with `<roadmap> <phase>` or `--task <task>`. The skill `rdm-do` calls it for a person, and [autopilot](autopilot.md) for each phase of a roadmap.
 
-Before the first step the driver reads which plans and reviews of the item there are. If a run was interrupted, it goes on from there: with an approved plan it writes no second one, and first works through the reviews that still ask for changes.
+Before the first step the driver reads which plans and reviews of the item there are. If a run was interrupted, it goes on from there: with an approved plan it writes no second one, and first works through the reviews that still ask for changes. On pi it [takes up more](#when-the-tools-fail) of what a stopped run left.
 
 Then it does this:
 
@@ -106,15 +106,29 @@ A command found by the planner [is not written to the settings](../../decisions/
 | Key | Meaning |
 |---|---|
 | `roadmap` and `phase`, or `task` | The item |
-| `outcome` | `reviewed` or `escalated`. Rework is done inside, and never returned |
+| `outcome` | `reviewed` or `escalated`, and on pi also [`stopped`](#when-the-tools-fail). Rework is done inside, and never returned |
 | `status` | The status that goes with it |
 | `writesCompletion` | `true` for `reviewed`. It says that the item becomes `done` when it lands |
 | `summary` | One line |
-| `reason` | Why the item was parked |
+| `reason` | Why the item was parked, or for `stopped` what failed |
 | `findings` | What was found and is left, or what stands in the way |
 | `planId`, `reviewIds` | The plan and the reviews |
 
 With `--plan-only`, `outcome` is `reviewed` when the plan was approved, and `writesCompletion` is `false`. No status is written then. An item whose plan needs a person is parked all the same.
+
+## When the tools fail
+
+On pi, [a tool failure](pi-agents.md#when-a-call-fails), such as a usage limit or a lost connection, [parks nothing](../../decisions/a-tool-failure-parks-nothing.md). The driver makes the call once more if the cause may have passed. It does not after a usage limit, a missing login, a time limit, a model or effort that pi does not have, or a cancellation. If the call cannot be repeated, or fails so again, the dispatch ends with the outcome `stopped`: no review is stored for it, and the item keeps its status.
+
+The same command goes on later. Besides the approved plan and the open reviews, it takes up
+
+- **a plan that is not approved yet,** at its review or its revision;
+- **files that a stopped implementer left uncommitted.** Another implementer gets them, keeps what serves the plan and finishes the rest;
+- **commits that were never verified.** They are verified before they are reviewed.
+
+A draft review, left by a save that was cut off, holds nothing back. The driver leaves it there and names it, because a person may have written it.
+
+An agent that worked to its end and gave nothing usable is no tool failure. It is started once more, and then the item is parked.
 
 ## When it parks
 

@@ -84,7 +84,7 @@ With fewer than two findings no agent is asked. Findings of earlier reviews are 
 
 ## When an agent fails
 
-An agent that gives no answer has failed. It never counts as one that found nothing.
+An agent that gives no answer has failed. It never counts as one that found nothing. On pi an error of an agent [ends the whole call](pi-agents.md#when-a-call-fails), without a review. What the table says of a call that breaks off holds there for an agent that [gave nothing usable](pi-agents.md#when-a-call-fails).
 
 | Failure | Tried again | What follows |
 |---|---|---|

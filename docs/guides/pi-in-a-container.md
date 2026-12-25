@@ -1,6 +1,6 @@
 # Running pi in a container
 
-A container limits what the commands of [pi](pi-support.md) and its agents can reach. That matters most for a run with `--auto`, which nobody watches.
+A container limits what the commands of [pi](pi-support.md) and its agents can reach. That matters most for [a run that nobody watches](pi-roadmap.md#unattended-runs).
 
 ## What it protects
 
@@ -79,7 +79,10 @@ Leave out `-it` and add the prompt at the end. With `-i` but no `-t`, pi would w
 
 ```bash
 docker run --rm --init … pi-rdm -p "/skill:rdm-do <roadmap> <phase> --auto"
+docker run --rm --init … pi-rdm -p --model acp/claude/opus "/skill:rdm-autopilot <roadmap>" > autopilot.log 2>&1
 ```
+
+`--approve` is not needed, because the image has the skills. [Unattended runs](pi-roadmap.md#unattended-runs) says what to do before such a run, and how to tell how it ended.
 
 You can approve a plan from your own machine, because it is the same plan repo. The container has no login for your git remotes, so push from there too.
 

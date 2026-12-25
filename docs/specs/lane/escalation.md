@@ -6,6 +6,8 @@ Agents that work without a person must still know when to ask one. This page say
 
 A finding that can be fixed does not go to a person: a bug, a missing test, a broken rule, a gap in the documentation. It is fixed, filed as a task or closed with a reason, as [triage](triage.md) says.
 
+On pi, neither does [a failure of the tools](dispatch.md#when-the-tools-fail). The run stops, and the item keeps its status.
+
 ## What escalates
 
 | Stage | Cause |
@@ -23,7 +25,7 @@ A finding that can be fixed does not go to a person: a bug, a missing test, a br
 | `replan` | A finding asks for a new plan that would contradict the Intent or change a criterion, or that has the same problem |
 | `plan` or `code` | Nobody could check a claim that would hold the work back |
 | | A reviewer did not run or could not read what it was to review, the review failed, or it could not be stored |
-| | An [agent definition](agent-definitions.md#when-one-is-missing) is missing. On pi, a model or an effort is, or an agent failed twice |
+| | An [agent definition](agent-definitions.md#when-one-is-missing) is missing. On pi, an agent gave nothing usable twice, or a script could not go on twice |
 
 These are the causes in [a dispatch](dispatch.md). A roadmap, phase or task that is reviewed by itself is escalated as [its outcome](outcomes.md#what-follows) says, for one when it is not `reviewed` in its third round.
 
@@ -69,7 +71,7 @@ rdm takes any text, and a `blocked` without a reason too. The tags are an agreem
 
 ## Resuming
 
-A person decides, and writes the answer where the next run finds it: in the item, in the plan, or as a reply to the comment that asks. Then the dispatch is started again, or autopilot. That passes over a `blocked` phase, so the phase is set to `in-progress` first:
+A person decides, and writes the answer where the next run finds it: in the item, in the plan, or as a reply to the comment that asks. Then the dispatch is started again, or autopilot. That passes over a `blocked` phase, and on pi [stops at it](autopilot.md#on-pi), so the phase is set to `in-progress` first:
 
 ```console
 $ rdm phase update design --roadmap auth --status in-progress --no-edit

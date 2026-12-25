@@ -87,6 +87,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [The driver runs in the main session](the-driver-runs-in-the-main-session.md) | The driver of an item is started with `Skill`. An agent could not start the reviews |
 | [A run drives one roadmap](a-run-drives-one-roadmap.md) | An unattended run works on the roadmap it was given and on no other |
 | [A parked phase ends the run](a-parked-phase-ends-the-run.md) | A run stops at the first phase that needs a person |
+| [pi stops at a parked phase](pi-stops-at-a-parked-phase.md) | In pi, a phase that an earlier run parked stops the next run too |
 | [Park instead of asking](park-instead-of-asking.md) | An unattended run records what it cannot decide and stops. It does not wait for an answer |
 | [Rework is bounded by progress](rework-is-bounded-by-progress.md) | Fixing goes on while each round brings something new, and not for a set number of rounds |
 | [Late rounds hold back less](late-rounds-hold-back-less.md) | After two rounds of fixes only serious findings hold the work back |
@@ -138,6 +139,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Claude's session comes before pi's](claudes-session-comes-before-pis.md) | When the session variables of both are set, those of Claude Code decide |
 | [pi runs Claude's scripts](pi-runs-claudes-scripts.md) | pi runs the same workflow scripts as Claude Code |
 | [A wrong setting fails the call](a-wrong-setting-fails-the-call.md) | In pi, a wrong model, effort, option or time limit fails the whole call |
+| [A tool failure parks nothing](a-tool-failure-parks-nothing.md) | In pi, a failure of the tools fails the whole call, and the item keeps its status |
 | [Roles have no time limit](roles-have-no-time-limit.md) | In pi, the agents of a workflow have a time limit, and planners and implementers none |
 | [A role gets no added trust](a-role-gets-no-added-trust.md) | rdm gives an agent in pi no trust that the user did not give |
 

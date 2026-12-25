@@ -65,20 +65,30 @@ The result of a workflow is in a file in either case.
 
 ## When a call fails
 
-**The [whole call](../../decisions/a-wrong-setting-fails-the-call.md) of `Workflow` fails**, whatever its agents found, when
+A failure is never reported as a result, and a failure of the tools is told apart from a problem with the work.
+
+**A tool failure** ends the [whole call](../../decisions/a-wrong-setting-fails-the-call.md) of `Workflow` or `Agent`, whatever other agents found, and [decides nothing about the work](../../decisions/a-tool-failure-parks-nothing.md). The text of the call begins with `Tool failure, not a result:`, names the agent, if it was one, and has the cause:
 
 | Message | Cause |
 |---|---|
-| `there is no workflow '<name>' …` | pi does not get it, or there is none |
+| `pi ended before the agent had finished (exit code <n>) …` | Its process ended early. The end of what it wrote to stderr follows |
+| `the model's reply ended with 'error': …` | What the provider of the model said, for example about a lost connection, a usage limit or a missing login |
+| `it reached its time limit of <time> …` | See [Time limits](#time-limits) |
 | `pi does not offer the model '<model>' …` | The name is not complete, or the provider is not signed in |
 | `'<model>' cannot run at effort '<effort>' …` | The model does not have it |
 | `the session has no model` | None is chosen, and the script names none |
 | `pi's Workflow tool does not support the option '<option>'` | See [above](#agents-of-a-workflow) |
 | `RDM_PI_WORKFLOW_AGENT_TIMEOUT_MINUTES is '<text>', which is not a number of minutes from 0 to 35791` | The setting is wrong |
-| `the workflow '<name>' was cancelled` | The user stopped it, or the session ended |
+| `there is no workflow '<name>' …` | pi does not get it, or there is none |
+| `the directory '<dir>' does not exist` | A call of `Agent` named it |
+| `the workflow '<name>' was cancelled`, `agent '<name>': cancelled` | The user stopped it, or the session ended |
 
-**One agent of a workflow fails** when its process ends early, its model reports an error, it reaches its limit, or it gives no valid answer. The script goes on, and deals with it [as in Claude Code](review-pipeline.md#when-an-agent-fails).
+Any other error of the tools counts as one too. The other agents of the workflow are stopped, and a second call starts all of them again. When the provider had a passing problem, pi has by then repeated the request, three times unless its setting `retry.maxRetries` says otherwise.
 
-**A call of `Agent` fails** for the same causes, when its directory does not exist, and when its last message is empty or was cut off. The message names the agent and the cause.
+**An agent that gave nothing usable** worked to its end, but gave [no valid answer](#agents-of-a-workflow), or its last message is empty or was cut off. A script goes on, and deals with it [as in Claude Code](review-pipeline.md#when-an-agent-fails). A call of `Agent` fails, and its text does not say `Tool failure`.
 
-What an agent started ends with it, also when the call is cancelled. A process that has left its process group and lost its parent, such as a daemon, stays.
+**A script that cannot go on,** for example because its arguments are wrong, fails the call of `Workflow`, also without these words.
+
+The details of the call hold the end of what each agent's process wrote to stderr, also when the call failed. [Dispatching a phase](dispatch.md#when-the-tools-fail) says what rdm's skills do then.
+
+What an agent started ends with it, also when the call is cancelled. A process that has left the process group of its command and lost its parent stays. A daemon is one, and so can be a command that was put into the background with `setsid`, `timeout` or job control.

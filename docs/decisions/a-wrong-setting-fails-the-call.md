@@ -15,7 +15,7 @@ When a workflow in pi asks for a model that pi does not have, for an effort that
 - **pi would hide it.** It lowers an effort that a model does not have, and takes part of a model's name for the whole. The review would run on something else than was asked for.
 - **Trying again does not help.** The same setting is wrong for the next agent too.
 
-An agent that fails for a reason of its own, such as an error of the model, fails alone.
+An agent that worked to its end and gave nothing usable fails alone. [Every other failure](a-tool-failure-parks-nothing.md) ends the call too.
 
 ## Rejected
 

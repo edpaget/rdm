@@ -1,6 +1,6 @@
 # Using rdm with pi
 
-With the [pi coding agent](https://github.com/earendil-works/pi) you can plan, implement, review, estimate and land, with any model that pi offers. That can also be another agent, such as Claude Code. What rdm brings to pi, and what it leaves out, is in [pi](../specs/lane/pi.md).
+With the [pi coding agent](https://github.com/earendil-works/pi) you can plan, implement, review, estimate and land, and [work through a whole roadmap](pi-roadmap.md), with any model that pi offers. That can also be another agent, such as Claude Code. What rdm brings to pi, and what it leaves out, is in [pi](../specs/lane/pi.md).
 
 **pi asks nobody before it runs a command,** and neither do its agents. If you do not trust a change, or let pi work unwatched, [run it in a container](pi-in-a-container.md).
 
@@ -74,24 +74,20 @@ Your session has a plan written, and after its approval has it implemented in th
 
 While it waits, you can end the session. Give the same command in a new one: it finds the plan and goes on from there. With `pi -p`, each such wait ends the run.
 
-**With `--auto`, nobody is asked.** Agents review the plan, and pi works on until the item is `reviewed` or it cannot go on:
+**With `--auto`, nobody is asked.** Agents review the plan, and pi works on until the item is `reviewed` or it cannot go on. [Unattended runs](pi-roadmap.md#unattended-runs) has the command for a run that you leave alone.
 
-```bash
-pi -p --approve "/skill:rdm-do <roadmap> <phase> --auto"
-```
+**When the work needs you, pi parks the item:** it sets it to `blocked`, with the reason. `rdm review blocked` lists what is parked. [Resuming](../specs/lane/escalation.md#resuming) says how to answer. Then start the item again with the same command.
 
-**When pi cannot go on, it parks the item:** it sets it to `blocked`, with the reason. `rdm review blocked` lists what is parked. [Resuming](../specs/lane/escalation.md#resuming) says how to answer. Then start the item again with the same command.
+**When the tools fail, nothing is parked.** At a usage limit, for example, pi stops, says why, and leaves the status as it was. Remove the cause and give the same command again.
 
 ## When a call fails
 
-The message names the cause, and [the list of causes](../specs/lane/pi-agents.md#when-a-call-fails) explains it. A failure is never reported as a result. If a workflow failed as a whole, there is no review.
+The message names the cause, and [the list of causes](../specs/lane/pi-agents.md#when-a-call-fails) explains it. If it begins with `Tool failure`, the tools failed and nothing was decided about the work.
 
-To see what an agent's process wrote to stderr, open the details of the tool call. pi keeps them in its session file. Those of a workflow are there only when the script came to its end.
+To see what an agent's process wrote to stderr, open the details of the tool call. pi keeps them in its session file.
 
 If an agent [reached its time limit](../specs/lane/pi-agents.md#time-limits) though it was still at work, set a longer one.
 
 ## Cancelling
 
-Cancel the call or end pi. That ends its agents and the commands they started.
-
-**A process can stay** when it has left the process group of its command and its parent has ended. A daemon does that, and so does a command that was put into the background with `setsid`, `timeout` or job control. End it yourself. If pi itself is killed with `kill -9`, commands in the background may stay too.
+Cancel the call or end pi. That ends its agents and the commands they started. [A process that has cut itself loose](../specs/lane/pi-agents.md#when-a-call-fails) stays, and you have to end it yourself. If pi itself is killed with `kill -9`, commands in the background may stay too.

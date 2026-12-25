@@ -7,7 +7,6 @@ $ rdm agent-config pi --skills --out code
 Wrote code/.pi/skills/rdm-roadmap/SKILL.md
 Wrote code/.pi/skills/rdm-do/SKILL.md
 …
-Withheld rdm-autopilot (pi cannot run it yet)
 Withheld rdm-backlog (pi cannot run it yet)
 Withheld rdm-document (pi cannot run it yet)
 …
@@ -21,13 +20,13 @@ Withheld rdm-document (pi cannot run it yet)
 |---|---|---|---|
 | `claude` | 11 skills, five [workflow scripts](engines.md), six [agent definitions](agent-definitions.md), and further ones for models without a short name | `.claude/` | `~/.claude/`, the skills alone |
 | `codex` | Four skills, and [a runtime](codex-runtime.md) for reviews and estimates | `.agents/` | `~/.agents/` |
-| `pi` | Eight skills, and [an extension](pi.md) with three of the workflow scripts | `.pi/` | `~/.pi/agent/` |
+| `pi` | Nine skills, and [an extension](pi.md) with three of the workflow scripts | `.pi/` | `~/.pi/agent/` |
 
 | Skill | Claude Code | pi | Codex |
 |---|---|---|---|
 | `rdm-roadmap`, `rdm-do`, `rdm-revise`, `rdm-land` | yes | yes | A version of its own |
-| `rdm-dispatch-phase`, `rdm-plan-review`, `rdm-review`, `rdm-estimate` | yes | yes | no |
-| `rdm-autopilot`, `rdm-backlog`, `rdm-document` | yes | no | no |
+| `rdm-dispatch-phase`, `rdm-autopilot`, `rdm-plan-review`, `rdm-review`, `rdm-estimate` | yes | yes | no |
+| `rdm-backlog`, `rdm-document` | yes | no | no |
 
 The skill `rdm-do` for Codex ends at `needs-review`. It leaves the review of the plan and of the change to a person or to another host.
 

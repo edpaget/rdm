@@ -40,7 +40,7 @@ Test the limit.
 Reply: Tested.
 ```
 
-It reads every change review of every plan of the item, from the oldest to the newest, drafts and dismissed ones included. Superseded plans count too.
+It reads every change review of every plan of the item, from the oldest to the newest, dismissed ones included. Superseded plans count too. A draft is left out, because its comments hold nothing back before it is submitted.
 
 `--no-body` leaves out the comment and the reply. With `--format json` it is a list of `comment`, `change`, `status`, `body` and `reply`.
 

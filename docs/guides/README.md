@@ -12,6 +12,7 @@ How to do a task, step by step. What a command accepts and what always holds is 
 | [Starting agents](agent-sessions.md) | Starting coding agents from tmux, a script or an editor, and going back to them |
 | [Codex setup](codex-support.md) | Installing the Codex skills, and what they can do |
 | [Using rdm with pi](pi-support.md) | Installing rdm for pi, connecting Claude, and doing a phase or a task |
+| [Working through a roadmap with pi](pi-roadmap.md) | Having pi do phase after phase, also while nobody watches, and going on after a stop |
 | [Running pi in a container](pi-in-a-container.md) | Limiting what pi's commands can reach when nobody watches |
 | [Emacs package](emacs.md) | Installing and using the Emacs package |
 
