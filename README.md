@@ -158,7 +158,7 @@ An earlier auto-review Stop hook / Pi extension pair, which reprompted whenever 
 
 #### Headless / unattended runs
 
-pi can implement a phase or task (`/skill:rdm-do … --auto`), work through a roadmap (`/skill:rdm-autopilot …`), review and estimate unattended in a non-interactive mode (`pi -p "<prompt>"`, or `--mode json` / `--mode rpc` for structured I/O). Add `--approve`, without which it does not load the project's skills. pi does not ask before it runs a command, so run it in a sandbox (OpenShell, Gondolin, or Docker; see [Running pi in a container](docs/pi-support.md#running-pi-in-a-container)).
+pi can implement a phase or task (`/skill:rdm-do … --auto`), work through a roadmap (`/skill:rdm-autopilot …`), review and estimate unattended in a non-interactive mode (`pi -p "<prompt>"`, or `--mode json` / `--mode rpc` for structured I/O). [Unattended runs](docs/pi-support.md#unattended-runs) has the command, and how to go on after a stop. Add `--approve`, without which it does not load the project's skills. pi does not ask before it runs a command, so run it in a sandbox (OpenShell, Gondolin, or Docker; see [Running pi in a container](docs/pi-support.md#running-pi-in-a-container)).
 
 ### Claude Code web sandbox
 

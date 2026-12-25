@@ -173,6 +173,8 @@ pi works on until the item is `reviewed` or it cannot go on:
 pi -p --approve "/skill:rdm-do <roadmap> <phase> --auto"
 ```
 
+To leave such a run alone, start it as [Unattended runs](#unattended-runs) says.
+
 **When pi cannot go on, it parks the item** in either mode: it sets it to
 `blocked` with the reason. That happens, for example, when
 
@@ -205,11 +207,8 @@ In both modes, pi asks nothing before it runs a command (see
 pi rates the phases that have no difficulty yet. Then it takes the phases in
 order, each as `/skill:rdm-do … --auto` would, until none is left or it has to
 stop. At the end it prints which phases are done, which are parked, and why it
-stopped. The same without a session of your own:
-
-```bash
-pi -p --approve "/skill:rdm-autopilot <roadmap>"
-```
+stopped. The same without a session of your own, for hours in which nobody looks:
+[Unattended runs](#unattended-runs).
 
 - **Nobody is asked.** Agents review the plans.
 - **It stays on the roadmap you name**, and does not touch `main`. The reviewed
@@ -252,6 +251,75 @@ model follows the skill. To avoid it, keep the sessions short: give
 `--max-phases 1` and start a new session for each phase.
 
 No run over several phases has been measured yet.
+
+## Unattended runs
+
+One command works through a roadmap while nobody watches:
+
+```bash
+pi -p --approve --model acp/claude/opus "/skill:rdm-autopilot <roadmap>" < /dev/null > autopilot.log 2>&1
+```
+
+- **`-p`** runs without a session on the screen. pi writes its last message, the
+  summary, at the end, so the log stays empty until then.
+- **`< /dev/null`** gives it an empty input. Where the input stays open, as it does
+  under some schedulers and scripts, pi would wait for its end before it does anything.
+- **`--approve`** lets pi load the skills and the extension from the project's `.pi`.
+  With the installation for all projects, or in a project you trusted with `/trust`,
+  you can leave it out (see [Trust](#trust)).
+- **`--model`** is the model that leads the run. The agents get theirs from rdm (see
+  [Models](#models)).
+
+For one phase or task, use `"/skill:rdm-do <roadmap> <phase> --auto"` as the prompt.
+
+### Before you start it
+
+- **Start `pi` once without `-p`**, so that it knows the models (see
+  [The model list](#the-model-list)).
+- **Raise Claude's own limits**, if Claude is behind pi (see
+  [Time limits](#time-limits)). Without that, Claude gives up on a long review or
+  implementation. pi does not notice, runs it to the end, and nobody reads the result.
+  Nothing wrong is recorded then, because these tools write nothing to the plan repo
+  themselves, but the time is lost.
+- **Keep the machine awake.** Sleep cuts the connection to the model.
+
+### The rights it has
+
+It has all the rights of your account, and asks nothing: see
+[No sandbox](#no-sandbox) and [Trust](#trust). [In a container](#running-pi-in-a-container)
+it reaches only what you mount. The command there is the same, without `--approve`:
+
+```bash
+docker run --rm --init … pi-rdm -p --model acp/claude/opus "/skill:rdm-autopilot <roadmap>" > autopilot.log 2>&1
+```
+
+### How it ended
+
+Read the summary in the log, or `rdm run list --roadmap <roadmap>` and
+`rdm run show <id>`. [Why a run stopped](#why-a-run-stopped) explains the reasons.
+
+The exit status says only how pi ended. It is 0 when the leading model finished its
+last message, also when the roadmap is not done. It is 1 when that message ended with
+an error, such as a usage limit of the leading model itself; the log then ends with
+the error and has no summary. After SIGTERM it is 143, and after SIGHUP 129.
+
+### Going on after a stop
+
+Remove the cause, then give the same command again. That holds after a failure of the
+tools, and also when pi was killed or the machine went down. The new run finds in rdm
+and in the worktree what is there: the phase, which is still `in-progress`, its plan,
+also one that waits for its review, the open review, the commits, and the files that
+a stopped agent left uncommitted. It goes on from there. A phase that is parked needs
+you first, as [above](#working-through-a-roadmap).
+
+An ended run can leave things behind, none of which stops the next one:
+
+| Left over | What to do |
+| --- | --- |
+| A run record that stays `open` | Nothing. |
+| A draft review, from a save that was cut off | It counts for nothing. Look at it, and delete it with `rdm review delete <id>`. |
+| Changes in the plan repo that the ended session did not commit | The new run sees them, but does not commit them. Find them with `rdm session list`, and commit them with `rdm commit --changeset <id>`. |
+| A throwaway worktree of a review | Nothing. rdm deletes it when it makes another more than a day later. |
 
 ## Time limits
 
@@ -440,8 +508,9 @@ docker run --rm -it --init \
   the id that owns the repositories, or add them to git's `safe.directory` in the
   container.
 
-For a run without questions, leave out `-it` and add the prompt at the end. With
-`-i` but no `-t`, pi would wait for the end of its input before it does anything:
+For a run without questions, leave out `-it` and add the prompt at the end, as for
+any of the [Unattended runs](#unattended-runs). With `-i` but no `-t`, pi would wait
+for the end of its input before it does anything:
 
 ```bash
 docker run --rm --init … pi-rdm -p "/skill:rdm-do <roadmap> <phase> --auto"
