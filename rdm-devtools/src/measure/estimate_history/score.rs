@@ -120,7 +120,8 @@ impl Side {
     ///
     /// # Errors
     ///
-    /// [`StudyError::Ratings`] when the file cannot be read or holds none;
+    /// [`StudyError::Ratings`] when the file cannot be read, has a line that is
+    /// no rating, or holds none;
     /// [`StudyError::UnknownItem`] and [`StudyError::OutsideSplit`] for a
     /// rating of an item the study does not have or that is not in `split`; and
     /// [`StudyError::MixedRatings`] when the ratings are of more than one

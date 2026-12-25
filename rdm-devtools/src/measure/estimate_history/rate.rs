@@ -418,10 +418,15 @@ fn projection(made: &[Rating], pending: usize, concurrency: usize) -> String {
 ///
 /// # Errors
 ///
-/// When `opts.out` was made with another estimator module or rater, or cannot
-/// be read or written, when the rater cannot be started at all, or when the
-/// run is interrupted. A single failed rating is an ungraded entry, not an
-/// error.
+/// - When `prompts` were built with more than one estimator module, or
+///   `opts.out` was made with another one or with another rater;
+/// - as for [`load_ratings`] and [`Journal::open`], for `opts.out`;
+/// - when a rating cannot be serialized, or `opts.out` cannot be put in order
+///   at the end;
+/// - when a call's temporary files cannot be written, the rater cannot be
+///   started at all, or the run is interrupted.
+///
+/// A single failed rating is an ungraded entry, not an error.
 // docs/estimator-history-eval.md#resuming-a-rating-run
 pub fn rate(
     opts: &RateOptions,

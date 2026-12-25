@@ -1582,8 +1582,10 @@ fn ensure_source_report(
 ///
 /// # Errors
 ///
-/// A fatal error: bad options, an unreadable corpus or labels file, a replay
-/// file for another corpus, a missing `claude`, or an unwritable replay file. Per-call failures are recorded, never fatal.
+/// A fatal error: as for [`build_world`] and [`read_records`], and in a real
+/// run also a work directory that cannot be made, a replay file that cannot be
+/// opened, repaired or written, or a missing `claude`. Per-call failures are
+/// recorded, never fatal.
 pub fn run(
     o: &ReplayOptions,
     stdout: &mut dyn Write,

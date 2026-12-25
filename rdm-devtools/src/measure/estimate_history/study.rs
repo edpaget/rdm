@@ -444,8 +444,8 @@ impl Labels {
 ///
 /// # Errors
 ///
-/// [`StudyError::Corpus`] when one cannot be read, and
-/// [`StudyError::DuplicateItem`] when an item occurs twice.
+/// [`StudyError::Corpus`] when one cannot be read or holds a record that is not
+/// valid, and [`StudyError::DuplicateItem`] when an item occurs twice.
 pub fn load_corpora(paths: &[PathBuf]) -> Result<Vec<CorpusItem>, StudyError> {
     let mut items: Vec<CorpusItem> = Vec::new();
     for path in paths {
@@ -625,8 +625,9 @@ impl Study {
     /// # Errors
     ///
     /// As for [`load_corpora`], [`Labels::load`] and [`select`];
-    /// [`StudyError::NoSelection`] and [`StudyError::SelectionDiffers`] when
-    /// the committed selection is missing or is not what the rule gives.
+    /// [`StudyError::NoSelection`] when there is no committed selection,
+    /// [`StudyError::File`] when it cannot be read or is no selection, and
+    /// [`StudyError::SelectionDiffers`] when it is not what the rule gives.
     pub fn load(corpora: &[PathBuf], projects: &Path, registry: &Path) -> Result<Self, StudyError> {
         let labels = Labels::load(projects)?;
         let items = load_corpora(corpora)?;

@@ -1262,9 +1262,10 @@ pub fn report(path: &Path, stdout: &mut dyn Write) -> Result<u8, String> {
 ///
 /// # Errors
 ///
-/// A fatal error: bad options, an unreadable corpus, a journal from other
-/// flags, a missing `claude`, or an unwritable labels file. Per-item
-/// failures are recorded, never fatal.
+/// A fatal error: bad options, an unreadable corpus, a journal that is from
+/// other flags or cannot be opened, read, repaired or written, a work
+/// directory in which no checkouts can be made, a missing `claude`, or an
+/// unwritable labels file. Per-item failures are recorded, never fatal.
 pub fn run(o: &LabelOptions, stdout: &mut dyn Write, stderr: &mut dyn Write) -> Result<u8, String> {
     validate(o)?;
     let text = std::fs::read_to_string(&o.corpus)

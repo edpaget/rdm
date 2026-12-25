@@ -41,7 +41,8 @@ pub trait EstimatorPrompt {
     ///
     /// # Errors
     ///
-    /// When the estimator module throws or cannot be reached.
+    /// When the estimator module throws, returns no string, or cannot be
+    /// reached.
     fn body_prompt(&mut self, body: &str) -> Result<String, String>;
 
     /// The implementation prompt for a plan and its reviews, oldest first;
@@ -49,7 +50,8 @@ pub trait EstimatorPrompt {
     ///
     /// # Errors
     ///
-    /// When the estimator module throws or cannot be reached.
+    /// When the estimator module throws, returns no string, or cannot be
+    /// reached.
     fn plan_prompt(&mut self, plan: &str, reviews: &[PlanRound]) -> Result<Option<String>, String>;
 }
 
@@ -74,8 +76,9 @@ impl NodeEstimatorPrompt {
     ///
     /// # Errors
     ///
-    /// When `lib` does not exist, Node cannot be started, or the module does
-    /// not export `buildEstimatorPrompt`.
+    /// When `lib` does not exist or cannot be imported, when Node cannot be
+    /// started, or when the module's exports cannot be read or lack
+    /// `buildEstimatorPrompt`.
     pub fn start(lib: &Path, timeout: Duration) -> Result<Self, String> {
         if !lib.is_file() {
             return Err(format!(

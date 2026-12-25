@@ -293,8 +293,9 @@ pub fn load_ledger(registry: &Path) -> Result<Vec<Entry>, StudyError> {
 ///
 /// # Errors
 ///
-/// [`StudyError::File`] when it cannot be written. The result of the run must
-/// then not be shown, because nothing would keep it from being made again.
+/// [`StudyError::File`] when the entries cannot be serialized or the ledger
+/// cannot be written. The result of the run must then not be shown, because
+/// nothing would keep it from being made again.
 // docs/estimator-history-eval.md#the-held-out-set-and-its-ledger
 pub fn append(registry: &Path, entries: &[Entry]) -> Result<(), StudyError> {
     let path = registry.join(LEDGER_FILE);
@@ -472,14 +473,22 @@ fn check_candidate_run(
 ///
 /// - [`StudyError::HeldOutTails`] when the misrated items are asked for;
 /// - [`StudyError::NoCandidate`] and [`StudyError::UnknownCandidate`] when the
-///   candidate is not given or not registered, and [`StudyError::File`] when
-///   the registry's files cannot be read;
-/// - as for [`load_sides`], for the ratings of either side;
-/// - [`StudyError::Incomplete`] when a side lacks ratings;
-/// - [`StudyError::AlreadyScored`], [`StudyError::NoBaselineInPlace`] and
-///   [`StudyError::NotTheBaseline`] for a candidate, and
-///   [`StudyError::BaselineWithBaseline`], [`StudyError::NotTheEstimatorInUse`]
-///   and [`StudyError::BaselineAlreadyScored`] for a baseline.
+///   candidate is not given or not registered;
+/// - [`StudyError::File`] when the registry's candidates or its ledger cannot
+///   be read or are not what they should be, and for a baseline when the
+///   estimator in use cannot be read;
+/// - as for [`load_sides`] and [`definition_sha256`], for the ratings of either
+///   side;
+/// - [`StudyError::Incomplete`] when a side has fewer than [`MIN_REPEATS`]
+///   repeats, or lacks one of them for an eligible item;
+/// - for a candidate, [`StudyError::AlreadyScored`] when it has a ledger entry
+///   for a target, [`StudyError::NoBaselineInPlace`] when the ledger has no
+///   baseline for one, and [`StudyError::NotTheBaseline`] when no baseline is
+///   given or another than the one in place;
+/// - for a baseline, [`StudyError::BaselineWithBaseline`] when one is given to
+///   compare it with, [`StudyError::NotTheEstimatorInUse`] when its prompts are
+///   of another estimator, and [`StudyError::BaselineAlreadyScored`] when its
+///   estimator and rater have a ledger entry for a target.
 // docs/estimator-history-eval.md#the-held-out-set-and-its-ledger: what is
 // refused, so that no run can be chosen by its result.
 pub fn score(study: &Study, request: &Request) -> Result<Sealed, StudyError> {
