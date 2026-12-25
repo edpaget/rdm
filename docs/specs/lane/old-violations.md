@@ -67,8 +67,8 @@ Without the list the review goes on. Known deviations are then reported again, e
 
 ## Failures
 
+When `knownDeviations` cannot be used, [the script refuses it](code-review-engine.md#refusals). The command can fail with:
+
 | Message | Cause |
 |---|---|
-| `review-refute-fix: knownDeviations must be the array that "rdm task list --status all --format json" prints …` | It is something else than a list, or an entry has no `slug`, no `status`, or `fingerprints` that are no list of text. No agent is started |
-| `review-refute-fix: knownDeviations requires { roadmap, phase } or { task } …` | It was given without an item |
-| `'<task>' already exists — choose a different name` | From the command: a `done` task has the name, and `knownDeviations` did not list it. With `-2` after the name the command works |
+| `'<task>' already exists — choose a different name` | A `done` task has the name, and `knownDeviations` did not list it. With `-2` after the name the command works |
