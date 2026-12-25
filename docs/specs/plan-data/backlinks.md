@@ -25,11 +25,20 @@ plan  plan/first-try  body
 plan  plan/first-try  implements
 ```
 
-It lists the links in the bodies of documents, and in the summaries and comments of reviews. Of the fields that name a document, only `implements` counts, that of a plan and that of a review. The phases and dependencies of a roadmap, `supersedes`, the target of a review and what a run worked on are not listed.
+The list has:
 
-`Where` is `body` for a link, else the name of the field. A document with several links is listed once for each. In JSON a link has its place in the body as the bytes `range_start` to `range_end`, and a field has its name in `field`.
+| What | `Where` | In JSON |
+|---|---|---|
+| A link in the body of a document, or in the summary or a comment of a review | `body` | Its place in that text as the bytes `range_start` to `range_end` |
+| A plan or a review that names the document in `implements` | `implements` | `field` |
+| A document with the link as the value of an [undeclared key](undeclared-keys.md), or inside that value | The key at the top level | `field` |
+| The review of a change that was made for a plan of the document | `implements via rdm:plan/<plan>` | `field` is `implements`, and `via` is the link to the plan |
 
-A phase is found by every way of [naming it](phase-identity.md#resolving-an-identifier). A document that does not exist has no error: the list shows what still references it.
+A document with several of these is listed once for each. Other fields that name a document do not count: the phases and dependencies of a roadmap, `supersedes`, the target of a review and what a run worked on. Links in `project.md` do not count either.
+
+A key can hold several links in a list or a mapping. A value that has more text than the link is not one, and neither is a reference without `rdm:`.
+
+A phase is found by every way of [naming it](phase-identity.md#resolving-an-identifier). A document that does not exist has no error: the list shows what still references it. Only a phase asked for by a number that no phase has is refused.
 
 Archived roadmaps are not searched.
 
@@ -50,6 +59,7 @@ Each exits with 1. [Code annotations](code-annotations.md#empty-or-refused) list
 | Message | Cause |
 |---|---|
 | `invalid review target '<text>' …` | The reference has none of the forms above |
+| `document not found: phase/<roadmap>/<n>` | No phase of the roadmap has that number |
 | `a target is a whole document — use review/<id> …` | It names one comment of a review |
 | `… is not a commit link …` | `src@` is followed by a branch, a tag or something else that is no commit |
 | `'<sha>' does not name a commit in the source repository …` | The source repository does not have the commit |
