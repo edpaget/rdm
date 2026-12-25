@@ -19,7 +19,7 @@ A reviewer does not run its own `reproduction.command`. `reproduction.observed` 
 
 ### The kind of a rule
 
-A rule is broken in a [guidance document](../review/guidance-documents.md) of the kind `architecture` or `practice`. The script looks the kind up in the list that the caller took from `rdm guidance list`, and does not go by the reviewer. In the review of a change, breaking a rule holds the work back only when it is known to be `architecture`. In the review of a document, breaking any rule does.
+A rule is broken in a [guidance document](../review/guidance-documents.md) of the kind `architecture` or `practice`. The script looks the kind up in `rules`, which the caller takes from `rdm guidance list` for [a change](code-review-engine.md#rules-and-earlier-reviews) or [a document](plan-review-engine.md#rules-and-earlier-reviews), and does not go by the reviewer. On Codex the runtime [reads the list itself](codex-runtime.md#targets). In the review of a change, breaking a rule holds the work back only when it is known to be `architecture`. In the review of a document, breaking any rule does.
 
 ## Fields
 

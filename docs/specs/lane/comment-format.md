@@ -64,16 +64,16 @@ After the text of the finding there can be, among others:
 |---|---|
 | `path` | A passage of a file of the change |
 | `line` | Lines of the document |
-| `quote` | A passage of the document |
+| `quote` | A passage of the document. In older comments only |
 | `document` | None. The comment of a change is [about a plan document](recorded-reviews.md#findings-about-plan-documents) |
-| `wholeDocumentIntended` | None. The finding named none, or was closed at once |
+| `wholeDocumentIntended` | None. The finding named none, or the refuter found it wrong, or the comment was closed at once. A correction and the gate comment have none either |
 | `degraded` | A passage, but the finding named no file for it, or there are no commits under review |
 
 This is what was asked for, and it is not changed when rdm refuses the place. Whether the comment has one is told by its `anchor` and [`anchor_state`](../plan-data/review-comments.md#why-an-anchor-is-missing) in the review file.
 
 ## The gate comment
 
-An `escalated` review has one comment with `kind: gate`, `finding-id: review-gate` and `disposition: gate`. After `What fails: The review escalated:` it says what a person has to decide, or which error ended the review. When there was an error, its whole text follows after `Why:`. No agent can check it again, so the review after it is [a full one](re-reviews.md#which-review-is-needed).
+An `escalated` review has one comment with `kind: gate`, `finding-id: review-gate` and `disposition: gate`. After `What fails: The review escalated:` it says what a person has to decide, or which error ended the review. When an error ended it, the whole text follows after `Why:`. For a change `Why:` is always there, and repeats the reason when there was no error. No agent can check it again, so the review after it is [a full one](re-reviews.md#which-review-is-needed).
 
 ## Older comments
 

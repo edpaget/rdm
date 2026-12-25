@@ -46,7 +46,7 @@ Removed throwaway worktree review-1
 
 `<id>` has 1 to 64 lower-case letters, digits and `-`, and does not begin with `-`. In a call of the workflow it is `worktreeId`, with a new one for each call. `--source <dir>` names a checkout of the repository when the command runs elsewhere.
 
-In Claude Code the refuter resets the worktree before it begins, and the caller removes it when the review is over. The result has the command for that in `worktreeCleanupScript`. On Codex rdm's runtime does both. One that was left behind is removed when another is made in the repository more than a day later. `rdm worktree list` does not show such worktrees.
+In Claude Code and [pi](pi.md#tools) the refuter resets the worktree before it begins, and the caller removes it when the review is over. The result has the command for that in `worktreeCleanupScript`. On Codex rdm's runtime does both. One that was left behind is removed when another is made in the repository more than a day later. `rdm worktree list` does not show such worktrees.
 
 Branches, commits and stashes made in the worktree stay in the repository, since a worktree shares them with it.
 

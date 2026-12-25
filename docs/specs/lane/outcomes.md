@@ -1,6 +1,6 @@
 # Outcomes
 
-A review ends in one of three outcomes: `reviewed`, `rework` or `escalated`. The workflow script works it out from [the verdicts](verdicts.md), and no agent has a say in it. Findings have no severity: what counts is whether a claim was confirmed.
+A review of a document, or of the change of a phase or task, ends in one of three outcomes: `reviewed`, `rework` or `escalated`. It follows from [the verdicts](verdicts.md) by fixed rules, and no agent has a say in it. A review of [other commits](code-review-engine.md#without-an-item) returns its findings and no outcome. Findings have no severity: what counts is whether a claim was confirmed.
 
 ## What holds the work back
 
@@ -14,8 +14,8 @@ Each finding has a disposition, which says what became of it:
 | `out-of-scope` | A confirmed defect of a change with `inScope: false` | No |
 | `advisory` | A broken rule of a change that is not known to be of the kind `architecture` | No |
 | `observation` | One without evidence, with a premise, or that repeats a settled comment; and the verdicts `not-behavioral`, `pre-existing` and `declared` | No |
-| `not-reproduced` | A claim that does not hold | No. Its comment is stored closed |
-| `wont-fixed` | A finding on a document that says the same as a task closed `wont-fix`, from the list that the caller gave | No. The same |
+| `not-reproduced` | A claim that does not hold. A new one about a [criterion](criteria.md#what-a-failed-criterion-does) is an `observation` instead | No. Its comment is stored closed |
+| `wont-fixed` | A finding on a document that says the same as a task closed `wont-fix`, from the list that the caller gave in [`wontFixedTexts`](plan-review-engine.md#rules-and-earlier-reviews) | No. The same |
 
 Two kinds of confirmed defects are never `out-of-scope`: a [criterion that failed](criteria.md#what-a-failed-criterion-does), and one that an earlier review confirmed.
 
@@ -31,25 +31,27 @@ The first line that applies decides.
 
 **For a change:**
 
-1. A reviewer did not run, or there is no table of criteria with at least one row: `escalated`. A [follow-up](re-reviews.md#the-follow-up) needs no table.
+1. A reviewer did not run, or there is no table of criteria with at least one row, or it has a criterion twice: `escalated`. A [follow-up](re-reviews.md#the-follow-up) needs no table.
 2. A finding of an earlier review is confirmed, and still fails as it did: `escalated`. The fix had no effect, and another round would not have one either.
 3. There were four or more fix rounds, and a finding is confirmed: `escalated`. A person chooses between a new plan and another round.
 4. A finding is confirmed: `rework`.
 5. A claim that would have held the work back is `could-not-run`: `escalated`.
 6. Otherwise: `reviewed`.
 
+On Codex lines 2 and 3 do not apply, and line 1 [checks less](codex-runtime.md#who-does-what).
+
 **For a document:**
 
 1. A reviewer could not read what it was to review: `escalated`.
 2. A confirmed defect contradicts the Intent of the roadmap: `escalated`.
-3. A rule of the kind `architecture` is broken, and either the last review confirmed that too, or a comment on it was closed `wont-fix` with a reply: `escalated`. The planner and the rule disagree.
+3. A rule of the kind `architecture` is broken, and either the last review that agents finished confirmed that too, or a comment on it was closed `wont-fix` with a reply: `escalated`. The planner and the rule disagree.
 4. A finding is confirmed: `rework`.
 5. A claim is `could-not-run`: `escalated`.
 6. Otherwise: `reviewed`.
 
-Line 3 looks at the earlier reviews that the caller hands over. Without them it does not apply.
+Line 3 looks at the earlier reviews that the caller hands over in [`priorReviews`](plan-review-engine.md#rules-and-earlier-reviews). Without them it does not apply.
 
-A roadmap, phase or task that is still not `reviewed` in its third round, or a later one, is `escalated`. Every earlier review of the document that is no draft counts as a round, also one that a person wrote. For a plan there is no such limit.
+A roadmap, phase or task that is still not `reviewed` in its third round, or a later one, is `escalated`. Every review in `priorReviews` that is no draft counts as a round, also one that a person wrote. Without the list each review is a first round. For a plan there is no such limit.
 
 ## Late reviews
 
@@ -64,7 +66,7 @@ A fix round is a move of `HEAD` after a review of the change. The script counts 
 | `regression` | Something that worked before no longer does |
 | `unreadable` | The refuter did not say, or not in a usable way |
 
-One for which the refuter answered `none` is `let-through`. If the caller does not hand over the earlier reviews, the number of rounds is unknown, and no review is late.
+One for which the refuter answered `none` is `let-through`. If the caller does not hand over the earlier reviews in [`prior.reviews`](code-review-engine.md#rules-and-earlier-reviews), the number of rounds is unknown, and no review is late. On Codex [none is](codex-runtime.md#who-does-what).
 
 ## The status
 

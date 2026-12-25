@@ -81,7 +81,7 @@ For a roadmap, a phase or a task:
 | `consolidation`, `coverage` | [What was merged, and who ran](code-review-engine.md#coverage-and-merging) |
 | `record` | [What became of every finding](#the-record) |
 | `roundNote` | A text on the round for the document itself. It is there unless the outcome is `reviewed` |
-| `persistCommands`, `persistScript` | The commands that store the review. They [can stop at a quote](triage.md#which-comments) |
+| `persistCommands`, `persistScript` | The commands that store the review |
 
 ### The record
 

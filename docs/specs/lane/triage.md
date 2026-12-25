@@ -6,7 +6,7 @@ When a review of a change is stored, the driver of [a dispatch](dispatch.md) goe
 
 The driver takes the review that was just made, whatever its verdict, and every other submitted one that asks for changes to this item: to its document, to its plans, or to commits that implement one of them. It goes through the comments that are open. `rdm review requests` is not the place to look, since it lists the reviews of the whole project.
 
-First a review by agents has to be stored, with [the commands that the script returned](recorded-reviews.md#running-the-commands). They can stop at a comment of a document that has a quote and no lines, because rdm does not find the quote, or finds it more than once. That comment is then added by hand without `--quote` and `--occurrence`, and is about the whole document. The commands after it are run too. If rdm refuses the review itself, the item is parked.
+First a review by agents has to be stored, with [the commands that the script returned](recorded-reviews.md#running-the-commands). If they fail, the item is parked. A place that rdm refuses [is no failure](recorded-reviews.md#anchors-that-do-not-hold).
 
 Comments that the script stored as closed, because their finding did not hold, need nothing more. Those that an approving plan review left open [come last](#before-reviewed).
 

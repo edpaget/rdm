@@ -1,6 +1,6 @@
 # Judging criteria
 
-One reviewer in each mode judges every acceptance criterion of an item: `ac` whether a change meets it, and `acceptance-criteria` whether it can be met and shown to be. The result is a table with one row for each criterion, those that hold included. A change without such a table [is not approved](outcomes.md#what-follows).
+One reviewer in each mode judges every acceptance criterion of an item: `ac` whether a change meets it, and `acceptance-criteria` whether it can be met and shown to be. The result is a table with one row for each criterion, those that hold included. The change of a phase or task is not approved without such a table: it is [`escalated`](outcomes.md#what-follows), except in a follow-up and [on Codex](codex-runtime.md#who-does-what).
 
 ## Fields
 
@@ -44,7 +44,7 @@ A criterion that is not shown to hold becomes a [finding](finding.md) with the i
 | `not-demonstrable` | An `observation` that recommends the `rewrite` |
 | `demonstrated`, without `command`, or for a change without `output` | An `observation` |
 
-The table is returned with the verdicts that are left after checking. A row whose finding ended as an observation is `not-demonstrable`. So is a `failed` one when the refuter did not see the failure, and its comment stays open, since the doubt is worth a look. One that nobody could check stays `failed`. A row that a finding is about has these too:
+The result has the table in `acTable`, with the verdicts that are left after checking. A row whose finding ended as an observation is `not-demonstrable`. So is a `failed` one when the refuter did not see the failure, and its comment stays open, since the doubt is worth a look. One that nobody could check stays `failed`. A row that a finding is about has these too:
 
 | Key | Meaning |
 |---|---|
@@ -53,8 +53,8 @@ The table is returned with the verdicts that are left after checking. A row whos
 | `found` | What the refuter saw |
 | `claimed` | The reviewer's verdict, when the final one is another |
 
-A document without criteria has an empty table, which is no failure. For a change an empty table is as good as none.
+A document without criteria has an empty table, which is no failure. For a change an empty table is as good as none, and so is one that has a criterion twice. On Codex [a repeated one is not noticed](codex-runtime.md#who-does-what).
 
 ## When the table is unusable
 
-A reply in which a row has no criterion or another verdict counts as [no reply](review-pipeline.md#when-an-agent-fails), whatever findings come with it.
+A reply in which a row has no criterion or another verdict counts as [no reply](review-pipeline.md#when-an-agent-fails), whatever findings come with it. The reviewer is not asked again.

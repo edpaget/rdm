@@ -1,8 +1,8 @@
 # Recorded reviews
 
-What agents find is stored as an ordinary [review](../review/review-lifecycle.md) in the plan repo, like one a person writes. The workflow script writes nothing itself. It returns the commands, in the list `persistCommands` and as one text in `persistScript`, and the caller runs them.
+What agents find is stored as an ordinary [review](../review/review-lifecycle.md) in the plan repo, like one a person writes. The workflow script writes nothing itself. It returns the commands, in the list `persistCommands` and as one text in `persistScript`, and the caller runs them. On Codex [nothing is stored](codex-runtime.md#who-does-what), and this page does not apply.
 
-For [a document](plan-review-engine.md#arguments) the script returns them unless the argument `persist` is `false`, and for [a change](code-review-engine.md#arguments) when it is `true`, which it is not by default. The review of a plan that is a mere file cannot be stored.
+For [a document](plan-review-engine.md#arguments) the script returns them unless the argument `persist` is `false`, and for [the change of a phase or task](code-review-engine.md#arguments) when it is `true`, which it is not by default. The review of a plan that is a mere file cannot be stored, nor one of [other commits](code-review-engine.md#without-an-item).
 
 ## What is stored
 
@@ -11,7 +11,7 @@ A change is reviewed as [`change/<commit>`](../review/change-reviews.md), and a 
 1. Each finding that is still of interest: [what holds the work back](outcomes.md#what-holds-the-work-back) first, then what nobody could check, then the rest.
 2. For an `escalated` review, one that says why.
 3. The narrower claims that refuters found to hold.
-4. The findings that did not hold. They are closed at once with `wont-fix`, so that nobody has to act on them. They have no reply and do not count as [settled](../review/gating-comments.md#settled-findings).
+4. The findings that did not hold, but for new ones about [a criterion](criteria.md#what-a-failed-criterion-does), which stay open. They are closed at once with `wont-fix`, so that nobody has to act on them. They have no reply and do not count as [settled](../review/gating-comments.md#settled-findings).
 
 In a review of a change every comment that holds the work back is [gating](../review/gating-comments.md), the one of an `escalated` review included.
 
@@ -21,13 +21,13 @@ The text of the review counts what became of everything the reviewers reported:
 
 The review also records [the guidance](../review/change-reviews.md#recorded-guidance) it was judged by. If that cannot be read, the script says so and goes on without it. A change gets the plan it implements. A follow-up gets the review it follows and the comments it checked again.
 
-A review is stored when it did not get to an end too: it then holds the error.
+A review that did not get to an end is stored too, and holds the error. When an argument for the commits of a change [is missing or wrong](code-review-engine.md#refusals), there is nothing to store it for.
 
 ## Findings about plan documents
 
 A reviewer of a change can find fault with a plan document, such as the wording of a criterion. It gives the document as `path`: `roadmap/<roadmap>`, `phase/<roadmap>/<phase>`, `task/<task>` or `plan/<plan>`. The comment is then [about that document](../review/code-anchors.md#comments-without-a-passage), and has no place in it.
 
-In the review of a phase, a bare number or file name of a phase means one of the same roadmap. If the document does not exist, the comment is stored as one about the whole change.
+In the review of a phase, a bare number, or a name such as `phase-1-design`, means a phase of the same roadmap. A bare `design` is not recognized. Then, and when the document does not exist, the comment is stored as one about the whole change.
 
 ## Approval
 
@@ -54,7 +54,7 @@ A command that fails ends them, with a status other than 0. The review may then 
 
 ## Anchors that do not hold
 
-A finding on a change is anchored at its `quote` in the file `path`, or in the file that `location` names when `path` is missing or unusable. One on a document is anchored at its lines. The refuter has looked whether the quote or the lines are right, but not for observations. When rdm cannot place the anchor, the comment is stored all the same, for the whole change or document, with [the reason](../plan-data/review-comments.md#why-an-anchor-is-missing) in `anchor_state`.
+A finding on a change is anchored at its `quote` in the file `path`, or in the file that `location` names when `path` is missing or unusable. One on a document is anchored at its lines. The refuter has looked whether the quote or the lines are right, but not for observations. If it found them wrong, the comment is stored without a place, which does not count as a lost one. When rdm cannot place the anchor, the comment is stored all the same, for the whole change or document, with [the reason](../plan-data/review-comments.md#why-an-anchor-is-missing) in `anchor_state`.
 
 | What happened | `anchor_state` |
 |---|---|
