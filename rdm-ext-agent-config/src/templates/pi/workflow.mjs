@@ -20,8 +20,8 @@ const AsyncFunction = (async () => {}).constructor;
 /**
  * The time limit of each agent in ms, or undefined for none.
  *
- * docs/pi-support.md#time-limits: this reads the user's setting, for the agents
- * of a workflow only.
+ * https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi-agents.md#time-limits
+ * This reads the user's setting, for the agents of a workflow only.
  */
 function agentLimit() {
   const text = process.env[LIMIT_VARIABLE];

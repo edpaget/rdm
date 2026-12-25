@@ -32,8 +32,8 @@ async function requireDirectory(path) {
  * Claude Code, loads the settings of the checkout it starts in and runs the
  * hooks in them, whatever pi trusts.
  *
- * docs/pi-support.md#trust: this is where a role gets a trust flag or none, and
- * the section says what a user can do about an agent behind ACP.
+ * https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi-agents.md#trust
+ * This is where a role gets a trust flag or none.
  */
 async function trustIn(directory, ctx) {
   return await realpath(directory) === await realpath(ctx.cwd) ? ctx.isProjectTrusted() : undefined;
@@ -46,8 +46,9 @@ async function trustIn(directory, ctx) {
  * whose text names the role and the cause. The details have the end of what the
  * role's pi wrote to stderr.
  *
- * docs/pi-support.md#time-limits: a role has a limit only when the call gives
- * one. The user's setting for the agents of a workflow does not reach it.
+ * https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi-agents.md#time-limits
+ * A role has a limit only when the call gives one. The user's setting for the
+ * agents of a workflow does not reach it.
  *
  * @param {object} [options]
  * @param {AbortSignal} [options.signal] cancels every call, besides the signal pi passes for each

@@ -26,7 +26,8 @@ function offered(pi) {
  * `choice`, the file that pi has for that name, if any. A version that the user
  * put into `.pi/skills` stays.
  *
- * docs/pi-support.md#skills-for-codex: this decides which copy runs.
+ * https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi.md#which-copy-of-a-skill-runs
+ * This decides which copy runs.
  */
 function replacement(name, choice) {
   if (!NAME.test(name) || (choice && !CODEX.test(choice))) return undefined;

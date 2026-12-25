@@ -452,7 +452,7 @@ fn view(output: &Value) -> Result<View, serde_json::Error> {
             .paragraph(
                 "To run Claude in pi over ACP, add this to pi's settings.json. Without the three \
                  time limits, Claude takes every command and workflow longer than a minute for a \
-                 failure. See https://github.com/edpaget/rdm/blob/main/docs/pi-support.md",
+                 failure. See https://github.com/edpaget/rdm/blob/main/docs/guides/pi-support.md",
             )
             .body(serde_json::to_string_pretty(&settings)?);
     }

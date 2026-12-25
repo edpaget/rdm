@@ -21,7 +21,7 @@ export const AGENT_VARIABLE = 'RDM_PI_AGENT';
 const ACP_PROVIDER = 'acp';
 
 const EXTENSION = fileURLToPath(new URL('index.js', import.meta.url));
-const MODEL_LIST_HELP = 'https://github.com/edpaget/rdm/blob/main/docs/pi-support.md#the-model-list';
+const MODEL_LIST_HELP = 'https://github.com/edpaget/rdm/blob/main/docs/guides/pi-support.md#the-model-list';
 const REFRESH_MS = 30_000;
 export const MINUTE_MS = 60_000;
 /** The longest time limit of an agent, in minutes: Node's longest timer is 2^31 - 1 ms. */
