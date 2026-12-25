@@ -45,6 +45,17 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Problems are warnings on the result](problems-are-warnings-on-the-result.md) | An operation reports a problem that it worked around beside its result |
 | [One call at a time](one-call-at-a-time-per-program.md) | Requests to a server take turns with the process of an extension |
 
+## The server
+
+| Record | Decision |
+|---|---|
+| [HTTP serves a stated list](http-serves-a-stated-list.md) | Which operations on commits, sessions and remotes are served is a list, and not a mark on each |
+| [Every operation has an address](every-operation-has-an-address.md) | Operations and kinds of document have general addresses, beside those of the resources |
+| [Syncing is opt-in](syncing-is-opt-in.md) | Requests reach a remote only on a server whose owner allows it |
+| [Access settings are the owner's](access-settings-are-the-owners.md) | The plan repo's `rdm.toml` cannot set who may use the server |
+| [Cloudflare tokens are not verified](cloudflare-tokens-are-not-verified.md) | rdm reads the user from the token, and leaves checking it to `cloudflared` |
+| [An unclear user has no access](an-unclear-user-has-no-access.md) | A request is refused when its user cannot be read |
+
 ## Review and the autonomous lane
 
 | Record | Decision |
