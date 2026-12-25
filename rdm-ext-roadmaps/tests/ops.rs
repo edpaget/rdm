@@ -4949,6 +4949,15 @@ fn set_status(store: &mut MemoryStore, roadmap: &str, stem: &str, status: PhaseS
     .unwrap();
 }
 
+/// The entry of a parked phase that [`make_phases`] made.
+fn parked_phase(number: u32, blocked_reason: Option<&str>) -> ParkedPhase {
+    ParkedPhase {
+        number,
+        stem: format!("p{number}"),
+        blocked_reason: blocked_reason.map(str::to_string),
+    }
+}
+
 #[test]
 fn next_actionable_fresh_roadmap_returns_phase_one() {
     let mut store = setup_with_roadmap();
@@ -4996,19 +5005,16 @@ fn next_actionable_all_terminal_returns_nothing() {
 #[test]
 fn next_actionable_skips_non_actionable_non_terminal() {
     let mut store = setup_with_roadmap();
-    make_phases(&mut store, "two-way", 3);
+    make_phases(&mut store, "two-way", 4);
     set_status(&mut store, "two-way", "p1", PhaseStatus::NeedsReview);
-    set_status(&mut store, "two-way", "p2", PhaseStatus::Reviewed);
-    set_status(&mut store, "two-way", "p3", PhaseStatus::Blocked);
+    set_status(&mut store, "two-way", "p2", PhaseStatus::Blocked);
+    set_status(&mut store, "two-way", "p3", PhaseStatus::Reviewed);
+    set_status(&mut store, "two-way", "p4", PhaseStatus::Blocked);
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
     assert_eq!(
         result,
         NextActionable::Nothing {
-            parked: vec![ParkedPhase {
-                number: 3,
-                stem: "p3".to_string(),
-                blocked_reason: None,
-            }]
+            parked: vec![parked_phase(2, None), parked_phase(4, None)]
         }
     );
 }
@@ -5016,27 +5022,27 @@ fn next_actionable_skips_non_actionable_non_terminal() {
 #[test]
 fn next_actionable_names_the_parked_phases_before_the_answer() {
     let mut store = setup_with_roadmap();
-    make_phases(&mut store, "two-way", 4);
+    make_phases(&mut store, "two-way", 5);
     let mut parked = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "p1").unwrap();
     parked.frontmatter.status = PhaseStatus::Blocked;
     parked.frontmatter.blocked_reason = Some("[code] two tests fail".to_string());
     rdm_ext_roadmaps::io::write_phase(&mut store, "fbm", "two-way", "p1", &parked).unwrap();
     set_status(&mut store, "two-way", "p2", PhaseStatus::Reviewed);
-    set_status(&mut store, "two-way", "p4", PhaseStatus::Blocked);
+    set_status(&mut store, "two-way", "p3", PhaseStatus::Blocked);
+    set_status(&mut store, "two-way", "p5", PhaseStatus::Blocked);
 
     match next_actionable(&store, "fbm", "two-way").unwrap() {
         NextActionable::Phase(p) => {
-            assert_eq!(p.number, 3);
+            assert_eq!(p.number, 4);
             assert_eq!(
                 p.parked,
-                [ParkedPhase {
-                    number: 1,
-                    stem: "p1".to_string(),
-                    blocked_reason: Some("[code] two tests fail".to_string()),
-                }]
+                [
+                    parked_phase(1, Some("[code] two tests fail")),
+                    parked_phase(3, None),
+                ]
             );
         }
-        other => panic!("expected Phase 3, got {other:?}"),
+        other => panic!("expected Phase 4, got {other:?}"),
     }
 
     // Resumed: the reason is still recorded, but the phase is not parked.
