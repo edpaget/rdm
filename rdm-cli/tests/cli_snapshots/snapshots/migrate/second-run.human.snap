@@ -13,5 +13,4 @@ projects/test/roadmaps/alpha/roadmap.md phases: "phase-7-g" (anchored)
 projects/test/roadmaps/beta/roadmap.md phases: "phase-1-x" (anchored)
 projects/test/roadmaps/beta/roadmap.md dependencies: "phase-1-x" (aliased)
 --- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)
 --- end

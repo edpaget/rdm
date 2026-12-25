@@ -327,3 +327,30 @@ fn edge_list_and_tag_list() {
         ])
     );
 }
+
+/// Calls a scripted operation that is declared to change something, or not,
+/// and writes a widget when its input says so: whether the outcome reports a
+/// write.
+fn reports_a_write(mutates: bool, writes: bool) -> bool {
+    let kinds = support::kinds();
+    let extension = ScriptedExtension::new("alpha").op("alpha.touch", mutates, |input, host| {
+        if input["write"] == true {
+            host.put("p", &support::widget("a"), &support::widget_doc("a"))?;
+        }
+        Ok(json!({}))
+    });
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(extension.boxed())
+        .build();
+    let mut store = MemoryStore::new();
+    host.call(ports(&mut store), "alpha.touch", json!({ "write": writes }))
+        .unwrap()
+        .wrote
+}
+
+#[test]
+fn an_outcome_says_whether_the_call_wrote_anything() {
+    assert!(reports_a_write(true, true));
+    assert!(!reports_a_write(true, false), "nothing was written");
+    assert!(!reports_a_write(false, false), "the operation only reads");
+}

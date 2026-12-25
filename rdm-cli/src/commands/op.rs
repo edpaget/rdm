@@ -219,11 +219,11 @@ pub(crate) fn invoke_on<S: VersionedStore>(
 }
 
 /// Reports what a successful call left behind, on stderr: that a mutating
-/// operation's writes are staged, and each `post-write` subscriber's
-/// failure as a warning.
+/// operation's writes are staged, when it made any, and each `post-write`
+/// subscriber's failure as a warning.
 pub(crate) fn report(outcome: &CallOutcome, mutates: bool) {
     #[cfg(feature = "git")]
-    if mutates {
+    if mutates && outcome.wrote {
         eprintln!("  (staged in this session's changeset — run `rdm commit` to persist)");
     }
     #[cfg(not(feature = "git"))]

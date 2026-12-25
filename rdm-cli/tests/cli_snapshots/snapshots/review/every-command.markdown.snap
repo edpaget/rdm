@@ -43,7 +43,6 @@ status: 0
 --- stdout
 Nothing to restamp.
 --- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm review blocked --format markdown --project test
 status: 0
 --- stdout

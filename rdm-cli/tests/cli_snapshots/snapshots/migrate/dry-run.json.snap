@@ -97,7 +97,6 @@ status: 0
   ]
 }
 --- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)
 --- file projects/other/project.md
 ---
 name: other

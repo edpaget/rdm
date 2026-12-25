@@ -136,6 +136,12 @@ impl<'a, S> Ports<'a, S> {
 pub struct CallOutcome {
     /// The operation's output.
     pub output: Value,
+    /// Whether the call wrote or deleted a file and those changes were
+    /// committed to the store. Writing a file as it already was counts.
+    /// Always `false` for an operation that does not declare that it changes
+    /// something, for a route whose writes were discarded, and for a host
+    /// operation, which stages nothing.
+    pub wrote: bool,
     /// The `post-write` subscribers that failed. They undo nothing: the
     /// changeset was flushed before they ran.
     pub reports: Vec<EventFailure>,
@@ -156,7 +162,7 @@ pub struct CallOutcome {
 pub struct RouteOutcome {
     /// The response, which the adapter can send as it is.
     pub response: RouteResponse,
-    /// Whether the call staged writes and they were committed.
+    /// Whether the call wrote anything, as [`CallOutcome::wrote`].
     pub wrote: bool,
     /// The `post-write` subscribers that failed, as
     /// [`CallOutcome::reports`].
@@ -262,8 +268,7 @@ impl ExtensionHost<'_> {
         if self.ops.get(op).is_some_and(|entry| entry.host) {
             return self.serve_host_operation(ports, op, input);
         }
-        let (outcome, _) = self.run(ports, op, input, |_| Ok(Settle::Commit))?;
-        Ok(outcome)
+        self.run(ports, op, input, |_| Ok(Settle::Commit))
     }
 
     /// Serves `request`, which [`resolve`](Self::resolve) gave `route` for:
@@ -303,7 +308,7 @@ impl ExtensionHost<'_> {
         };
         let input = serde_json::json!(request);
         let mut response = None;
-        let (outcome, wrote) = self.run(ports, &route.op, input, |output| {
+        let outcome = self.run(ports, &route.op, input, |output| {
             let answer: RouteResponse = serde_json::from_value(output.clone()).map_err(|err| {
                 invalid(vec![Violation {
                     pointer: String::new(),
@@ -324,7 +329,7 @@ impl ExtensionHost<'_> {
         })?;
         Ok(RouteOutcome {
             response: response.expect("a call that succeeds settles its output"),
-            wrote,
+            wrote: outcome.wrote,
             reports: outcome.reports,
             warnings: outcome.warnings,
             fragment_failures: outcome.fragment_failures,
@@ -332,7 +337,7 @@ impl ExtensionHost<'_> {
     }
 
     /// Runs `op`, which is no host operation, as [`call`](Self::call)
-    /// describes, and reports whether writes were staged and committed.
+    /// describes.
     ///
     /// `settle` reads the output of a call that succeeded, before its writes
     /// are validated, and says what becomes of them; its error fails the
@@ -343,7 +348,7 @@ impl ExtensionHost<'_> {
         op: &str,
         input: Value,
         settle: impl FnOnce(&Value) -> Result<Settle>,
-    ) -> Result<(CallOutcome, bool)> {
+    ) -> Result<CallOutcome> {
         let Ports {
             store,
             workspace,
@@ -431,13 +436,13 @@ impl ExtensionHost<'_> {
             scope.store.discard();
         }
         if !mutates || settled == Settle::Discard {
-            let outcome = CallOutcome {
+            return Ok(CallOutcome {
                 output,
+                wrote: false,
                 reports: Vec::new(),
                 warnings: std::mem::take(&mut scope.state.warnings),
                 fragment_failures: std::mem::take(&mut scope.state.fragment_failures),
-            };
-            return Ok((outcome, false));
+            });
         }
 
         let changes = scope.changeset();
@@ -461,14 +466,13 @@ impl ExtensionHost<'_> {
         } else {
             scope.deliver(EventName::PostWrite, &changes, None)
         };
-        let wrote = !scope.state.writes.is_empty();
-        let outcome = CallOutcome {
+        Ok(CallOutcome {
             output,
+            wrote: !scope.state.writes.is_empty(),
             reports,
             warnings: std::mem::take(&mut scope.state.warnings),
             fragment_failures: std::mem::take(&mut scope.state.fragment_failures),
-        };
-        Ok((outcome, wrote))
+        })
     }
 
     /// Serves host operation `op` (see [`call`](Self::call)).
@@ -531,6 +535,7 @@ impl ExtensionHost<'_> {
         };
         Ok(CallOutcome {
             output: served.output,
+            wrote: false,
             reports,
             warnings: served.warnings,
             fragment_failures: Vec::new(),
