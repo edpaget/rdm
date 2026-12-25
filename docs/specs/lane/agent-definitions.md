@@ -55,7 +55,7 @@ Claude Code's own variables, such as `ANTHROPIC_DEFAULT_OPUS_MODEL`, make one of
 
 ## When one is missing
 
-- **One for another model:** the dispatch skill parks the item and says which definition is missing. It does not go on with another model.
+- **One for another model:** [the dispatch skill](dispatch.md) [parks the item](escalation.md#the-reason) and says which definition is missing. It does not go on with another model.
 - **One for an effort:** the skill starts a general agent with the right model, and reports that it could not set the effort.
 
 Claude Code finds new definitions in a directory it already watches. If `.claude/agents/` did not exist when the session began, start a new session.

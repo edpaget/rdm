@@ -10,18 +10,27 @@
 | `source`, `base`, `expectedHead`, `expectedBranch` | yes | The commits, as `path`, `base`, `head` and `branch` of [`rdm review source`](../review/review-source.md#what-it-reports). The two commits are given in full |
 | `noCode` | no | `true` for work that has [no commit](../review/review-source.md#without-code) |
 | `implements` | no | The approved plan, as `plan/<plan>`. The agents read it. Without it, rdm looks for the plan when the review is stored |
-| `rules` | no | The project's rules, as a list of `path` and `kind`: the entries of `documents` in `rdm guidance list --stage review --at <base> --format json`. Without them no broken rule [holds the work back](outcomes.md#what-holds-the-work-back) |
-| `settled` | no | [What was decided before](re-reviews.md#what-is-handed-over), as the links that `rdm review settled` prints |
-| `prior` | no | [The review before this one](re-reviews.md#what-is-handed-over) |
-| `reviewers` | no | [Which reviewers run](reviewers.md#choosing-them) |
+| `reviewers` | no | [Which reviewers run](reviewers.md#choosing-them), as a list of names |
 | `worktreeId` | no | [Leave to run the change's code](reproductions.md#who-allows-it), and a name for the worktree this is done in |
 | `persist` | no | `true` for the commands that [store the review](recorded-reviews.md). They are left out otherwise |
 | `gate` | no | `true` for the commands that write [the status](#the-status) |
 | `rdmBin`, `project`, models and efforts | no | [As for the other scripts](engines.md#the-binary-and-the-project) |
 
-For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last review was judged by: `--at-review <review>` takes the place of `--at <base>`.
-
 `persist` can also be written `{ on: "change/<commit>" }`, where the commit has to be `expectedHead`.
+
+### Rules and earlier reviews
+
+None of these is required. The script cannot look them up itself, so what is left out has no effect on the review:
+
+| Argument | Meaning | Without it |
+|---|---|---|
+| `rules` | The project's rules, as a list of `path` and `kind`: the entries of `documents` in `rdm guidance list --stage review --at <base> --format json` | No broken rule [holds the work back](outcomes.md#what-holds-the-work-back) |
+| `settled` | What was decided on this item before, as [the links that `rdm review settled` prints](re-reviews.md#what-is-handed-over) | A finding that was turned down before can hold the work back again |
+| `prior` | The last review of the change, an object with [these keys](re-reviews.md#what-is-handed-over) | The whole change is reviewed, and no earlier finding is checked again |
+| `prior.gating` | The comments that held earlier reviews back | No earlier finding is checked again |
+| `prior.reviews` | The earlier reviews of the change | No review counts as [late](outcomes.md#late-reviews) |
+
+For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last review was judged by: `--at-review <review>` takes the place of `--at <base>`.
 
 ## Result
 
@@ -34,7 +43,7 @@ For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last
 | `summary` | The outcome and the first findings in one line, and [what did not run](review-pipeline.md#when-an-agent-fails) |
 | `reason` | For `escalated`, `[code]` and what a person has to decide. Otherwise empty |
 | `source` | The commits that were reviewed: `item`, `path`, `base`, `head`, `branch`, `noCode`. `null` when an argument for them is missing or wrong |
-| `acTable` | [The criteria](criteria.md#what-a-failed-criterion-does), or `null` |
+| `acTable` | The table of [criteria](criteria.md#what-a-failed-criterion-does), or `null` |
 | `findings` | The [findings](finding.md) that hold, with `disposition` and what the refuter said. What holds the work back is first |
 | `reviewConsolidation`, `reviewCoverage` | [What was merged, and who ran](#coverage-and-merging) |
 | `reReview` | [Which review was needed](re-reviews.md#which-review-is-needed). This and the next are there with `prior` alone |
@@ -48,7 +57,7 @@ For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last
 
 What did not survive is not in `findings`, but in the stored review alone.
 
-When the last review still stands, `reReview` is `none`, and the result has the item, `reReview`, `source` and `summary` alone.
+When the last review still stands, `reReview` is `none`, and the result has the item, `reReview`, `source` and `summary` alone: no outcome, no status and nothing to store.
 
 ### Coverage and merging
 
@@ -76,7 +85,7 @@ A call with neither `task` nor both `roadmap` and `phase` reviews what the argum
 
 With `mode: "plan"` the [reviewers of a document](reviewers.md#reviewers-of-a-document) do this, also when an item is named.
 
-The result has no outcome, and cannot be stored:
+The result has no outcome and no status, and there is nothing to store it with:
 
 | Key | Meaning |
 |---|---|

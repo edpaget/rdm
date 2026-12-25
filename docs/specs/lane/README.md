@@ -2,6 +2,15 @@
 
 rdm comes with skills and workflow scripts with which a coding agent does planned work: it plans a phase or task, has the plan reviewed, implements it and has the change reviewed. These pages say what they take, what they return and how they fail.
 
+## Driving work
+
+| Page | Covers |
+|---|---|
+| [Autopilot](autopilot.md) | How one roadmap is worked through without a person, and what stops it |
+| [Dispatching a phase](dispatch.md) | The way of one phase or task from its plan to `reviewed` |
+| [Triage](triage.md) | What becomes of each comment of a review |
+| [Escalation](escalation.md) | When a person is asked, and where the question is found |
+
 ## Models
 
 | Page | Covers |

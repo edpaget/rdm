@@ -6,9 +6,9 @@ rdm installs five workflow scripts, which its skills start with the `Workflow` t
 
 | Script | Does | Skills that start it |
 |---|---|---|
-| [`rdm-wf-review-refute-fix`](code-review-engine.md) | Reviews a change | `rdm-review`, `rdm-dispatch-phase` |
+| [`rdm-wf-review-refute-fix`](code-review-engine.md) | Reviews a change | `rdm-review`, [`rdm-dispatch-phase`](dispatch.md) |
 | [`rdm-wf-plan-review`](plan-review-engine.md) | Reviews a roadmap, a phase, a task or a plan | `rdm-plan-review`, `rdm-dispatch-phase` |
-| [`rdm-wf-estimate`](batch-engines.md#estimating-a-roadmap) | Rates how hard phases are | `rdm-estimate`, `rdm-autopilot` |
+| [`rdm-wf-estimate`](batch-engines.md#estimating-a-roadmap) | Rates how hard phases are | `rdm-estimate`, [`rdm-autopilot`](autopilot.md) |
 | [`rdm-wf-backlog`](batch-engines.md#grooming-the-backlog) | Proposes how to tidy up the tasks | `rdm-backlog` |
 | [`rdm-wf-document`](batch-engines.md#documenting-a-roadmap) | Drafts documentation of a finished roadmap | `rdm-document` |
 

@@ -16,23 +16,38 @@ With `implementationPlan`, `task` or `roadmap` and `phase` name the item that th
 
 Instead of the first three, a text can be given as it is typed after the skill: `--task <task>`, `--roadmap <roadmap>` or `<roadmap> [<phase>]`. The other arguments have to be in an object.
 
-These add to it, and each may be left out:
+The rest may be left out:
 
 | Argument | Meaning | Without it |
 |---|---|---|
-| `phases` | The phases of a roadmap, as a list of `stem`, `status` and `priorReviews`. The first two are in `rdm roadmap show --format json`. A phase that is `done` or `wont-fix` is not reviewed, but the roadmap's reviewer compares it with the others | The document of the roadmap is reviewed alone |
-| `priorReviews` | The earlier reviews: what `rdm review list --on <document> --format json` prints. For a whole roadmap it is that of its document, and each phase has its own in `phases` | The review counts as a first [round](outcomes.md#what-follows), and the summary says that the round is unknown |
-| `wontFixedTexts` | The titles of tasks closed `wont-fix`. A finding that has most of its words in one of them is [`wont-fixed`](outcomes.md#what-holds-the-work-back) | No finding is |
-| `rules` | The project's rules, as a list of `path` and `kind`: the entries of `documents` in `rdm guidance list --stage plan --format json` | No rule is known to be of the kind `architecture`, so one that is broken again is [no reason to ask a person](outcomes.md#what-follows) |
-| `intentRecorded` | `true` if the roadmap of a phase has [an Intent](reviewers.md#reviewers-of-a-document) | Nobody compares the phase with it |
-| `reviewers` | [Which reviewers run](reviewers.md#choosing-them), for each document | Those that suit the document |
-| `source`, `base`, `expectedHead`, `expectedBranch` | The checkout in which the reviewers look at the code, as `rdm review source` prints it | They look at the one they were started in |
+| `reviewers` | [Which reviewers run](reviewers.md#choosing-them), as a list of names. It holds for each document | Those that suit the document |
 | `persist` | `false` for a review that is not stored | The commands that [store it](recorded-reviews.md) are returned, except for `planFile` |
 | `rdmBin`, `project`, models and efforts | [As for the other scripts](engines.md#the-binary-and-the-project) | |
 
-The four arguments of a checkout are given together or not at all. With `planSlug` or `planFile` they need the item that the plan implements. The document of a roadmap is reviewed without them, since a roadmap has no checkout that rdm could check.
-
 `persist` can also be `true`, `{}` or `{ on: "<document>" }`. For a plan `on` has to be the plan under review. For several documents it is ignored, and each review is stored with its own.
+
+### Rules and earlier reviews
+
+The script cannot look these up itself:
+
+| Argument | Meaning | Without it |
+|---|---|---|
+| `priorReviews` | The earlier reviews of the document: what `rdm review list --on <document> --format json` prints | The review counts as a first [round](outcomes.md#what-follows), and the summary says that the round is unknown |
+| `wontFixedTexts` | The titles of tasks closed `wont-fix`. A finding that has most of its words in one of them is [`wont-fixed`](outcomes.md#what-holds-the-work-back) | No finding is |
+| `rules` | The project's rules, as a list of `path` and `kind`: the entries of `documents` in `rdm guidance list --stage plan --format json` | No rule is known to be of the kind `architecture`, so one that is broken again is [no reason to ask a person](outcomes.md#what-follows) |
+
+### Phases and Intent
+
+| Argument | Meaning | Without it |
+|---|---|---|
+| `phases` | The phases of a roadmap, as a list of `stem`, `status` and `priorReviews`. The first two are in `rdm roadmap show --format json`, and the third is what `priorReviews` is for one document. A phase that is `done` or `wont-fix` is not reviewed, but the roadmap's reviewer compares it with the others | The document of the roadmap is reviewed alone |
+| `intentRecorded` | `true` if the roadmap of a phase has [an `## Intent` section](reviewers.md#reviewers-of-a-document) | Nobody compares the phase with it |
+
+### The checkout
+
+`source`, `base`, `expectedHead` and `expectedBranch` say in which checkout the reviewers look at the code, as `rdm review source` prints it. Without them they look at the one they were started in.
+
+The four are given together or not at all. With `planSlug` or `planFile` they need the item that the plan implements. The document of a roadmap is reviewed without them, since a roadmap has no checkout that rdm could check.
 
 ## Result for an item
 
@@ -62,11 +77,11 @@ For a roadmap, a phase or a task:
 | `status` | `null`: a review of a plan changes no status |
 | `reason` | For `escalated`, `[plan]` and what a person has to decide. Otherwise empty |
 | `summary` | What was found, and what did not run |
-| `acTable` | [The criteria](criteria.md) of the document, or `null` |
+| `acTable` | The table of [criteria](criteria.md) of the document, or `null` |
 | `consolidation`, `coverage` | [What was merged, and who ran](code-review-engine.md#coverage-and-merging) |
 | `record` | [What became of every finding](#the-record) |
 | `roundNote` | A text on the round for the document itself. It is there unless the outcome is `reviewed` |
-| `persistCommands`, `persistScript` | The commands that store the review |
+| `persistCommands`, `persistScript` | The commands that store the review. They [can stop at a quote](triage.md#which-comments) |
 
 ### The record
 
@@ -87,7 +102,7 @@ A skill can add `roundNote` to the document, for people who read it. The script 
 | `persistCommands`, `persistScript` | The commands that store the review, for `planSlug` |
 | `failure` | The error, when the review failed. `outcome` is then `escalated` |
 
-A plan has no rounds in its result: how often it may be revised is for the driver to say. A review that fails and could not be stored, since it is of a file or `persist` is `false`, ends the script with the error.
+A plan has no rounds in its result: how often it may be revised is [for the driver](escalation.md#bounds) to say. A review that fails and could not be stored, since it is of a file or `persist` is `false`, ends the script with the error.
 
 ## Refusals
 
