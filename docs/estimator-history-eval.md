@@ -532,7 +532,7 @@ on the held-out set:
 | Name | Role | What it is |
 |---|---|---|
 | `baseline` | `baseline` | today's `estimate.mjs` |
-| `judgment-prompt` | `decide` | a new prompt, tuned on dev |
+| `judgment-prompt` | `decide` | a new prompt for each target, [tuned on dev](#judgment-prompts) |
 | `formula-local` | `decide` | a formula fitted on dev, over the answers of a local model |
 | `formula-claude` | `reference` | the same kind of formula, over the answers of a Claude model |
 
@@ -672,9 +672,19 @@ no decision, and nothing has been compared with it yet.
   baseline. The rater of a real dispatch also has the context Claude Code
   loads, such as the project's `CLAUDE.md`.
 
+- **The judgment prompts were read against one half of dev three times**, so
+  they fit it to some degree. The other half shows by how much, but does not
+  prevent it. Both halves are two projects of one operator.
+- **What a body or a plan claims is taken as stated.** The rater cannot look
+  whether the coupling it names is all there is.
+- **Size was not validated** beyond the [effort and size](#effort-and-size)
+  figures.
+
 ## Scoring a candidate
 
-A *candidate* is a copy of `estimate.mjs` that exports:
+A *candidate* is a module that imports nothing and exports the functions below.
+`judgment-prompt.mjs` is [one](#judgment-prompts). `--estimator-lib` takes its
+absolute path.
 
 - `buildEstimatorPrompt(body)`: the prompt for an item's body.
 - `buildImplementationEstimatorPrompt({ plan, reviews })`, optional: the prompt
@@ -818,8 +828,11 @@ Real corpora, indexes, ratings and exclusions are kept in
 | `study/projects.json` | the label of each project |
 | `study/env.sh` | the commands of the rating runs |
 | `study/baseline-dev-*` | the prompts, ratings, log and score behind the dev part of [Baseline](#baseline) |
-| `study/baseline-dev-tails.json` | the misrated dev items for each target: where examples for a prompt come from |
+| `study/baseline-dev-tails.json` | the misrated dev items for each target: where examples for a prompt come from. Those of the levels `trivial` and `easy` also come from [other dev items](#where-the-anchors-come-from) |
 | `study/baseline-heldout-*` | the same for the held-out set, without tails; not for anchors. The ratings are the `--baseline` of the next candidate |
+| `study/halves.json` | which half of dev each item is in, for the [judgment prompts](#judgment-prompts) |
+| `study/names.json` | the names that those prompts were searched for |
+| `study/planning-v*`, `study/implementation-v*` | the versions of those prompts, with their built prompts, ratings, logs and tails |
 
 - It is outside git, and must stay there: the files quote private plan repos.
 - Nothing backs it up. The corpora and the indexes can be made again from the
@@ -848,6 +861,8 @@ The [groups](#project-groups), the [candidates](#the-candidates) and the
 [ledger](#the-held-out-set-and-its-ledger) lie beside them and are not
 invented: `heldout-projects.json`, `holdout-candidates.json` and
 `holdout-ledger.jsonl` hold the counts and results of the real corpora.
+`judgment-prompt.mjs` is no fixture either: it is the
+[candidate](#judgment-prompts) of that name, frozen as it was judged.
 
 ## Baseline
 
@@ -1046,3 +1061,171 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- mine-estimate-corpus \
 ```
 
 A plan repo grows: mining it again gives the items finished since as well.
+
+## Judgment prompts
+
+The candidate `judgment-prompt` (`tests/fixtures/estimate-history/judgment-prompt.mjs`)
+has two prompts. The planning prompt reads an item's body and asks how easily a
+capable engineer would settle on a wrong or incomplete approach. The
+implementation prompt reads the approved plan with its reviews and asks how
+likely someone who follows the plan is to deliver a fault that a careful
+reviewer would send back. It also returns a `size` from 1 to 5.
+
+Both weigh the same four things, in this order:
+
+1. **Ambiguity**: what the text leaves open.
+2. **Subtlety**: whether a sensible solution can be wrong in a way that is easy
+   to miss.
+3. **Verification**: whether something would say so if the work were wrong.
+4. **Coupling**: how many places have to change together or stay in agreement.
+
+They say outright that size never raises the rating: not the length of the
+text, nor the number of steps, files or criteria. Every level has examples of
+the kind of work, in general terms. The implementation prompt also reads the
+reviews as evidence: several remarks of substance raise the level.
+
+The rater has no tools and is told to judge from the text alone. It would
+otherwise look at the code as it is today, which holds the finished work, and
+its rating would no longer be blind.
+
+### The two halves of dev
+
+The dev items are split in two by a hash of the project's label and the
+roadmap, or of the item for a task, so that a roadmap stays in one half. The
+*working* half is what the prompts were written from: only its misrated items
+were read, and only its figures decided between versions. The *check* half was
+rated once, with the chosen version, and nothing was changed after it.
+
+| Half | Planning: items | Rework | Baseline AUC | Implementation: items | Rework | Baseline AUC |
+|---|---|---|---|---|---|---|
+| working | 268 | 39 | 0.6079 | 267 | 66 | 0.6460 |
+| check | 174 | 32 | 0.5637 | 173 | 38 | 0.5846 |
+
+While the study ran, a crash of the harness, since repaired, printed about 450
+characters of one check-half plan, without its outcome, and the end of a log
+showed the ids of two check-half items with their baseline ratings. No prompt
+drew on either.
+
+### Where the anchors come from
+
+| Level | Source |
+|---|---|
+| `trivial`, `easy` | working-half items that the baseline rated `trivial` or `easy` and that had no rework |
+| `moderate`, `hard` | the working half's [tails](#scoring-a-candidate): items with rework that were rated too low, and items without rework that were rated `hard` |
+
+The low levels do not come from the tails alone, because the tails cannot
+describe them: an item that was rated `easy` and was easy is in neither. Later
+versions were written from how the version before had rated the working half. No
+example describes an item that could be recognized, and none comes from the
+check half or the held-out set.
+
+### The search for names
+
+The prompts are public and were written from private plans. So each version was
+searched, before its first rating, for whole words and phrases from one fixed
+list, ignoring case: 5 project names, 27 crate names, 1,250 item ids, 2,305
+stems, 215 roadmap slugs, 1,250 item titles and 3,489 file names of this
+repository, 8,517 different names in all. The titles of roadmaps were not in
+the list, since the corpora do not have them. The rule was fixed before the
+first search:
+
+- **Accepted** is a name that is one word of letters and an ordinary one: a
+  lower-case entry of `/usr/share/dict/words`, as it stands or without an
+  ending `s`, `es`, `d`, `ed` or `ing`. Also `json`, which the answer's format
+  needs.
+- **Never accepted** is a project or crate name, any other word, and any name
+  with a space, hyphen, underscore, dot, slash or digit.
+
+The frozen module has no hit that the rule refuses, and 32 that it accepts. One
+is the name of an item only. The others are also names of files here:
+`access`, `agents`, `change`, `changed`, `child`, `command`, `commands`,
+`counts`, `documents`, `json`, `kind`, `late`, `limit`, `lines`, `list`,
+`main`, `next`, `phase`, `place`, `plan`, `processes`, `rate`, `reviews`,
+`run`, `runs`, `search`, `settings`, `settled`, `state`, `tests`, `view`.
+
+The item's criterion had asked for no hit at all, which no prompt about plans
+and reviews can meet. On 2026-12-25 the operator amended it to this rule.
+
+### The versions
+
+Each version was rated on the working half, three times for each item, by the
+rater of the [baseline](#baseline). `claude-opus-5-6` answered every call, no
+answer was ungraded, and no `size` was missing. Differences are to the baseline
+on the same items. A project's figure is its strata combined.
+
+Planning, 268 items, 39 with rework:
+
+| Version | AUC | Difference | rdm: AUC | Difference | A: AUC | Difference | trivial / easy / moderate / hard |
+|---|---|---|---|---|---|---|---|
+| **1** | 0.6331 [0.5527, 0.7087] | 0.0252 [-0.0746, 0.1245] | 0.7139 | 0.0928 | 0.6134 | 0.0087 | 2 / 38 / 171 / 57 |
+| 2 | 0.6339 [0.5477, 0.7153] | 0.0259 [-0.0392, 0.0971] | 0.6888 | 0.0676 | 0.6205 | 0.0157 | 2 / 35 / 121 / 110 |
+| 3 | 0.6584 [0.5663, 0.7473] | 0.0505 [-0.0411, 0.1490] | 0.5792 | -0.0419 | 0.6778 | 0.0731 | 3 / 41 / 131 / 93 |
+
+Implementation, 267 items, 66 with rework:
+
+| Version | AUC | Difference | rdm: AUC | Difference | A: AUC | Difference | trivial / easy / moderate / hard |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.6134 [0.5354, 0.6858] | -0.0326 [-0.1114, 0.0472] | 0.5891 | -0.0445 | 0.6214 | -0.0287 | 4 / 49 / 177 / 37 |
+| **2** | 0.7190 [0.6425, 0.7853] | 0.0730 [-0.0161, 0.1601] | 0.6588 | 0.0252 | 0.7387 | 0.0886 | 4 / 66 / 116 / 81 |
+| 3 | 0.7530 [0.6877, 0.8102] | 0.1070 [0.0184, 0.1982] | 0.5909 | -0.0427 | 0.8060 | 0.1559 | 3 / 62 / 103 / 99 |
+
+- **Version 1** put about two thirds of the items in `moderate`, and most of
+  the rework with them.
+- **Version 2** says that `moderate` is no safe middle. For planning it raises
+  work that changes what others rely on, however well the new behaviour is
+  described. For implementation it raises what the tests do not run, such as
+  builds, installation, instructions and the tests themselves, and it asks for
+  two or more remarks of substance before the reviews count.
+- **Version 3** treats a decision that the text names itself as half made, and
+  rates work `hard` whose faults show only on another machine or in a later
+  run.
+
+The rule for the choice was fixed before the first version: among the versions
+whose difference is negative on neither tuning project, the highest combined
+difference, and within 0.01 the earlier version. That is version 1 for planning
+and version 2 for implementation. Version 3 has the highest combined difference
+for both targets and loses on rdm in both, so what it gained came from project A
+alone. Differences below about 0.05 between versions are noise.
+
+### The chosen versions on dev
+
+| Target | Half | Items | Rework | AUC | Difference | rdm: difference | A: difference |
+|---|---|---|---|---|---|---|---|
+| planning | working | 268 | 39 | 0.6331 [0.5527, 0.7087] | 0.0252 [-0.0746, 0.1245] | 0.0928 | 0.0087 |
+| planning | check | 174 | 32 | 0.6165 [0.5151, 0.7120] | 0.0528 [-0.0390, 0.1527] | -0.0790 | 0.0720 |
+| planning | all | 442 | 71 | 0.6296 [0.5634, 0.6924] | 0.0340 [-0.0327, 0.1018] | 0.0183 | 0.0370 |
+| implementation | working | 267 | 66 | 0.7190 [0.6425, 0.7853] | 0.0730 [-0.0161, 0.1601] | 0.0252 | 0.0886 |
+| implementation | check | 173 | 38 | 0.7227 [0.6083, 0.8233] | 0.1381 [0.0442, 0.2378] | -0.0105 | 0.1774 |
+| implementation | all | 440 | 104 | 0.7222 [0.6592, 0.7792] | 0.0994 [0.0373, 0.1644] | 0.0160 | 0.1238 |
+
+The working half's figures are flattered by the choice, the check half's are
+not. The combined difference is no smaller on the check half, so there is no
+sign that the prompts were fitted to the items they were written from. On rdm
+alone it is: there both chosen versions are above the baseline on the working
+half and below it on the check half, which has 5 items with rework for
+planning and 10 for implementation.
+
+By stratum, on all of dev:
+
+| Target | Stratum | Items | Rework | AUC | Difference |
+|---|---|---|---|---|---|
+| planning | A/effort | 258 | 52 | 0.6347 [0.5647, 0.7039] | 0.0370 [-0.0375, 0.1140] |
+| planning | rdm/effort | 157 | 13 | 0.6071 [0.3896, 0.7654] | 0.0059 [-0.1499, 0.1517] |
+| planning | rdm/tier | 27 | 6 | 0.5317 [0.2813, 0.8636] | 0.2024 [-0.0556, 0.3333] |
+| implementation | A/effort | 257 | 65 | 0.7450 [0.6704, 0.8101] | 0.1238 [0.0529, 0.1968] |
+| implementation | rdm/effort | 156 | 27 | 0.6509 [0.5253, 0.7619] | 0.0240 [-0.1092, 0.1664] |
+| implementation | rdm/tier | 27 | 12 | 0.5278 [0.3125, 0.6250] | -0.1389 [-0.5313, 0.1875] |
+
+The items without rework among all of a level, on all of dev:
+
+| Target | trivial | easy | moderate | hard |
+|---|---|---|---|---|
+| planning | 6 of 6 | 63 of 68 | 236 of 278 | 66 of 90 |
+| implementation | 8 of 8 | 105 of 116 | 159 of 197 | 64 of 119 |
+
+- **Planning is not shown to be better than the baseline on dev.** Its interval
+  includes 0.
+- **Implementation is better on dev**, by 0.10, mostly in project A. On rdm the
+  difference cannot be told from 0. The implementation prompt also has more to
+  read than the baseline, which had the body alone, so this does not show how
+  much the wording did and how much the plan and its reviews.
