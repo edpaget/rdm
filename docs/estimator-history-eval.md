@@ -659,6 +659,14 @@ no decision, and nothing has been compared with it yet.
   5.2 to 10.5% of the simulated cases without a difference, instead of 5%,
   because few roadmaps are resampled. In the [rule](#the-decision-rule) this
   can only keep a candidate out, by its second and third condition.
+- **Another rating of the baseline passes for the one in the ledger.**
+  `--holdout` compares the `definitionSha256` of the `--baseline` ratings with
+  the ledger, and that covers the estimator module and the rater command only. A
+  second rating by the same command has the same hash, even when `--model opus`
+  means another model by then, so nothing detects that `--baseline` holds other
+  ratings than those scored. Another AUC shows it afterwards: the candidate's
+  entry records the `baselineAuc` it was compared with, and the entry of the
+  baseline in place has the `auc` that was scored.
 - **The study's rater knows less than a real one.** It runs with `--safe-mode`,
   so that a candidate rated weeks later meets the same conditions as the
   baseline. The rater of a real dispatch also has the context Claude Code
