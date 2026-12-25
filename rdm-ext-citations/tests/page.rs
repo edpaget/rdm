@@ -305,12 +305,14 @@ fn what_differs_is_not_said_together() {
             ("docs/a.md", a),
             ("docs/b.md", b),
             ("places.txt", &lines(&|_| "")),
+            // A new file would be one entry.
+            ("twice.rs", "// kept\n"),
         ],
         &[
             ("docs/a.md", &new(a)),
             ("docs/b.md", &new(b)),
             ("places.txt", &lines(&after)),
-            ("twice.rs", twice),
+            ("twice.rs", &format!("// kept\n{twice}")),
         ],
     )
     .repo;
@@ -322,9 +324,9 @@ fn what_differs_is_not_said_together() {
         for expected in [
             "docs/a.md#top — Top (text changed)",
             "Subsections, not shown: #beneath",
-            "twice.rs: function same (1-1) +1 fn same() { 1 } \
-             twice.rs: between items (blank: +2) \
-             twice.rs: function same (3-5) +3 fn same() { +4 2 +5 }",
+            "twice.rs: function same (1-2) +2 fn same() { 1 } \
+             twice.rs: between items (blank: +3) \
+             twice.rs: function same (4-6) +4 fn same() { +5 2 +6 }",
             "Changed files not analysed places.txt: no language definition: 14 changed lines, \
              +2, +4, +6, +8, +10, +12, +14, +16, +18, +20, and 4 lines in 2 more places",
             "Sections changed without the code citing them \

@@ -126,8 +126,28 @@ pub(crate) fn above_changes(covers: &CoversJson) -> &'static str {
 
 /// `<path>: <item>` for changed code no citation covers; `between items` for
 /// what is in none.
-pub(crate) fn unexplained(path: &str, item: Option<&CoversJson>) -> String {
-    let item = item.map_or("between items".to_string(), covers);
+pub(crate) fn unexplained(path: &str, found: &ItemChanges<'_>) -> String {
+    let item = match found.item {
+        None => "between items".to_string(),
+        // docs/tours.md#what-it-cannot-explain
+        // Only an added or deleted file is an entry as a whole. Where fewer
+        // lines follow than it has, a citation explains the others.
+        Some(CoversJson { kind, lines, .. }) if kind == "file" => {
+            let LineRange { start, end } = *lines;
+            let file = match found.side {
+                Side::Head => "a new file",
+                Side::Base => "a deleted file",
+            };
+            let all = count(found.runs.iter().copied()) == end - start + 1;
+            let rest = if all {
+                ""
+            } else {
+                ", but for what a citation explains"
+            };
+            format!("{file} ({start}-{end}){rest}")
+        }
+        Some(item) => covers(item),
+    };
     format!("{}: {item}", visible(path))
 }
 
@@ -624,9 +644,11 @@ pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
     whole.then(|| format!("Lines {start}-{end}, all {done}."))
 }
 
-/// The changed lines of one item no citation explains, of both sides.
+/// The changed lines of one item no citation explains, of both sides, or those
+/// of an added or deleted file.
 pub(crate) struct ItemChanges<'t> {
-    /// The item, as the head has it when it does; `None` between items.
+    /// The item, as the head has it when it does, or the file; `None` between
+    /// items.
     pub(crate) item: Option<&'t CoversJson>,
     /// The side that has the item so.
     pub(crate) side: Side,

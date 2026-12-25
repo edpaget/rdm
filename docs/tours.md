@@ -31,7 +31,7 @@ A base that is not an ancestor of the head has changes of its own, and the tour 
 | Change | How it appears |
 |---|---|
 | Lines added or removed | Each line once: at a stop, or under what the tour cannot explain |
-| A file added or deleted | All its lines, added or removed |
+| A file added or deleted | All its lines, added or removed. Those of code that no citation explains are [one entry](#what-it-cannot-explain) |
 | A file moved without an edit | One entry that names both paths, and no lines |
 | A file moved and edited | All lines removed at the old path, all lines added at the new one |
 | A binary file, a submodule, an empty file | One entry for the file, and no lines. A text that became binary, or was binary before, counts as a binary file |
@@ -78,7 +78,7 @@ The end of every tour has these lists, with `None.` under an empty one. The line
 
 | List | Holds |
 |---|---|
-| Changed code no citation covers | The lines of rule 5, by file and item |
+| Changed code no citation covers | The lines of rule 5, by file and item, and those of an added or deleted file as one entry |
 | Changed files not analysed | The files of rule 1, each with the reason and the number of its changed lines |
 | Files changed as a whole | Files moved, changed binary files, submodules and empty files, and files that cannot be compared |
 | Citations that name no section | Every broken citation at the head, and whether this change broke it |
@@ -87,6 +87,8 @@ The end of every tour has these lists, with `None.` under an empty one. The line
 | Files read in part | Changed or citing files with a syntax error; what is there may be missing or in the wrong place |
 | Files not searched for citations | The files of the head, counted by reason and extension |
 
+An added file is one entry with all its lines, `src/new.rs: a new file (1-240)`, and a deleted one is `a deleted file`. Its functions are not listed one by one, because each would repeat the path. Lines that a citation explains are at their stop, and the entry has the rest: `src/new.rs: a new file (1-240), but for what a citation explains`. A file that was there without a line and got some is not new, and is listed by item.
+
 ## Bounds
 
 Source text is not trusted, so a tour has limits. None depends on time: the same range gives the same tour on every machine.
@@ -94,7 +96,7 @@ Source text is not trusted, so a tour has limits. None depends on time: the same
 - **Reading.** A file is read as `rdm citation` reads it, with the same limits on size, steps and citations. A document over 1 MiB is not analysed.
 - **Comparing.** Finding which lines of a file changed can take the product of its two line counts, without the start and end they share. A tour spends at most 10^10 on that, on the cheapest files first. In a file that is not reached, everything between the first and the last change is shown as changed. The tour names the file, and a warning goes to stderr. Such a file is over 100,000 lines long on both sides, or one of very many.
 - **Items of one name.** To tell which of several items of one name is the same item, at most 64 of those around the same lines are compared, the first in the file. A line deleted from a later one may be shown at another of them, or as one no citation explains.
-- **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. A section without its text is without the names of the sections beneath it too.
+- **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. The text of an added file that nothing cites is one such text, so it is shown whole or not at all. A section without its text is without the names of the sections beneath it too.
 - **Places.** Where the changed lines are can take more than their text: each run of lines has a link that repeats the path of its file. All of it, with the names of the stops and of the code citing them, may come to 8 MiB, as the longest it can be on the page. The files are taken in path order. One that does not fit is listed as not analysed, with the reason `too-many-changes` and the number of its changed lines, and a later one may still fit. No section is said to have changed without its code when such a file cites it.
 - **Lists.** Each list at the end has room for 1 MiB of detail. After that its entries are shorter, and none is missing:
 
@@ -217,7 +219,7 @@ Every key is always there. Lines count from 1.
 
 In `not_explained`:
 
-- `code`: `{ "path", "items": [{ "item", "side", "changes" }] }`. `item` is as `covers`, and `null` between items. The name of an item longer than 200 characters is cut, and starts with `…`.
+- `code`: `{ "path", "items": [{ "item", "side", "changes" }] }`. `item` is as `covers`, and `null` between items. An added or deleted file has one, with the kind `file`, its path as the name and all its lines, also those that a citation explains; `side` says which of the two it is. The name of an item longer than 200 characters is cut, and starts with `…`.
 - `not_analysed`: `{ "path", "reason", "lines", "changes" }`, `lines` being how many changed. The runs never have a text, and `omitted.lines` does not count them; `changes` is empty when there is no room for their numbers. Files whose names read the same have an entry each, with one `path`. The reason is `symlink`, `markdown`, `too-many-changes`, or one of `rdm citation`'s.
 - `whole_files`: `{ "path", "change", "from", "base", "head" }`. `change` is `moved`, `binary`, `submodule`, `empty`, or `unknown` for one that cannot be compared: a submodule, or a file its name does not find, when the source repository does not say what names its content. `from` is where a moved file was; `base` and `head` are the git objects.
 - `broken`: a citation as `rdm citation` prints it, and `by_this_range`. `more_broken` has the others there is no room for, as `{ "path", "lines" }`, `lines` being the line numbers. `rdm citation from <path> --at <head>` says what they cite.

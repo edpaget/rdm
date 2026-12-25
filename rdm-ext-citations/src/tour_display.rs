@@ -175,7 +175,7 @@ fn not_explained(view: View, tour: &TourJson) -> View {
             // A name such as `<!--.rs` would open a block in a paragraph. In a
             // heading it ends with its line.
             view = view
-                .heading(4, unexplained(&file.path, found.item))
+                .heading(4, unexplained(&file.path, &found))
                 .body(changes(found.runs));
         }
     }

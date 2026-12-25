@@ -328,7 +328,7 @@ impl Shown {
         let mut unexplained = Vec::new();
         for file in &tour.not_explained.code {
             for found in changed.items(file) {
-                let text = present::unexplained(&file.path, found.item);
+                let text = present::unexplained(&file.path, &found);
                 let item = match found.item {
                     Some(item) => links.lines(text, &file.path, found.side, item.lines),
                     None => Link { text, href: None },

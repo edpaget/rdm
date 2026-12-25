@@ -13,7 +13,7 @@ use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
 use support::{
-    Answer, BASE, FORK, HEAD, NOT_UTF8, Tour, call_over, listed, page, python, store, words,
+    Answer, BASE, FORK, HEAD, NOT_UTF8, Tour, call_over, listed, page, plain, python, store, words,
 };
 
 /// `files` as [`Tour::new`] takes them.
@@ -475,6 +475,108 @@ fn a_citation_of_the_whole_file_names_the_item_of_each_change() {
     assert_eq!(unexplained(&output), [""; 0]);
 }
 
+/// What the text of `tour` and its page, without its tags, have in the list of
+/// the changed code no citation covers.
+fn uncovered(tour: &Tour) -> [String; 2] {
+    [text(&tour.show()), plain(&page(tour))].map(|shown| {
+        let (_, list) = shown
+            .split_once("Changed code no citation covers")
+            .unwrap_or_else(|| panic!("no list: {shown}"));
+        let (list, _) = list.split_once("Changed files not analysed").unwrap();
+        list.to_string()
+    })
+}
+
+/// Listed by item, each of them would repeat the path of the file.
+#[test]
+fn a_new_or_deleted_file_is_one_entry_with_all_its_lines() {
+    let functions = |names: &[&str]| -> String {
+        let one = |name: &&str| format!("// Says {name}.\nfn {name}() {{\n    1;\n}}\n");
+        names.iter().map(one).collect::<Vec<_>>().join("\nuse a;\n")
+    };
+    let (gone, new) = (
+        functions(&["a", "b", "c"]),
+        functions(&["d", "e", "f", "g"]),
+    );
+    // One that was there without a line is not new.
+    let filled = "fn h() {}\nfn i() {}\n";
+    let tour = Tour::new(
+        &[("gone.rs", &gone), ("filled.rs", "")],
+        &[("new.rs", &new), ("filled.rs", filled)],
+    );
+    let output = tour.show();
+    assert_eq!(
+        unexplained(&output),
+        [
+            "filled.rs h: +1-1",
+            "filled.rs i: +2-2",
+            "gone.rs gone.rs: -1-16",
+            "new.rs new.rs: +1-22",
+        ]
+    );
+    for (at, path, side, text) in [(1, "gone.rs", "base", &gone), (2, "new.rs", "head", &new)] {
+        assert_eq!(
+            output["not_explained"]["code"][at]["items"],
+            json!([{
+                "item": {
+                    "kind": "file", "name": path, "lines": { "start": 1, "end": count(text) }
+                },
+                "side": side,
+                "changes": [{
+                    "side": side, "start": 1, "end": count(text), "item": null,
+                    "text": text, "no_newline": false
+                }]
+            }])
+        );
+    }
+    for shown in uncovered(&tour) {
+        for (path, said, sign, text) in [
+            ("gone.rs", "a deleted file (1-16)", '-', &gone),
+            ("new.rs", "a new file (1-22)", '+', &new),
+        ] {
+            assert_eq!(shown.matches(path).count(), 1, "{path}: {shown}");
+            let (_, entry) = shown
+                .split_once(&format!("{path}: {said}\n"))
+                .unwrap_or_else(|| panic!("no {said}: {shown}"));
+            let lines = entry.lines().map(str::trim_start);
+            let lines = lines.skip_while(|line| line.is_empty());
+            let lines: Vec<&str> = lines.take(text.lines().count()).collect();
+            let all = (1..).zip(text.lines());
+            let all: Vec<String> = all
+                .map(|(number, line)| format!("{sign}{number}  {line}"))
+                .collect();
+            assert_eq!(lines, all);
+        }
+    }
+    let lines = format!("rdm:src/new.rs@{HEAD}#L1-L22");
+    let href = support::pages().source(support::PROJECT, &lines).unwrap();
+    let entry = format!("<h4><a href=\"{href}\">new.rs: a new file (1-22)</a></h4>");
+    assert!(page(&tour).contains(&entry), "{entry}: {}", page(&tour));
+}
+
+#[test]
+fn the_rest_of_a_new_file_with_a_citation_is_one_entry() {
+    let function = |name: &str| format!("fn {name}() {{\n    1;\n}}\n");
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(function);
+    let code = format!("{a}\n{b}\n// docs/landing.md#refuse\nfn cited() {{}}\n\n{c}\n{d}");
+    let landing = ("docs/landing.md", LANDING);
+    let tour = Tour::new(&[landing], &[landing, ("new.rs", &code)]);
+    let output = tour.show();
+    assert_eq!(
+        stops(&output),
+        [
+            "docs/landing.md#refuse unchanged",
+            "  function cited: +9-10"
+        ]
+    );
+    assert_eq!(unexplained(&output), ["new.rs new.rs: +1-8, +11-18"]);
+    for shown in uncovered(&tour) {
+        let said = "new.rs: a new file (1-18), but for what a citation explains\n";
+        assert!(shown.contains(said), "{said}: {shown}");
+        assert_eq!(shown.matches("new.rs").count(), 1, "{shown}");
+    }
+}
+
 #[test]
 fn a_section_changed_without_the_code_citing_it_is_listed_with_that_code() {
     let head = LANDING.replace("Stale ones.", "Late ones.");
@@ -671,7 +773,7 @@ fn a_change_of_a_file_not_analysed_is_listed_with_the_reason_and_no_text() {
             "other.md markdown: +1-1",
         ]
     );
-    assert_eq!(unexplained(&output), ["link.rs a: -1-1"]);
+    assert_eq!(unexplained(&output), ["link.rs link.rs: -1-1"]);
     let runs = &output["not_explained"]["not_analysed"][2]["changes"];
     assert_eq!(runs[0]["no_newline"], true);
     assert_eq!(
@@ -2108,8 +2210,8 @@ fn a_tour_that_reaches_its_limits_names_all_that_one_without_them_does() {
             let (was, is) = (seeded.file(text), seeded.file(text));
             let sides = (some(&mut seeded, was), some(&mut seeded, is));
             code.push((format!("b{n}.txt"), sides.0, sides.1));
-            let gone = "// docs/calm.md#gone\n".repeat(1 + n % 2);
-            let calm = format!("// docs/calm.md#calm\nfn a() {{}}\n{gone}");
+            let gone = "// docs/0-calm.md#gone\n".repeat(1 + n % 2);
+            let calm = format!("// docs/0-calm.md#calm\nfn a() {{}}\n{gone}");
             code.push((format!("c{n}.rs"), Some(calm.clone()), Some(calm)));
             code.push((format!("d{n}.png"), None, Some(format!("\0{n}"))));
             code.push((format!("e{n}.txt"), Some(format!("moved {n}")), None));
@@ -2134,12 +2236,13 @@ fn a_tour_that_reaches_its_limits_names_all_that_one_without_them_does() {
             })
             .collect();
         let tour = |directory: &str| {
+            // The first document, so that there is room for its citations.
             let calm = |text: &str| format!("# Calm\n{text}\n");
             let repo = Tour::new(
-                &[("docs/a.md", "# One\n"), ("docs/calm.md", &calm("a"))],
+                &[("docs/a.md", "# One\n"), ("docs/0-calm.md", &calm("a"))],
                 &[
                     ("docs/a.md", "# One\n# Two\n"),
-                    ("docs/calm.md", &calm("b")),
+                    ("docs/0-calm.md", &calm("b")),
                 ],
             )
             .repo;
@@ -2168,7 +2271,7 @@ fn a_tour_that_reaches_its_limits_names_all_that_one_without_them_does() {
         assert_eq!(Named::new(&shown, &long), Named::new(&whole, short));
         let calm = |tour: &TourJson| {
             let mut sections = tour.not_explained.sections.iter();
-            let calm = sections.find(|found| found.document == "docs/calm.md");
+            let calm = sections.find(|found| found.document == "docs/0-calm.md");
             let calm = calm.unwrap();
             let shown = u32::try_from(calm.citations.len()).unwrap();
             (shown + calm.more_citations, calm.more_citations > 0)

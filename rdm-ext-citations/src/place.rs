@@ -61,7 +61,8 @@ pub struct Run {
     /// Where they belong.
     pub home: Home,
     /// The innermost item around them on their own side, when nothing nearer
-    /// than the file explains them.
+    /// than the file explains them. `None` too for lines nothing explains in a
+    /// file only one side has.
     pub item: Option<usize>,
 }
 
@@ -116,6 +117,12 @@ pub fn place(changes: &Changes, base: &Analysis<'_>, head: &Analysis<'_>) -> Pla
         (Side::Base, Owners::new(base)),
         (Side::Head, Owners::new(head)),
     ];
+    // docs/tours.md#what-it-cannot-explain
+    // An added or deleted file is one entry there, not one for each item: its
+    // lines come without their items, so neighbouring ones are one run.
+    let whole = [base, head]
+        .iter()
+        .any(|side| matches!(side, Analysis::Absent));
     // How many changed lines each node holds outside the ones within it.
     let mut held = vec![0; code.nodes.len()];
     let mut runs: Vec<Run> = Vec::new();
@@ -141,6 +148,7 @@ pub fn place(changes: &Changes, base: &Analysis<'_>, head: &Analysis<'_>) -> Pla
                     }
                     Owners::None => (Home::Unexplained, None),
                 };
+                let item = item.filter(|_| !(whole && home == Home::Unexplained));
                 let number = line.saturating_add(1);
                 match runs.last_mut() {
                     Some(last)

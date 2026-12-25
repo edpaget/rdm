@@ -208,14 +208,17 @@ pub struct NotExplainedJson {
 pub struct UnexplainedJson {
     /// The file.
     pub path: String,
-    /// The changed lines, by the innermost item holding them.
+    /// The changed lines, by the innermost item holding them; those of an
+    /// added or deleted file as one.
     pub items: Vec<UnexplainedItemJson>,
 }
 
-/// The changed lines of one item no citation explains.
+/// The changed lines of one item, or of an added or deleted file, no citation
+/// explains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnexplainedItemJson {
-    /// The item; always serialized, `null` between items.
+    /// The item, or the file, of kind `file`, when only one side has it;
+    /// always serialized, `null` between items.
     pub item: Option<CoversJson>,
     /// The side it is on.
     pub side: Side,

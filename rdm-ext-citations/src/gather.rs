@@ -103,7 +103,7 @@ pub(crate) struct Shown {
     pub(crate) entries: Vec<usize>,
 }
 
-/// The changed lines of one item no citation explains.
+/// The changed lines of one item, or of a whole file, no citation explains.
 pub(crate) struct Unexplained {
     pub(crate) item: Option<CoversJson>,
     pub(crate) side: Side,
@@ -250,6 +250,22 @@ fn lines_of(outline: &Outline, covered: Covered) -> LineRange {
             end: outline.line_count(),
         },
         Covered::Item(item) => outline.items()[item].lines,
+    }
+}
+
+/// What `covered` is in `outline`, that of the file at `path`.
+fn covers(outline: &Outline, covered: Covered, path: &str) -> CoversJson {
+    let (kind, name) = match covered {
+        Covered::File => ("file", path),
+        Covered::Item(item) => {
+            let item = &outline.items()[item];
+            (item.kind.as_str(), item.name.as_str())
+        }
+    };
+    CoversJson {
+        kind: kind.to_string(),
+        name: name.to_string(),
+        lines: lines_of(outline, covered),
     }
 }
 
@@ -519,13 +535,6 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             let Some(outline) = outline(found.side) else {
                 continue;
             };
-            let (kind, name) = match found.covers {
-                Covered::File => ("file", file.path),
-                Covered::Item(item) => {
-                    let item = &outline.items()[item];
-                    (item.kind.as_str(), item.name.as_str())
-                }
-            };
             entries.insert((found.side, found.covers), part.entries.len());
             part.entries.push(Entry {
                 file: at,
@@ -535,11 +544,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
                     Side::Base => not_at_head,
                 },
                 covered: found.covers,
-                covers: CoversJson {
-                    kind: kind.to_string(),
-                    name: name.to_string(),
-                    lines: lines_of(outline, found.covers),
-                },
+                covers: covers(outline, found.covers, file.path),
                 runs: Vec::new(),
                 narrower: found.narrower,
                 cited: BTreeMap::new(),
@@ -561,6 +566,12 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             }
         }
 
+        // docs/tours.md#what-it-cannot-explain
+        // A file only one side has is one entry there, named as the file. Its
+        // lines come from `place` without their items, so they are one group.
+        let whole = [&base_read, &head_read]
+            .iter()
+            .any(|read| matches!(read, Read::Absent));
         let mut items: HashMap<(Side, Option<usize>), usize> = HashMap::new();
         let mut names: HashMap<(Side, usize), Rc<str>> = HashMap::new();
         let document: Rc<str> = file.path.into();
@@ -607,11 +618,16 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
                 Home::Unexplained => {
                     let group = *items.entry((side, item)).or_insert_with(|| {
                         part.unexplained.push(Unexplained {
-                            item: item_there.map(|item| CoversJson {
-                                kind: item.kind.clone(),
-                                name: shortened(&item.name),
-                                lines: item.lines,
-                            }),
+                            item: if whole {
+                                outline(side)
+                                    .map(|outline| covers(outline, Covered::File, file.path))
+                            } else {
+                                item_there.map(|item| CoversJson {
+                                    kind: item.kind.clone(),
+                                    name: shortened(&item.name),
+                                    lines: item.lines,
+                                })
+                            },
                             side,
                             runs: Vec::new(),
                         });
