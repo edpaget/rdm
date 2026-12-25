@@ -30,15 +30,19 @@
 //!   decides by a fixed rule whether the candidate is adopted ([`holdout`]).
 //! - [`fit`] fits a small monotonic [`formula`] that turns a scorer model's
 //!   scores of an item into its difficulty. [`scorer`] says what the model is
-//!   asked, and [`local_scorer`] asks one on this machine.
+//!   asked, [`local_scorer`] asks one on this machine, and [`forms`] chooses
+//!   the form of the request: [`generate`] or [`decide`].
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
 
 pub mod corpus;
+pub mod decide;
 pub mod dispatch_index;
 pub mod fit;
+pub mod forms;
 pub mod formula;
+pub mod generate;
 pub mod holdout;
 pub mod local_scorer;
 pub mod miner;

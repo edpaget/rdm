@@ -1,8 +1,9 @@
 //! A stand-in for Ollama, for tests: a server on this machine that answers
-//! `POST /api/show`, `GET /api/tags`, `GET /api/ps` and `POST /api/generate`,
-//! and keeps every request it got.
+//! `POST /api/show`, `GET /api/tags`, `GET /api/ps`, `POST /api/generate` and
+//! `POST /v1/systemone`, and keeps every request it got.
 //!
-//! What it answers to a prompt is a function of the prompt, given by the test.
+//! What it answers to a text is a function of the text, given by the test. The
+//! text is a general model's prompt, or what a decision model is asked about.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -23,6 +24,8 @@ pub struct FakeModel {
     pub size: u64,
     /// What it can do; one with `thinking` can be told not to.
     pub capabilities: Vec<String>,
+    /// What it runs on.
+    pub runner: String,
     /// The host `/api/show` says it runs on, if that is another.
     pub remote_in_show: Option<String>,
     /// The same in `/api/tags`.
@@ -32,7 +35,7 @@ pub struct FakeModel {
 }
 
 impl FakeModel {
-    /// A model that runs on this machine.
+    /// A general model that runs on this machine.
     #[must_use]
     pub fn local(name: &str) -> Self {
         Self {
@@ -40,23 +43,40 @@ impl FakeModel {
             digest: format!("digest-of-{name}"),
             size: 5_000_000_000,
             capabilities: vec!["completion".to_owned()],
+            runner: "llamacpp".to_owned(),
             remote_in_show: None,
             remote_in_tags: None,
             other_loaded: None,
         }
     }
+
+    /// A decision model that runs on this machine.
+    #[must_use]
+    pub fn decides(name: &str) -> Self {
+        Self {
+            capabilities: vec!["decision".to_owned()],
+            ..Self::local(name)
+        }
+    }
+
+    /// Whether it answers `/v1/systemone`, and not `/api/generate`.
+    #[must_use]
+    pub fn is_decision(&self) -> bool {
+        self.capabilities.iter().any(|c| c == "decision")
+    }
 }
 
-/// The answer to a prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The answer to a text.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
-    /// These five scores, in the order in which the prompt asks for them.
-    Scores([u8; 5]),
-    /// This text from the model.
+    /// These five scores from 1 to 5, in the order in which they are asked
+    /// for. A decision model's levels count from 0, so it answers one less.
+    Scores([f64; 5]),
+    /// This text from a general model.
     Text(String),
-    /// These scores, from a model that runs on this host.
-    Remote(String, [u8; 5]),
-    /// The refusal of a prompt that is too long.
+    /// These scores, from a general model that runs on this host.
+    Remote(String, [f64; 5]),
+    /// The refusal of a text with more tokens than the context.
     TooLong,
     /// This status, with a reason.
     Status(u16, String),
@@ -76,10 +96,12 @@ pub struct Request {
 }
 
 impl Request {
-    /// The prompt it holds; `None` when it has none, or an empty one.
+    /// The text it holds, in `prompt` or in `state`; `None` when it has none,
+    /// or an empty one.
     #[must_use]
-    pub fn prompt(&self) -> Option<&str> {
-        self.body["prompt"].as_str().filter(|p| !p.is_empty())
+    pub fn text(&self) -> Option<&str> {
+        let held = |field: &str| self.body[field].as_str().filter(|t| !t.is_empty());
+        held("prompt").or_else(|| held("state"))
     }
 
     /// Whether it asks to take the model out of memory.
@@ -113,7 +135,7 @@ impl std::fmt::Debug for FakeScorer {
 }
 
 impl FakeScorer {
-    /// Starts a server that has `model` and answers each prompt by `answer`.
+    /// Starts a server that has `model` and answers each text by `answer`.
     ///
     /// # Panics
     ///
@@ -162,12 +184,12 @@ impl FakeScorer {
         self.state.recorded().iter().filter(of).cloned().collect()
     }
 
-    /// The prompts so far.
+    /// The texts so far, of either form.
     #[must_use]
-    pub fn prompts(&self) -> Vec<String> {
+    pub fn texts(&self) -> Vec<String> {
         let requests = self.requests();
-        let prompts = requests.iter().filter_map(Request::prompt);
-        prompts.map(str::to_owned).collect()
+        let texts = requests.iter().filter_map(Request::text);
+        texts.map(str::to_owned).collect()
     }
 
     /// Whether the model is in memory.
@@ -234,13 +256,15 @@ impl State {
     /// The status, where a redirect leads, and the body; `None` to hang up.
     fn answer(&self, request: &Request) -> Option<(u16, Option<String>, Value)> {
         let model = &self.model;
-        let ours = request.body["model"] == *model.name;
-        let missing = json!({"error": format!("model '{}' not found", request.body["model"].as_str().unwrap_or_default())});
+        let asked = request.body["model"].as_str().unwrap_or_default();
+        // A name without a tag means the tag `latest`.
+        let ours = model.name == asked || model.name == format!("{asked}:latest");
+        let missing = json!({"error": format!("model '{asked}' not found")});
         Some(match request.path.as_str() {
             "/api/show" if ours => {
                 let mut shown = json!({
                     "capabilities": model.capabilities,
-                    "details": {"quantization_level": "Q4_K_M"},
+                    "details": {"quantization_level": "Q4_K_M", "runner": model.runner},
                 });
                 if let Some(host) = &model.remote_in_show {
                     shown["remote_host"] = json!(host);
@@ -267,42 +291,49 @@ impl State {
                     .collect();
                 (200, None, json!({"models": models}))
             }
-            "/api/generate" if ours => match request.prompt() {
+            "/v1/systemone" if ours && !model.is_decision() => (
+                400,
+                None,
+                json!({"error": format!("model {:?} is not a llama.cpp decision model", model.name)}),
+            ),
+            "/api/generate" | "/v1/systemone" if ours => match request.text() {
                 None => {
                     self.loaded.store(!request.unloads(), Ordering::SeqCst);
                     (200, None, json!({"response": "", "done": true}))
                 }
-                Some(prompt) => {
+                Some(text) => {
                     self.loaded.store(true, Ordering::SeqCst);
-                    self.reply(prompt)?
+                    self.reply(text, request.path == "/v1/systemone")?
                 }
             },
             _ => (404, None, missing),
         })
     }
 
-    fn reply(&self, prompt: &str) -> Option<(u16, Option<String>, Value)> {
-        let said = |text: String| {
+    fn reply(&self, text: &str, decides: bool) -> Option<(u16, Option<String>, Value)> {
+        let said = |answer: String| {
             json!({
-                "response": text,
+                "response": answer,
                 "done": true,
-                "prompt_eval_count": prompt.len() / 4,
+                "prompt_eval_count": text.len() / 4,
                 "eval_count": 45,
             })
         };
-        let of = |[ambiguity, subtlety, verification, coupling, size]: [u8; 5]| {
-            said(
-                json!({
-                    "ambiguity": ambiguity,
-                    "subtlety": subtlety,
-                    "verification": verification,
-                    "coupling": coupling,
-                    "size": size,
-                })
-                .to_string(),
-            )
+        let of = |scores: [f64; 5]| {
+            let names = ["ambiguity", "subtlety", "verification", "coupling", "size"];
+            let by_name = |value: &dyn Fn(f64) -> Value| -> Value {
+                let fields = names.into_iter().zip(scores);
+                Value::Object(fields.map(|(n, s)| (n.to_owned(), value(s))).collect())
+            };
+            if decides {
+                return json!({
+                    "answers": by_name(&|s| json!({"type": "score", "score": s - 1.0})),
+                    "usage": {"input_tokens": text.len() / 4, "output_tokens": 0},
+                });
+            }
+            said(by_name(&|s| json!(s)).to_string())
         };
-        Some(match (self.answer)(prompt) {
+        Some(match (self.answer)(text) {
             Reply::Scores(scores) => (200, None, of(scores)),
             Reply::Text(text) => (200, None, said(text)),
             Reply::Remote(host, scores) => {

@@ -35,42 +35,71 @@ pub fn round6(x: f64) -> f64 {
     (x * 1e6).round() / 1e6 + 0.0
 }
 
-/// One answer of a scorer: a whole number from 1 to 5.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "f64", into = "u8")]
-pub struct Score(u8);
+/// One answer of a scorer: a number from 1 to 5, in thousandths.
+///
+/// Some models give whole numbers and others the mean of what they hold
+/// possible. A fixed point keeps both exact: equal scores compare as equal, and
+/// are written the same way every time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct Score(u16);
 
 impl Score {
-    /// Every score, lowest first.
-    pub const ALL: [Self; 5] = [Self(1), Self(2), Self(3), Self(4), Self(5)];
+    /// The whole scores, lowest first.
+    pub const WHOLE: [Self; 5] = [Self(1000), Self(2000), Self(3000), Self(4000), Self(5000)];
 
     /// The number.
     #[must_use]
-    pub fn get(self) -> u8 {
-        self.0
+    pub fn get(self) -> f64 {
+        f64::from(self.0) / 1000.0
+    }
+
+    /// Whether it is a whole number.
+    #[must_use]
+    pub fn is_whole(self) -> bool {
+        self.0.is_multiple_of(1000)
+    }
+
+    /// The nearest whole number, halves up.
+    #[must_use]
+    pub fn nearest(self) -> u8 {
+        // At most 5.
+        ((self.0 + 500) / 1000) as u8
     }
 
     /// The score as the formula reads it: from -1 to 1, with 0 in the middle.
     #[must_use]
     pub fn centred(self) -> f64 {
-        (f64::from(self.0) - 3.0) / 2.0
+        (f64::from(self.0) - 3000.0) / 2000.0
     }
 }
 
-impl From<Score> for u8 {
-    fn from(score: Score) -> Self {
-        score.0
+impl Serialize for Score {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.is_whole() {
+            serializer.serialize_u8(self.nearest())
+        } else {
+            serializer.serialize_f64(self.get())
+        }
     }
 }
 
 impl TryFrom<f64> for Score {
     type Error = NoScore;
 
+    /// Rounds to thousandths. What is out of range then is no score.
     fn try_from(given: f64) -> Result<Self, NoScore> {
-        Self::ALL
-            .into_iter()
-            .find(|s| f64::from(s.0) == given)
-            .ok_or(NoScore(given))
+        let thousandths = (given * 1000.0).round();
+        if (1000.0..=5000.0).contains(&thousandths) {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a whole number from 1000 to 5000"
+            )]
+            Ok(Self(thousandths as u16))
+        } else {
+            Err(NoScore(given))
+        }
     }
 }
 
@@ -80,7 +109,7 @@ pub struct NoScore(pub f64);
 
 impl fmt::Display for NoScore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not a whole number from 1 to 5", self.0)
+        write!(f, "{} is not a number from 1 to 5", self.0)
     }
 }
 
@@ -455,8 +484,22 @@ pub(crate) mod tests {
         verification: -0.75,
     };
 
+    /// The five scores in tenths, in the order of [`Scores::NAMES`].
+    pub(crate) fn tenths(of: [u8; 5]) -> Scores {
+        let [ambiguity, subtlety, verification, coupling, size] =
+            of.map(|n| Score::try_from(f64::from(n) / 10.0).expect("a score"));
+        Scores {
+            ambiguity,
+            subtlety,
+            verification,
+            coupling,
+            size,
+        }
+    }
+
+    /// Every mix of four scores, in tenths: the whole ones and those halfway.
     fn every_demand() -> impl Iterator<Item = [u8; 4]> {
-        (0..625u32).map(|n| [n, n / 5, n / 25, n / 125].map(|d| (d % 5) as u8 + 1))
+        (0..6561u32).map(|n| [n, n / 9, n / 81, n / 729].map(|d| (d % 9) as u8 * 5 + 10))
     }
 
     #[test]
@@ -474,8 +517,8 @@ pub(crate) mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for f in [planning, implementation] {
             for [a, s, v, c] in every_demand() {
-                let rated = [1, 2, 3, 4, 5].map(|size| {
-                    let scores = scores([a, s, v, c, size]);
+                let rated = [10, 17, 20, 25, 30, 40, 44, 50].map(|size| {
+                    let scores = tenths([a, s, v, c, size]);
                     (f.level(&scores), f.difficulty(&scores).to_bits())
                 });
                 assert!(rated.iter().all(|r| *r == rated[0]), "{a} {s} {v} {c}");
@@ -490,15 +533,15 @@ pub(crate) mod tests {
         let f = formula(WEIGHTS, Some([-0.8, -0.2, 0.4]));
         for at in every_demand() {
             let level = |[a, s, v, c]: [u8; 4]| {
-                let scores = scores([a, s, v, c, 3]);
+                let scores = tenths([a, s, v, c, 30]);
                 (f.difficulty(&scores), f.level(&scores))
             };
             for (i, stronger) in [(0, true), (1, true), (2, false), (3, true)] {
-                if at[i] == 5 {
+                if at[i] == 50 {
                     continue;
                 }
                 let mut next = at;
-                next[i] += 1;
+                next[i] += 5;
                 let (low, high) = if stronger { (at, next) } else { (next, at) };
                 assert!(level(low).0 < level(high).0, "{at:?} {i}");
                 assert!(level(low).1 <= level(high).1, "{at:?} {i}");
@@ -507,7 +550,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_whole_numbers_from_1_to_5_are_scores() {
+    fn only_numbers_from_1_to_5_are_scores() {
         let read = |n: &str| {
             let json = format!(
                 r#"{{"ambiguity":{n},"subtlety":2,"verification":3,"coupling":4,"size":5}}"#
@@ -516,9 +559,9 @@ pub(crate) mod tests {
         };
         assert_eq!(read("1"), Ok(scores([1, 2, 3, 4, 5])));
         assert_eq!(read("4.0"), Ok(scores([4, 2, 3, 4, 5])));
-        for n in ["0", "6", "2.5", "-1"] {
+        for n in ["0", "6", "0.999", "5.001", "-1", "1e9"] {
             let e = read(n).expect_err(n);
-            assert!(e.contains("not a whole number from 1 to 5"), "{e}");
+            assert!(e.contains("not a number from 1 to 5"), "{e}");
         }
         for n in ["null", "\"3\"", "[3]"] {
             assert!(read(n).is_err(), "{n}");
@@ -526,6 +569,29 @@ pub(crate) mod tests {
         let missing = r#"{"ambiguity":1,"subtlety":2,"verification":3,"coupling":4}"#;
         let e = serde_json::from_str::<Scores>(missing).expect_err("no size");
         assert!(e.to_string().contains("missing field `size`"), "{e}");
+    }
+
+    #[test]
+    fn a_score_is_kept_in_thousandths_and_a_whole_one_is_written_as_one() {
+        let score = |x: f64| Score::try_from(x).expect("a score");
+        for (given, written, nearest) in [
+            (3.0, "3", 3),
+            (2.499_4, "2.499", 2),
+            (2.499_6, "2.5", 3),
+            (1.663_637_225_951_840_2, "1.664", 2),
+            // A mean of whole numbers may miss the ends by a rounding error.
+            (5.000_000_000_1, "5", 5),
+        ] {
+            let json = serde_json::to_string(&score(given)).expect("json");
+            assert_eq!(json, written);
+            assert_eq!(
+                serde_json::from_str::<Score>(&json).ok(),
+                Some(score(given))
+            );
+            assert_eq!(score(given).nearest(), nearest, "{given}");
+        }
+        assert_eq!(score(1.5).centred(), -0.75);
+        assert!(score(4.0).is_whole() && !score(4.001).is_whole());
     }
 
     /// How many of `values` get each level, lowest first.
@@ -576,7 +642,7 @@ pub(crate) mod tests {
         assert_eq!(Cuts::of(&[]), None);
         let f = formula(Weights::default(), None);
         for [a, s, v, c] in every_demand() {
-            assert_eq!(f.level(&scores([a, s, v, c, 5])), Difficulty::Moderate);
+            assert_eq!(f.level(&tenths([a, s, v, c, 50])), Difficulty::Moderate);
         }
     }
 

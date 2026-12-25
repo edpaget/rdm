@@ -7,33 +7,111 @@
 //! such a one, before any text is sent. A server that forwarded text and did
 //! not say so would go unnoticed.
 //!
-//! The API is Ollama's own: `POST /api/show`, `GET /api/tags`, `GET /api/ps`
-//! and `POST /api/generate`.
+//! Models are asked in different ways. What differs is a [`RequestForm`], and
+//! nothing here knows which there are.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
 use rdm_server::loopback::{self, InvalidAddress};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, StatusCode, Url, header};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
 
 use super::formula::{ScorerId, Scores};
-use super::scorer::{Input, MAX_INPUT_CHARS, prompt_hashes, read_answer, sha256};
+use super::scorer::{Input, limits, sha256};
 
 /// How long one request may take, loading the model included.
 pub const TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The context a model runs with, in tokens. It has room for
-/// [`MAX_INPUT_CHARS`] of ordinary English, and more would cost memory.
-const NUM_CTX: u32 = 16_384;
+/// How a kind of model is asked.
+pub trait RequestForm: fmt::Debug + Send + Sync {
+    /// The path of the request, without a slash before it.
+    fn path(&self) -> &'static str;
 
-/// The longest answer, in tokens. Five scores take about 45. A model that
-/// falls into printing blanks, which JSON allows, is stopped here.
-const NUM_PREDICT: u32 = 256;
+    /// Everything that is asked about `input`, with at most `limit` characters
+    /// of it. Its hash is the prompt's.
+    fn prompt(&self, input: &Input<'_>, limit: usize) -> String;
 
-const SEED: u64 = 1;
+    /// The request's body, with a [`prompt`](Self::prompt).
+    fn body(&self, model: &str, prompt: &str) -> String;
+
+    /// What the body says beside the model and the prompt, as a text that is
+    /// the same whenever that is.
+    fn settings(&self) -> String;
+
+    /// The context it asks for, in tokens; `None` when that is not up to the
+    /// request.
+    fn num_ctx(&self) -> Option<u32>;
+
+    /// The seed it asks for; `None` when that is not up to the request.
+    fn seed(&self) -> Option<u64>;
+
+    /// Whether this refusal says that the text is too long.
+    fn too_long(&self, status: u16, message: &str) -> bool;
+
+    /// Reads the body of an answer of status `200`.
+    ///
+    /// # Errors
+    ///
+    /// When it does not hold the scores, or comes from a remote model.
+    fn read(&self, answer: &[u8]) -> Result<Answer, NoAnswer>;
+
+    /// Whether a model on this `runner` has to be unloaded after every answer.
+    fn unload_after_answer(&self, runner: &str) -> bool;
+
+    /// The hash of the prompt of each target without an item in it, by the
+    /// target's name.
+    fn prompt_hashes(&self) -> BTreeMap<String, String> {
+        let hash = |input: Input<'_>| {
+            let prompt = self.prompt(&input, usize::MAX);
+            (input.target().to_owned(), sha256(&prompt))
+        };
+        Input::empty().map(hash).into()
+    }
+
+    /// The hash of everything beside the prompt that settles the answers of
+    /// `model`, whose weights have this `digest`, to inputs of at most
+    /// `max_input_chars`.
+    fn definition_sha256(&self, model: &str, digest: &str, max_input_chars: usize) -> String {
+        let path = self.path();
+        let settings = self.settings();
+        sha256(&format!(
+            "{path}\0{model}\0{digest}\0{max_input_chars}\0{settings}"
+        ))
+    }
+}
+
+/// What a model answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// The scores.
+    pub scores: Scores,
+    /// The tokens it read.
+    pub input_tokens: u64,
+    /// The tokens it wrote.
+    pub output_tokens: u64,
+}
+
+/// Why an answer holds no scores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// It says that a remote model gave it.
+    Remote,
+    /// It is not what the server sends.
+    NotUnderstood,
+    /// A score is missing or out of range.
+    NoScores(String),
+}
+
+/// Whether `message` is what llama.cpp says of a prompt that does not fit:
+/// `request (28030 tokens) exceeds the available context size (16384 tokens)`.
+#[must_use]
+pub fn exceeds_the_context(message: &str) -> bool {
+    message.contains("exceeds") && message.contains("context")
+}
 
 /// Why a scorer cannot be used, or gave no scores.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,97 +224,6 @@ impl ScorerAddress {
     }
 }
 
-/// A number from 1 to 5, in the schema of an answer.
-#[derive(Serialize)]
-struct ScoreSchema {
-    r#type: &'static str,
-    r#enum: [u8; 5],
-}
-
-const SCORE: ScoreSchema = ScoreSchema {
-    r#type: "integer",
-    r#enum: [1, 2, 3, 4, 5],
-};
-
-/// The schema of an answer. The model writes the fields in the order in which
-/// they stand here, which is that of the prompt; a JSON map would sort them.
-#[derive(Serialize)]
-struct AnswerSchema {
-    r#type: &'static str,
-    properties: AnswerProperties,
-    required: [&'static str; 5],
-}
-
-#[derive(Serialize)]
-struct AnswerProperties {
-    ambiguity: ScoreSchema,
-    subtlety: ScoreSchema,
-    verification: ScoreSchema,
-    coupling: ScoreSchema,
-    size: ScoreSchema,
-}
-
-const ANSWER: AnswerSchema = AnswerSchema {
-    r#type: "object",
-    properties: AnswerProperties {
-        ambiguity: SCORE,
-        subtlety: SCORE,
-        verification: SCORE,
-        coupling: SCORE,
-        size: SCORE,
-    },
-    required: Scores::NAMES,
-};
-
-#[derive(Serialize)]
-struct Options {
-    num_ctx: u32,
-    num_predict: u32,
-    seed: u64,
-    temperature: u8,
-}
-
-const OPTIONS: Options = Options {
-    num_ctx: NUM_CTX,
-    num_predict: NUM_PREDICT,
-    seed: SEED,
-    temperature: 0,
-};
-
-/// What a request says beside the model and the prompt.
-#[derive(Serialize)]
-struct Settings {
-    format: AnswerSchema,
-    options: Options,
-    stream: bool,
-    /// Left out for a model that cannot think, which would refuse it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    think: Option<bool>,
-    /// A prompt that is too long is refused. By default the server cuts it
-    /// without a word.
-    truncate: bool,
-}
-
-impl Settings {
-    fn of(can_think: bool) -> Self {
-        Self {
-            format: ANSWER,
-            options: OPTIONS,
-            stream: false,
-            think: can_think.then_some(false),
-            truncate: false,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct Generate<'a> {
-    model: &'a str,
-    prompt: &'a str,
-    #[serde(flatten)]
-    settings: Settings,
-}
-
 /// The fields by which Ollama says that a model runs elsewhere.
 #[derive(Deserialize)]
 struct Remote {
@@ -271,6 +258,8 @@ struct Shown {
 struct Details {
     #[serde(default)]
     quantization_level: String,
+    #[serde(default)]
+    runner: String,
 }
 
 #[derive(Deserialize)]
@@ -300,45 +289,31 @@ pub struct Loaded {
     pub size: u64,
 }
 
-#[derive(Deserialize)]
-struct Generated {
-    response: String,
-    #[serde(flatten)]
-    remote: Remote,
-    #[serde(default)]
-    prompt_eval_count: u64,
-    #[serde(default)]
-    eval_count: u64,
-}
-
 /// What a scorer said of one text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scored {
-    /// The scores.
-    pub scores: Scores,
-    /// The limit of the prompt that the server took, in characters of input.
+    /// The scores and the tokens.
+    pub answer: Answer,
+    /// The limit at which the server took the text, in characters.
     pub max_input_chars: usize,
     /// How long it took, requests refused for their length included.
     pub seconds: f64,
-    /// The tokens of the prompt.
-    pub input_tokens: u64,
-    /// The tokens of the answer.
-    pub output_tokens: u64,
 }
 
-/// A model on this machine that gives scores.
+/// A model that a server on this machine has.
 #[derive(Debug)]
-pub struct LocalScorer {
+pub struct LocalModel {
     address: ScorerAddress,
     digest: String,
     quantization: String,
-    can_think: bool,
+    runner: String,
+    capabilities: Vec<String>,
     timeout: Duration,
     client: Client,
     runtime: Runtime,
 }
 
-impl LocalScorer {
+impl LocalModel {
     /// Asks the server at `address` about its model, and sends no text. Each
     /// request may take `timeout`.
     ///
@@ -362,131 +337,64 @@ impl LocalScorer {
             .enable_all()
             .build()
             .map_err(|_| ScorerError::NoClient)?;
-        let mut scorer = Self {
+        let mut found = Self {
             address,
             digest: String::new(),
             quantization: String::new(),
-            can_think: false,
+            runner: String::new(),
+            capabilities: Vec::new(),
             timeout,
             client,
             runtime,
         };
-        let model = scorer.address.model.clone();
+        let model = found.address.model.clone();
         let not_there = |e| match e {
             ScorerError::Refused(404, _) => ScorerError::NotInstalled(model.clone()),
             e => e,
         };
-        let shown: Shown = scorer
+        let shown: Shown = found
             .post("api/show", &serde_json::json!({ "model": model }))
             .map_err(not_there)?;
         shown.remote.check(&model)?;
-        let tags: Tags = scorer.get("api/tags")?;
-        // A name without a tag means the tag `latest`.
-        let latest = format!("{model}:latest");
+        let tags: Tags = found.get("api/tags")?;
         let tag = tags
             .models
             .into_iter()
-            .find(|t| t.name.eq_ignore_ascii_case(&model) || t.name.eq_ignore_ascii_case(&latest))
+            .find(|t| found.is_name(&t.name))
             .ok_or_else(|| ScorerError::NotInstalled(model.clone()))?;
         tag.remote.check(&model)?;
-        scorer.digest = tag.digest;
-        scorer.quantization = shown.details.quantization_level;
-        scorer.can_think = shown.capabilities.iter().any(|c| c == "thinking");
-        Ok(scorer)
+        found.digest = tag.digest;
+        found.quantization = shown.details.quantization_level;
+        found.runner = shown.details.runner;
+        found.capabilities = shown.capabilities;
+        Ok(found)
     }
 
-    /// The model's name, as it was given.
+    /// Its name, as it was given.
     #[must_use]
-    pub fn model(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.address.model
     }
 
-    /// The precision of the model's weights, such as `Q4_K_M`; empty when the
-    /// server does not say.
+    /// Whether `name` is the server's name for it. One without a tag means the
+    /// tag `latest`.
+    #[must_use]
+    pub fn is_name(&self, name: &str) -> bool {
+        let latest = format!("{}:latest", self.name());
+        name.eq_ignore_ascii_case(self.name()) || name.eq_ignore_ascii_case(&latest)
+    }
+
+    /// What it can do, as the server lists it.
+    #[must_use]
+    pub fn capabilities(&self) -> &[String] {
+        &self.capabilities
+    }
+
+    /// The precision of its weights, such as `Q4_K_M`; empty when the server
+    /// does not say.
     #[must_use]
     pub fn quantization(&self) -> &str {
         &self.quantization
-    }
-
-    /// Who it is, for a coefficients file.
-    #[must_use]
-    pub fn id(&self) -> ScorerId {
-        #[derive(Serialize)]
-        struct Definition<'a> {
-            digest: &'a str,
-            max_input_chars: usize,
-            model: &'a str,
-            #[serde(flatten)]
-            settings: Settings,
-        }
-        let definition = serde_json::to_string(&Definition {
-            digest: &self.digest,
-            max_input_chars: MAX_INPUT_CHARS,
-            model: self.model(),
-            settings: Settings::of(self.can_think),
-        })
-        .expect("strings, numbers and lists of them always have a JSON form");
-        ScorerId {
-            definition_sha256: sha256(&definition),
-            digest: Some(self.digest.clone()),
-            max_input_chars: MAX_INPUT_CHARS,
-            model: self.model().to_owned(),
-            num_ctx: Some(NUM_CTX),
-            prompt_sha256: prompt_hashes(),
-            seed: Some(SEED),
-        }
-    }
-
-    /// The scores of `input`. When the server refuses the prompt for its
-    /// length, it is asked again with less of the text.
-    ///
-    /// # Errors
-    ///
-    /// [`ScorerError::TooLong`] when the shortest prompt is refused too,
-    /// [`ScorerError::NoScores`] when the answer is not the five numbers,
-    /// [`ScorerError::Remote`] when the server says that a remote model gave
-    /// it, and otherwise as for [`connect`](Self::connect).
-    pub fn score(&self, input: &Input<'_>) -> Result<Scored, ScorerError> {
-        let started = Instant::now();
-        let mut refused = None;
-        for limit in Input::limits() {
-            let prompt = input.prompt(limit).text;
-            // Less of a text that is shorter anyway is the same prompt.
-            if refused.as_ref() == Some(&prompt) {
-                continue;
-            }
-            match self.generate(&prompt) {
-                Err(ScorerError::TooLong) => refused = Some(prompt),
-                Err(e) => return Err(e),
-                Ok(answer) => {
-                    return Ok(Scored {
-                        scores: read_answer(&answer.response).map_err(ScorerError::NoScores)?,
-                        max_input_chars: limit,
-                        seconds: started.elapsed().as_secs_f64(),
-                        input_tokens: answer.prompt_eval_count,
-                        output_tokens: answer.eval_count,
-                    });
-                }
-            }
-        }
-        Err(ScorerError::TooLong)
-    }
-
-    fn generate(&self, prompt: &str) -> Result<Generated, ScorerError> {
-        let asked = Generate {
-            model: self.model(),
-            prompt,
-            settings: Settings::of(self.can_think),
-        };
-        let answer: Generated = self.post("api/generate", &asked).map_err(|e| match e {
-            // `request (28030 tokens) exceeds the available context size …`.
-            ScorerError::Refused(400, m) if m.contains("exceeds") && m.contains("context") => {
-                ScorerError::TooLong
-            }
-            e => e,
-        })?;
-        answer.remote.check(self.model())?;
-        Ok(answer)
     }
 
     /// The models that the server holds in memory.
@@ -498,27 +406,48 @@ impl LocalScorer {
         self.get::<Running>("api/ps").map(|r| r.models)
     }
 
-    /// Takes the model out of memory.
+    /// Takes it out of memory. Every kind of model is unloaded this way.
     ///
     /// # Errors
     ///
     /// When the server cannot be asked, as for [`connect`](Self::connect).
     pub fn unload(&self) -> Result<(), ScorerError> {
-        let unload = serde_json::json!({ "model": self.model(), "prompt": "", "keep_alive": 0 });
+        let unload = serde_json::json!({ "model": self.name(), "prompt": "", "keep_alive": 0 });
         self.post::<serde_json::Value>("api/generate", &unload)
             .map(|_| ())
     }
 
+    /// It as a scorer that is asked in this `form`, and shown at most
+    /// `max_input_chars` characters of a text.
+    #[must_use]
+    pub fn scorer(self, form: Box<dyn RequestForm>, max_input_chars: usize) -> LocalScorer {
+        LocalScorer {
+            model: self,
+            form,
+            max_input_chars,
+        }
+    }
+
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ScorerError> {
-        self.ask(self.client.get(self.url(path)))
+        read(&self.ask(self.client.get(self.url(path)))?)
     }
 
     fn post<T: DeserializeOwned>(
         &self,
         path: &str,
-        body: &impl Serialize,
+        body: &serde_json::Value,
     ) -> Result<T, ScorerError> {
-        self.ask(self.client.post(self.url(path)).json(body))
+        read(&self.send(path, body.to_string())?)
+    }
+
+    /// Posts a JSON `body`, and gives the body of the answer.
+    fn send(&self, path: &str, body: String) -> Result<Vec<u8>, ScorerError> {
+        let request = self.client.post(self.url(path));
+        self.ask(
+            request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body),
+        )
     }
 
     fn url(&self, path: &str) -> Url {
@@ -527,7 +456,7 @@ impl LocalScorer {
         url
     }
 
-    fn ask<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, ScorerError> {
+    fn ask(&self, request: reqwest::RequestBuilder) -> Result<Vec<u8>, ScorerError> {
         let failed = |e: reqwest::Error| {
             if e.is_timeout() {
                 ScorerError::TimedOut(self.timeout)
@@ -549,27 +478,143 @@ impl LocalScorer {
                 .map_or_else(|_| "it gave no reason".to_owned(), |f| f.error);
             return Err(ScorerError::Refused(status.as_u16(), said));
         }
-        serde_json::from_slice(&body).map_err(|_| ScorerError::NotUnderstood)
+        Ok(body.into())
+    }
+}
+
+fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, ScorerError> {
+    serde_json::from_slice(body).map_err(|_| ScorerError::NotUnderstood)
+}
+
+/// A model on this machine that gives scores.
+#[derive(Debug)]
+pub struct LocalScorer {
+    model: LocalModel,
+    form: Box<dyn RequestForm>,
+    max_input_chars: usize,
+}
+
+impl LocalScorer {
+    /// The model.
+    #[must_use]
+    pub fn model(&self) -> &LocalModel {
+        &self.model
+    }
+
+    /// The form it is asked in.
+    #[must_use]
+    pub fn form(&self) -> &dyn RequestForm {
+        &*self.form
+    }
+
+    /// Who it is, for a coefficients file.
+    #[must_use]
+    pub fn id(&self) -> ScorerId {
+        let (name, digest) = (self.model.name(), &self.model.digest);
+        ScorerId {
+            definition_sha256: self
+                .form
+                .definition_sha256(name, digest, self.max_input_chars),
+            digest: Some(digest.clone()),
+            max_input_chars: self.max_input_chars,
+            model: name.to_owned(),
+            num_ctx: self.form.num_ctx(),
+            prompt_sha256: self.form.prompt_hashes(),
+            seed: self.form.seed(),
+        }
+    }
+
+    /// The scores of `input`. When the server refuses it for its length, it is
+    /// asked again with less of the text.
+    ///
+    /// # Errors
+    ///
+    /// [`ScorerError::TooLong`] when the shortest text is refused too,
+    /// [`ScorerError::NoScores`] when the answer is not the five numbers,
+    /// [`ScorerError::Remote`] when the server says that a remote model gave
+    /// it, and otherwise as for [`LocalModel::connect`].
+    pub fn score(&self, input: &Input<'_>) -> Result<Scored, ScorerError> {
+        let started = Instant::now();
+        let name = self.model.name();
+        let mut refused = None;
+        for limit in limits(self.max_input_chars) {
+            let prompt = self.form.prompt(input, limit);
+            // Less of a text that is shorter anyway is the same prompt.
+            if refused.as_ref() == Some(&prompt) {
+                continue;
+            }
+            let body = self.form.body(name, &prompt);
+            let answer = match self.model.send(self.form.path(), body) {
+                Err(ScorerError::Refused(status, said)) if self.form.too_long(status, &said) => {
+                    refused = Some(prompt);
+                    continue;
+                }
+                answer => answer?,
+            };
+            return Ok(Scored {
+                answer: self.form.read(&answer).map_err(|e| match e {
+                    NoAnswer::Remote => ScorerError::Remote(name.to_owned()),
+                    NoAnswer::NotUnderstood => ScorerError::NotUnderstood,
+                    NoAnswer::NoScores(why) => ScorerError::NoScores(why),
+                })?,
+                max_input_chars: limit,
+                seconds: started.elapsed().as_secs_f64(),
+            });
+        }
+        Err(ScorerError::TooLong)
+    }
+
+    /// Unloads the model after an answer, if it is one that has to be. It is a
+    /// step of its own, because its memory can only be measured before.
+    ///
+    /// # Errors
+    ///
+    /// As for [`LocalModel::unload`].
+    pub fn settle(&self) -> Result<(), ScorerError> {
+        if self.form.unload_after_answer(&self.model.runner) {
+            self.model.unload()
+        } else {
+            Ok(())
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::fake_scorer::{FakeModel, FakeScorer, Reply};
-    use crate::measure::estimate_history::formula::tests::scores;
+    use crate::measure::estimate_history::forms::form_of;
+    use crate::measure::estimate_history::formula::tests::{scores, tenths};
+    use crate::measure::estimate_history::scorer::MAX_INPUT_CHARS;
 
     const LIMIT: Duration = Duration::from_secs(20);
 
     fn connect(server: &FakeScorer, model: &str) -> Result<LocalScorer, ScorerError> {
-        LocalScorer::connect(ScorerAddress::new(&server.url(), model)?, LIMIT)
+        let model = LocalModel::connect(ScorerAddress::new(&server.url(), model)?, LIMIT)?;
+        let form = form_of(model.capabilities()).expect("a form");
+        Ok(model.scorer(form, MAX_INPUT_CHARS))
     }
 
-    /// A server with the model `m:4b`, and a scorer that asks it.
-    fn scorer(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (FakeScorer, LocalScorer) {
-        let server = FakeScorer::start(FakeModel::local("m:4b"), answer);
+    /// The kinds of model there are, by the name `m:4b`.
+    fn kinds() -> [FakeModel; 2] {
+        [FakeModel::local("m:4b"), FakeModel::decides("m:4b")]
+    }
+
+    /// A server with this model, and a scorer that asks it.
+    fn scorer_of(
+        model: FakeModel,
+        answer: impl Fn(&str) -> Reply + Send + Sync + 'static,
+    ) -> (FakeScorer, LocalScorer) {
+        let server = FakeScorer::start(model, answer);
         let scorer = connect(&server, "m:4b").expect("a scorer");
         (server, scorer)
+    }
+
+    /// The same with a general model.
+    fn scorer(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (FakeScorer, LocalScorer) {
+        scorer_of(FakeModel::local("m:4b"), answer)
     }
 
     #[test]
@@ -605,147 +650,286 @@ mod tests {
     }
 
     #[test]
-    fn a_text_is_scored_by_the_model_on_this_machine() {
-        let (server, scorer) = scorer(|_| Reply::Scores([1, 2, 3, 4, 5]));
+    fn a_general_model_is_asked_in_one_prompt() {
+        let (server, scorer) = scorer(|_| Reply::Scores([1.0, 2.0, 3.0, 4.0, 5.0]));
         let input = Input::Body("Paint the shed.");
         let scored = scorer.score(&input).expect("scores");
-        assert_eq!(scored.scores, scores([1, 2, 3, 4, 5]));
+        assert_eq!(scored.answer.scores, scores([1, 2, 3, 4, 5]));
+        assert_eq!(scored.answer.output_tokens, 45);
         assert_eq!(scored.max_input_chars, MAX_INPUT_CHARS);
-        assert_eq!(scored.output_tokens, 45);
+        let asked = server.requests().pop().expect("a request");
+        assert_eq!(asked.path, "/api/generate");
+        let score = serde_json::json!({"type": "integer", "enum": [1, 2, 3, 4, 5]});
         assert_eq!(
-            server.requests()[2].body,
+            asked.body,
             serde_json::json!({
                 "model": "m:4b",
-                "prompt": input.prompt(MAX_INPUT_CHARS).text,
+                "prompt": scorer.form().prompt(&input, MAX_INPUT_CHARS),
+                "system": "You judge software work. You answer with JSON only.",
                 "stream": false,
                 "truncate": false,
                 "format": {
                     "type": "object",
                     "properties": {
-                        "ambiguity": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
-                        "subtlety": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
-                        "verification": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
-                        "coupling": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
-                        "size": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
+                        "ambiguity": score,
+                        "subtlety": score,
+                        "verification": score,
+                        "coupling": score,
+                        "size": score,
                     },
                     "required": ["ambiguity", "subtlety", "verification", "coupling", "size"],
                 },
-                "options": {"temperature": 0, "seed": 1, "num_ctx": 16384, "num_predict": 256},
+                "options": {
+                    "temperature": 0,
+                    "seed": 1,
+                    "num_ctx": 16384,
+                    "num_predict": 256,
+                    "presence_penalty": 0,
+                    "frequency_penalty": 0,
+                    "repeat_penalty": 1,
+                },
             })
         );
+        let model = scorer.model();
         let loaded = Loaded {
             name: "m:4b".to_owned(),
             size: 5_000_000_000,
         };
-        assert_eq!(scorer.loaded(), Ok(vec![loaded]));
-        assert_eq!(scorer.unload(), Ok(()));
-        assert_eq!(scorer.loaded(), Ok(Vec::new()));
-        assert_eq!(scorer.id().digest.as_deref(), Some("digest-of-m:4b"));
-        assert_eq!(scorer.quantization(), "Q4_K_M");
+        assert_eq!(model.loaded(), Ok(vec![loaded]));
+        assert_eq!(model.unload(), Ok(()));
+        assert_eq!(model.loaded(), Ok(Vec::new()));
+        assert_eq!(model.quantization(), "Q4_K_M");
+        let id = scorer.id();
+        assert_eq!(id.digest.as_deref(), Some("digest-of-m:4b"));
+        assert_eq!((id.num_ctx, id.seed), (Some(16_384), Some(1)));
+    }
+
+    #[test]
+    fn a_decision_model_is_asked_five_questions_about_the_same_text() {
+        let (server, scorer) = scorer_of(FakeModel::decides("m:4b"), |_| {
+            Reply::Scores([1.0, 2.5, 3.0, 4.2, 5.0])
+        });
+        let input = Input::Body("Paint the shed.");
+        let scored = scorer.score(&input).expect("scores");
+        assert_eq!(scored.answer.scores, tenths([10, 25, 30, 42, 50]));
+        let asked = server.requests().pop().expect("a request");
+        assert_eq!(asked.path, "/v1/systemone");
+        let wording = input.wording();
+        let questions: serde_json::Map<String, serde_json::Value> = Scores::NAMES
+            .into_iter()
+            .zip(&wording.scales)
+            .map(|(name, scale)| {
+                let question = serde_json::json!({
+                    "type": "score",
+                    "instructions": format!("{}\n\n{}", wording.opening, scale.question),
+                    "criteria": scale.levels,
+                });
+                (name.to_owned(), question)
+            })
+            .collect();
+        assert_eq!(
+            asked.body,
+            serde_json::json!({
+                "model": "m:4b",
+                "state": "Paint the shed.",
+                "questions": questions,
+            })
+        );
+        // What is hashed as its prompt is what was sent.
+        let prompt = scorer.form().prompt(&input, MAX_INPUT_CHARS);
+        let mut sent = asked.body;
+        sent.as_object_mut().expect("an object").remove("model");
+        assert_eq!(serde_json::from_str(&prompt).ok(), Some(sent));
+        let places = Scores::NAMES.map(|n| prompt.find(&format!("\"{n}\":{{")));
+        assert!(places.is_sorted() && places[0].is_some(), "{places:?}");
+        let id = scorer.id();
+        assert_eq!((id.num_ctx, id.seed), (None, None));
+    }
+
+    #[test]
+    fn what_settles_an_answer_is_in_the_definition() {
+        let id = |model: FakeModel, limit: usize| {
+            let server = FakeScorer::start(model, |_| Reply::HangUp);
+            let address = ScorerAddress::new(&server.url(), "m:4b").expect("an address");
+            let model = LocalModel::connect(address, LIMIT).expect("a model");
+            let form = form_of(model.capabilities()).expect("a form");
+            model.scorer(form, limit).id().definition_sha256
+        };
+        let thinks = || FakeModel {
+            capabilities: vec!["completion".to_owned(), "thinking".to_owned()],
+            ..FakeModel::local("m:4b")
+        };
+        let other_weights = || FakeModel {
+            digest: "other".to_owned(),
+            ..FakeModel::local("m:4b")
+        };
+        let [general, decides] = kinds();
+        let ids = [
+            id(general.clone(), 45_000),
+            id(general, 22_500),
+            id(decides, 45_000),
+            id(thinks(), 45_000),
+            id(other_weights(), 45_000),
+        ];
+        let distinct: std::collections::BTreeSet<&String> = ids.iter().collect();
+        assert_eq!(distinct.len(), ids.len());
+        assert_eq!(id(thinks(), 45_000), ids[3]);
     }
 
     #[test]
     fn a_model_that_can_think_is_told_not_to() {
-        let thinks = |capable: bool| {
-            let mut model = FakeModel::local("m:4b");
-            if capable {
-                model.capabilities.push("thinking".to_owned());
-            }
-            let server = FakeScorer::start(model, |_| Reply::Scores([3; 5]));
-            let scorer = connect(&server, "m:4b").expect("a scorer");
+        let mut model = FakeModel::local("m:4b");
+        model.capabilities.push("thinking".to_owned());
+        let (server, scorer) = scorer_of(model, |_| Reply::Scores([3.0; 5]));
+        scorer.score(&Input::Body("x")).expect("scores");
+        let asked = server.requests().pop().expect("a request");
+        assert_eq!(asked.body["think"], false);
+    }
+
+    #[test]
+    fn only_a_general_model_on_mlx_is_unloaded_after_an_answer() {
+        let unloaded = |model: FakeModel, runner: &str| {
+            let runner = runner.to_owned();
+            let (server, scorer) =
+                scorer_of(FakeModel { runner, ..model }, |_| Reply::Scores([3.0; 5]));
             scorer.score(&Input::Body("x")).expect("scores");
-            (server.requests()[2].body.get("think").cloned(), scorer.id())
+            assert!(server.is_loaded(), "its memory is still to be measured");
+            scorer.settle().expect("settled");
+            !server.is_loaded()
         };
-        let ((with, one), (without, other)) = (thinks(true), thinks(false));
-        assert_eq!((with, without), (Some(false.into()), None));
-        assert_ne!(one.definition_sha256, other.definition_sha256);
+        let [general, decides] = kinds();
+        assert!(unloaded(general.clone(), "mlx"));
+        assert!(!unloaded(general, "llamacpp"));
+        assert!(!unloaded(decides, "mlx"));
     }
 
     #[test]
     fn a_model_the_server_calls_remote_is_sent_no_text() {
         let host = || Some("https://models.example.test".to_owned());
-        for (show, tags) in [(host(), None), (None, host())] {
-            let model = FakeModel {
-                remote_in_show: show,
-                remote_in_tags: tags,
-                ..FakeModel::local("m:4b")
-            };
-            let server = FakeScorer::start(model, |_| Reply::Scores([3; 5]));
-            let e = connect(&server, "m:4b").expect_err("remote");
-            assert_eq!(e, ScorerError::Remote("m:4b".to_owned()));
-            assert_eq!(server.prompts(), [""; 0]);
+        for kind in kinds() {
+            for (show, tags) in [(host(), None), (None, host())] {
+                let model = FakeModel {
+                    remote_in_show: show,
+                    remote_in_tags: tags,
+                    ..kind.clone()
+                };
+                let server = FakeScorer::start(model, |_| Reply::Scores([3.0; 5]));
+                let e = connect(&server, "m:4b").expect_err("remote");
+                assert_eq!(e, ScorerError::Remote("m:4b".to_owned()));
+                assert_eq!(server.texts(), [""; 0]);
+            }
         }
         // One that says so only with its answer is not asked again.
-        let (_server, scorer) = scorer(|_| Reply::Remote("https://x.test".to_owned(), [3; 5]));
+        let (_server, scorer) = scorer(|_| Reply::Remote("https://x.test".to_owned(), [3.0; 5]));
         let e = scorer.score(&Input::Body("x")).expect_err("remote");
         assert_eq!(e, ScorerError::Remote("m:4b".to_owned()));
     }
 
     #[test]
     fn a_model_the_server_does_not_have_is_named() {
-        let server = FakeScorer::start(FakeModel::local("m:4b"), |_| Reply::Scores([3; 5]));
+        let server = FakeScorer::start(FakeModel::local("m:4b"), |_| Reply::HangUp);
         let e = connect(&server, "n:4b").expect_err("not there");
         assert!(e.to_string().contains("`ollama pull n:4b`"), "{e}");
         // Without a tag it is the latest.
-        let server = FakeScorer::start(FakeModel::local("m"), |_| Reply::Scores([3; 5]));
+        let server = FakeScorer::start(FakeModel::local("m:latest"), |_| Reply::HangUp);
         assert!(connect(&server, "m").is_ok());
     }
 
     #[test]
-    fn a_redirect_is_not_followed() {
-        let other = FakeScorer::start(FakeModel::local("m:4b"), |_| Reply::Scores([3; 5]));
-        let to = format!("{}/api/generate", other.url());
-        let (_server, scorer) = scorer(move |_| Reply::Redirect(to.clone()));
-        let e = scorer.score(&Input::Body("x")).expect_err("a redirect");
-        assert!(matches!(e, ScorerError::Refused(307, _)), "{e:?}");
-        assert_eq!(other.requests(), []);
+    fn a_model_that_neither_writes_nor_decides_has_no_form() {
+        assert!(form_of(&["embedding".to_owned()]).is_none());
+        let both = ["decision", "completion"].map(str::to_owned);
+        assert_eq!(form_of(&both).expect("a form").path(), "api/generate");
     }
 
     #[test]
-    fn a_prompt_refused_for_its_length_is_sent_again_with_half_the_text() {
+    fn a_redirect_is_not_followed() {
+        for kind in kinds() {
+            let other = FakeScorer::start(kind.clone(), |_| Reply::Scores([3.0; 5]));
+            let to = format!("{}/api/generate", other.url());
+            let (_server, scorer) = scorer_of(kind, move |_| Reply::Redirect(to.clone()));
+            let e = scorer.score(&Input::Body("x")).expect_err("a redirect");
+            assert!(matches!(e, ScorerError::Refused(307, _)), "{e:?}");
+            assert_eq!(other.requests(), []);
+        }
+    }
+
+    #[test]
+    fn a_text_refused_for_its_length_is_sent_again_by_half() {
         let body = "word ".repeat(20_000);
         let input = Input::Body(&body);
-        let limits: Vec<usize> = Input::limits().collect();
-        let taking = |longest: usize| {
-            scorer(move |prompt| {
-                if prompt.len() > longest {
-                    Reply::TooLong
-                } else {
-                    Reply::Scores([3; 5])
-                }
-            })
-        };
-        let (server, halved) = taking(input.prompt(limits[1]).text.len());
-        let scored = halved.score(&input).expect("scores");
-        assert_eq!(scored.max_input_chars, limits[1]);
-        let sent = [0, 1].map(|n| input.prompt(limits[n]).text);
-        assert_eq!(server.prompts(), sent);
+        let tried: Vec<usize> = limits(MAX_INPUT_CHARS).collect();
+        // A decision model's server has two ways to say it, and MLX a third.
+        let refusals = [
+            (FakeModel::local("m:4b"), Reply::TooLong),
+            (FakeModel::decides("m:4b"), Reply::TooLong),
+            (
+                FakeModel::decides("m:4b"),
+                Reply::Status(413, "text and schema must not exceed 64 KiB".to_owned()),
+            ),
+            (
+                FakeModel::decides("m:4b"),
+                Reply::Status(
+                    400,
+                    "question needs 45102 tokens with state and images; limit is 32768".to_owned(),
+                ),
+            ),
+        ];
+        for (model, refusal) in refusals {
+            let refusing = |times: usize| {
+                let refusal = refusal.clone();
+                let asked = AtomicUsize::new(0);
+                scorer_of(model.clone(), move |_| {
+                    if asked.fetch_add(1, Ordering::SeqCst) < times {
+                        refusal.clone()
+                    } else {
+                        Reply::Scores([3.0; 5])
+                    }
+                })
+            };
+            let (server, halved) = refusing(1);
+            let scored = halved.score(&input).expect("scores");
+            assert_eq!(scored.max_input_chars, tried[1], "{refusal:?}");
+            let sent = server.texts();
+            assert_eq!(sent.len(), 2);
+            for (text, limit) in sent.iter().zip(&tried) {
+                assert!(text.contains(&input.shown(*limit).text), "{limit}");
+            }
 
-        let (server, never) = taking(100);
-        assert_eq!(never.score(&input), Err(ScorerError::TooLong));
-        assert_eq!(server.prompts().len(), 3);
-        // A short text is the same at half the limit, and is not sent again.
-        assert_eq!(
-            never.score(&Input::Body("Paint the shed.")),
-            Err(ScorerError::TooLong)
-        );
-        assert_eq!(server.prompts().len(), 4);
+            let (server, never) = refusing(usize::MAX);
+            assert_eq!(never.score(&input), Err(ScorerError::TooLong));
+            assert_eq!(server.texts().len(), 3);
+            // A short text is the same at half the limit, and is not sent
+            // again.
+            let short = Input::Body("Paint the shed.");
+            assert_eq!(never.score(&short), Err(ScorerError::TooLong));
+            assert_eq!(server.texts().len(), 4);
+        }
     }
 
     #[test]
     fn what_is_no_answer_gives_no_scores() {
-        let failed = |reply: Reply| {
-            let (_server, scorer) = scorer(move |_| reply.clone());
+        let failed = |kind: FakeModel, reply: Reply| {
+            let (_server, scorer) = scorer_of(kind, move |_| reply.clone());
             scorer.score(&Input::Body("x")).expect_err("no scores")
         };
-        assert!(matches!(
-            failed(Reply::Text("{\"ambiguity\": 9}".to_owned())),
-            ScorerError::NoScores(_)
-        ));
-        assert_eq!(failed(Reply::HangUp), ScorerError::Unreachable);
-        assert_eq!(
-            failed(Reply::Status(500, "out of memory".to_owned())),
-            ScorerError::Refused(500, "out of memory".to_owned())
-        );
+        let [general, decides] = kinds();
+        for (kind, reply) in [
+            (&general, Reply::Text("{\"ambiguity\": 9}".to_owned())),
+            (&general, Reply::Scores([1.0, 2.0, 3.5, 4.0, 5.0])),
+            (&decides, Reply::Scores([1.0, 2.0, 3.5, 4.0, 5.5])),
+        ] {
+            let e = failed(kind.clone(), reply);
+            assert!(matches!(e, ScorerError::NoScores(_)), "{e:?}");
+        }
+        for kind in kinds() {
+            assert_eq!(
+                failed(kind.clone(), Reply::HangUp),
+                ScorerError::Unreachable
+            );
+            let status = Reply::Status(500, "out of memory".to_owned());
+            let refused = ScorerError::Refused(500, "out of memory".to_owned());
+            assert_eq!(failed(kind, status), refused);
+        }
     }
 }

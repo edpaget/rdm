@@ -1,33 +1,53 @@
-//! What a scorer model is asked, and how its answer is read.
+//! What a scorer model is asked about a piece of work, whatever kind of model
+//! it is.
 //!
-//! It gives five whole numbers from 1 to 5: how ambiguous, subtle, verifiable
-//! and coupled a piece of work is, and how large. There is one prompt for each
-//! target. The one for planning shows the item's body, and the one for the
-//! implementation the approved plan with its reviews.
-//!
-//! The fixed text stands first, so that a server that keeps what it has read
-//! can use it again for the next item.
-
-use std::collections::BTreeMap;
+//! It gives five numbers from 1 to 5: how ambiguous, subtle, verifiable and
+//! coupled the work is, and how large. The questions are data, a [`Wording`]
+//! for each target, so that every form of request asks the same. The one for
+//! planning is about the item's body, and the one for the implementation about
+//! the approved plan with its reviews.
 
 use rdm_kernel::Timestamp;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-
-use super::formula::Scores;
 
 /// The name of the target that is rated from an item's body.
 pub const PLANNING: &str = "planning";
 /// The name of the target that is rated from the approved plan.
 pub const IMPLEMENTATION: &str = "implementation";
 
-/// The longest input a prompt shows, in characters, without the line that says
-/// what is missing.
+/// The longest input a model is shown unless it is told otherwise, in
+/// characters, without the line that says what is missing.
 pub const MAX_INPUT_CHARS: usize = 45_000;
 
-/// How often the limit is halved for a text whose prompt the scorer still
-/// refuses for its length.
+/// How often the limit is halved for a text that the scorer still refuses for
+/// its length.
 pub const HALVINGS: u32 = 2;
+
+/// The limits to try for a text, largest first: `longest`, halved up to
+/// [`HALVINGS`] times.
+pub fn limits(longest: usize) -> impl Iterator<Item = usize> {
+    (0..=HALVINGS).map(move |n| longest >> n)
+}
+
+/// One of the five things that are asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scale {
+    /// The question.
+    pub question: &'static str,
+    /// What each score means, from 1 to 5.
+    pub levels: [&'static str; 5],
+}
+
+/// Everything that is asked about an input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wording {
+    /// What is judged, and what the text is.
+    pub opening: &'static str,
+    /// The scales, in the order of
+    /// [`Scores::NAMES`](super::formula::Scores::NAMES).
+    pub scales: [Scale; 5],
+}
 
 /// A review of a plan, submitted or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,64 +78,55 @@ pub enum Input<'a> {
     },
 }
 
-/// A prompt for one input.
+/// The text of an input as a model gets it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Prompt {
-    /// The whole text.
+pub struct Shown {
+    /// The text. When a part is missing, the last line says so.
     pub text: String,
-    /// Whether a part of the input is missing.
+    /// Whether a part is missing.
     pub shortened: bool,
 }
 
 impl Input<'_> {
-    /// The prompt, with at most `limit` characters of input.
+    /// An input for each target that shows nothing.
     #[must_use]
-    pub fn prompt(&self, limit: usize) -> Prompt {
-        let (instructions, begin, (text, missing), end) = match self {
-            Self::Body(body) => (
-                FROM_BODY,
-                "--- DESCRIPTION ---",
-                shorten_body(body, limit),
-                "--- END OF DESCRIPTION ---",
-            ),
-            Self::Plan { plan, reviews } => (
-                FROM_PLAN,
-                "--- PLAN AND REVIEWS ---",
-                shorten_plan(plan, &rounds(reviews), limit),
-                "--- END OF PLAN AND REVIEWS ---",
-            ),
-        };
-        let shortened = missing.is_some();
-        let missing = missing.map_or_else(String::new, |m| format!("\n[Shortened. Missing: {m}.]"));
-        Prompt {
-            text: format!(
-                "{instructions}\n{begin}\n{text}{missing}\n{end}\n\nGive the five numbers for the text above, as JSON.\n"
-            ),
-            shortened,
+    pub fn empty() -> [Self; 2] {
+        let reviews = Vec::new();
+        [Self::Body(""), Self::Plan { plan: "", reviews }]
+    }
+
+    /// The name of the target it is for.
+    #[must_use]
+    pub fn target(&self) -> &'static str {
+        match self {
+            Self::Body(_) => PLANNING,
+            Self::Plan { .. } => IMPLEMENTATION,
         }
     }
 
-    /// The limits to try, largest first: [`MAX_INPUT_CHARS`], halved up to
-    /// [`HALVINGS`] times.
-    pub fn limits() -> impl Iterator<Item = usize> {
-        (0..=HALVINGS).map(|n| MAX_INPUT_CHARS >> n)
+    /// What is asked about it.
+    #[must_use]
+    pub fn wording(&self) -> &'static Wording {
+        match self {
+            Self::Body(_) => &ABOUT_THE_BODY,
+            Self::Plan { .. } => &ABOUT_THE_PLAN,
+        }
     }
-}
 
-/// The hash of each target's prompt without an item in it, by the target's
-/// name.
-#[must_use]
-pub fn prompt_hashes() -> BTreeMap<String, String> {
-    let empty = Input::Plan {
-        plan: "",
-        reviews: Vec::new(),
-    };
-    [(PLANNING, Input::Body("")), (IMPLEMENTATION, empty)]
-        .map(|(target, input)| {
-            let hash = sha256(&input.prompt(MAX_INPUT_CHARS).text);
-            (target.to_owned(), hash)
-        })
-        .into()
+    /// Its text, with at most `limit` characters of it.
+    #[must_use]
+    pub fn shown(&self, limit: usize) -> Shown {
+        let (text, missing) = match self {
+            Self::Body(body) => shorten_body(body, limit),
+            Self::Plan { plan, reviews } => shorten_plan(plan, &rounds(reviews), limit),
+        };
+        let shortened = missing.is_some();
+        let missing = missing.map_or_else(String::new, |m| format!("\n[Shortened. Missing: {m}.]"));
+        Shown {
+            text: text + &missing,
+            shortened,
+        }
+    }
 }
 
 /// The sha256 of `text`, in hexadecimal.
@@ -125,17 +136,7 @@ pub fn sha256(text: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Reads the answer to a prompt.
-///
-/// # Errors
-///
-/// When it is not the JSON of [`Scores`]. An answer without one of them, or
-/// with one that is not a whole number from 1 to 5, is no answer.
-pub fn read_answer(answer: &str) -> Result<Scores, String> {
-    serde_json::from_str(answer.trim()).map_err(|e| e.to_string())
-}
-
-/// A review round as the prompt shows it. The fields are in the order in which
+/// A review round as it is shown. The fields are in the order in which
 /// they are written.
 #[derive(Serialize)]
 struct Round<'a> {
@@ -239,107 +240,123 @@ fn written_length(c: char) -> usize {
     }
 }
 
-const FROM_BODY: &str = r#"You judge one piece of software work before anybody has planned it. What matters is how easily a capable
-engineer who knows the code would settle on a wrong or incomplete approach, not how long the work takes.
+const ABOUT_THE_BODY: Wording = Wording {
+    opening: "You judge one piece of software work before anybody has planned it. What matters is how easily a capable engineer who knows the code would settle on a wrong or incomplete approach, not how long the work takes. The text is the description of the work. Judge from it alone.",
+    scales: [
+        Scale {
+            question: "Is the approach dictated, or does the planner have to design it? A long and detailed text usually means that more is settled, not that more is open.",
+            levels: [
+                "The text dictates the change, or one approach is plainly right.",
+                "The approach is given, and only details are left to choose.",
+                "There are real choices to make, but the text has made the main ones, or they stay inside one part.",
+                "A main choice is left to the planner, though the text says what it must achieve and where.",
+                "A choice that matters is left open: a goal without a way to get there, alternatives to choose from, a cause that nobody has found yet, or a few lines of text for a change that reaches far.",
+            ],
+        },
+        Scale {
+            question: "Could a sensible approach be wrong in a way that is easy to miss?",
+            levels: [
+                "A mistake would be plain to anybody who looks at the result.",
+                "One or two special cases need care, and they are easy to think of.",
+                "There are special cases that need care, and the text or common sense names them.",
+                "There are special cases that the text does not name, and a mistake in one would show only later.",
+                "Much can go wrong unnoticed: things that happen at the same time or arrive late, data that older versions wrote, trust and access, parsing, matching what another program does in cases the text does not list, or rules that several parts must all keep.",
+            ],
+        },
+        Scale {
+            question: "If the work were done wrong, would something say so? Here a high score is good.",
+            levels: [
+                "Hardly: only a person, a real device, a live service or a later run would show it, or the work is on instructions that nothing executes, or on the tests themselves.",
+                "An automated check shows that something is there, but not whether it does the right thing.",
+                "An automated check shows the main result, but not the special cases.",
+                "Automated checks show the main result and most of the special cases that the text names.",
+                "Surely: the text says case by case what is put in and what must come out, and an automated check shows it.",
+            ],
+        },
+        Scale {
+            question: "How many places must agree with each other, above all places that the text does not name? Places that a compiler or an existing test would point out do not count.",
+            levels: [
+                "Something is added beside what is there, or one place changes.",
+                "Two or three places change together, and the text names them.",
+                "Several known parts change together.",
+                "Several parts change together, and the text does not name all of them.",
+                "An interface, a default or a rule changes that others already rely on, or it is still open which part owns what.",
+            ],
+        },
+        Scale {
+            question: "How much work is it? This has nothing to do with how hard it is.",
+            levels: [
+                "A few edits.",
+                "A small piece of work, one or two steps.",
+                "An ordinary piece of work, several steps in one sitting.",
+                "A long sitting with many steps.",
+                "More than one sitting can hold, so that it is better divided.",
+            ],
+        },
+    ],
+};
 
-You give five whole numbers from 1 to 5. Judge from the text alone, and judge each number by itself. For each
-one it is said what 1, 3 and 5 mean; 2 and 4 lie between them. Use the whole scale: 3 is not a safe middle.
+const ABOUT_THE_PLAN: Wording = Wording {
+    opening: "You judge one approved plan for software work before anybody carries it out. What matters is how likely a capable engineer who follows the plan is to deliver something with a fault that a careful reviewer would send back, not how long the work takes. The text is JSON with the plan and the reviews it went through, oldest first. Judge from it alone.
 
-ambiguity: is the approach dictated, or does the planner have to design it? A long and detailed text usually
-means that more is settled, not that more is open.
-  1: the text dictates the change, or one approach is plainly right.
-  3: there are real choices to make, but the text has made the main ones, or they stay inside one part.
-  5: a choice that matters is left open: a goal without a way to get there, alternatives to choose from, a cause
-     that nobody has found yet, or a few lines of text for a change that reaches far.
-
-subtlety: could a sensible approach be wrong in a way that is easy to miss?
-  1: a mistake would be plain to anybody who looks at the result.
-  3: there are special cases that need care, and the text or common sense names them.
-  5: much can go wrong unnoticed: things that happen at the same time or arrive late, data that older versions
-     wrote, trust and access, parsing, matching what another program does in cases the text does not list, or
-     rules that several parts must all keep.
-
-verification: if the work were done wrong, would something say so? Here a high number is good.
-  1: hardly: only a person, a real device, a live service or a later run would show it, or the work is on
-     instructions that nothing executes, or on the tests themselves.
-  3: an automated check shows the main result, but not the special cases.
-  5: surely: the text says case by case what is put in and what must come out, and an automated check shows it.
-
-coupling: how many places must agree with each other, above all places that the text does not name? Places that a
-compiler or an existing test would point out do not count.
-  1: something is added beside what is there, or one place changes.
-  3: several known parts change together.
-  5: an interface, a default or a rule changes that others already rely on, or it is still open which part owns
-     what.
-
-size: how much work is it? This number has nothing to do with the other four, and must not raise them.
-  1: a few edits.
-  3: an ordinary piece of work, several steps in one sitting.
-  5: more than one sitting can hold, so that it is better divided.
-
-Answer with JSON only, in this form:
-{ "ambiguity": 1-5, "subtlety": 1-5, "verification": 1-5, "coupling": 1-5, "size": 1-5 }
-
-The description of the work stands between the two marker lines.
-"#;
-
-const FROM_PLAN: &str = r#"You judge one approved plan for software work before anybody carries it out. What matters is how likely a capable
-engineer who follows the plan is to deliver something with a fault that a careful reviewer would send back, not
-how long the work takes.
-
-You give five whole numbers from 1 to 5. Judge from the text alone, and judge each number by itself. For each
-one it is said what 1, 3 and 5 mean; 2 and 4 lie between them. Use the whole scale: 3 is not a safe middle.
-
-ambiguity: what does the plan leave to the implementer? What it has settled is no longer ambiguous, however
-difficult the choice was.
-  1: the plan settles everything that matters.
-  3: the design is settled, but some steps give only a goal.
-  5: something that matters is open: it has to be measured or found out first, there is an "if that does not work",
-     or statements about existing code were assumed and not looked up.
-
-subtlety: can code that follows the plan still be wrong in a way that is easy to miss?
-  1: a mistake would be plain to anybody who looks at the result.
-  3: there are special cases that need care, and the plan names them.
-  5: much can go wrong unnoticed: matching what another program does in many special cases, positions or stored
-     results that must stay right while the data under them changes, things that happen at the same time or
-     arrive late, data that older versions wrote, trust and access, parsing, or rules that several parts must
-     all keep.
-
-verification: if the code were wrong, would something say so? Here a high number is good.
-  1: hardly: the change is in how the program is built, installed or packaged, in scripts, instructions or
-     documents, or in the tests themselves; or only a person or a real device can show the result.
-  3: automated tests run the main behaviour, but not the special cases.
-  5: surely: the plan names automated tests that run the real behaviour, the special cases included, and says
-     what each must show.
-
-coupling: how many places must change together or stay in agreement? Places that a compiler or an existing test
-would point out do not count.
-  1: something is added beside what is there, or one place changes.
-  3: several parts change together, and the plan lists them.
-  5: many places must agree, and the plan has not listed them all, or a missed one would go unnoticed.
-
-size: how much work is it, in steps that an implementer has to carry out? This number has nothing to do with the
-other four, and must not raise them.
-  1: a few edits.
-  3: an ordinary piece of work, several steps in one sitting.
-  5: more than one sitting can hold, so that it is better divided.
-
-The reviews show how well the work is understood. A remark of substance is one that found a wrong statement about
-the existing code, a place or a case that the plan had missed, a design that would not have worked, or a check that
-could not fail. Where there were several, there are often more: raise the number that they concern, also when the
-plan was mended afterwards. Remarks about wording or order do not count, and an approval without remarks is no
-proof that the work is easy.
-
-Answer with JSON only, in this form:
-{ "ambiguity": 1-5, "subtlety": 1-5, "verification": 1-5, "coupling": 1-5, "size": 1-5 }
-
-Between the two marker lines stands JSON with the plan and with the reviews it went through, oldest first.
-"#;
+The reviews show how well the work is understood. A remark of substance is one that found a wrong statement about the existing code, a place or a case that the plan had missed, a design that would not have worked, or a check that could not fail. Where there were several, there are often more: judge what they concern as worse than the plan makes it look, also when the plan was mended afterwards. Remarks about wording or order do not count, and an approval without remarks is no proof that the work is easy.",
+    scales: [
+        Scale {
+            question: "What does the plan leave to the implementer? What it has settled is no longer ambiguous, however difficult the choice was.",
+            levels: [
+                "The plan settles everything that matters.",
+                "The design is settled, and only details are left to choose.",
+                "The design is settled, but some steps give only a goal.",
+                "A part of the design is left to the implementer, though the plan says what it must achieve.",
+                "Something that matters is open: it has to be measured or found out first, there is an \"if that does not work\", or statements about existing code were assumed and not looked up.",
+            ],
+        },
+        Scale {
+            question: "Can code that follows the plan still be wrong in a way that is easy to miss?",
+            levels: [
+                "A mistake would be plain to anybody who looks at the result.",
+                "One or two special cases need care, and the plan says how to treat them.",
+                "There are special cases that need care, and the plan names them.",
+                "There are special cases that the plan does not name, and a mistake in one would show only later.",
+                "Much can go wrong unnoticed: matching what another program does in many special cases, positions or stored results that must stay right while the data under them changes, things that happen at the same time or arrive late, data that older versions wrote, trust and access, parsing, or rules that several parts must all keep.",
+            ],
+        },
+        Scale {
+            question: "If the code were wrong, would something say so? Here a high score is good.",
+            levels: [
+                "Hardly: the change is in how the program is built, installed or packaged, in scripts, instructions or documents, or in the tests themselves; or only a person or a real device can show the result.",
+                "Automated tests run the code, but would pass for many wrong results.",
+                "Automated tests run the main behaviour, but not the special cases.",
+                "Automated tests run the main behaviour and most of the special cases.",
+                "Surely: the plan names automated tests that run the real behaviour, the special cases included, and says what each must show.",
+            ],
+        },
+        Scale {
+            question: "How many places must change together or stay in agreement? Places that a compiler or an existing test would point out do not count.",
+            levels: [
+                "Something is added beside what is there, or one place changes.",
+                "Two or three places change together, and the plan names them.",
+                "Several parts change together, and the plan lists them.",
+                "Many places must agree, and the plan lists them.",
+                "Many places must agree, and the plan has not listed them all, or a missed one would go unnoticed.",
+            ],
+        },
+        Scale {
+            question: "How much work is it, in steps that an implementer has to carry out? This has nothing to do with how hard it is.",
+            levels: [
+                "A few edits.",
+                "A small piece of work, one or two steps.",
+                "An ordinary piece of work, several steps in one sitting.",
+                "A long sitting with many steps.",
+                "More than one sitting can hold, so that it is better divided.",
+            ],
+        },
+    ],
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::measure::estimate_history::formula::tests::scores;
 
     fn review(id: &str, hour: u32, verdict: Option<&str>, summary: &str) -> Review {
         Review {
@@ -355,35 +372,14 @@ mod tests {
         }
     }
 
-    /// What stands between the marker lines: the input, and the line about
-    /// what is missing.
-    fn shown(prompt: &Prompt) -> (String, Option<String>) {
-        let mut lines: Vec<&str> = prompt.text.lines().collect();
-        let marker = |l: &&str| l.starts_with("--- ");
-        let begin = lines.iter().position(marker).expect("a marker");
-        let end = lines.iter().rposition(marker).expect("a marker");
-        lines.truncate(end);
-        lines.drain(..=begin);
-        let missing = lines
-            .last()
-            .filter(|l| l.starts_with("[Shortened."))
-            .map(|l| (*l).to_owned());
-        if missing.is_some() {
-            lines.pop();
+    /// The input without the line about what is missing, and that line.
+    fn shown(input: &Input<'_>, limit: usize) -> (String, Option<String>) {
+        let shown = input.shown(limit);
+        if !shown.shortened {
+            return (shown.text, None);
         }
-        assert_eq!(missing.is_some(), prompt.shortened);
-        (lines.join("\n"), missing)
-    }
-
-    #[test]
-    fn the_fixed_text_comes_first_and_is_the_same_for_every_item() {
-        let of = |body| Input::Body(body).prompt(MAX_INPUT_CHARS).text;
-        let (one, other) = (of("Paint the shed."), of("Mend the gate."));
-        let same = one.bytes().zip(other.bytes()).take_while(|(a, b)| a == b);
-        assert!(same.count() > 2_000);
-        let hashes = prompt_hashes();
-        assert_eq!(hashes[PLANNING], sha256(&of("")));
-        assert_ne!(hashes[PLANNING], hashes[IMPLEMENTATION]);
+        let (text, missing) = shown.text.rsplit_once('\n').expect("a line of its own");
+        (text.to_owned(), Some(missing.to_owned()))
     }
 
     #[test]
@@ -399,13 +395,9 @@ mod tests {
             review("a", 8, Some("request-changes"), "Say \"which\" gate."),
         ];
         let of = |reviews: Vec<Review>| {
-            Input::Plan {
-                plan: "Mend the gate.",
-                reviews,
-            }
-            .prompt(MAX_INPUT_CHARS)
+            let plan = "Mend the gate.";
+            shown(&Input::Plan { plan, reviews }, MAX_INPUT_CHARS)
         };
-        let prompt = of(reviews.clone());
         let round = |comment: &str, summary: &str, verdict: &str| {
             format!(
                 "    {{\n      \"comments\": [\n        \"A comment of {comment}.\"\n      ],\n      \"summary\": \"{summary}\",\n      \"verdict\": \"{verdict}\"\n    }}"
@@ -420,18 +412,18 @@ mod tests {
             "{{\n  \"plan\": \"Mend the gate.\",\n  \"reviews\": [\n{}\n  ]\n}}",
             rounds.join(",\n")
         );
-        assert_eq!(shown(&prompt), (want, None));
+        assert_eq!(of(reviews.clone()), (want.clone(), None));
         let mut turned = reviews;
         turned.reverse();
-        assert_eq!(of(turned), prompt);
+        assert_eq!(of(turned), (want, None));
     }
 
     #[test]
     fn a_body_within_the_limit_is_whole_and_a_longer_one_loses_its_end() {
         // Characters are counted, not bytes.
         let body = "é".repeat(100);
-        assert_eq!(shown(&Input::Body(&body).prompt(100)), (body.clone(), None));
-        let (text, missing) = shown(&Input::Body(&body).prompt(60));
+        assert_eq!(shown(&Input::Body(&body), 100), (body.clone(), None));
+        let (text, missing) = shown(&Input::Body(&body), 60);
         assert_eq!(text, "é".repeat(60));
         assert_eq!(
             missing.as_deref(),
@@ -450,7 +442,7 @@ mod tests {
                 plan: &plan,
                 reviews: reviews.clone(),
             };
-            let (json, missing) = shown(&input.prompt(limit));
+            let (json, missing) = shown(&input, limit);
             assert!(chars(&json) <= limit, "{} of {limit}", chars(&json));
             let value: serde_json::Value = serde_json::from_str(&json).expect("still JSON");
             let kept = value["plan"].as_str().expect("a plan").to_owned();
@@ -490,7 +482,7 @@ mod tests {
             plan: "Mend the gate.",
             reviews,
         };
-        let (json, missing) = shown(&input.prompt(1_500));
+        let (json, missing) = shown(&input, 1_500);
         assert!(json.contains("Mend the gate."));
         assert_eq!(
             missing.as_deref(),
@@ -500,25 +492,7 @@ mod tests {
 
     #[test]
     fn the_limit_is_halved_twice() {
-        let limits: Vec<usize> = Input::limits().collect();
-        assert_eq!(limits, [45_000, 22_500, 11_250]);
-    }
-
-    #[test]
-    fn an_answer_is_five_whole_numbers_and_is_never_mended() {
-        let read =
-            r#" {"subtlety": 2, "ambiguity": 1, "size": 5, "coupling": 4, "verification": 3} "#;
-        assert_eq!(read_answer(read), Ok(scores([1, 2, 3, 4, 5])));
-        for answer in [
-            "",
-            "3",
-            "I think {\"ambiguity\": 1}",
-            r#"{"subtlety": 2, "ambiguity": 1, "size": 5, "coupling": 4}"#,
-            r#"{"subtlety": 2, "ambiguity": 1, "size": 5, "coupling": 4, "verification": 6}"#,
-            r#"{"subtlety": 2, "ambiguity": 1, "size": 5, "coupling": 4, "verification": 3.5}"#,
-            r#"{"subtlety": 2, "ambiguity": 1, "size": 5, "coupling": 4, "verification": "3"}"#,
-        ] {
-            assert!(read_answer(answer).is_err(), "{answer}");
-        }
+        let tried: Vec<usize> = limits(MAX_INPUT_CHARS).collect();
+        assert_eq!(tried, [45_000, 22_500, 11_250]);
     }
 }

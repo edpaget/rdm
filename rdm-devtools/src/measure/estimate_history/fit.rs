@@ -553,7 +553,7 @@ pub fn fit(items: &[FitItem], seed: u64) -> Result<Fitted, FitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::measure::estimate_history::formula::tests::scores;
+    use crate::measure::estimate_history::formula::tests::{scores, tenths};
     use crate::measure::estimate_history::stats::spearman;
     use crate::measure::scbench::stats::SplitMix64;
 
@@ -598,8 +598,19 @@ mod tests {
         [w.ambiguity, w.subtlety, w.verification, w.coupling]
     }
 
+    /// Scores that lie anywhere between 1 and 5, in tenths.
+    fn any_fractions(rng: &mut SplitMix64) -> Scores {
+        tenths([(); 5].map(|()| u8::try_from(rng.index(41)).expect("small") + 10))
+    }
+
     #[test]
     fn effort_that_hid_the_difficulty_is_taken_out() {
+        for any_scores in [any_scores, any_fractions] {
+            takes_the_effort_out(any_scores);
+        }
+    }
+
+    fn takes_the_effort_out(any_scores: fn(&mut SplitMix64) -> Scores) {
         let mut rng = SplitMix64::new(7);
         let made: Vec<(f64, FitItem)> = (0..2_000)
             .map(|n| {
@@ -690,7 +701,7 @@ mod tests {
         let fitted = fit(&items, 1).expect("a fit");
         let mut moved: Vec<FitItem> = items.iter().rev().cloned().collect();
         for i in &mut moved {
-            i.scores.size = crate::measure::estimate_history::formula::Score::ALL[0];
+            i.scores.size = crate::measure::estimate_history::formula::Score::WHOLE[0];
         }
         assert_eq!(fit(&moved, 1), Ok(fitted.clone()));
         assert_eq!(fitted.formula.fit.items, 400);
