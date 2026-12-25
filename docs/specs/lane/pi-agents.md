@@ -63,6 +63,25 @@ A result of up to 48 KiB is returned whole. Of a longer one the model gets the p
 
 The result of a workflow is in a file in either case.
 
+## When the agent behind pi gives up
+
+An agent behind ACP, such as Claude Code, can give up on a call of `Workflow` or `Agent`, because of its own time limit or a lost connection. pi runs the call to its end all the same. The agent gets the result when it makes the same call again:
+
+| The same call, made again | What it gets |
+|---|---|
+| While the first still runs | It waits for the first, and gets its result |
+| After the first ended | Its result, until that has arrived once |
+| After the first failed | A new run |
+| After a result that had arrived | A new run |
+
+Two calls are the same when they are made in the same session with the same parameters, in whatever order. Another prompt or another `worktreeId` makes another call.
+
+A result that is handed over this way has one more text at its end. It says that the result is that of an earlier call and how long ago that ended, and that nothing was started. If a call waits for a run that then fails, it gets the failure.
+
+Such a result is kept only as long as the session is open in pi. It is not kept after the user has stopped the call, or once a model that is not behind ACP has seen it.
+
+pi learns this from the agent's own reports of its calls, or from a turn that ends with an error. With an agent that does not report them as Claude Code does, the call [runs again](../../decisions/in-doubt-a-repeated-call-runs-again.md).
+
 ## When a call fails
 
 A failure is never reported as a result, and a failure of the tools is told apart from a problem with the work.

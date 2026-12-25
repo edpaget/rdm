@@ -1183,3 +1183,397 @@ fn a_long_final_message_is_returned_as_a_file() {
     assert!(shown.contains(file), "{shown}");
     assert_eq!(fs::read_to_string(file).unwrap(), long);
 }
+
+/// Wraps a tool as the extension does, and returns functions that send what pi
+/// sends with an agent behind it, in the parts a test puts in order. `reports`
+/// is the agent's report of a call, by an id of the agent's own: the first form
+/// has no parameters yet. `ends` is its report that the call has ended, `ask`
+/// is pi's call of the tool, and `request` is pi's next request to a model,
+/// which has the results of all calls so far.
+const CALLER: &str = r#"
+const handlers = new Map();
+const results = [];
+const keep = keepUndelivered({on: (event, handler) => handlers.set(event, handler)});
+const tool = keep(create(options));
+const update = data => handlers.get('provider_stream_event')({data: {sessionId: 's', update: data}}, {});
+const context = {
+  cwd: options.cwd,
+  model: {provider: 'acp', id: 'claude/opus'},
+  thinkingLevel: 'medium',
+  isProjectTrusted: () => true,
+  sessionManager: {getSessionId: () => 'the-session'},
+  modelRegistry: {find: (provider, id) => ({provider, id})},
+};
+return {
+  reports: (toolCallId, json) => {
+    update({toolCallId, rawInput: {}, status: 'pending'});
+    update({toolCallId, rawInput: JSON.parse(json)});
+  },
+  ends: (toolCallId, status) => update({toolCallId, status}),
+  ask: async (toolCallId, json, signal) => {
+    const result = await tool.execute(toolCallId, JSON.parse(json), signal, undefined, context);
+    results.push({role: 'toolResult', toolCallId, content: result.content});
+    return result;
+  },
+  request: provider => handlers.get('context')(
+    {messages: [{role: 'user', content: 'go'}, ...results]}, {model: {provider, id: 'any'}}),
+  turnEnds: stopReason => handlers.get('message_end')({message: {role: 'assistant', content: [], stopReason}}, {}),
+};
+"#;
+
+/// A tool, with the parameters of one call as JSON, in two orders of the keys.
+struct Tool {
+    module: &'static str,
+    create: &'static str,
+    same: [&'static str; 2],
+}
+
+const WORKFLOW: Tool = Tool {
+    module: "workflow.mjs",
+    create: "createWorkflowTool",
+    same: [
+        r#"{"name": "one", "args": {"a": 1, "b": [{"x": 1, "y": 2}]}}"#,
+        r#"{"args": {"b": [{"y": 2, "x": 1}], "a": 1}, "name": "one"}"#,
+    ],
+};
+const AGENT: Tool = Tool {
+    module: "role.mjs",
+    create: "createAgentTool",
+    same: [
+        r#"{"description": "worker", "prompt": "work", "cwd": ".", "model": "acp/claude/opus", "effort": "high"}"#,
+        r#"{"effort": "high", "model": "acp/claude/opus", "cwd": ".", "prompt": "work", "description": "worker"}"#,
+    ],
+};
+
+/// Runs until the test lets it go on, or its project is gone.
+const WAITS: &str = "echo $$ > begun; while test -e begun && ! test -e go-on; do sleep 0.05; done";
+
+/// One tool, wrapped, whose only agent plays `turns`.
+struct Caller {
+    project: Project,
+    same: [&'static str; 2],
+    functions: Value,
+}
+
+impl Caller {
+    fn new(tool: &Tool, turns: &Value) -> Self {
+        let mut project = Project::new(json!([]));
+        project.workflow("one", "return agent('work', {effort: 'high'})");
+        let host = |project: &mut Project, file, name| {
+            let module = project.host.import(&project.extension(file)).unwrap();
+            project.host.export(&module, name).unwrap()
+        };
+        let keep = host(&mut project, "undelivered.mjs", "keepUndelivered");
+        let create = host(&mut project, tool.module, tool.create);
+        let options = project.in_project(json!({}));
+        let params = ["keepUndelivered", "create", "options"];
+        let make = project.host.compile(&params, CALLER).unwrap();
+        let functions = project.host.call(&make, vec![keep, create, options]);
+        let caller = Self {
+            project,
+            same: tool.same,
+            functions: js_ok(functions, "the wrapped tool"),
+        };
+        caller.play(turns);
+        caller
+    }
+
+    fn play(&self, turns: &Value) {
+        self.project.play(json!([{"when": "", "turns": turns}]));
+    }
+
+    fn send(&mut self, function: &str, args: Vec<Value>) {
+        let sent = self.project.host.call(&self.functions[function], args);
+        js_ok(sent, function);
+    }
+
+    fn reports(&mut self, report: &str) {
+        self.send("reports", vec![json!(report), json!(self.same[0])]);
+    }
+
+    fn ends(&mut self, report: &str, status: &str) {
+        self.send("ends", vec![json!(report), json!(status)]);
+    }
+
+    /// The agent stops waiting for a call. This is its report of that.
+    fn gives_up(&mut self, report: &str) {
+        self.ends(report, "failed");
+    }
+
+    fn request(&mut self, provider: &str) {
+        self.send("request", vec![json!(provider)]);
+    }
+
+    /// The agent gets the result it waited for.
+    fn receives(&mut self, report: &str) {
+        self.request("acp");
+        self.ends(report, "completed");
+    }
+
+    fn turn_ends(&mut self, reason: &str) {
+        self.send("turnEnds", vec![json!(reason)]);
+    }
+
+    /// Starts the call, and returns when the tool has it.
+    fn start(&mut self, id: &str, order: usize, signal: Value) -> PendingCall {
+        let args = vec![json!(id), json!(self.same[order]), signal];
+        let ask = &self.functions["ask"];
+        let call = self.project.host.start_call(ask, args).unwrap();
+        self.project.host.flush().unwrap();
+        call
+    }
+
+    /// Starts the call, and returns when its agent [waits](WAITS).
+    fn start_waiting(&mut self, id: &str, signal: Value) -> PendingCall {
+        let call = self.start(id, 0, signal);
+        self.project.wait_for("begun");
+        call
+    }
+
+    fn finish(&mut self, call: PendingCall) -> Value {
+        js_ok(self.project.host.await_call(call), "a wrapped tool")
+    }
+
+    fn ask(&mut self, id: &str) -> Value {
+        let call = self.start(id, 0, Host::undefined());
+        self.finish(call)
+    }
+
+    fn go_on(&self) {
+        fs::write(self.project.root.join("project/go-on"), "").unwrap();
+    }
+
+    fn runs(&self) -> usize {
+        self.project.started().len()
+    }
+}
+
+fn texts(reply: &Value) -> Vec<&str> {
+    let parts = reply["content"].as_array().unwrap().iter();
+    parts.map(|part| part["text"].as_str().unwrap()).collect()
+}
+
+/// Checks that `reply` is the result `first`, handed over: everything in it,
+/// and behind that one text more.
+fn assert_handed_over(reply: &Value, first: &Value) {
+    let (reply_texts, first_texts) = (texts(reply), texts(first));
+    let (_, before) = reply_texts.split_last().unwrap();
+    assert_eq!(before, first_texts, "{reply}");
+    assert_eq!(reply["details"], first["details"]);
+    assert_ne!(reply["isError"], true, "{reply}");
+}
+
+#[test]
+fn a_repeated_call_joins_the_one_that_was_given_up() {
+    for tool in [WORKFLOW, AGENT] {
+        let turns = json!([[{"bash": WAITS}], [{"text": "done"}]]);
+        let mut caller = Caller::new(&tool, &turns);
+        caller.reports("one");
+        let first = caller.start_waiting("1", Host::undefined());
+        caller.gives_up("one");
+        caller.reports("two");
+        let second = caller.start("2", 1, Host::undefined());
+        assert!(!caller.project.host.is_settled(&second));
+        caller.go_on();
+        let first = caller.finish(first);
+        let second = caller.finish(second);
+        assert!(text(&first).contains("done"), "{first}");
+        assert_handed_over(&second, &first);
+        assert_eq!(caller.runs(), 1, "{}", tool.create);
+    }
+}
+
+#[test]
+fn an_undelivered_result_is_handed_over_until_it_arrives() {
+    for tool in [WORKFLOW, AGENT] {
+        let turns = json!([[{"bash": WAITS}], [{"text": "done"}]]);
+        let mut caller = Caller::new(&tool, &turns);
+        caller.reports("one");
+        let first = caller.start_waiting("1", Host::undefined());
+        caller.gives_up("one");
+        caller.go_on();
+        let first = caller.finish(first);
+        caller.request("acp");
+
+        caller.reports("two");
+        assert_handed_over(&caller.ask("2"), &first);
+        caller.gives_up("two");
+        caller.request("acp");
+
+        caller.reports("three");
+        assert_handed_over(&caller.ask("3"), &first);
+        assert_eq!(caller.runs(), 1, "{}", tool.create);
+        caller.receives("three");
+
+        caller.reports("four");
+        let fourth = caller.ask("4");
+        assert_eq!(texts(&fourth).len(), texts(&first).len(), "{fourth}");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+    }
+}
+
+#[test]
+fn a_repeat_that_never_reached_pi_changes_nothing() {
+    for tool in [WORKFLOW, AGENT] {
+        let turns = json!([[{"bash": WAITS}], [{"text": "done"}]]);
+        let mut caller = Caller::new(&tool, &turns);
+        caller.reports("one");
+        let first = caller.start_waiting("1", Host::undefined());
+        caller.gives_up("one");
+        caller.reports("two");
+        caller.gives_up("two");
+        caller.go_on();
+        let first = caller.finish(first);
+        caller.request("acp");
+
+        caller.reports("three");
+        assert_handed_over(&caller.ask("3"), &first);
+        assert_eq!(caller.runs(), 1, "{}", tool.create);
+    }
+}
+
+#[test]
+fn a_result_is_undelivered_when_the_agent_died() {
+    for tool in [WORKFLOW, AGENT] {
+        let mut caller = Caller::new(&tool, &json!([[{"text": "done"}]]));
+        caller.reports("one");
+        let first = caller.ask("1");
+        caller.request("acp");
+        caller.turn_ends("error");
+
+        caller.reports("two");
+        assert_handed_over(&caller.ask("2"), &first);
+        assert_eq!(caller.runs(), 1, "{}", tool.create);
+    }
+}
+
+#[test]
+fn a_delivered_result_is_not_kept() {
+    for tool in [WORKFLOW, AGENT] {
+        let mut caller = Caller::new(&tool, &json!([[{"text": "done"}]]));
+        caller.reports("one");
+        let first = caller.ask("1");
+        caller.receives("one");
+
+        caller.reports("two");
+        let second = caller.ask("2");
+        assert_eq!(texts(&second).len(), texts(&first).len(), "{second}");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+
+        // An agent that never says how the call ended, and one more turn that
+        // fails without a call.
+        caller.request("acp");
+        caller.turn_ends("stop");
+        caller.turn_ends("error");
+        caller.reports("three");
+        let third = caller.ask("3");
+        assert_eq!(texts(&third).len(), texts(&first).len(), "{third}");
+        assert_eq!(caller.runs(), 3, "{}", tool.create);
+    }
+}
+
+#[test]
+fn without_an_agent_behind_pi_every_result_is_delivered() {
+    for tool in [WORKFLOW, AGENT] {
+        let mut caller = Caller::new(&tool, &json!([[{"text": "done"}]]));
+        let first = caller.ask("1");
+        caller.request("local");
+        caller.ask("2");
+        caller.request("local");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+
+        // The user chooses another model after the agent has given up. That
+        // model sees the result in its first request.
+        caller.reports("three");
+        let third = caller.start("3", 0, Host::undefined());
+        caller.gives_up("three");
+        caller.finish(third);
+        caller.request("local");
+        let fourth = caller.ask("4");
+        assert_eq!(texts(&fourth).len(), texts(&first).len(), "{fourth}");
+        assert_eq!(caller.runs(), 4, "{}", tool.create);
+    }
+}
+
+#[test]
+fn equal_calls_made_at_once_both_run() {
+    // Two calls of `Agent` never run at once.
+    let mut caller = Caller::new(&WORKFLOW, &json!([[{"text": "done"}]]));
+    caller.reports("one");
+    caller.reports("two");
+    let first = caller.ask("1");
+    caller.request("acp");
+    let second = caller.start("2", 0, Host::undefined());
+    caller.ends("one", "completed");
+    let second = caller.finish(second);
+    caller.receives("two");
+    let third = caller.ask("3");
+    for reply in [&second, &third] {
+        assert_eq!(texts(reply).len(), texts(&first).len(), "{reply}");
+    }
+    assert_eq!(caller.runs(), 3);
+}
+
+#[test]
+fn a_failed_call_runs_again() {
+    for tool in [WORKFLOW, AGENT] {
+        let mut caller = Caller::new(&tool, &json!([[{"bash": WAITS}, {"exit": 3}]]));
+        caller.reports("one");
+        let first = caller.start_waiting("1", Host::undefined());
+        caller.gives_up("one");
+        caller.reports("two");
+        let second = caller.start("2", 0, Host::undefined());
+        caller.go_on();
+        // Who waited for the run gets its failure.
+        for call in [first, second] {
+            let reply = caller.finish(call);
+            let message = tool_failure(&reply);
+            assert!(message.contains("exit code 3"), "{message}");
+        }
+        caller.gives_up("two");
+        caller.request("acp");
+        assert_eq!(caller.runs(), 1, "{}", tool.create);
+
+        caller.play(&json!([[{"text": "done"}]]));
+        caller.reports("three");
+        let third = caller.ask("3");
+        assert_ne!(third["isError"], true, "{third}");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+    }
+}
+
+#[test]
+fn an_abort_ends_a_run_that_two_calls_wait_for() {
+    for tool in [WORKFLOW, AGENT] {
+        let turns = json!([[{"bash": WAITS}], [{"text": "done"}]]);
+        let mut caller = Caller::new(&tool, &turns);
+        let host = &mut caller.project.host;
+        let controller = host.construct("AbortController", vec![]).unwrap();
+        // pi has one signal for all calls of its run.
+        let signal = host.get_ref(&controller, "signal").unwrap();
+        caller.reports("one");
+        let first = caller.start_waiting("1", signal.clone());
+        caller.gives_up("one");
+        caller.reports("two");
+        let second = caller.start("2", 0, signal);
+        let pids = caller.project.pids();
+        assert_eq!(pids.len(), 1);
+
+        let host = &mut caller.project.host;
+        host.invoke(&controller, "abort", vec![]).unwrap();
+        for call in [first, second] {
+            let reply = caller.finish(call);
+            let message = tool_failure(&reply);
+            assert!(message.contains("cancelled"), "{message}");
+        }
+        assert!(gone_within(pids[0].1, Duration::from_secs(2)));
+        caller.request("acp");
+        caller.turn_ends("aborted");
+
+        caller.go_on();
+        caller.reports("three");
+        let third = caller.ask("3");
+        assert_ne!(third["isError"], true, "{third}");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+    }
+}

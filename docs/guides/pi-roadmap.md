@@ -33,7 +33,7 @@ For one phase or task the prompt is `"/skill:rdm-do <roadmap> <phase> --auto"` o
 ### Before you start it
 
 - **Start `pi` once without `-p`,** so that it knows [the models](pi-support.md#the-model-list).
-- **Raise Claude's own time limits,** if Claude is behind pi, with [the settings that rdm prints](../specs/lane/pi.md#settings-for-claude-behind-pi). Without them Claude gives up on a long review or implementation, while pi runs it to its end for nobody. Nothing wrong is recorded then, but the time is lost.
+- **Raise Claude's own time limits,** if Claude is behind pi, with [the settings that rdm prints](../specs/lane/pi.md#settings-for-claude-behind-pi). Without them Claude gives up on a long review or implementation while pi runs it to its end. The skill then [asks for the result once more](../specs/lane/dispatch.md#when-the-tools-fail), and the run stops when Claude gives up again.
 - **Keep the machine awake.** Sleep cuts the connection to the model.
 - **Decide what it may reach.** It has all the rights of your account and asks nothing. [In a container](pi-in-a-container.md#a-run-without-questions) it reaches only what you mount.
 

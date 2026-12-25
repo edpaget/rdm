@@ -18,7 +18,7 @@ export const AGENT_VARIABLE = 'RDM_PI_AGENT';
  * it, such as Claude Code, reads the project's instruction files itself, so pi
  * must not send them as well.
  */
-const ACP_PROVIDER = 'acp';
+export const ACP_PROVIDER = 'acp';
 
 const EXTENSION = fileURLToPath(new URL('index.js', import.meta.url));
 const MODEL_LIST_HELP = 'https://github.com/edpaget/rdm/blob/main/docs/guides/pi-support.md#the-model-list';

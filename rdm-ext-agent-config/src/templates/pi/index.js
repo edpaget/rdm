@@ -7,6 +7,7 @@ import {registerAgent} from './child.mjs';
 import {restoreSkills} from './compaction.mjs';
 import {createAgentTool} from './role.mjs';
 import {registerSkills} from './skills.mjs';
+import {keepUndelivered} from './undelivered.mjs';
 import {createWorkflowTool} from './workflow.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -41,8 +42,9 @@ export default function rdm(pi) {
   }
   const session = new AbortController();
   const calls = new Set();
+  const keep = keepUndelivered(pi);
   for (const create of [createWorkflowTool, createAgentTool]) {
-    const tool = create({signal: session.signal});
+    const tool = keep(create({signal: session.signal}));
     pi.registerTool({
       ...tool,
       execute(...parameters) {

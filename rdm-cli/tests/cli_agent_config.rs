@@ -860,6 +860,7 @@ fn pi_skills_writes_the_skills_the_scripts_and_the_extension() {
         "processes.mjs",
         "role.mjs",
         "skills.mjs",
+        "undelivered.mjs",
         "workflow.mjs",
         "workflows/rdm-wf-estimate.js",
         "workflows/rdm-wf-plan-review.js",

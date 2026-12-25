@@ -128,6 +128,8 @@ The same command goes on later. Besides the approved plan and the open reviews, 
 
 A draft review, left by a save that was cut off, holds nothing back. The driver leaves it there and names it, because a person may have written it.
 
+The agent that leads the dispatch can itself [give up on a call](pi-agents.md#when-the-agent-behind-pi-gives-up) that pi still runs. The driver then makes the same call once more, and gets its result. If the agent gives up again, the dispatch ends as `stopped`.
+
 An agent that worked to its end and gave nothing usable is no tool failure. It is started once more, and then the item is parked.
 
 ## When it parks

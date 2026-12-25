@@ -1795,3 +1795,87 @@ fn a_fork_names_the_skills_of_its_own_past() {
     let prompts: Vec<String> = prompts.map(content).collect();
     assert_eq!(prompts, ["go", "instead"]);
 }
+
+/// What an agent runs whose caller gives up on it: it notes that it ran, and
+/// goes on until the caller has given up, or its project is gone.
+const OUTLASTS: &str = "echo run >> log; touch begun; \
+    while test -e begun && ! test -e gave-up; do sleep 0.05; done";
+
+/// Starts a session whose model is an agent behind pi (see `acp.mjs`). It calls
+/// `tool`, for one agent that [outlasts](OUTLASTS) its patience, and then does
+/// what `more` makes of the same call.
+fn impatient(tool: &str, more: impl FnOnce(Value) -> Vec<Value>) -> (Project, Pi) {
+    let work = runs("work on it", OUTLASTS, Reply::Text("It is done."));
+    let project = Project::new(vec![work]);
+    // The agents have a model of their own: the caller's would play its steps.
+    project.workflow(
+        "one",
+        "return agent('work on it', {model: 'local/strong', effort: 'max'})",
+    );
+    let call = match tool {
+        "Workflow" => json!({"name": tool, "arguments": {"name": "one", "args": {}}}),
+        _ => json!({"name": tool, "arguments": role("work on it", ".").1}),
+    };
+    let mut given_up = call.clone();
+    given_up["until"] = json!("begun");
+    let steps = [vec![given_up], more(call)].concat();
+    let dir = project.root.join("project");
+    fs::write(dir.join("steps.json"), json!(steps).to_string()).unwrap();
+    fs::write(dir.join(".pi/extensions/acp.js"), include_str!("acp.mjs")).unwrap();
+    let mut pi = project.pi();
+    let model = json!({"provider": "acp", "modelId": "claude"});
+    pi.request_with("set_model", model);
+    (project, pi)
+}
+
+/// How often the agent of [`impatient`] ran.
+fn agent_runs(project: &Project) -> usize {
+    let log = fs::read_to_string(project.root.join("project/log")).unwrap();
+    log.lines().count()
+}
+
+/// Checks that a call has the result `first` of an earlier one, and behind it
+/// the text that says so.
+fn assert_handed_over(pi: &mut Pi, tool: &str, first: &[String]) {
+    let (failed, texts) = pi.tool_texts(tool);
+    assert!(!failed, "{texts:?}");
+    let (_, before) = texts.split_last().unwrap();
+    assert_eq!(before, first, "{texts:?}");
+}
+
+#[test]
+fn a_call_that_was_given_up_runs_once() {
+    for tool in ["Workflow", "Agent"] {
+        let more = |call: Value| vec![call.clone(), call, json!({"text": "done"})];
+        let (project, mut pi) = impatient(tool, more);
+        pi.prompt("go");
+        let (failed, first) = pi.tool_texts(tool);
+        assert!(!failed, "{first:?}");
+        assert!(first[0].contains("It is done."), "{first:?}");
+        assert_handed_over(&mut pi, tool, &first);
+        assert_eq!(agent_runs(&project), 1, "{tool}");
+
+        // That result arrived.
+        let (failed, third) = pi.tool_texts(tool);
+        assert!(!failed, "{third:?}");
+        assert_eq!(third.len(), first.len(), "{third:?}");
+        assert_eq!(agent_runs(&project), 2, "{tool}");
+        pi.settled();
+    }
+}
+
+#[test]
+fn a_result_is_handed_over_in_a_later_turn() {
+    for tool in ["Workflow", "Agent"] {
+        let more = |call| vec![json!({"text": "I stop."}), call, json!({"text": "done"})];
+        let (project, mut pi) = impatient(tool, more);
+        pi.prompt("go");
+        let (failed, first) = pi.tool_texts(tool);
+        assert!(!failed, "{first:?}");
+        pi.settled();
+        pi.prompt("go on");
+        assert_handed_over(&mut pi, tool, &first);
+        pi.settled();
+        assert_eq!(agent_runs(&project), 1, "{tool}");
+    }
+}

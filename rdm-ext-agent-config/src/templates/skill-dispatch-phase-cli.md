@@ -75,8 +75,11 @@ alone.
 3. Otherwise, and when the second call fails so too, stop: go to step 16 and return `outcome: "stopped"`, with
    the message as `reason`. The same command goes on from here later (step 2).
 
-**When a call comes back as cancelled or timed out although nobody cancelled it**, your own agent gave up on it.
-Its result is lost, and it may still be running, so do not repeat it: stop, as in 3.
+**When a call comes back as cancelled or timed out although nobody cancelled it**, your own agent gave up on it,
+and pi runs it to its end all the same. Make the call **once** more with exactly the same parameters, the
+`worktreeId` included. It then returns the result of the first call, with a text at the end that says so, or runs
+again if the first one failed. Until it has returned, leave the checkout and the throwaway worktree alone. When it
+comes back in the same way, stop, as in 3.
 
 **When a call fails without those words**, the tools worked, but a subagent gave no usable final message, or a
 workflow script could not go on. Look at what is left, as in 1, and make the call **once** more, with its

@@ -60,7 +60,7 @@ The message does not say where the work stood. That is read from rdm, which has 
 
 ## Settings for Claude behind pi
 
-Claude Code can be the model behind pi, connected over the Agent Client Protocol (ACP). For Claude, a call of `Workflow` or `Agent` is then a call of an MCP tool, and Claude Code gives up on one after a minute. pi would run it to its end, and Claude would never see the result.
+Claude Code can be the model behind pi, connected over the Agent Client Protocol (ACP). For Claude, a call of `Workflow` or `Agent` is then a call of an MCP tool, and Claude Code gives up on one after a minute. pi runs it to its end all the same, and Claude gets the result only [when it makes the same call again](pi-agents.md#when-the-agent-behind-pi-gives-up).
 
 `rdm agent-config pi --skills` therefore prints settings for pi's `settings.json`, which set three variables for Claude Code:
 

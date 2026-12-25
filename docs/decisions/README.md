@@ -142,6 +142,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [pi runs Claude's scripts](pi-runs-claudes-scripts.md) | pi runs the same workflow scripts as Claude Code |
 | [A wrong setting fails the call](a-wrong-setting-fails-the-call.md) | In pi, a wrong model, effort, option or time limit fails the whole call |
 | [A tool failure parks nothing](a-tool-failure-parks-nothing.md) | In pi, a failure of the tools fails the whole call, and the item keeps its status |
+| [In doubt a repeated call runs again](in-doubt-a-repeated-call-runs-again.md) | In pi, a call made again gets an earlier result only if there is a sign that this one did not arrive |
 | [Roles have no time limit](roles-have-no-time-limit.md) | In pi, the agents of a workflow have a time limit, and planners and implementers none |
 | [A role gets no added trust](a-role-gets-no-added-trust.md) | rdm gives an agent in pi no trust that the user did not give |
 
