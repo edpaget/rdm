@@ -134,7 +134,7 @@ The plan and the reviews of each phase are named when it is done, and not in the
 | `blocked-on-dependencies` | A roadmap that this one depends on is not finished. For that, each of its phases has to be `done` or `wont-fix`: `reviewed` is not enough, since that work has not landed |
 | `budget` | 50 phases were dispatched, or as many as `--max-phases` says |
 | `plan-only-exhausted` | With `--plan-only`, `rdm next` gave the same phase again |
-| `escalated (<phase>)` | A phase was parked, by this run or an earlier one. For an earlier one nothing is dispatched, also with `--plan-only`, and the summary lists each phase in `parked` with its reason |
+| `escalated (<phase>)` | A phase was parked, by this run or an earlier one. For an earlier one, no phase behind it is dispatched, also with `--plan-only`, and the summary lists each phase in `parked` with its reason |
 | `tool-failure (<phase>)` | On pi alone: the tools failed, and not the work |
 
 With `tool-failure`, and with any other reason, such as `unparseable` for an answer of `rdm next` that makes no sense, the line reads `*** ABNORMAL TERMINATION (stop reason: <reason>)`. The roadmap was not worked through then. After `tool-failure` another line says what failed. An answer that makes no sense is listed as an escalation of the stage `fetch`. It belongs to no phase, so `rdm review blocked` does not have it.
