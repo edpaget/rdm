@@ -801,12 +801,17 @@ Real corpora, indexes, ratings and exclusions are kept in
 | `corpus.jsonl` | rdm's corpus |
 | `dispatch-index.jsonl` | rdm's dispatch index |
 | `exclusions.json` | rdm's exclusion window and excluded items |
-| `baseline-ratings-for-corpus.jsonl` | the ratings behind [Baseline](#baseline), one per item, in the format before the repeats |
+| `baseline-ratings-for-corpus.jsonl` | the ratings behind [the first baseline](#the-first-baseline), one per item, in the format before the repeats |
 | `score.json` | their score by the old report; held-out tails, not for anchors |
 | `corpus-other-projects.jsonl`, `dispatch-index-other-projects.jsonl` | the corpus and the index of four other projects |
 | `mine-rdm.log`, `mine-other-projects.log` | the counts each mine printed |
 | `baseline-374-items/` | the first corpus, with its ratings, exclusions and score; held-out tails, not for anchors |
 | `archive-clone/` | the copy of the transcript archive the indexes were made from |
+| `study/projects.json` | the label of each project |
+| `study/env.sh` | the commands of the rating runs |
+| `study/baseline-dev-*` | the prompts, ratings, log and score behind the dev part of [Baseline](#baseline) |
+| `study/baseline-dev-tails.json` | the misrated dev items for each target: where examples for a prompt come from |
+| `study/baseline-heldout-*` | the same for the held-out set, without tails; not for anchors. The ratings are the `--baseline` of the next candidate |
 
 - It is outside git, and must stay there: the files quote private plan repos.
 - Nothing backs it up. The corpora and the indexes can be made again from the
@@ -838,16 +843,119 @@ invented: `heldout-projects.json`, `holdout-candidates.json` and
 
 ## Baseline
 
-The current prompt was rated once per item, over the held-out split of the
-first corpus, and scored by the report `score` gave then: rho of the rating
-with the burden of the whole item, planning and implementation together, for
-each era of rdm. These figures are history. They cannot be compared with those
-`score` gives now. The rater was `claude -p --model opus --effort low
---output-format json --tools ""` (concurrency 4). The profile was named directly,
-because `rdm model resolve` had no `estimate` step then. It is what
-`rdm model resolve estimate` returns for Claude by default today.
-Every answer parsed. No item has been rated since: ratings were only dropped,
-when their item left the corpus.
+Today's `estimate.mjs`, rated on 2026-12-25 with the command under [Scoring a
+candidate](#scoring-a-candidate), three times for each item. Its model and
+effort are what `rdm model resolve estimate` gives for Claude, and
+`claude-opus-5-6` answered every call. The prompt has the item's body for both
+targets, so one rating serves both. No call failed and no answer was ungraded:
+
+| Split | Items | Calls | Input tokens | Output tokens |
+|---|---|---|---|---|
+| dev | 442 | 1,326 | 4.92M | 0.22M |
+| held out | 186 | 558 | 2.08M | 0.09M |
+
+It took about ten minutes at 8 calls in parallel. The input tokens include the
+cached ones.
+
+### On dev
+
+Planning:
+
+| Stratum | Items | Rework | AUC | Rho | Equal pairs | All equal | Levels apart |
+|---|---|---|---|---|---|---|---|
+| A/effort | 258 | 52 | 0.5977 [0.5196, 0.6698] | 0.1598 [0.0383, 0.2697] | 0.9638 | 0.9457 | 0.0362 |
+| rdm/effort | 157 | 13 | 0.6012 [0.4133, 0.7266] | 0.1083 [-0.0794, 0.2450] | 0.9660 | 0.9490 | 0.0340 |
+| rdm/tier | 27 | 6 | 0.3294 [0.2115, 0.7222] | -0.2599 [-0.4296, 0.2928] | 0.9753 | 0.9630 | 0.0247 |
+| combined | 442 | 71 | 0.5956 [0.5247, 0.6582] | - | 0.9653 | 0.9480 | 0.0347 |
+
+The [minimum detectable difference](#minimum-detectable-effect) is 0.0962. 16
+of the items without rework were parked or escalated in planning.
+
+Implementation:
+
+| Stratum | Items | Rework | AUC | Rho | Equal pairs | All equal | Levels apart |
+|---|---|---|---|---|---|---|---|
+| A/effort | 257 | 65 | 0.6211 [0.5441, 0.6932] | 0.1949 [0.0624, 0.3198] | 0.9637 | 0.9455 | 0.0363 |
+| rdm/effort | 156 | 27 | 0.6269 [0.4986, 0.7287] | 0.1728 [-0.0096, 0.3269] | 0.9658 | 0.9487 | 0.0342 |
+| rdm/tier | 27 | 12 | 0.6667 [0.4011, 0.8571] | 0.2081 [-0.2307, 0.6236] | 0.9753 | 0.9630 | 0.0247 |
+| combined | 440 | 104 | 0.6229 [0.5574, 0.6832] | - | 0.9652 | 0.9477 | 0.0348 |
+
+The minimum detectable difference is 0.0902.
+
+By the [effort](#effort-and-size) the item's agent was given:
+
+| Target | Effort | Items | Rework | AUC |
+|---|---|---|---|---|
+| planning | medium | 144 | 16 | 0.5209 [0.3916, 0.6478] |
+| planning | high | 114 | 19 | 0.5539 [0.5217, 0.5922] |
+| planning | unknown | 184 | 36 | 0.5815 [0.4763, 0.6695] |
+| implementation | low | 15 | 1 | 1.0000 [n/a] |
+| implementation | medium | 128 | 16 | 0.5635 [0.4633, 0.6761] |
+| implementation | high | 114 | 35 | 0.5170 [0.4636, 0.5659] |
+| implementation | unknown | 183 | 52 | 0.5580 [0.4693, 0.6426] |
+
+### On the held-out set
+
+The run is in the [ledger](#the-held-out-set-and-its-ledger), and is what the
+first candidate is compared with. `B/effort` is the held-out project. It is not
+part of the combined figures.
+
+Planning:
+
+| Stratum | Items | Rework | AUC | Rho | Equal pairs | All equal | Levels apart |
+|---|---|---|---|---|---|---|---|
+| A/effort | 82 | 13 | 0.6031 [0.4706, 0.7254] | 0.1563 [-0.0338, 0.3247] | 0.9675 | 0.9512 | 0.0325 |
+| rdm/effort | 56 | 10 | 0.4967 [0.3296, 0.6593] | -0.0048 [-0.2443, 0.2252] | 0.9762 | 0.9643 | 0.0238 |
+| rdm/tier | 9 | 3 | 0.6667 [n/a] | 0.2887 [n/a] | 1.0000 | 1.0000 | 0.0000 |
+| combined | 147 | 26 | 0.5684 [0.4622, 0.6646] | - | 0.9728 | 0.9592 | 0.0272 |
+| B/effort | 39 | 7 | 0.5089 [0.2606, 0.7278] | 0.0063 [-0.3410, 0.3067] | 1.0000 | 1.0000 | 0.0000 |
+
+Implementation:
+
+| Stratum | Items | Rework | AUC | Rho | Equal pairs | All equal | Levels apart |
+|---|---|---|---|---|---|---|---|
+| A/effort | 82 | 22 | 0.5504 [0.4296, 0.6632] | 0.0846 [-0.1345, 0.2892] | 0.9675 | 0.9512 | 0.0325 |
+| rdm/effort | 56 | 8 | 0.5924 [0.3409, 0.7766] | 0.1292 [-0.1630, 0.3815] | 0.9762 | 0.9643 | 0.0238 |
+| rdm/tier | 9 | 5 | 0.9500 [n/a] | 0.7432 [n/a] | 1.0000 | 1.0000 | 0.0000 |
+| combined | 147 | 35 | 0.5644 [0.4602, 0.6599] | - | 0.9728 | 0.9592 | 0.0272 |
+| B/effort | 39 | 14 | 0.6457 [0.5130, 0.7546] | 0.2789 [0.0915, 0.4353] | 1.0000 | 1.0000 | 0.0000 |
+
+The minimum detectable difference is 0.1431 for planning and 0.1432 for
+implementation, and 0.3270 and 0.1675 for the held-out project alone. 4 of the
+planning items without rework were parked or escalated.
+
+### Reading it
+
+- **The rating says little about the outcome.** On dev the combined AUC is 0.60
+  for planning and 0.62 for implementation. Both intervals lie above 0.5, so it
+  is better than chance, but not by much.
+- **On the held-out set it cannot be told from chance.** The combined AUC is
+  0.57 for planning and 0.56 for implementation, and both intervals include
+  0.5. They include the dev figures as well.
+- **About half the items are rated `hard`.** The median is `hard` for 213 of
+  the 442 dev items, `moderate` for 190, `easy` for 34 and `trivial` for 5. A
+  wrong rating is mostly too high: 170 of the 371 items without rework in
+  planning were rated `hard`, and 5 of the 71 with rework `easy` or below. For
+  implementation it is 145 of 336 and 4 of 104.
+- **The repeats agree.** 95% of the dev items got the same rating three times,
+  and the difference between the repeats is 4% of the variance of a rating. The
+  [simulation](#what-the-rule-can-show) assumed 20%. More repeats would change
+  little.
+- **Within an effort level the AUC is lower** than the combined one, but for a
+  level with a single reworked item. The levels are small and many items have
+  no recorded effort, so this shows no more than that the effort given may
+  account for a part of the result.
+
+### The first baseline
+
+Before the targets were scored apart, the same prompt was rated once per item,
+over the held-out split of the first corpus, and scored by the report `score`
+gave then: rho of the rating with the burden of the whole item, planning and
+implementation together, for each era of rdm. These figures are history. They
+cannot be compared with those above. The rater was `claude -p --model opus
+--effort low --output-format json --tools ""` (concurrency 4). The profile was
+named directly, because `rdm model resolve` had no `estimate` step then. Every
+answer parsed. Ratings were dropped when their item left the corpus.
 
 The figures here are for the corpus mined on 2026-12-24. It has 505 items
 (pre-tier 55, tier 233, effort 217; dev 361, held-out 144; 445 phases, 60
@@ -862,19 +970,19 @@ over 51 items of `tier` and -0.35 over the 23 of `effort`. The first corpus had
 374 items and 111 ratings, and gave the same rho for the current prompt but for
 -0.06 in `effort`.
 
-### Reading it
+What could be read from them:
 
 - The burden is zero for 401 of 505 items, so the correlations rest on a small
   number of reworked items, and none had an interval. They are weak evidence.
-- Within each era the current prompt's rho with the burden was near zero. In
-  the `effort` era the recorded difficulty ranked *inversely* with burden; the
-  current prompt did not repeat that.
+- Within each era the prompt's rho with the burden was near zero. In the
+  `effort` era the recorded difficulty ranked *inversely* with burden; the
+  prompt did not repeat that.
 - 30 of the 37 `hard` ratings fell on items with no burden. These items are
   held out, so none of them may serve as an example in a prompt.
 
 ### Coverage
 
-With four other projects mined the same day:
+rdm's corpus of 2026-12-24, with four other projects mined the same day:
 
 | Project | Era | Items | Reworked or parked | Planning observed | Implementation observed | With tokens | Units | Units with tokens |
 |---|---|---|---|---|---|---|---|---|
