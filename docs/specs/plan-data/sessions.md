@@ -9,7 +9,7 @@ The session has an id. The first of these that gives one decides:
 | Order | Source | Id | `rung` |
 |---|---|---|---|
 | 1 | `RDM_SESSION` | Its value | `1` |
-| 2 | The first of `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID` and `RDM_HARNESS_SESSION_ID` that is set and not blank | `h-` and a hash of the variable and its value | `3` |
+| 2 | The first of `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`, `PI_SESSION_ID` and `RDM_HARNESS_SESSION_ID`, in this order, that is set and not blank | `h-` and a hash of the variable and its value | `3` |
 | 3 | A lease of a process above the command, up to eight levels, the nearest first | That of the lease | `2` |
 | 4 | A new lease for the process directly above | `s-` and a random part | `2` |
 | 5 | Nothing: no process or no place for a lease can be found | `p-` and a random part, for this command alone | `4` |
@@ -29,6 +29,7 @@ A harness is the program that runs an agent and its commands.
 | Commands are run by | What to do |
 |---|---|
 | Claude Code | Nothing. It sets `CLAUDE_CODE_SESSION_ID` |
+| pi, for the commands its model runs | Nothing. It sets `PI_SESSION_ID`. See [pi](#pi) |
 | A shell someone types in | Nothing. The shell gets a lease with the first command |
 | Another harness | Set `RDM_HARNESS_SESSION_ID` once for each session, before the first command: `export RDM_HARNESS_SESSION_ID="$(uuidgen)"` |
 | A script or a CI job | Set `RDM_SESSION` to a name of your own |
@@ -36,6 +37,12 @@ A harness is the program that runs an agent and its commands.
 The value has to stay the same for the whole session and differ between two that run at once. If two sessions use the same value, they are one session.
 
 Without a variable, a harness that starts a new shell for each command makes a new session each time. No work is lost, but a commit does not find what the command before it wrote. `rdm commit` then says so, and prints the variable to set.
+
+### pi
+
+- **Commands that you type with `!`** do not get the variable from pi, so they usually belong to another changeset. To commit what pi's model wrote, name its changeset with `rdm commit --changeset <id>`. `rdm session list` prints the ids.
+- **A pi started from Claude Code** inherits `CLAUDE_CODE_SESSION_ID`, which ranks first, so its commands stage into Claude's changeset. To keep the two apart, start it with `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID pi`. rdm's extension for pi, where pi loads it, removes both variables itself.
+- **Agents that rdm's extension starts** belong to the session of the pi that started them.
 
 ## Session commands
 
@@ -66,7 +73,7 @@ example  1 path(s) (unleased)
 
 `rdm session adopt <id>` ties the shell it is typed in to another changeset, for example that of a session that ended before it committed. Later commands of that shell belong to it. It works by changing the lease, so it has no effect:
 
-- where a variable decides the session. With one of the three harness variables set, the command is refused. With `RDM_SESSION` set it reports success, and has an effect only once that variable is gone;
+- where a variable decides the session. With one of the harness variables set, the command is refused. With `RDM_SESSION` alone set it reports success, and has an effect only once that variable is gone;
 - in a harness that starts a new shell for each command.
 
 There, name the changeset instead, with `rdm commit --changeset <id>` or `RDM_SESSION=<id>`.

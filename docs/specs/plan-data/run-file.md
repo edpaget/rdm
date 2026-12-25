@@ -94,7 +94,7 @@ rdm does not check that the numbers grow, and compares no rounds. In JSON every 
 
 ## Session
 
-`session_uuid` is `--session-uuid`, else the value of `CLAUDE_CODE_SESSION_ID`. It names a transcript of Claude Code, from which [run costs](../../run-accounting.md) are counted. It is not the id of [rdm's own session](sessions.md). A run without it has no known cost, and `rdm run record` warns of that.
+`session_uuid` is `--session-uuid`, else the value of `CLAUDE_CODE_SESSION_ID`. It names a transcript of Claude Code, from which [run costs](../../run-accounting.md) are counted. It is not the id of [rdm's own session](sessions.md). A run without it has no known cost, and `rdm run record` warns of that. pi does not set that variable, so a run driven from pi has no `session_uuid`, unless one is given or its commands inherit the variable from Claude Code.
 
 ## Completeness
 
