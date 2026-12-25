@@ -13,7 +13,7 @@ A trusted program is asked for its manifest only when a command needs it. [Which
 ## Names
 
 - **The first one keeps the name.** A trusted program with the name of a built-in extension is not started at all.
-- **An operation belongs to the first extension that declares it.** So a program cannot replace `task.list`. The same goes for a field of a kind, and for an address on the server.
+- **An operation belongs to the first extension that declares it.** So a program cannot replace `task.list`. The same goes for a field of a kind, and for an address on the server. It holds also when the first one is refused itself.
 - **The group of an operation is free.** An extension can add operations to a group that others use too, such as `task.words`. In the group of a built-in command it gets [no command](generated-commands.md#names-that-are-taken), but `rdm op call` and other extensions can call it.
 - **The manifest has to give the name** under which the program is trusted.
 
@@ -27,7 +27,7 @@ Without `requires`, an extension can still call the operations of another one. I
 
 Only a built-in extension can declare a kind of document, such as `task`. A program cannot: a kind comes with checks that rdm runs as part of itself. It can [add fields](contributed-fields.md) to the kinds that there are.
 
-A subscription can name a kind of any registered extension. Not requiring that extension is fine, but without it the subscription is refused.
+A subscription can name a kind of any registered extension. Not requiring that extension is fine. But if no registered extension has the kind, yours is refused as a whole.
 
 ## Refusals
 

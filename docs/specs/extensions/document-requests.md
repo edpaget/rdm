@@ -61,7 +61,7 @@ There is a second set for files of the plan repo that are no documents: see [Pat
 | `host/edges` | `project`, optionally `from` and `to`: names of documents, and `filter` | A list of [edges](values.md#an-edge) |
 | `host/tag-counts` | `project`, optionally `kinds` | A list of `tag`, `count`, and `by_kind`: pairs of a kind and its number |
 
-`filter` can have `source_kinds`, `target_kinds`, `rels` and `fields`, each a list. An edge has to fit all that are given, and one value of each.
+`filter` can have `source_kinds`, `target_kinds`, `rels` and `fields`, each a list. An edge has to fit all that are given, and one value of each. An empty list limits nothing, here and in `kinds`.
 
 ## Last changes
 
@@ -70,11 +70,12 @@ There is a second set for files of the plan repo that are no documents: see [Pat
 | `state` | Meaning |
 |---|---|
 | `known` | `docs` has the answers, in the order asked |
-| `reading` | rdm is still reading the history. Ask again later |
+| `reading` | rdm is reading the history: when it is asked first, and again after a commit was amended or the branch was reset. Ask again later |
 | `not-indexed` | Nobody keeps the history. That is so for every command, and for a server whose plan repo is no git repository |
 
 An answer has `uncommitted`: whether the document is now different from what is committed. It has `commit`, with `sha`, `committed_at` and `summary`, if there is one.
 
+- If the history cannot be read, the request fails once with that error, and the next one starts again.
 - The last change is the commit that `git log` lists first for the file. A merge counts only if it differs from each of its parents.
 - A document that was moved to the archive has one history over both places. The move is a change.
 - For a deleted document it is the commit that deleted it. A file that was renamed by hand begins anew.
@@ -125,5 +126,7 @@ The [codes](errors.md#codes-of-the-host) are without `host.`:
 | `write-in-fragment` | The same while a slot is filled |
 
 None of these spoils the operation. An extension can handle them and go on.
+
+A name without `/`, and a document without its frontmatter lines, have no code: the [number](errors.md#codes-of-the-host) is `-32602`. Check a name that a user gave before you send it.
 
 A write without `mutates` is not refused at once: [the whole operation fails](changesets.md#what-undoes-it-all). If the request to the server has no right to write either, the answer is 403.

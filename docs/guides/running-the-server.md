@@ -227,7 +227,10 @@ settings are missing, and everyone who reaches the server could write and
 commit.
 
 The server runs in the foreground. To keep it running, use the system's service
-manager, as the user whose git credentials it should use.
+manager, as the user whose git credentials it should use. Give the access settings
+as flags there, as above: a service that is started without `HOME` does not find
+your configuration, and then lets everyone in. Look for the same line in the
+service's log.
 
 ### Step 3: Tailscale
 

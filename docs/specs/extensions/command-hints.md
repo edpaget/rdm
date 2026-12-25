@@ -71,7 +71,7 @@ The names in `conflicts` and the three below it can also be flags of the adapter
 | Member | Does |
 |---|---|
 | `long` | The name of the flag. Otherwise it is the property, with `-` for `_` |
-| `short` | One letter or digit for a short form, such as `d` for `-d`. Not `h` or `V` |
+| `short` | One letter or digit for a short form, such as `d` for `-d`. Not `h` or `V`. Without effect on a positional argument and on the body |
 | `value_name` | What stands for the value in the help |
 | `comma_separated` | `false`: a list is not split at commas |
 | `multiple_values` | `true`: one flag takes several values, as `--from a b` |
@@ -98,7 +98,7 @@ Such a flag is not part of the input. Each has `flag`, its name, an `action`, an
 | `group_about` | The line that `rdm --help` shows for the group |
 | `fails_when` | A property of the output, `true` or `false`. If it is `true`, the output is printed and the command exits with 1 |
 | `exits_with` | A property of the output, a whole number from 0 to 255. The output is printed and the command exits with it |
-| `without_plan_repo` | `true`: the command also works where there is no plan repo |
+| `without_plan_repo` | `true`: the command also works where there is no plan repo. It has no source repository and no checkout there. Outside of a git repository it can only read: a write fails with `no plan repo at <dir>: nothing was written` |
 | `warnings_on_stderr` | `true`: with `--format json`, warnings go to stderr and the output is not wrapped |
 | `command_reference` | `true`: the call context has the entry [`adapter.commands`](call-context.md#entries), with every operation and its command |
 
@@ -116,6 +116,7 @@ If the hints and the schema fit, but do not make a command, the extension is reg
 
 | Message | Cause |
 |---|---|
+| `… input schema is not an object schema …` | The input has another type than `object` |
 | `… cannot be a flag …` | The property has a character other than a lowercase letter, digit, `-` or `_` |
 | `… would both be …` | Two properties would have the same flag |
 | `… which the command line reserves …` | `--format`, `--help`, `--no-index`, or `--body` for a property that is not the body |

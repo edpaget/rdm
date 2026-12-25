@@ -43,7 +43,7 @@ $ curl -s -X PATCH http://127.0.0.1:8400/projects/demo/tasks/fix-login -H 'Accep
 
 ## Promoting
 
-`POST …/promote` takes `roadmap_slug`, and does what `rdm promote --roadmap-slug` does: a new roadmap has the task as its phase, and the task is gone. The answer has the roadmap, and `Location` leads to it. To add a task to a roadmap that there is already, call the operation [`task.fold-into`](operations.md).
+`POST …/promote` takes `roadmap_slug`, and does what `rdm promote --roadmap-slug` does: a new roadmap has the task as its phase, and the task is gone. The answer has the roadmap, and `Location` leads to it. To add a task to a roadmap that there is already, call the operation [`roadmap.promote`](operations.md) with `project`, `task_slug` and `into`, the roadmap. The task then stays, is `done`, and names the new phase.
 
 ## Refusals
 

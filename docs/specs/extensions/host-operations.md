@@ -25,10 +25,13 @@ An operation has the command of the same name, `rdm session list` for `session.l
 | `remote.list` | Lists them | | A list of `name` and `url` |
 | `remote.fetch` | Fetches | `name` | `remote`, `sync` |
 | `remote.push` | Pushes the commits | `name`, `force` | `remote`, `branch`, `commits_pushed`, `changed`, `sync` |
-| `remote.pull` | Fetches and merges | `name` | The same with `commits_merged`, `conflict`, and `conflicted`, the files |
+| `remote.pull` | Fetches and merges | `name` | `remote`, `branch`, `commits_merged`, `changed`, `conflict`, `merge_started`, `conflicted`, `sync` |
 
 - `changes` has three lists: `user` for this session, `others` for other sessions, and `unattributed`.
 - `sync` has `branch`, `ahead` and `behind`, or is `null` if that is not known.
+- `repo.status` looks only at the remote in `remote.default` of the plan repo's `rdm.toml`. If just the user's own configuration names one, `sync` is `null`, and `fetch` does nothing.
+- An entry of `conflicted` and of `unmerged` has the `path` of a file, and `kind`, `id` and `project` if it is a document.
+- `merge_started` says whether a merge with conflicts was left open in the files. `rdm remote pull` can leave one, and a server never does.
 - Without `name`, the remote is the default one, [`repo.default-remote`](call-context.md#entries) in the call context.
 - `rdm op list` says that they are read-only. That means only that they write no documents.
 

@@ -92,7 +92,7 @@ The output of the operation is the response:
 
 - **A response of 400 or more writes nothing:** what the operation wrote is dropped. After a redirect it stays. So a form that redirects back with a message must not have written before.
 - **An operation can fail instead,** with an [error](errors.md). The server then answers with the status of its class, and its message.
-- **A cookie** is sent back only below `mount`, and scripts cannot read it.
+- **A cookie** is sent back only below `mount`, and scripts cannot read it. It is `SameSite=Lax`, so a browser does not send it with a form of another site. Its value can be any text, which the server encodes and decodes.
 
 What is written is staged as after a command, or committed at once [if the server does that](../plan-data/commit-and-discard.md#the-servers-session). [Events](events.md) are sent for it.
 

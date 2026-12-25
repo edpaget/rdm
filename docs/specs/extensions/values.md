@@ -24,7 +24,7 @@ An edge is one [link](../plan-data/links.md) of a document, or one entry of a [f
 | Member | The link names | Value |
 |---|---|---|
 | `doc` | A document | Its name. It may not exist |
-| `part` | A comment of a review | `doc`, `number`, and `fragment`, such as `c2` |
+| `part` | A comment of a review | `doc`, `number`, such as 2, and `fragment`, what stands before the number in the link, such as `c` for `#c2` |
 | `code` | A file or directory of the source repository | `path`, and if the link has them `rev`, `lines` with `start` and perhaps `end`, or `heading` |
 | `commit` | A commit of it | `rev` |
 
@@ -33,27 +33,27 @@ An edge is one [link](../plan-data/links.md) of a document, or one entry of a [f
 | `in` | Other members |
 |---|---|
 | `body` | `start` and `end`: places in the body, counted in bytes |
-| `part` | `part`, the position of the comment counted from 0, and `start` and `end` in its text |
-| `field` | `path`, such as `phases[0]`, and `segments`, the same as a list: `["phases", 0]` |
+| `part` | `part`, the number of the comment, and `start` and `end` in its text |
+| `field` | `path`, such as `phases[0]`, and `segments`, the same as a list: `["phases", 0]`. Inside a comment also `part`, its number |
 
 The operation [`edge.list`](kernel-operations.md#edgelist) prints edges a little differently.
 
 ## The kinds
 
-`host/kinds` answers with `kinds`, a list in the order of registration, and `reserved`, names that no kind can have. A kind has:
+`host/kinds` answers with `kinds`, a list in the order of registration, and `reserved`, names that no kind can have, each with `name` and a `note` that says why. A kind has:
 
 | Member | Value |
 |---|---|
 | `name` | Such as `phase` |
 | `id` | The form of its ids: `{roadmap}/{stem}` |
 | `layouts` | Where its files are, each with a `name` and a path as `template`. A roadmap and a phase have `active` and `archive`, the others only `active` |
-| `roles` | Which field is the `title`, which the `status`, and which `commit` stamps it. `statuses` has the values with the `stage` that each stands for, and `searchable` says whether `rdm search` finds it |
-| `references` | The fields that name documents, each with `field` and `rel` |
-| `aliases` | Other ways to write the id in a link, such as the number of a phase |
-| `parts` | Set for a kind with numbered parts, as the comments of a review |
+| `roles` | Which field is the `title`, which the `status`, and which `commit` stamps it. `statuses` has the values with the `stage` that each stands for, and `searchable` says whether `rdm search` finds it. `ref_keys` has the names of the parts of the id in JSON output, if they differ from those in `id` |
+| `references` | The fields that name documents, each with `field` and `rel`. `relative` says what a [short entry](../plan-data/reference-fields.md) stands for, such as `phase/{roadmap}/{value}`. `backlinks` is `waypoint` or `onward` for a field that [backlinks](../plan-data/backlinks.md) follow, and `link_floor` is `true` if a link in it [needs a newer rdm](../plan-data/repo-requirements.md#when-rdm-raises-it) |
+| `aliases` | Other ways to write a part of the id, which is `var`. With the `form` `u32` it is a number, which the document has in the entry `field`. With `numbered-prefix` it is `prefix`, a number, `-` and the rest, and stands for the rest |
+| `parts` | Set for a kind with numbered parts, as the comments of a review. `field` is the list, `number` and `body` are keys of each entry, `name` is what one is called, and `fragment` stands before the number in a link |
 | `contributed` | The [fields that extensions add](contributed-fields.md), each with `extension` and `field`, and `rel` if it holds links |
 
-A member that would be empty can be missing. The `stage` lets an extension treat documents alike whose statuses have other names: `open` and `not-started` are both `pending`.
+A member that would be empty can be missing. The `stage` lets an extension treat documents alike whose statuses have other names: `open` and `not-started` are both `pending`. The others are `in-progress`, `needs-review`, `reviewed`, `done`, `blocked` and `wont-fix`.
 
 ## Repositories and files
 

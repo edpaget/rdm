@@ -72,6 +72,8 @@ Uncommitted changes:
 
 In JSON, `changes` has the lists `user`, `others` and `unattributed`.
 
+When `rdm.toml` names a remote in [`remote.default`](configuration.md#keys), the command also says how many commits the plan repo is ahead of it and behind it, as of the last fetch. `--fetch` fetches first. A remote that only the user's own configuration names is not looked at.
+
 ## Discard
 
 `rdm discard --force` puts the files of the changeset back to the last commit, removes those that were new, and empties the changeset.

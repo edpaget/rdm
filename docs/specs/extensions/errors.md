@@ -52,7 +52,7 @@ An answer to a `host/…` request can be an error too. `error.message` says what
      "data": {"code": "invalid-doc-ref", "doc": "task/a/b"}}}
 ```
 
-`data` has more members for some codes. The two that are useful to a program:
+`data` has [more members](#members-of-data) for most codes. The two that are useful to most programs:
 
 - `extension`: an operation that was called failed. `data.error` is the error of that operation, with its `code`, `message` and `class`.
 - `kernel`: reading or writing a file failed. `data.kernel.error` says how, for example `revision-unknown`.
@@ -100,6 +100,30 @@ And these say that a program did not work:
 
 A program that cannot be started when a command begins is left out. Its operations are then `host.unknown-operation`.
 
+## Members of `data`
+
+| Code | Members beside `code` |
+|---|---|
+| `unknown-operation`, `no-plan-repo`, `top-level-only` | `op` |
+| `invalid-input`, `invalid-output` | `op`, and `violations`, a list of `pointer` and `problem` |
+| `extension` | `extension`, `op`, `error` |
+| `reentrant` | `op`, `extension`, and `stack`, the extensions that wait |
+| `call-not-served` | `op`, `reason` |
+| `document-not-found`, `invalid-doc-ref` | `doc` |
+| `unknown-layout` | `kind`, `layout` |
+| `invalid-field` | `doc`, `field`, `extension`, `violations` |
+| `no-repository` | `role`, `facet` |
+| `unknown-slot` | `slot` |
+| `kernel` | `kernel`, with `error` and members of its own |
+| `write-refused` | `path`, and `doc` if it is a document |
+| `refused` | `op`, `event`, `failures` |
+| `write-in-event` | `event` |
+| `read-only-operation-wrote` | `op`, `paths` |
+| `nested-call-failed` | `op`, `nested`, and `source`, the error of the nested call |
+| `extension-crashed` | `extension`, `op`, `message` |
+| `deadline-exceeded` | `extension`, `op`, `deadline_ms`, `elapsed_ms` |
+| `extension-unavailable` | `extension`, `op` |
+
 ## Errors of a write
 
 The class of `host.kernel` depends on `data.kernel.error`:
@@ -110,7 +134,7 @@ The class of `host.kernel` depends on `data.kernel.error`:
 | `invalid-input` | `invalid-path`, `invalid-tag`, `invalid-revision-input` |
 | `refused` | `write-refused`: a write [by its path](document-requests.md#documents) was refused, for the reason in the message |
 | `conflict` | `stale-write`: the file [has changed on disk](../plan-data/commit-and-discard.md#refusals) since it was read. It ends the outermost operation, so an extension cannot catch it |
-| `internal` | The others |
+| `internal` | The others, such as `io` and `git` with a `message`, and `frontmatter-parse` with the `problem`, and with `document`, `line` and `column` if they are known |
 
 ## Passing an error on
 

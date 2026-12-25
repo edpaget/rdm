@@ -14,7 +14,7 @@ methods["op/call"] = call
 It has two members:
 
 - `actor`: [who the caller is](#who-the-actor-is). It is missing if that is not known.
-- `entries`: an object of the entries below. Those that do not apply are missing.
+- `entries`: an object of the entries below. Those that do not apply are missing, and so is `entries` when there are none.
 
 The context is the same for the whole call. An operation called through `host/call` gets that of the outermost one, and nobody can change it on the way.
 
@@ -32,7 +32,7 @@ The context is the same for the whole call. An operation called through `host/ca
 
 With `adapter.format`, compare `operation` with your own operation. When another extension calls yours, the entry is about that one.
 
-`rdm op call` sets any other entry with `--context KEY=VALUE`. The value is read as JSON, or as text if it is none:
+`rdm op call` sets an entry with `--context KEY=VALUE`, also one of those above, and that value wins. The value is read as JSON, or as text if it is none:
 
 ```console
 $ rdm op call acme.words --context acme.depth=2 --input '{"project": "demo", "task": "fix-login"}'
@@ -53,7 +53,7 @@ The server sets these for a `GET` [route](routes.md) that answers in HTML. A pag
 | Key | Value |
 |---|---|
 | `adapter.uncommitted` | `{"files": [{"path": …, "change": …}]}` with the change `added`, `modified` or `deleted`, or `"unreadable"`. The list is empty if everything is committed |
-| `adapter.sync` | `{"known": {"remote": …, "branch": …, "ahead": …, "behind": …}}` as of the last fetch, `{"unknown": {"remote": …}}` before one, `"no-default"` without a default remote, or `"unreadable"`. Only from a server that may synchronise |
+| `adapter.sync` | `{"known": {"remote": …, "branch": …, "ahead": …, "behind": …}}` as of the last fetch, `{"unknown": {"remote": …}}` before one, or if the remote lacks the branch or none is checked out, `"no-default"` without a default remote, or `"unreadable"`. Only from a server that may synchronise |
 
 `adapter.access` helps a page to leave out a button that would be refused. It is no protection: the server and rdm refuse what the request may not do.
 

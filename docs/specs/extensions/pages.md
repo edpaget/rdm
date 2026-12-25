@@ -33,7 +33,7 @@ def board(request):
 operations["acme.board"] = board
 ```
 
-- **The title** is in the browser's tab. It is also in the navigation at the top of the other pages: everywhere if the path has no parameter, and on the pages of a project if `{project}` is the only one. A route with other parameters is not there.
+- **The title** is in the browser's tab. It is also in the navigation at the top of the other pages: everywhere if the path has no parameter, and on the pages of a project if `{project}` is the only one. A route with other parameters is not there, and neither is one with [`page`](routes.md#links-to-documents), because links lead to it.
 - **The content** begins with the `<h1>`.
 - **An answer of another status** is put into the frame too, so the extension can say "no such board" with 404. The headers `etag` and `last-modified` are left out.
 - **Not put into the frame** are answers of another media type, redirects, and answers without a body. A route for a script that fetches a part of a page needs no title.

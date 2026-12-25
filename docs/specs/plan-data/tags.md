@@ -42,7 +42,7 @@ There is no list of allowed tags, no hierarchy, and no command that renames a ta
 | `rdm task list --tag <tag>` | Tasks that are not finished. `--status all` adds the others |
 | `rdm roadmap list --tag <tag>` | Roadmaps that are not archived, or with `--archived` those that are |
 
-Give `--tag` more than once to ask for several tags. A comma is not a separator here. With a query in place of `""`, `rdm search` looks for it only among what has the tags.
+Give `--tag` more than once to ask for several tags. A comma is not a separator here. With a query in place of `""`, `rdm search` looks for it only among what has the tags. It looks in all projects, also when there is a default project. `--project <project>` limits it to one.
 
 ```console
 $ rdm phase update build --roadmap auth --tags bug --no-edit

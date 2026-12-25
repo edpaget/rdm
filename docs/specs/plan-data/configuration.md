@@ -27,7 +27,7 @@ In both files a dot in a key separates a table from the key in it.
 
 | Key | Scope | Default | Environment variable | Meaning |
 |---|---|---|---|---|
-| `default_project` | repo, global | none | `RDM_PROJECT` | The project of a command without `--project` |
+| `default_project` | repo, global | none | `RDM_PROJECT` | The project of a command without `--project`, except [`rdm search`](tags.md#finding) |
 | `default_format` | repo, global | `human` | `RDM_FORMAT` | The output of a command without `--format`: `human`, `json`, `table` or `markdown` |
 | `remote.default` | repo, global | none | none | The git remote that the plan repo is synced with |
 | `root` | global | `$XDG_DATA_HOME/rdm`, else `~/.local/share/rdm` | `RDM_ROOT` | Where the plan repo is |
@@ -49,7 +49,9 @@ In both files a dot in a key separates a table from the key in it.
 | `server.allow_sync` | global | `false` | `RDM_SERVER_ALLOW_SYNC` | Whether requests to the server may [fetch, pull and push](../../rest-api.md#syncing-with-a-remote) |
 | `server.sync_timeout` | global | `45` | `RDM_SERVER_SYNC_TIMEOUT` | How many seconds each of those may take, 1 to 3600 |
 
-[Access levels](../../rest-api.md#access-levels) says which of the `server.access` keys go together.
+[Access settings](../server/access-settings.md#which-go-together) says which of the `server.access` keys go together.
+
+The value of a key that is true or false is `true` or `false`. The variables `RDM_SERVER_ACCESS_CLOUDFLARE` and `RDM_SERVER_ALLOW_SYNC` also take `1` and `0`.
 
 The two globs begin at the root of the source repository. One that begins with `/` or `!`, or has an empty, `.` or `..` part, can match nothing and is refused.
 
@@ -130,7 +132,7 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 | `'<key>' can only be set in repo config …`, `… global config …` | It is set in a file that its scope does not name | 1 |
 | `'<key>' cannot be set per project …` | Its scope does not name `project` | 1 |
 | `invalid value '<value>' for '<key>' …`, `invalid boolean value: <value> …`, `invalid <key>: …`, `<key> must …`, `'<key>' requires a non-empty command …` | The key cannot have this value | 1 |
-| `invalid value '<value>' for '<variable>' — valid values: true or false` | The variable of a key that is true or false holds something else. Every command that needs the key is refused | 1 |
+| `invalid value '<value>' for '<variable>' — valid values: true …` | The variable of a key that is true or false holds something else. Every command that needs the key is refused | 1 |
 | `no plan repo found at <dir> …` | There is no `rdm.toml` | 1 |
 | `<path> was left as it is, because it could not be read …`, `invalid config at <path>: …` | A command would change the global file, and that has an error in it | 1 |
 

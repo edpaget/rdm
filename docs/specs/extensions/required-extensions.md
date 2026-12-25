@@ -38,6 +38,8 @@ These changes send no event, also when the extension is required:
 | `rdm project create`, `rdm project update`, `rdm config set` | They write `project.md` and `rdm.toml`, which are no documents of a [kind](values.md#the-kinds) |
 | A file changed in an editor, or by git | rdm does not take part |
 
+A server with `--autocommit` sends the events of a write, but [no `post-commit`](events.md#the-four-events).
+
 An extension that must not miss anything has to look at the documents itself from time to time.
 
 ## When one is missing

@@ -11,7 +11,7 @@ It [subscribes](manifest.md#a-subscription) in its manifest, for each event with
 | `pre-write` | Before one document is written | Yes |
 | `validate` | Once, when the operation has ended, for all documents that it changed, before they are written to disk | Yes |
 | `post-write` | Once, after they are written to disk | No |
-| `post-commit` | After `rdm commit` has made a commit, for the documents in it | No |
+| `post-commit` | After `repo.commit` has made a commit, for the documents in it. That is the operation behind `rdm commit`. The commits of a server with [`--autocommit`](../server/staging.md#--autocommit) do not send it | No |
 
 Use `validate` for a rule. `pre-write` sees one document in the middle of an operation, while others may still be missing.
 
@@ -35,7 +35,7 @@ methods["event"] = event
 | Member | Value |
 |---|---|
 | `event` | The name of the event |
-| `operation` | The outermost operation. Not there for `post-commit` |
+| `operation` | The outermost operation. For a change through an address of the server it is that of the [route](routes.md), such as `web.task-update`, and not the `task.update` that it calls. So look at the changes, not at this name. Not there for `post-commit` |
 | `context` | The [call context](call-context.md) |
 | `changes` | The changed documents of the subscribed kinds, sorted by path. There is at least one |
 | `commit` | The id of the commit. Only there for `post-commit` |
@@ -64,7 +64,7 @@ error: operation `task.update` was refused on `validate`; every write was discar
 
 - **Every subscriber is asked,** in the order of [registration](registration.md#order), and the message has the reasons of all. Nothing is written if one refuses.
 - **After a refusal at `pre-write`** the operation cannot write any more, and fails at the end even if it goes on.
-- **A refusal at `post-write` or `post-commit`** changes nothing. It is printed as a warning.
+- **A refusal at `post-write` or `post-commit`** changes nothing. It is printed as a warning, and by a server only in its own output.
 
 ## Who is not asked
 

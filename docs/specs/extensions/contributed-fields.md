@@ -71,7 +71,7 @@ Lock the account after five wrong passwords.
 | `extension` | The extension that declares the field |
 | `field` | The key |
 | `value` | The value, in the type that the schema asks for |
-| `problems` | What is wrong with it. Only there if something is |
+| `problems` | A list of what is wrong with it, each with `pointer`, the place in the value, and `problem`. Only there if something is |
 
 An extension that has read a document asks for the same list with [`host/contributed`](document-requests.md#documents).
 
@@ -87,7 +87,7 @@ error: cannot write `task/fix-login`: its field `acme_estimate`, which extension
 
 - **A value that was wrong before stops nothing.** Somebody may have edited the file, or the schema may have changed. A write that leaves the field alone goes through, and the document is shown with the problem.
 - **A field can always be taken out.** It is never required.
-- **`1.10` is a text** if the schema asks for a `string`, and otherwise a number. The file keeps it as it was written.
+- **`1.10` is a text** if the schema asks for a `string`, and otherwise a number. A value in quotes is always a text, and an empty one is `null`. The file keeps it as it was written.
 - **A task that is promoted to a new roadmap** takes its fields along to the phase. They are checked there if the extension declares them for phases too. With `rdm promote --into` they stay behind, with the closed task.
 
 ## Links in a field
@@ -106,5 +106,7 @@ Its fields stay in the documents, and are neither checked nor shown. Links in th
 |---|---|
 | `cannot write <document>: its field <field> … is invalid …` | The value does not fit the schema, a text is no link, or the key is there twice. The error has the code `host.invalid-field` and the class `invalid-input` |
 | `refused to write <path> …` | The same, when the document was written [by its path](repository-requests.md#paths-of-the-plan-repo) |
+
+The document is then not written. The operation can go on, and write it with a right value.
 
 A field that cannot be declared makes rdm refuse the extension: see [registration](registration.md#refusals).

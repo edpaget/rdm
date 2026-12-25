@@ -27,7 +27,7 @@ Reading at a revision, which can be anything that git understands:
 | `host/repo-rev-parse` | `rev` | The full id of the commit, or `null` |
 | `host/repo-read` | `rev`, `path` | [What is there](values.md#repositories-and-files) |
 | `host/repo-list` | `rev`, `dir`: `""` for the whole repository | [All files](values.md#repositories-and-files) below the directory |
-| `host/repo-read-object` | `id`: from `host/repo-list` | As `host/repo-read`. Needed only for a file whose name is not UTF-8 |
+| `host/repo-read-object` | `id`: from `host/repo-list` | As `host/repo-read`. An id that is no file's is an error. Needed only for a file whose name is not UTF-8 |
 | `host/repo-diff` | `base`, `head`, `path` | The diff of one file without context lines, or `null` if there is none |
 | `host/repo-merge-base` | `a`, `b` | The common ancestor, or `null` |
 | `host/repo-current-branch` | | The branch, or `null` |
@@ -81,7 +81,7 @@ Writes are part of [the operation's change](changesets.md) as others are. Events
 | `host.no-repository` | The repository or the facet is not there. `data` has its `role` and `facet`. `host/repo-attached` says it before |
 | `host.kernel` with the error `git` | A revision, a commit or a checkout in a worktree request does not exist |
 | `host.kernel` with the error `io` | There is no such file |
-| `host.kernel` with the error `write-refused` | The file is a document, and [an extension](events.md) or [a field](contributed-fields.md#writing) refused it |
-| None, number `-32602` | The path is empty, absolute or has `..` |
+| `host.kernel` with the error `write-refused` | The file is a document, and [an extension](events.md) or [a field](contributed-fields.md#writing) refused it. Or an event is handled or a part of a page is filled, when no file can be written |
+| None, number `-32602` | The path is empty or absolute, or has a `\` or a part that is `.` or `..` |
 
 Without a source repository, tell the user what to do, for example `run this in the source repository of the project`.

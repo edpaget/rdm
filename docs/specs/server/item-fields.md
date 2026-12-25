@@ -41,7 +41,7 @@ $ curl -s http://127.0.0.1:8400/projects/demo/tasks/fix-login -H 'Accept: applic
 | Was never committed | Not there | `true` |
 | Is not known | Not there | Not there |
 
-The last row is for a plan repo without git, for the first moments after the start, while the server reads the history, and for a history that cannot be read. No request fails because of that.
+The last row is for a plan repo without git, for the moments in which the server reads the history, which are after its start and after a [rewritten history](../extensions/document-requests.md#last-changes), and for a history that cannot be read. No request fails because of that.
 
 - The date is a day in UTC, such as `2026-03-15`.
 - A roadmap has the newest date of itself and its phases, and is `uncommitted` when one of them is. A filter by tag does not change that.
@@ -71,6 +71,8 @@ The actor is recorded in two places:
 
 - `override_gate`, in the `PATCH` of a phase or task, sets the status `reviewed` although [the gate](../review/gate-settings.md#the-override) would refuse it. Its text is the reason. Reason, actor and date are kept, and are in the answer as `gate_override`.
 - [`review.start`](operations.md) takes the actor as the author of a review when none is given.
+
+`review.list` with `mine` lists the reviews whose author is the actor, and is refused with 400 if there is none.
 
 Every change belongs to [the changeset of the server](staging.md#what-happens-to-a-change), whoever made it.
 

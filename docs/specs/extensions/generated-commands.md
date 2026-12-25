@@ -44,6 +44,9 @@ A property with the hint `body` is given with `--body`, whatever its name is. `b
 
 Without `body_input`, it is `piped` for a required body, and `flag` for another one.
 
+- Line breaks at the end of piped text are removed. `--body` is taken as it is.
+- If the hint `requires` lets the body come only with another flag, stdin and the editor are used only when that flag is given.
+
 ## Top-level commands
 
 These commands of built-in extensions are one word, and not a group and a verb:
@@ -88,7 +91,7 @@ An operation of a program has no command if:
 
 - its group, or its command of one word, is a command of rdm, such as `task`, `list` or `serve`;
 - its group is `help`, `ext` or `op`, or its verb is `help`;
-- another program's operation has the command already;
+- another program's operation has the command already, or one of its `aliases` is taken;
 - its input [cannot be made into arguments](command-hints.md#refusals).
 
 `rdm ext doctor` names each such operation with the reason. It can still be called:
@@ -113,8 +116,8 @@ $ rdm op call task.words --input '{"project": "demo", "task": "fix-login"}'
 | Exit | When |
 |---|---|
 | 0 | The operation succeeded |
-| 1 | It failed, rdm refused it, or a value does not fit the schema. Also if `fails_when` says so |
-| 2 | The command line is wrong: an unknown command or flag, a missing argument, or flags that do not go together |
+| 1 | It failed, rdm refused it, or a value does not fit the schema in another way than below. Also if `fails_when` says so |
+| 2 | The command line is wrong: an unknown command or flag, a missing argument, flags that do not go together, or a value that is not in the `enum` |
 | Another | What `exits_with` names |
 
 A value that does not fit is named by its flag:

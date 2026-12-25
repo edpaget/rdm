@@ -16,7 +16,7 @@ So a slow operation makes everybody wait who uses that extension.
 
 A request waits at most as long as [its own limit](deadlines.md#the-limits) allows, and a part of a page for half of its time. When its turn comes, an operation has its full time.
 
-After that it is refused with [`host.extension-busy`](errors.md#codes-of-the-host), status 409. Nothing was sent to the extension, and trying again is fine. An event that gets no turn stops the write.
+After that it is refused with [`host.extension-busy`](errors.md#codes-of-the-host), status 409. Nothing was sent to the extension, and trying again is fine. An event that gets no turn counts as [a subscriber that failed](events.md#when-a-subscriber-fails).
 
 Two extensions that call each other could wait for each other for ever: one request is in the first and wants the second, another the other way round. rdm notices this and refuses one of them at once.
 
