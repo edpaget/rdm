@@ -69,13 +69,13 @@ It is the worktree of the task, or of the phase's roadmap, that [`rdm worktree`]
 
 - **Clean** means that `git status` shows nothing: no changed, staged or untracked file. Ignored files do not matter.
 - **The phases of a roadmap share a worktree.** A file changed for another phase refuses this one too. The refusal names the files, up to 20.
-- **A worktree that cannot be read is not clean.** It is refused.
+- **A worktree that cannot be read is not clean.** When git still lists it, but no branch or another one is checked out, or git cannot say what changed, the item is refused.
 
-There is nothing to compare when the item has no worktree, or its directory is gone, or when the command runs outside the source repository without `--source`. Then the plan and the review are checked, and `HEAD` and the uncommitted changes are not. [What is not checked](gate-settings.md#what-is-not-checked) lists more such cases.
+There is nothing to compare when the item has no worktree, or when the command runs outside the source repository without `--source`. A worktree also counts as none when its directory is gone or cannot be opened, or when the `.git` file in it is missing or damaged, whatever else is there. Then the plan and the review are checked, and `HEAD` and the uncommitted changes are not. [What is not checked](gate-settings.md#what-is-not-checked) lists more such cases.
 
 ## Refusals
 
-These need the gate [turned on](gate-settings.md#turning-it-on). A refusal about `HEAD` or the worktree also needs a command that runs in the source repository, or has `--source`.
+These need the gate [turned on](gate-settings.md#turning-it-on). A refusal about `HEAD` or the worktree also needs a command that runs in the source repository, or has `--source` and what goes with it. With `--source`, [the refusals of a review source](review-source.md#refusals) come before all of these, and replace those about a worktree that cannot be read.
 
 All but those of the last table begin with `refusing to mark <item> reviewed: `, where the one about uncommitted changes has `this item` for `<item>`. [`--override-gate`](gate-settings.md#the-override) passes over all but those about the worktree, in the third table.
 
@@ -90,14 +90,14 @@ The next ones are about a follow-up that approves the `HEAD`. They go on with `t
 
 | Message | Cause | Exit |
 |---|---|---|
-| ``it is `submitted`, not `addressed` …`` | The followed review approved, or has a gating comment, and was not closed | 1 |
-| ``it is `dismissed`, not `addressed` …`` | The followed review approved, or has a gating comment, and was dismissed | 1 |
-| ``its verdict is `comment`, not `approve` …`` | The followed review neither approved nor asked for changes, whether it was closed or not | 1 |
-| ``it has no verdict, not `approve` …`` | The followed review is still a draft | 1 |
+| ``it is `submitted`, not `addressed` …`` | The followed review approved, or asked for changes with a gating comment, and was not closed | 1 |
+| ``it is `dismissed`, not `addressed` …`` | The followed review approved, or asked for changes with a gating comment, and was dismissed | 1 |
+| ``its verdict is `comment`, not `approve` …`` | The followed review was submitted with the verdict `comment`, whether it was closed or not | 1 |
+| ``it has no verdict, not `approve` …`` | The followed review was not submitted | 1 |
 | ``its verdict is `request-changes`, but it marks no comment as `gating` …`` | The followed review asked for changes, and none of its comments is gating, whether it was closed or not | 1 |
 | `review <id> does not record that it checked its gating comments again: …` | The followed review, closed as `addressed`, has a gating comment that the last follow-up does not name in `--rechecked` | 1 |
 | `review <id> follows it, but no such review exists …` | The followed review was deleted with `--force` | 1 |
-| ``it is already part of the chain, so the `follows` records form a cycle …`` | `follows` in the file of the follow-up was edited by hand, and names the review itself | 1 |
+| ``it is already part of the chain, so the `follows` records form a cycle …`` | `follows` in the file of the follow-up was edited by hand, and names the review itself, or one that leads back to it | 1 |
 | `it is not a change review implementing plan/<plan> …` | `implements` in the file of the follow-up was edited by hand, and names another approved plan of the item than the followed review does. With any other plan, the follow-up is no review of the item | 1 |
 | `review <id> follows it from base <sha>, but it was recorded at HEAD <sha> …` | `base`, under `target` in the file of the follow-up, was edited by hand, and is not the `head` of the followed review | 1 |
 | `review <id> follows it from no recorded base, but …` | `base`, under `target` in the file of the follow-up, was removed by hand | 1 |
@@ -113,3 +113,5 @@ The next ones are about a follow-up that approves the `HEAD`. They go on with `t
 |---|---|---|
 | `document is missing frontmatter delimiters (---)` | A file in `plans/` or `reviews/` of the project has lost its frontmatter, whichever item it is about | 1 |
 | `failed to parse frontmatter in <file>: …` | Such a file has frontmatter that is not valid, for example without a required field | 1 |
+
+Other faults have messages of their own, such as `I/O error: …` for a file that cannot be opened.

@@ -43,7 +43,7 @@ A plan repo with the gate on needs an rdm that can enforce it. When any project 
 
 ## Writes by extensions
 
-A phase or task can also be moved to `reviewed` by an [extension](../../extension-host.md) that writes the document itself. rdm then checks the plan and the review, and refuses the whole write if one is missing. It does not look at the worktree, nor compare its `HEAD`. When the call has an override, the extension has to record it in the `gate_override` of the item.
+A phase or task can also be moved to `reviewed` by an [extension](../../extension-host.md) that writes the document itself. rdm then checks the plan and the review, and refuses the whole write if one is missing. The message then comes after others that say which operation and which extension refused. It does not look at the worktree, nor compare its `HEAD`. When the call has an override, the extension has to record it in the `gate_override` of the item.
 
 ## What is not checked
 
@@ -64,6 +64,6 @@ Some messages call `--override-gate` by the names it has for other callers, `ove
 | `` `override_gate` has nothing to bypass …`` | `--override-gate` while the gate is off for the project | 1 |
 | `` `gate.override` needs an actor …`` | None of `RDM_REVIEW_AUTHOR`, `USER` and `USERNAME` is set | 1 |
 | ``the `gate.override` context entry must be a string`` | `rdm op call task.update --input '{"project":"demo","slug":"fix-login","status":"reviewed"}' --context gate.override=5`, which gives a number | 1 |
-| ``the reviewed gate's override for <item> is not recorded in gate_override …`` | An extension [wrote the status itself](#writes-by-extensions), with an override in the call and none in the item. A plan and a review do not help. The message comes after the lines that say which operation and which extension refused | 1 |
+| ``the reviewed gate's override for <item> is not recorded in gate_override …`` | An extension [wrote the status itself](#writes-by-extensions), with an override in the call and none in the item. A plan and a review do not help | 1 |
 | `invalid value '<value>' for 'RDM_REVIEWED_GATE' …` | The variable is neither `true` nor `false`, and so may be empty. A change of a phase or task is then refused, whatever it changes. The same for `RDM_GATES_REVIEWED` | 1 |
 | `'gates.reviewed' can only be set in repo config …` | `rdm config set gates.reviewed true --global` | 1 |
