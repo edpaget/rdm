@@ -32,6 +32,16 @@ Work in rdm is reviewed twice: its plan before it is done, and its code before i
 | [Pending reviews](pending-reviews.md) | What waits for a review, and what is blocked |
 | [Source repository](source-repository.md) | Which repository rdm reads for all this |
 
+## From `reviewed` to landed
+
+| Page | Covers |
+|---|---|
+| [The gate for `reviewed`](reviewed-gate.md) | When rdm refuses the status `reviewed` |
+| [Gate settings](gate-settings.md) | Turning the gate on, and the override |
+| [Verification](verify-gate.md) | `rdm verify`, which runs the project's own check |
+| [Landing](landing.md) | Bringing reviewed work to the main branch |
+| [Worktrees](worktrees.md) | `rdm worktree`, a checkout for each task and roadmap |
+
 ## The example repositories
 
 The examples run in the repositories this script makes, each page in a fresh copy. The working directory holds the plan repo, `plans/`, the source repository of its project, `code/`, and a worktree of the task `fix-login`, `code__worktrees/task-fix-login/`. The task has an approved plan, and its branch one commit.
