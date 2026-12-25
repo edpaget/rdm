@@ -12,6 +12,7 @@
 //!                                 [--fallback-project SLUG_PREFIX=PROJECT]...
 //!                                 [--until ISO] [--out PATH]
 //! rdm-measure archive-transcripts [--from DIR] --to DIR [--exclude-project-slug P]...
+//!                                 [--all-sessions]
 //! rdm-measure refuter-agreement [--corpus PATH] [--tiers T,...] [--replicates N]
 //!                               [--filter-class C]... [--filter-severity S]... [--only ID,...]
 //!                               [--limit N] [--label S] [--out PATH] [--format text|json]
@@ -157,9 +158,10 @@ enum Cmd {
     /// Mine historical refuter findings verbatim from agent transcripts as
     /// candidate corpus records (groundTruth: null; no JavaScript runtime).
     MineRefuterCorpus(MineArgs),
-    /// Copy every session holding Workflow runs from a projects root into an
-    /// add-only archive root (never rewriting or removing an archived file),
-    /// keeping the project-slug layout so the archive is a valid --root.
+    /// Copy every session holding Workflow runs (or, with --all-sessions,
+    /// every session) from a projects root into an archive root, keeping the
+    /// project-slug layout so the archive is a valid --root. An archived file
+    /// is never removed, and is replaced only by a source that extends it.
     ArchiveTranscripts(ArchiveArgs),
     /// Replay the adjudicated corpus through its recorded prompts on model
     /// tiers and score FN/FP separately. COST WARNING: a run with --tiers and
@@ -801,10 +803,14 @@ struct ArchiveArgs {
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     to: String,
     /// Skip project slugs starting with this prefix (their --worktrees-
-    /// slugs too), and sessions whose runs record a source checkout that
-    /// slugifies to it; repeatable and comma-separated.
+    /// slugs too), and sessions whose runs record a source checkout, or
+    /// which without runs worked in a directory, that slugifies to it;
+    /// repeatable and comma-separated.
     #[arg(long, value_name = "PREFIX", value_parser = flag_value, allow_hyphen_values = true)]
     exclude_project_slug: Vec<String>,
+    /// Archive the sessions without Workflow runs as well.
+    #[arg(long)]
+    all_sessions: bool,
 }
 
 #[derive(clap::Args)]
@@ -1108,6 +1114,7 @@ fn archive_cmd(a: &ArchiveArgs) -> Result<(), String> {
             .map_or_else(default_projects_root, PathBuf::from),
         to: PathBuf::from(&a.to),
         exclude: comma_split(&a.exclude_project_slug),
+        all_sessions: a.all_sessions,
     })?;
     err(&archive::summary_line(&summary));
     Ok(())

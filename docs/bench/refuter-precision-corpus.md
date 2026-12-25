@@ -25,9 +25,10 @@ calibrated on its dispositioned findings; see
 
 ## Procedure
 
-Run from this checkout, with no Workflow running (a session that is still
-running is archived at its partial state, and the archive never rewrites a
-file it already holds).
+Run from this checkout, with no Workflow running. A session that is still
+running is archived at its partial state. The next archive brings its
+transcripts up to date, but not the sidecar of a run that was still going,
+which is rewritten rather than appended to.
 
 ```sh
 cargo build
@@ -48,12 +49,17 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- mine-refuter-corpus --corpus p
 head -1 ~/rdm-bench/refuter-precision.jsonl
 ```
 
-Re-run `archive-transcripts` whenever you like. It only adds files, so the
-archive grows and keeps sessions that `~/.claude/projects` has since dropped.
-Its stderr line counts the sessions archived (new and already present), the
-files copied, the files kept, and the kept files whose size differs from the
-source (a session that was still live last time). Re-mining the same archive
-gives a byte-identical corpus.
+Re-run `archive-transcripts` whenever you like. It never deletes a file, so
+the archive grows and keeps sessions that `~/.claude/projects` has since
+dropped. It replaces an archived file only when the source has grown, that is,
+when it starts with exactly the archived bytes and goes on after them. Its
+stderr line counts the sessions archived (new and already present), the files
+copied, the files updated because they had grown, the files kept, and the kept
+files whose size differs from the source. Re-mining the same archive gives a
+byte-identical corpus.
+
+With `--all-sessions` it also archives the sessions that hold no Workflow run.
+This corpus does not need them.
 
 ## Exclusion
 
@@ -67,7 +73,9 @@ directory is never opened.
 Some sessions run outside their project's directory but review its code. So
 both commands also drop a run whose recorded `args.source` slugifies to an
 excluded prefix. The archive drops the whole session holding such a run; the
-miner drops the run before reading its transcripts.
+miner drops the run before reading its transcripts. A session without runs,
+which only `--all-sessions` archives, is dropped when its main transcript shows
+that it worked in a directory that slugifies to an excluded prefix.
 
 Derive the slug from `$HOME` as above rather than spelling out a path.
 

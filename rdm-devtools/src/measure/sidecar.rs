@@ -146,15 +146,17 @@ impl SlugFilter {
     }
 }
 
-/// [`locate_session_dirs`] restricted to the project directories `filter`
-/// keeps, decided on the directory *name* before it is opened, so an
-/// excluded project is never read. Unlike [`locate_session_dirs`], a kept
-/// project directory that cannot be read is an error.
+/// The project directories under `root` that `filter` keeps, sorted, each as
+/// its slug and its sorted entries. The filter decides on the directory
+/// *name* before it is opened, so an excluded project is never read.
 ///
 /// # Errors
 ///
 /// When `root` or a kept project directory cannot be read, naming it.
-pub fn locate_session_dirs_in(root: &Path, filter: &SlugFilter) -> Result<Vec<SessionDir>, String> {
+pub fn kept_projects(
+    root: &Path,
+    filter: &SlugFilter,
+) -> Result<Vec<(String, Vec<fs::DirEntry>)>, String> {
     let projects = sorted_entries(root).map_err(|e| {
         format!(
             "cannot read projects root \"{}\": {}",
@@ -162,7 +164,7 @@ pub fn locate_session_dirs_in(root: &Path, filter: &SlugFilter) -> Result<Vec<Se
             io_message(&e)
         )
     })?;
-    let mut sessions = Vec::new();
+    let mut kept = Vec::new();
     for project in projects {
         let project_slug = project.file_name().to_string_lossy().into_owned();
         if !filter.keeps(&project_slug) || !project.file_type().is_ok_and(|t| t.is_dir()) {
@@ -175,6 +177,21 @@ pub fn locate_session_dirs_in(root: &Path, filter: &SlugFilter) -> Result<Vec<Se
                 io_message(&e)
             )
         })?;
+        kept.push((project_slug, children));
+    }
+    Ok(kept)
+}
+
+/// [`locate_session_dirs`] restricted to [`kept_projects`]. Unlike
+/// [`locate_session_dirs`], a kept project directory that cannot be read is
+/// an error.
+///
+/// # Errors
+///
+/// As [`kept_projects`].
+pub fn locate_session_dirs_in(root: &Path, filter: &SlugFilter) -> Result<Vec<SessionDir>, String> {
+    let mut sessions = Vec::new();
+    for (project_slug, children) in kept_projects(root, filter)? {
         for session in children {
             if !session.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;

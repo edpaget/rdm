@@ -1,4 +1,4 @@
-//! `rdm-measure archive-transcripts`: the add-only transcript archive, driven
+//! `rdm-measure archive-transcripts`: the durable transcript archive, driven
 //! as a real child process over projects roots built in a tempdir.
 
 mod measure_support;
@@ -101,13 +101,7 @@ fn archive_copies_every_session_with_workflow_runs_under_its_project_slug() {
     write(&from.join("-p-one/s-empty/tool-results/t.txt"), "t\n");
     write(&from.join("-p-one/s-notes/workflows/notes.json"), "{}\n");
     std::os::unix::fs::symlink(from.join("-p-two"), from.join("-p-one/s-a/link")).expect("symlink");
-    let past = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let main = from.join("-p-one/s-a.jsonl");
-    std::fs::File::options()
-        .write(true)
-        .open(&main)
-        .and_then(|f| f.set_modified(past))
-        .expect("set mtime");
+    let past = set_mtime(&from.join("-p-one/s-a.jsonl"), 1_700_000_000);
 
     let out = archive(&from, &to, &[]);
     ok(&out);
@@ -131,13 +125,16 @@ fn archive_copies_every_session_with_workflow_runs_under_its_project_slug() {
         std::fs::symlink_metadata(to.join("-p-one/s-a/link")).is_err(),
         "symlinks are not followed or copied"
     );
-    let archived_mtime = std::fs::metadata(to.join("-p-one/s-a.jsonl"))
-        .and_then(|m| m.modified())
-        .expect("mtime");
-    assert_eq!(archived_mtime, past, "the source mtime is kept");
+    assert_eq!(
+        mtime(&to.join("-p-one/s-a.jsonl")),
+        past,
+        "the source mtime is kept"
+    );
     let e = stderr(&out);
     assert!(
-        e.contains("sessionsNew=2 sessionsPresent=0 filesCopied=8 kept=0 keptDiffering=0"),
+        e.contains(
+            "sessionsNew=2 sessionsPresent=0 filesCopied=8 filesUpdated=0 kept=0 keptDiffering=0"
+        ),
         "{e}"
     );
     assert!(e.contains("skippedSymlinks=1"), "{e}");
@@ -148,21 +145,23 @@ fn archive_copies_every_session_with_workflow_runs_under_its_project_slug() {
 }
 
 #[test]
-fn rearchive_keeps_archived_files_and_adds_new_sessions() {
+fn rearchive_keeps_archived_files_extends_grown_ones_and_adds_new_sessions() {
     let (_tmp, from, to) = roots();
     run_session(&from, "-p-one", "s-a", "/src/one");
     run_session(&from, "-p-one", "s-b", "/src/one");
     ok(&archive(&from, &to, &[]));
-    let snapshot = files(&to);
+    let mut snapshot = files(&to);
     assert_eq!(snapshot.len(), 8);
 
     // A is cleaned from the projects root, B grows, C is new.
     std::fs::remove_dir_all(from.join("-p-one/s-a")).expect("rm A");
     std::fs::remove_file(from.join("-p-one/s-a.jsonl")).expect("rm A main");
-    let grown = from.join("-p-one/s-b/subagents/workflows/wf_1/agent-a.jsonl");
+    let grown_rel = "-p-one/s-b/subagents/workflows/wf_1/agent-a.jsonl";
+    let grown = from.join(grown_rel);
     let mut text = std::fs::read_to_string(&grown).expect("read");
     text.push_str("{\"type\":\"assistant\"}\n");
     write(&grown, &text);
+    snapshot.insert(grown_rel.to_owned(), text.into_bytes());
     run_session(&from, "-p-one", "s-c", "/src/one");
     write(&to.join("notes.txt"), "operator notes\n");
 
@@ -170,7 +169,7 @@ fn rearchive_keeps_archived_files_and_adds_new_sessions() {
     ok(&out);
     let after = files(&to);
     for (rel, bytes) in &snapshot {
-        assert_eq!(after.get(rel), Some(bytes), "{rel} is untouched");
+        assert_eq!(after.get(rel), Some(bytes), "{rel}");
     }
     assert_eq!(
         after.get("notes.txt").map(Vec::as_slice),
@@ -187,17 +186,167 @@ fn rearchive_keeps_archived_files_and_adds_new_sessions() {
     assert_eq!(after.len(), snapshot.len() + 4 + 1);
     let e = stderr(&out);
     assert!(
-        e.contains("sessionsNew=1 sessionsPresent=1 filesCopied=4 kept=4 keptDiffering=1"),
+        e.contains(
+            "sessionsNew=1 sessionsPresent=1 filesCopied=4 filesUpdated=1 kept=3 keptDiffering=0"
+        ),
         "{e}"
     );
-    // Idempotent: a third pass copies nothing.
+    // Idempotent: a third pass copies and updates nothing.
     let again = archive(&from, &to, &[]);
     ok(&again);
     assert!(
-        stderr(&again).contains("filesCopied=0"),
+        stderr(&again).contains("filesCopied=0 filesUpdated=0"),
         "{}",
         stderr(&again)
     );
+}
+
+/// Sets `path`'s modification time to `secs` after the epoch.
+fn set_mtime(path: &Path, secs: u64) -> SystemTime {
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.set_modified(at))
+        .expect("set mtime");
+    at
+}
+
+fn mtime(path: &Path) -> SystemTime {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .expect("mtime")
+}
+
+#[test]
+fn only_a_source_that_extends_the_archived_bytes_replaces_them() {
+    let (_tmp, from, to) = roots();
+    run_session(&from, "-p-one", "s-a", "/src/one");
+    let tool = |name: &str| format!("-p-one/s-a/tool-results/{name}.txt");
+    // Longer than one read of the comparison, so a difference is also found
+    // past the first chunk.
+    let archived = "0123456789abcde\n".repeat(20_000);
+    for name in ["grown", "edited-early", "edited-late", "shrunk", "same"] {
+        write(&from.join(tool(name)), &archived);
+        set_mtime(&from.join(tool(name)), 1_700_000_000);
+    }
+    write(&from.join(tool("empty")), "");
+    ok(&archive(&from, &to, &[]));
+
+    let longer = format!("{archived}more\n");
+    let last = archived.len() - 1;
+    write(&from.join(tool("grown")), &longer);
+    let grown_at = set_mtime(&from.join(tool("grown")), 1_700_000_500);
+    write(
+        &from.join(tool("edited-early")),
+        &format!("X{}", &longer[1..]),
+    );
+    write(
+        &from.join(tool("edited-late")),
+        &format!("{}X{}", &longer[..last], &longer[last + 1..]),
+    );
+    write(&from.join(tool("shrunk")), &archived[..last]);
+    write(&from.join(tool("empty")), "no longer\n");
+
+    let out = archive(&from, &to, &[]);
+    ok(&out);
+    let got = files(&to);
+    let text = |name: &str| std::str::from_utf8(&got[&tool(name)]).expect("utf-8");
+    assert!(
+        text("grown") == longer,
+        "the grown file is brought up to date"
+    );
+    assert_eq!(mtime(&to.join(tool("grown"))), grown_at);
+    assert_eq!(text("empty"), "no longer\n");
+    for name in ["edited-early", "edited-late", "shrunk", "same"] {
+        assert!(text(name) == archived, "{name} keeps its archived bytes");
+        assert_ne!(mtime(&to.join(tool(name))), grown_at);
+    }
+    assert!(!got.keys().any(|k| k.ends_with(".archive-partial")));
+    let e = stderr(&out);
+    // The session's own 4 files and `same` are kept as they are.
+    assert!(
+        e.contains("filesCopied=0 filesUpdated=2 kept=8 keptDiffering=3"),
+        "{e}"
+    );
+}
+
+/// `-p-one` with one session of each shape a session without Workflow runs
+/// has, and the project's `memory/`, which is no session.
+fn root_without_runs(from: &Path) {
+    write(
+        &from.join("-p-one/s-main.jsonl"),
+        "{\"type\":\"user\",\"cwd\":\"/src/one\"}\n",
+    );
+    write(&from.join("-p-one/s-sub/subagents/agent-a.jsonl"), "{}\n");
+    write(&from.join("-p-one/s-both.jsonl"), "{}\n");
+    write(&from.join("-p-one/s-both/tool-results/t.txt"), "t\n");
+    write(&from.join("-p-one/memory/MEMORY.md"), "notes\n");
+}
+
+#[test]
+fn all_sessions_also_archives_sessions_without_workflow_runs() {
+    let (_tmp, from, to) = roots();
+    root_without_runs(&from);
+    run_session(&from, "-p-one", "s-run", "/src/one");
+    ok(&archive(&from, &to, &[]));
+    assert!(
+        files(&to).keys().all(|k| k.starts_with("-p-one/s-run")),
+        "without the flag only the session with a run is archived"
+    );
+
+    let out = archive(&from, &to, &["--all-sessions"]);
+    ok(&out);
+    let got = files(&to);
+    let source = files(&from);
+    let mut expected = source.clone();
+    assert!(expected.remove("-p-one/memory/MEMORY.md").is_some());
+    assert_eq!(got, expected);
+    let e = stderr(&out);
+    assert!(
+        e.contains("sessionsNew=3 sessionsPresent=1 filesCopied=4"),
+        "{e}"
+    );
+
+    // Each is known as present the next time.
+    let again = archive(&from, &to, &["--all-sessions"]);
+    ok(&again);
+    let e = stderr(&again);
+    assert!(
+        e.contains("sessionsNew=0 sessionsPresent=4 filesCopied=0"),
+        "{e}"
+    );
+}
+
+#[test]
+fn all_sessions_drops_a_session_that_worked_in_an_excluded_checkout() {
+    let (_tmp, from, to) = roots();
+    root_without_runs(&from);
+    // It started elsewhere and moved into the excluded checkout's worktree.
+    write(
+        &from.join("-p-one/s-moved.jsonl"),
+        "not json\n{\"type\":\"user\",\"cwd\":\"/src/one\"}\n{\"type\":\"user\",\"cwd\":\"/src/skip__worktrees/z\"}\n",
+    );
+    write(&from.join("-p-one/s-moved/subagents/agent-a.jsonl"), "{}\n");
+    write(&from.join("-src-skip/s-x.jsonl"), "{}\n");
+    let out = archive(
+        &from,
+        &to,
+        &["--all-sessions", "--exclude-project-slug", "-src-skip"],
+    );
+    ok(&out);
+    let got: Vec<String> = files(&to).into_keys().collect();
+    assert_eq!(
+        got,
+        [
+            "-p-one/s-both.jsonl",
+            "-p-one/s-both/tool-results/t.txt",
+            "-p-one/s-main.jsonl",
+            "-p-one/s-sub/subagents/agent-a.jsonl",
+        ]
+    );
+    let e = stderr(&out);
+    assert!(e.contains("excludedProjects=1 excludedSessions=1"), "{e}");
 }
 
 #[test]
