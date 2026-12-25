@@ -52,7 +52,7 @@ A roadmap has no status. Its progress is counted from its phases.
 
 ## What rdm maintains
 
-**`phases` mirrors the phase files, and does not decide anything.** The phases of a roadmap are the files beside it, in the order of their [numbers](phase-identity.md#identity-and-order). Creating a phase adds its link to the list. [Reordering](phase-identity.md#reordering) writes the list again in the order of the numbers, without the entries that name no file.
+**`phases` mirrors the phase files.** The phases of a roadmap are the files beside it, in the order of their [numbers](phase-identity.md#identity-and-order). Creating a phase adds its link to the list, and removing the phase takes it out. [Reordering](phase-identity.md#reordering) writes the list again in the order of the numbers, with every file and without the entries that name none. A file made by hand is not in the list until then. That matters to one command: `rdm roadmap split` [goes by the list](phase-identity.md#splitting-a-roadmap), and not by the files.
 
 **`dependencies` is changed by `rdm roadmap depend` and `undepend`.** They refuse a roadmap that does not exist and a dependency that would close a circle.
 
