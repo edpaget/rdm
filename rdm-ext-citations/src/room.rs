@@ -3,12 +3,14 @@
 //! Source text is not trusted, and a small change can ask for a large tour:
 //! each of 60,000 changed lines repeats the path of its file in a link. So
 //! what a tour is made of is counted before it is kept, as what it comes to on
-//! the page. What there is no room for loses its detail, not its name: every
-//! changed file, changed section and broken citation is in the tour. Only the
-//! lists that are [`Entry`]s end where their room does.
+//! the page. What there is no room for loses its detail first. Its name gives
+//! way last, where the names of one list come to more than [`NAMES`]: the list
+//! [`End`]s there, and what is not in it is counted, with the first and the
+//! last name.
 
 use std::borrow::Cow;
 
+use crate::changed::WholeFile;
 use crate::json::{CitationJson, CoversJson, PartlyParsedJson, SkippedJson};
 use crate::tour_json::{CitingJson, List, UnlistedJson};
 
@@ -25,6 +27,10 @@ pub(crate) const PLACES: usize = 8 * MIB;
 /// name, its links on the page, and the line numbers of the files not
 /// analysed.
 pub(crate) const LIST: usize = MIB;
+
+/// The most the names in one list come to: about 20,000 files with paths of 50
+/// characters.
+pub(crate) const NAMES: usize = 8 * MIB;
 
 /// What an entry, a heading or a link comes to beside the names in it.
 pub(crate) const MARKUP: usize = 300;
@@ -89,10 +95,63 @@ pub(crate) fn citing_size(citing: &CitingJson) -> usize {
     MARKUP + spelled(&citing.path) + covers_size(&citing.covers)
 }
 
+/// Where a list ends: at the first entry there is no room for.
+// docs/tours.md#bounds
+// "Names": nothing after that entry is listed, however short it is, so what is
+// left out is one stretch of the list, from the first name to the last.
+pub(crate) struct End {
+    list: List,
+    room: Room,
+    open: bool,
+    rest: Option<UnlistedJson>,
+}
+
+impl End {
+    /// The end of `list`, whose entries may come to `bytes`.
+    pub(crate) fn new(list: List, bytes: usize) -> End {
+        End {
+            list,
+            room: Room::new(bytes),
+            open: true,
+            rest: None,
+        }
+    }
+
+    /// Whether an entry that comes to `bytes` is still in the list.
+    pub(crate) fn takes(&mut self, bytes: usize) -> bool {
+        self.open = self.open && self.room.take(bytes);
+        self.open
+    }
+
+    /// Counts an entry that is not in the list: `name`, which stands for
+    /// `count` of what the list counts, with `lines` changed lines.
+    pub(crate) fn leave_out(&mut self, name: &str, count: u32, lines: u32) {
+        let name = shortened(name);
+        let rest = self.rest.get_or_insert_with(|| UnlistedJson {
+            list: self.list,
+            count: 0,
+            lines: 0,
+            first: name.clone(),
+            last: String::new(),
+        });
+        rest.count = rest.count.saturating_add(count);
+        rest.lines = rest.lines.saturating_add(lines);
+        rest.last = name;
+    }
+
+    /// What is not in the list; `None` when that is nothing.
+    pub(crate) fn rest(self) -> Option<UnlistedJson> {
+        self.rest
+    }
+}
+
 /// An entry of a list that ends where there is no more room for it.
 pub(crate) trait Entry {
     /// The list.
     const LIST: List;
+
+    /// What its entries may come to.
+    const ROOM: usize = LIST;
 
     /// What names it to a reader.
     fn name(&self) -> Cow<'_, str>;
@@ -106,32 +165,36 @@ pub(crate) trait Entry {
     }
 }
 
-/// The first of `entries`, up to [`LIST`]. The others, all from one entry on,
-/// are counted in `unlisted`.
+/// The first of `entries`, as far as their list has room. The others, all from
+/// one entry on, are counted in `unlisted`.
 pub(crate) fn listed<T: Entry>(
     entries: impl IntoIterator<Item = T>,
     unlisted: &mut Vec<UnlistedJson>,
 ) -> Vec<T> {
-    let mut room = Room::new(LIST);
+    let mut end = End::new(T::LIST, T::ROOM);
     let mut listed = Vec::new();
-    let mut rest: Option<UnlistedJson> = None;
     for entry in entries {
-        if rest.is_none() && room.take(entry.size()) {
+        if end.takes(entry.size()) {
             listed.push(entry);
-            continue;
+        } else {
+            end.leave_out(&entry.name(), entry.count(), 0);
         }
-        let name = shortened(&entry.name());
-        let rest = rest.get_or_insert_with(|| UnlistedJson {
-            list: T::LIST,
-            count: 0,
-            first: name.clone(),
-            last: String::new(),
-        });
-        rest.count = rest.count.saturating_add(entry.count());
-        rest.last = name;
     }
-    unlisted.extend(rest);
+    unlisted.extend(end.rest());
     listed
+}
+
+impl Entry for WholeFile<'_> {
+    const LIST: List = List::WholeFiles;
+    const ROOM: usize = NAMES;
+
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.path)
+    }
+
+    fn size(&self) -> usize {
+        MARKUP + spelled(self.path) + self.from.map_or(0, spelled)
+    }
 }
 
 impl Entry for PartlyParsedJson {
@@ -239,6 +302,7 @@ mod tests {
             let rest = UnlistedJson {
                 list: List::Skipped,
                 count,
+                lines: 0,
                 first: shortened(&long),
                 last: last.to_string(),
             };

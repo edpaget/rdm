@@ -89,14 +89,15 @@ enum Read {
     Analysed(Vec<Found>, Option<u32>),
 }
 
-/// Everything found in one or more files.
+/// Everything found in one or more files. Their paths are borrowed: a revision
+/// may have any number of files that are only counted.
 #[derive(Default)]
-pub(crate) struct Findings {
+pub(crate) struct Findings<'s> {
     /// The citations, by path and line.
     pub(crate) citations: Vec<Found>,
-    /// The files read in part.
-    pub(crate) partly_parsed: Vec<PartlyParsedJson>,
-    skipped: BTreeMap<(Reason, Option<String>), Vec<String>>,
+    /// The files read in part, with the first line not understood.
+    pub(crate) partly_parsed: Vec<(&'s str, u32)>,
+    skipped: BTreeMap<(Reason, Option<String>), Vec<&'s str>>,
 }
 
 impl<'a, S: SourceRepo> Scan<'a, S> {
@@ -208,7 +209,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
 
     /// What every source file of the revision holds, of its citations the
     /// `wanted` ones.
-    pub(crate) fn all(&self, wanted: impl Fn(&Citation) -> bool) -> Result<Findings> {
+    pub(crate) fn all(&self, wanted: impl Fn(&Citation) -> bool) -> Result<Findings<'_>> {
         let mut citations = Vec::new();
         let findings = self.search(wanted, |found| {
             citations.push(found);
@@ -225,7 +226,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         &self,
         wanted: impl Fn(&Citation) -> bool,
         mut each: impl FnMut(Found) -> Result<()>,
-    ) -> Result<Findings> {
+    ) -> Result<Findings<'_>> {
         let mut findings = Findings::default();
         for (path, file) in &self.files {
             // docs/citations.md#which-files-are-read
@@ -250,7 +251,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
 
     /// What the file at `path` holds, and why it was not analysed when it was
     /// not.
-    pub(crate) fn one(&self, path: &str) -> Result<(Findings, Option<Reason>)> {
+    pub(crate) fn one<'p>(&self, path: &'p str) -> Result<(Findings<'p>, Option<Reason>)> {
         let mut findings = Findings::default();
         if is_markdown_path(path) {
             return Ok((findings, Some(Reason::Markdown)));
@@ -398,8 +399,8 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
     }
 }
 
-impl Findings {
-    fn add(&mut self, path: &str, read: Read) {
+impl<'s> Findings<'s> {
+    fn add(&mut self, path: &'s str, read: Read) {
         match read {
             Read::Skipped(reason) => {
                 let extension = Path::new(path)
@@ -409,17 +410,25 @@ impl Findings {
                 self.skipped
                     .entry((reason, extension))
                     .or_default()
-                    .push(path.to_string());
+                    .push(path);
             }
             Read::Analysed(citations, first_error) => {
                 self.citations.extend(citations);
                 self.partly_parsed
-                    .extend(first_error.map(|line| PartlyParsedJson {
-                        path: path.to_string(),
-                        line,
-                    }));
+                    .extend(first_error.map(|line| (path, line)));
             }
         }
+    }
+
+    /// The files read in part, as JSON.
+    pub(crate) fn read_in_part(&self) -> Vec<PartlyParsedJson> {
+        let files = self.partly_parsed.iter();
+        files
+            .map(|&(path, line)| PartlyParsedJson {
+                path: path.to_string(),
+                line,
+            })
+            .collect()
     }
 
     /// The files not analysed, by reason and extension, with their paths
@@ -431,7 +440,7 @@ impl Findings {
                 reason: *reason,
                 extension: extension.clone(),
                 count: paths.len(),
-                paths: with_paths.then(|| paths.clone()),
+                paths: with_paths.then(|| paths.iter().map(|path| path.to_string()).collect()),
             })
             .collect()
     }

@@ -372,7 +372,7 @@ impl Shown {
             }
         }
         let lists = present::lists(&tour.not_explained).map(|(title, items)| {
-            // Every changed file is in a list, but not every one is a link.
+            // Not every entry of a list is a link.
             let mut room = Room::new(LIST);
             let items = items
                 .into_iter()

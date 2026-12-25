@@ -1014,10 +1014,12 @@ adds or deletes, and an early enough `base` adds nearly all of them. The page an
 changes nothing. So treat it as [`/ops`](#policy): whoever may read from the
 server can read the committed files of the configured `source.repo`.
 
-**Its size and the memory to make it are not limited as a whole.** The detail
-is, but every changed file is named, so the answer grows with their number.
+**Its size is limited, and the memory to make it is not as a whole.** The detail
+has a limit and so have the names in each list, which says how many it leaves
+out. The list of files of both revisions has none, nor has a single large file,
+the headings of the documents or the number of requests at once.
 [`tours.md`](tours.md#bounds) says what a large change leaves out, and what a
-repository made to be costly can make the server send and hold.
+repository made to be costly can make the server hold.
 
 **It serves only what a branch or tag leads to.** A revision has to be in the
 history of a branch, a remote-tracking branch, a tag or the source's `HEAD`.

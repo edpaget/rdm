@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
@@ -55,18 +56,23 @@ impl Repos {
         commit(&self.source, files)
     }
 
-    /// `rdm <args>` run in `cwd`: its exit code, stdout and stderr.
-    pub fn run_in(&self, cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
-        let out = sandbox::rdm()
+    /// `rdm <args>`, to be run in `cwd`.
+    pub fn command_in(&self, cwd: &Path, args: &[&str]) -> Command {
+        let mut command = sandbox::Sandbox::detached().rdm();
+        command
             .env("RDM_SESSION", "cli-source-test")
             .env("XDG_CONFIG_HOME", self.config.path())
             .env("XDG_STATE_HOME", self.config.path())
             .current_dir(cwd)
             .arg("--root")
             .arg(self.plan.path())
-            .args(args)
-            .output()
-            .unwrap();
+            .args(args);
+        command
+    }
+
+    /// `rdm <args>` run in `cwd`: its exit code, stdout and stderr.
+    pub fn run_in(&self, cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        let out = self.command_in(cwd, args).output().unwrap();
         (
             out.status.code(),
             String::from_utf8(out.stdout).unwrap(),

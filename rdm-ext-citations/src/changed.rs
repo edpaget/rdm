@@ -28,12 +28,38 @@ pub(crate) struct ChangedFile<'s> {
     pub(crate) cost: u64,
 }
 
+/// A file that changed as a whole. It borrows what names it: a change may move
+/// any number of files, and not all of them are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WholeFile<'s> {
+    pub(crate) path: &'s str,
+    pub(crate) change: WholeChange,
+    /// Where a moved file was.
+    pub(crate) from: Option<&'s str>,
+    /// The object it was at the base.
+    base: Option<&'s str>,
+    /// The object it is at the head.
+    head: Option<&'s str>,
+}
+
+impl WholeFile<'_> {
+    pub(crate) fn json(self) -> WholeFileJson {
+        WholeFileJson {
+            path: self.path.to_string(),
+            change: self.change,
+            from: self.from.map(str::to_string),
+            base: self.base.map(str::to_string),
+            head: self.head.map(str::to_string),
+        }
+    }
+}
+
 /// The files with changed lines and those that changed as a whole, each by
 /// path. A path whose file became something else is two changes.
 pub(crate) fn changed_files<'s, S: SourceRepo>(
     base: &'s Scan<'_, S>,
     head: &'s Scan<'_, S>,
-) -> Result<(Vec<ChangedFile<'s>>, Vec<WholeFileJson>)> {
+) -> Result<(Vec<ChangedFile<'s>>, Vec<WholeFile<'s>>)> {
     let paths: BTreeSet<&String> = base.files().keys().chain(head.files().keys()).collect();
     let mut pairs: Vec<Pair<'_>> = Vec::new();
     for path in paths {
@@ -65,13 +91,13 @@ pub(crate) fn changed_files<'s, S: SourceRepo>(
     }
 
     let moved = moved(base, &pairs)?;
-    let mut whole: Vec<WholeFileJson> = moved
+    let mut whole: Vec<WholeFile<'_>> = moved
         .iter()
         .map(|&(from, to)| {
             let Pair { path, was, .. } = pairs[from];
-            WholeFileJson {
-                from: Some(path.clone()),
-                base: was.and_then(|file| file.id.clone()),
+            WholeFile {
+                from: Some(path),
+                base: was.and_then(|file| file.id.as_deref()),
                 ..pairs[to].whole(WholeChange::Moved)
             }
         })
@@ -131,7 +157,7 @@ pub(crate) fn changed_files<'s, S: SourceRepo>(
             });
         }
     }
-    whole.sort_by(|a, b| a.path.cmp(&b.path));
+    whole.sort_by_key(|file| file.path);
     // Of several files at one path, those there is the same to say of.
     whole.dedup();
     Ok((files, whole))
@@ -144,15 +170,15 @@ struct Pair<'a> {
     is: Option<&'a Listed>,
 }
 
-impl Pair<'_> {
+impl<'a> Pair<'a> {
     /// Its file, as one that changed as a whole.
-    fn whole(&self, change: WholeChange) -> WholeFileJson {
-        WholeFileJson {
-            path: self.path.clone(),
+    fn whole(&self, change: WholeChange) -> WholeFile<'a> {
+        WholeFile {
+            path: self.path,
             change,
             from: None,
-            base: self.was.and_then(|file| file.id.clone()),
-            head: self.is.and_then(|file| file.id.clone()),
+            base: self.was.and_then(|file| file.id.as_deref()),
+            head: self.is.and_then(|file| file.id.as_deref()),
         }
     }
 }

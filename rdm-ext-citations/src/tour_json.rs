@@ -379,6 +379,14 @@ pub struct OmittedJson {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum List {
+    /// [`NotExplainedJson::not_analysed`].
+    NotAnalysed,
+    /// [`NotExplainedJson::whole_files`].
+    WholeFiles,
+    /// [`NotExplainedJson::more_broken`].
+    MoreBroken,
+    /// [`NotExplainedJson::more_sections`].
+    MoreSections,
     /// [`NotExplainedJson::partly_parsed`].
     PartlyParsed,
     /// [`NotExplainedJson::skipped`].
@@ -392,10 +400,18 @@ pub enum List {
 pub struct UnlistedJson {
     /// The list.
     pub list: List,
-    /// How many files are not in it.
+    /// How many files are not in it: lines for
+    /// [`more_broken`](NotExplainedJson::more_broken), and sections for
+    /// [`more_sections`](NotExplainedJson::more_sections). A file with two
+    /// reasons is one.
     pub count: u32,
-    /// The first of them, by its path, or its extension where files are only
-    /// counted; the end of a long one.
+    /// How many changed lines the files not in
+    /// [`not_analysed`](NotExplainedJson::not_analysed) have; 0 for every
+    /// other list.
+    pub lines: u32,
+    /// The first of them: a path, `<path>:<line>`, `<document>#<heading>`, or
+    /// the document alone for the text above its first heading. Where files
+    /// are only counted it is their extension. The end of a long one.
     pub first: String,
     /// The last.
     pub last: String,

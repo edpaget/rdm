@@ -544,8 +544,17 @@ pub(crate) fn summary(tour: &TourJson) -> String {
     let explained = count(code.flat_map(|code| &code.changes));
     let items = left.code.iter().flat_map(|file| &file.items);
     let unexplained = count(items.flat_map(|item| &item.changes));
+    // docs/tours.md#what-it-cannot-explain
+    // The changed lines of the files beyond the end of their list count too.
+    let unlisted = &tour.omitted.unlisted;
+    let not_listed = unlisted.iter().map(|rest| rest.lines).sum::<u32>();
     let not_analysed: u32 = left.not_analysed.iter().map(|file| file.lines).sum();
-    if text + explained + unexplained + not_analysed == 0 && left.whole_files.is_empty() {
+    let not_analysed = not_analysed + not_listed;
+    let more_whole = unlisted.iter().filter(|rest| rest.list == List::WholeFiles);
+    let more_whole: u32 = more_whole.map(|rest| rest.count).sum();
+    if text + explained + unexplained + not_analysed + more_whole == 0
+        && left.whole_files.is_empty()
+    {
         return "No content changed.".to_string();
     }
     let mut said = format!(
@@ -564,6 +573,12 @@ pub(crate) fn summary(tour: &TourJson) -> String {
         let _ = write!(
             said,
             " Files that cannot be compared, so their changed lines are not counted: {unknown}."
+        );
+    }
+    if more_whole > 0 {
+        let _ = write!(
+            said,
+            " Files of these kinds that are not listed: {more_whole}."
         );
     }
     said
@@ -597,12 +612,20 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
     }
     for rest in unlisted {
         let what = match rest.list {
+            List::NotAnalysed => "files not analysed",
+            List::WholeFiles => "files changed as a whole",
+            List::MoreBroken => "lines with a citation that names no section",
+            List::MoreSections => "sections changed without the code citing them",
             List::PartlyParsed => "files read in part",
             List::Skipped => "files not searched for citations",
             List::Undiffed => "files not compared line by line",
         };
+        let lines = match rest.lines {
+            0 => String::new(),
+            lines => format!(" with {}", counted(lines, "changed line")),
+        };
         said.push(format!(
-            "Too many {what} to list them all: {} more, from {} to {}.",
+            "Too many {what} to list them all: {} more{lines}, from {} to {}.",
             rest.count,
             visible(&rest.first),
             visible(&rest.last)

@@ -141,7 +141,7 @@ pub(crate) fn to<S: SourceRepo>(
         },
         citations,
         not_analysed: findings.not_analysed(false),
-        partly_parsed: findings.partly_parsed,
+        partly_parsed: findings.read_in_part(),
     })
 }
 
@@ -154,18 +154,20 @@ pub(crate) fn from<S: SourceRepo>(
     let path = queried_path(path)?;
     scan.check_file(&path)?;
     let (findings, not_analysed) = scan.one(&path)?;
+    let partly_parsed = findings.read_in_part();
     let mut sections = Sections::new(scan);
+    let citations = findings
+        .citations
+        .into_iter()
+        .map(|found| sections.resolve(found))
+        .collect::<Result<_>>()?;
     Ok(FromJson {
         revision: scan.revision().to_string(),
         documents: documents.as_str().to_string(),
         path,
         not_analysed,
-        citations: findings
-            .citations
-            .into_iter()
-            .map(|found| sections.resolve(found))
-            .collect::<Result<_>>()?,
-        partly_parsed: findings.partly_parsed,
+        citations,
+        partly_parsed,
     })
 }
 
@@ -205,6 +207,6 @@ pub(crate) fn list<S: SourceRepo>(scan: &Scan<'_, S>, documents: &Pattern) -> Re
         uncited,
         citations,
         not_analysed: findings.not_analysed(true),
-        partly_parsed: findings.partly_parsed,
+        partly_parsed: findings.read_in_part(),
     })
 }

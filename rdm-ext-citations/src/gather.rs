@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rdm_kernel::heading::is_markdown_path;
 use rdm_kernel::source::SourceRepo;
 
-use crate::changed::ChangedFile;
+use crate::changed::{ChangedFile, WholeFile};
 use crate::diff::{Changes, Side, count, lines};
 use crate::document::Document;
 use crate::error::Result;
@@ -17,11 +17,13 @@ use crate::json::{CoversJson, Reason};
 use crate::lookup::Sections;
 use crate::outline::{Covered, LineRange, Outline};
 use crate::place::{Analysis, Home, Run, place};
-use crate::room::{LIST, MARKUP, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled};
+use crate::room::{
+    End, LIST, MARKUP, NAMES, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled,
+};
 use crate::scan::{Code, LARGEST, Listed, Scan};
 use crate::tour_json::{
-    AtHead, CitedJson, LinesJson, NotAnalysedJson, RunJson, Status, SubsectionJson, WholeChange,
-    WholeFileJson,
+    AtHead, CitedJson, LinesJson, List, NotAnalysedJson, RunJson, Status, SubsectionJson,
+    WholeChange,
 };
 
 /// Where a section is in a tour: by document, then as the head has them, one
@@ -181,8 +183,10 @@ pub(crate) struct Gathered<'s, 'a, S> {
     /// By file.
     pub(crate) unexplained: Vec<(usize, Vec<Unexplained>)>,
     pub(crate) not_analysed: Vec<NotAnalysedJson>,
+    /// Where that list ends.
+    pub(crate) not_analysed_end: End,
     /// The files read in part, with the first line not understood.
-    pub(crate) partly_parsed: BTreeMap<String, u32>,
+    pub(crate) partly_parsed: BTreeMap<&'s str, u32>,
     /// What is left for the places of changed lines.
     room: Room,
     /// What is left for the line numbers of files not analysed.
@@ -194,7 +198,7 @@ pub(crate) struct Gathered<'s, 'a, S> {
     /// The sections of those that changed.
     changed_unplaced: BTreeSet<Place>,
     /// The documents that changed where it is not known.
-    in_doubt: HashSet<String>,
+    in_doubt: HashSet<&'s str>,
     /// The sections beneath each one of the document last asked about, by
     /// side.
     beneath: HashMap<Side, (String, Vec<Vec<usize>>)>,
@@ -283,7 +287,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     pub(crate) fn new(
         base: &'s Scan<'a, S>,
         head: &'s Scan<'a, S>,
-        whole_files: &[WholeFileJson],
+        whole_files: &[WholeFile<'s>],
     ) -> Gathered<'s, 'a, S> {
         // docs/tours.md#the-stops
         // Nobody compared their lines, so any of their sections may be another.
@@ -301,13 +305,14 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             shown: BTreeMap::new(),
             unexplained: Vec::new(),
             not_analysed: Vec::new(),
+            not_analysed_end: End::new(List::NotAnalysed, NAMES),
             partly_parsed: BTreeMap::new(),
             room: Room::new(PLACES),
             numbers: Room::new(LIST),
             unplaced: 0,
             cited_by_unplaced: HashSet::new(),
             changed_unplaced: BTreeSet::new(),
-            in_doubt: in_doubt.map(|file| file.path.clone()).collect(),
+            in_doubt: in_doubt.map(|file| file.path).collect(),
             beneath: HashMap::new(),
         }
     }
@@ -484,7 +489,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
 
     /// Adds every changed line of `file`, the one at `at`; those between its
     /// first and its last one too unless `exact`.
-    pub(crate) fn add(&mut self, at: usize, file: &ChangedFile, exact: bool) -> Result<()> {
+    pub(crate) fn add(&mut self, at: usize, file: &ChangedFile<'s>, exact: bool) -> Result<()> {
         let content = |side, listed: Option<&Listed>| -> Result<_> {
             let content = listed.map(|listed| self.scan(side).content_of(file.path, listed));
             let content = content.transpose()?.flatten();
@@ -518,7 +523,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         // The head's line, when both sides have one.
         for side in [Side::Base, Side::Head] {
             if let Some(line) = outline(side).and_then(Outline::first_error) {
-                self.partly_parsed.insert(file.path.to_string(), line);
+                self.partly_parsed.insert(file.path, line);
             }
         }
 
@@ -652,9 +657,9 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     /// Adds `part`, that of the file at `path`. When there is no room for its
     /// places, the file is one of those not analysed: its lines are counted
     /// there, and nowhere else.
-    fn accept(&mut self, at: usize, path: &str, mut part: Part) -> Result<()> {
+    fn accept(&mut self, at: usize, path: &'s str, mut part: Part) -> Result<()> {
         if !part.not_analysed.is_empty() && is_markdown_path(path) {
-            self.in_doubt.insert(path.to_string());
+            self.in_doubt.insert(path);
         }
         let size = self.size(path, &part)?;
         if self.room.take(size) {
@@ -679,6 +684,16 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             self.cited_by_unplaced.extend(cited);
             self.changed_unplaced.extend(part.sections.into_keys());
             part.not_analysed.insert(Reason::TooManyChanges, part.runs);
+        }
+        // docs/tours.md#bounds
+        // "Names": a file is listed with all its reasons or left out and
+        // counted once, so that the number left out is one of files.
+        let reasons = part.not_analysed.len();
+        let end = &mut self.not_analysed_end;
+        if reasons > 0 && !end.takes(reasons * (MARKUP + spelled(path))) {
+            let lines = part.not_analysed.values().flatten().map(Held::count);
+            end.leave_out(path, 1, lines.sum());
+            return Ok(());
         }
         for (reason, mut runs) in part.not_analysed {
             self.not_analysed.push(NotAnalysedJson {

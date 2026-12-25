@@ -93,6 +93,8 @@ server = ["dep:rdm-server", "dep:tokio", "dep:axum"]
 [dev-dependencies]
 jiff = { workspace = true }
 assert_cmd = "2"
+# The most memory a child process had (`tests/cli_tour_memory.rs`).
+libc = { workspace = true }
 # The tokens `tests/cli_serve_access.rs` sends.
 base64 = { workspace = true }
 # Repository-only test tooling (the workflow test binding); path-only, so it is
@@ -154,6 +156,9 @@ required-features = ["git", "ext-projects", "ext-citations"]
 [[test]]
 name = "cli_tour"
 required-features = ["git", "ext-projects", "ext-roadmaps", "ext-worktrees", "ext-citations"]
+[[test]]
+name = "cli_tour_memory"
+required-features = ["server", "git", "ext-projects", "ext-citations"]
 [[test]]
 name = "cli_commit"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]

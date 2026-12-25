@@ -1,6 +1,6 @@
 # Tours of a change
 
-`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. Every file whose content changed is there with the number of its changed lines, however large the change is. A file that moved, or changed [in another way than by lines](#which-changes-it-shows), is there by its name, and one of which only the mode changed is not shown. What there is [no room for](#bounds) is detail: the text, where the lines are, and the links.
+`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. Every file whose content changed is there with the number of its changed lines. A file that moved, or changed [in another way than by lines](#which-changes-it-shows), is there by its name, and one of which only the mode changed is not shown. A very large change has [no room](#bounds) for everything. The detail gives way first: the text, where the lines are, and the links. Names give way last, and a list that ends says how many it leaves out, with the first and the last of them.
 
 ```bash
 rdm tour --project web                                     # what HEAD changed since it left the default branch
@@ -98,7 +98,7 @@ When there is no [room](#bounds) to say which lines changed, the section is quot
 
 ## What it cannot explain
 
-The end of every tour has these lists, with `None.` under an empty one. The line at the top counts the changed lines, and apart from them the files that changed as a whole and those that cannot be compared.
+The end of every tour has these lists, with `None.` under an empty one. The line at the top counts the changed lines, and apart from them the files that changed as a whole and those that cannot be compared. The changed lines of files that their list has [no room](#bounds) to name are in the count, and it says how many files of the other two kinds are not listed.
 
 | List | Holds |
 |---|---|
@@ -122,7 +122,7 @@ Source text is not trusted, so a tour has limits. None depends on time: the same
 - **Items of one name.** To tell which of several items of one name is the same item, at most 64 of those around the same lines are compared, the first in the file. A line deleted from a later one may be shown at another of them, or as one no citation explains.
 - **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A changed line of a section counts once. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. The text of an added file that nothing cites is one such text, so it is shown whole or not at all. A section without its text is without the names of the sections beneath it too.
 - **Places.** Where the changed lines are can take more than their text: each run of lines has a link that repeats the path of its file. All of it, with the names of the stops and of the code citing them, may come to 8 MiB, as the longest it can be on the page. The files are taken in path order. One that does not fit is listed as not analysed, with the reason `too-many-changes` and the number of its changed lines, and a later one may still fit. No section is said to have changed without its code when such a file cites it.
-- **Lists.** Each list at the end has room for 1 MiB of detail. After that its entries are shorter, and none is missing:
+- **Lists.** Each list at the end has room for 1 MiB of detail. After that its entries are shorter:
 
   | List | What an entry still has |
   |---|---|
@@ -131,23 +131,24 @@ Source text is not trusted, so a tour has limits. None depends on time: the same
   | Sections changed without the code citing them | Document and heading. The citations there is no room for are counted with their section |
   | Every list, on the page | The same text, without a link |
 
-- **Other files.** Three lists say how well the tour could look, and not what changed: the files read in part, the ones not searched for citations, and the ones the comparing limit left out. Each ends at 1 MiB. The tour then says how many files are missing, with the first and the last name.
+- **Names.** The names in one list may come to 8 MiB, about 20,000 files with paths of 50 characters. Four lists have this limit: the files not analysed, the files changed as a whole, and, of the broken citations and of the sections changed without their code, those with nothing but their line or heading. A list ends at the first name there is no room for, and no name after it is listed, however short. The tour says how many are left out, with the first and the last of them, a long one without its start: `Too many files not analysed to list them all: 525 more with 1575 changed lines, from web/f2076.txt to web/f2600.txt.` A file is listed with all its reasons, or left out and counted once.
+- **Other files.** Three lists say how well the tour could look, and not what changed: the files read in part, the ones not searched for citations, and the ones the comparing limit left out. Each ends in the same way at 1 MiB.
 
-A warning says how many texts were left out, how many files have the reason `too-many-changes`, and which of the last three lists are cut.
+A warning says how many texts were left out, how many files have the reason `too-many-changes`, and which lists end before their last name.
 
-So the size of a tour has two parts. The detail stays under 50 MiB, on the page and in the JSON, without the links of the plan documents, which are your own and not limited. The names have no limit, because leaving one out would hide a change: a short entry for each changed file, the line of each broken citation of the head, and the heading of each changed section. They grow with the list of files, the code and the documents of the range.
+So the size of a tour is limited. The detail stays under 50 MiB, on the page and in the JSON, and the names under 8 MiB for each of the four lists. The links of the plan documents come on top: they are your own, and not limited.
 
 | Change | Page | JSON | Memory of the server |
 |---|---|---|---|
-| 3000 files of a language rdm does not read | 0.8 MB | 0.8 MB | 30 MB |
-| 20,000 new files with paths of 50 characters | 3.4 MB | 2.9 MB | 50 MB |
-| 20,000 new files with paths of 3800 characters | 79 MB | 79 MB | 650 MB |
-| 20,000 files moved between such paths | 155 MB | 156 MB | 1300 MB |
-| 2000 files with 4000 broken citations each | 51 MB | 42 MB | 300 MB |
+| 3000 files of a language rdm does not read | 0.8 MB | 0.8 MB | 35 MB |
+| 20,000 new files with paths of 50 characters | 3.4 MB | 3.0 MB | 65 MB |
+| 20,000 new files with paths of 3800 characters | 9.0 MB | 8.1 MB | 250 MB |
+| 20,000 files moved between such paths | 9.2 MB | 8.2 MB | 340 MB |
+| 2000 files with 4000 broken citations each | 5.3 MB | 4.6 MB | 150 MB |
 
 A file with some 5000 changed functions, or 20,000 separate changes, still fits with all its places.
 
-The memory it takes to make a tour is not limited as a whole. It holds the list of files of both revisions, one changed file at a time whatever its size, the names above, and the headings of every document that is cited or changed. Those are little for real documents, but 1 MiB of nothing but headings takes about 250 MB.
+The memory it takes to make a tour is not limited as a whole. It holds the list of files of both revisions, one changed file at a time whatever its size, and the headings of every document that is cited or changed. Those are little for real documents, but 1 MiB of nothing but headings takes about 250 MB.
 
 A tour of 115 files and 9400 changed lines, in a repository of 2150 files, takes about half a second.
 
@@ -263,7 +264,16 @@ In `not_explained`:
 - `files`: how many files have the reason `too-many-changes`.
 - `lines` and `sections`: how many are without their text.
 - `undiffed`: the files of the comparing limit.
-- `unlisted`: `{ "list", "count", "first", "last" }` of each list that is cut: `partly_parsed`, `skipped` or `undiffed`. `count` is how many files are not in it. `first` and `last` are paths, or extensions for `skipped`; a long one is cut, and starts with `…`.
+- `unlisted`: `{ "list", "count", "lines", "first", "last" }` of each list that ends before its last name, in the order of the lists: `not_analysed`, `whole_files`, `more_broken`, `more_sections`, `partly_parsed`, `skipped` or `undiffed`. `count`, `first` and `last` are of what is not in it, and `first` and `last` start with `…` where a long one is cut:
+
+  | `list` | `count` counts | `first` and `last` |
+  |---|---|---|
+  | `more_broken` | Lines with a broken citation, each once | `<path>:<line>` |
+  | `more_sections` | Sections | `<document>#<heading>`, or the document for the text above its first heading |
+  | `skipped` | Files | An extension |
+  | The others | Files, each once, also one with two reasons in `not_analysed` | A path |
+
+  `lines` is how many changed lines the files left out of `not_analysed` have, and 0 for every other list.
 
 The text output and the page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. The JSON of a tour has them as they are. Warnings and refusals show them as an escape in every format.
 
