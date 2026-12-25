@@ -18,7 +18,7 @@ LOCAL="--scorer http://127.0.0.1:11500 --scorer-model <model> --max-input-chars 
 
 ## 1. Try each model
 
-[Start the server](refit-estimator.md#starting-the-server). Score the ten longest texts of each target:
+[Start the server](refit-estimator.md#starting-the-server), always with the same environment. The scores file does not record it, so a server started otherwise would mix its answers in unnoticed. Score the ten longest texts of each target:
 
 ```bash
 $M estimate-eval scores $STUDY --split dev --longest 10 $LOCAL --cache $F/<model>.jsonl
@@ -37,7 +37,8 @@ $M estimate-eval score $STUDY --ratings $F/<model>-ratings.jsonl \
   --baseline $HOME/rdm-bench/estimator/study/baseline-dev-ratings.jsonl --format markdown
 ```
 
-- **A model is out** when its peak passes the limit after all, or when more than 1% of the items have no scores after three runs.
+- **A model is out** when its peak passes the limit after all, or when any item of either target has no scores after three runs. The held-out set is scored only when it is complete, and a model that fails on an item would fail on it again.
+- **Each score needs its [peak](#when-a-measurement-is-missing).**
 - **The figure of a model** is the mean over both targets of the combined AUC that `score` gives.
 - **The choice:** of the models within 0.02 of the highest figure, the one with the smallest peak memory. One model serves both targets.
 - **Nothing is revised.** The wording, the limits, the settings and the shares of the levels (cuts at 10%, 30% and 65% of the fitted items) stay as they are after the first run on all of dev.
@@ -57,7 +58,7 @@ $M estimate-eval scores … --dry-run
 $M fit-estimator $STUDY --scores $F/claude.jsonl --out $F/claude.json --report $F/claude.md
 ```
 
-The command is part of the scorer's definition, so it stays the same to the letter. That is why the variable is set beside it. It saves money where each text is sent once; unset it before the repeats of step 5.
+The command and the limit are part of the scorer's definition, so both stay the same to the letter, on the held-out set too. That is why the variable is set beside the command. It saves money where each text is sent once; unset it before the repeats of step 5.
 
 ## 4. Freeze
 
@@ -75,7 +76,9 @@ $M estimate-eval apply-formula $STUDY --split heldout --coefficients <file> \
   --scores $F/<name>-heldout.jsonl --out $F/<name>-heldout-ratings.jsonl
 ```
 
-`apply-formula` prints how many ratings are missing and the peak memory, which say nothing of the outcome. **Above 8,000,000,000 bytes, or without a measurement, stop here.** An entry cannot be taken back, so the operator decides. The same holds for a rating that [stays missing](../estimator-history-eval.md#the-held-out-set-and-its-ledger).
+`apply-formula` prints how many ratings are missing and the peak memory, which say nothing of the outcome. **Above 8,000,000,000 bytes, or without a measurement, stop here.** An entry cannot be taken back, so the operator decides. The same holds when an item has no scores after three runs. No rule is relaxed afterwards.
+
+To complete missing ratings, run `estimate-eval scores` again and then `apply-formula`, also where a message names `estimate-eval rate`.
 
 Then **the reference first**, and the other after it:
 
@@ -90,6 +93,16 @@ A candidate that is adopted becomes the baseline at once. The reference could th
 An `adopt` makes a formula the next baseline. Whether it also ships is the operator's decision.
 
 **The baseline is not run again.** A run with today's `estimate.mjs` would be accepted as soon as a comment in that file changed, and would replace the baseline in place.
+
+## When a measurement is missing
+
+One failed reading of the memory leaves a score without its peak, and the ledger then has no peak for that target. A score that exists is not asked for again. So after each run of a local model, on dev and on the held-out set, count such lines:
+
+```bash
+grep '"peakMemoryBytes":null' $F/<file>.jsonl | grep -vc '"scores":null'
+```
+
+Keep a copy of the file, remove exactly those lines, and run the same command again. A line is removed for its missing measurement only, never because of a score.
 
 ## Checks made by hand
 
