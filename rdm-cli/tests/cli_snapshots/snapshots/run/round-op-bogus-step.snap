@@ -5,5 +5,5 @@ $ rdm op call run.round --input {"effort":"high","id":"2026-09-25-0900-c3d4","mo
 status: 1
 --- stdout
 --- stderr
-error: invalid dispatch step: 'bogus' (expected plan, implement, review-find, review-verify, review-consolidate, mechanical, plan-revise, implement-rework, or review-find-cross)
+error: invalid dispatch step: 'bogus' (expected plan, implement, review-find, review-verify, review-consolidate, mechanical, plan-revise, implement-rework, review-find-cross, or estimate)
 --- end

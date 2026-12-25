@@ -26,5 +26,6 @@ review-consolidate  opus   high
 plan-revise         opus   medium
 implement-rework    opus   medium
 review-find-cross   unset
+estimate            opus   low
 --- stderr
 --- end

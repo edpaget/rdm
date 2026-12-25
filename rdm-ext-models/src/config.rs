@@ -71,6 +71,9 @@ pub struct StepTiersConfig {
         rename = "implement-rework"
     )]
     pub implement_rework: Option<ModelTier>,
+    /// Model tier for rating a phase's difficulty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<ModelTier>,
 }
 
 /// The `[models.escalation]` table: how far the escalating steps
@@ -268,6 +271,9 @@ pub struct StepProfilesConfig {
         rename = "review-find-cross"
     )]
     pub review_find_cross: Option<ProfileConfig>,
+    /// Override for the difficulty rater.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<ProfileConfig>,
 }
 
 impl StepProfilesConfig {
@@ -284,6 +290,7 @@ impl StepProfilesConfig {
             DispatchStep::PlanRevise => self.plan_revise.as_ref(),
             DispatchStep::ImplementRework => self.implement_rework.as_ref(),
             DispatchStep::ReviewFindCross => self.review_find_cross.as_ref(),
+            DispatchStep::Estimate => self.estimate.as_ref(),
         }
     }
 }
@@ -785,6 +792,7 @@ review-find = "medium"
 review-verify = "large"
 review-consolidate = "frontier"
 mechanical = "small"
+estimate = "medium"
 "#;
         let config = Doc::from_toml(toml_str).unwrap();
         let models = config.models.expect("models section parsed");
@@ -800,6 +808,7 @@ mechanical = "small"
         assert_eq!(steps.review_verify, Some(ModelTier::Large));
         assert_eq!(steps.review_consolidate, Some(ModelTier::Frontier));
         assert_eq!(steps.mechanical, Some(ModelTier::Small));
+        assert_eq!(steps.estimate, Some(ModelTier::Medium));
     }
 
     #[test]
@@ -822,6 +831,7 @@ mechanical = "small"
                     mechanical: Some(ModelTier::Small),
                     plan_revise: None,
                     implement_rework: None,
+                    estimate: Some(ModelTier::Medium),
                 }),
                 profiles: None,
                 presets: BTreeMap::new(),
@@ -1189,6 +1199,33 @@ effort = "xhigh"
         assert!(
             matches!(err, Error::ConfigParse(_)),
             "expected ConfigParse, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn estimate_keys_round_trip_and_resolve() {
+        let toml_str = "[models.steps]\nestimate = \"medium\"\n\
+                        [models.presets.p.claude.steps.estimate]\nmodel = \"gw/rater\"\n";
+        let config = Doc::from_toml(toml_str).unwrap();
+        assert_eq!(Doc::from_toml(&config.to_toml().unwrap()).unwrap(), config);
+
+        let models = config.models.unwrap();
+        let resolve = |preset| {
+            crate::policy::ModelPolicy::for_preset(&models, preset)
+                .unwrap()
+                .resolve(DispatchStep::Estimate, None, Host::Claude)
+                .cloned()
+                .unwrap()
+        };
+        let configured = resolve(None);
+        assert_eq!(
+            (configured.model.as_str(), configured.effort),
+            ("opus", Effort::Medium)
+        );
+        let overridden = resolve(Some("p"));
+        assert_eq!(
+            (overridden.model.as_str(), overridden.effort),
+            ("gw/rater", Effort::Medium)
         );
     }
 

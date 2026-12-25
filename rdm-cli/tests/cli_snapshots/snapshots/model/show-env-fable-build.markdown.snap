@@ -27,5 +27,6 @@ status: 0
 | plan-revise | fable | medium |
 | implement-rework | fable | medium |
 | review-find-cross | unset |  |
+| estimate | opus | low |
 --- stderr
 --- end

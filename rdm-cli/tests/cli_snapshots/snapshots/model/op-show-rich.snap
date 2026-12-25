@@ -103,6 +103,13 @@ status: 0
       "provider": "openai",
       "step": "review-find-cross",
       "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "step": "estimate",
+      "tier": "small"
     }
   ]
 }

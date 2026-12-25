@@ -228,12 +228,16 @@ pub enum DispatchStep {
     /// unless `[models.cross_find]` or a preset `steps.review-find-cross`
     /// override names a model.
     ReviewFindCross,
+    /// Rating a phase's difficulty: a cheap classification of its text that
+    /// changes no code.
+    Estimate,
 }
 
 impl DispatchStep {
     /// Every dispatch step: the pipeline steps in order, then the two
-    /// escalating steps, then the cross-provider finder.
-    pub const ALL: [DispatchStep; 9] = [
+    /// escalating steps, then the cross-provider finder and the difficulty
+    /// rater.
+    pub const ALL: [DispatchStep; 10] = [
         DispatchStep::Plan,
         DispatchStep::Implement,
         DispatchStep::ReviewFind,
@@ -243,6 +247,7 @@ impl DispatchStep {
         DispatchStep::PlanRevise,
         DispatchStep::ImplementRework,
         DispatchStep::ReviewFindCross,
+        DispatchStep::Estimate,
     ];
 
     /// Returns the step whose profile this step escalates from, or `None` if
@@ -261,7 +266,8 @@ impl DispatchStep {
             | DispatchStep::ReviewVerify
             | DispatchStep::ReviewConsolidate
             | DispatchStep::Mechanical
-            | DispatchStep::ReviewFindCross => None,
+            | DispatchStep::ReviewFindCross
+            | DispatchStep::Estimate => None,
         }
     }
 
@@ -279,6 +285,7 @@ impl DispatchStep {
             DispatchStep::PlanRevise => ModelTier::Medium,
             DispatchStep::ImplementRework => ModelTier::Medium,
             DispatchStep::ReviewFindCross => ModelTier::Medium,
+            DispatchStep::Estimate => ModelTier::Small,
         }
     }
 
@@ -289,18 +296,22 @@ impl DispatchStep {
     /// (default [`DEFAULT_PLAN_FLOOR`]); `ReviewFind`, `ReviewFindCross`,
     /// `ReviewVerify` and `ReviewConsolidate` at the configured
     /// `review_floor`; `Implement` and `ImplementRework` follow the item tier
-    /// and `Mechanical` is exempt so rote work can still run cheap.
+    /// and `Mechanical` is exempt so rote work can still run cheap. `Estimate`
+    /// is exempt too: a floor would lift it off its small-tier default.
     #[must_use]
     pub fn floor(&self, review_floor: ModelTier, plan_floor: ModelTier) -> Option<ModelTier> {
+        // Implements docs/specs/lane/model-profiles.md#steps: which floor, if any,
+        // each step's tier is clamped up to.
         match self {
             DispatchStep::Plan | DispatchStep::PlanRevise => Some(plan_floor),
             DispatchStep::ReviewFind
             | DispatchStep::ReviewFindCross
             | DispatchStep::ReviewVerify
             | DispatchStep::ReviewConsolidate => Some(review_floor),
-            DispatchStep::Implement | DispatchStep::ImplementRework | DispatchStep::Mechanical => {
-                None
-            }
+            DispatchStep::Implement
+            | DispatchStep::ImplementRework
+            | DispatchStep::Mechanical
+            | DispatchStep::Estimate => None,
         }
     }
 }
@@ -317,6 +328,7 @@ impl fmt::Display for DispatchStep {
             DispatchStep::PlanRevise => write!(f, "plan-revise"),
             DispatchStep::ImplementRework => write!(f, "implement-rework"),
             DispatchStep::ReviewFindCross => write!(f, "review-find-cross"),
+            DispatchStep::Estimate => write!(f, "estimate"),
         }
     }
 }
@@ -330,7 +342,7 @@ impl FromStr for DispatchStep {
     ///
     /// Returns [`ParseError`] if `s` is not one of `plan`, `implement`,
     /// `review-find`, `review-verify`, `review-consolidate`, `mechanical`,
-    /// `plan-revise`, `implement-rework`, or `review-find-cross`.
+    /// `plan-revise`, `implement-rework`, `review-find-cross`, or `estimate`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "plan" => Ok(DispatchStep::Plan),
@@ -342,11 +354,12 @@ impl FromStr for DispatchStep {
             "plan-revise" => Ok(DispatchStep::PlanRevise),
             "implement-rework" => Ok(DispatchStep::ImplementRework),
             "review-find-cross" => Ok(DispatchStep::ReviewFindCross),
+            "estimate" => Ok(DispatchStep::Estimate),
             other => Err(ParseError::new(
                 "dispatch step",
                 other,
                 "plan, implement, review-find, review-verify, review-consolidate, mechanical, \
-                 plan-revise, implement-rework, or review-find-cross",
+                 plan-revise, implement-rework, review-find-cross, or estimate",
             )),
         }
     }
@@ -359,9 +372,11 @@ const FABLE_MODEL: &str = "fable";
 ///
 /// - `fable`: on the `claude` host, `plan`, `implement`, `review-find`,
 ///   `review-verify` and `review-consolidate` run on Fable at the effort of
-///   the tier they resolve to; `mechanical` is left on the profile table.
+///   the tier they resolve to; `mechanical` and `estimate` are left on the
+///   profile table.
 /// - `fable-build`: on the `claude` host, `plan` and `implement` run on
-///   Fable; the review roles are left on the profile table.
+///   Fable; the review roles, `mechanical` and `estimate` are left on the
+///   profile table.
 ///
 /// Neither touches the `codex` or the `pi` host. Neither sets `plan-revise` or
 /// `implement-rework` either: those steps inherit their base step's role
@@ -383,6 +398,9 @@ pub fn builtin_preset(name: &str) -> Option<PresetConfig> {
             effort: None,
         })
     };
+    // Implements docs/specs/lane/model-settings.md#presets. `estimate` stays
+    // on the profile table so that moving the lane to a costlier model does not
+    // raise the cost of rating difficulty.
     let steps = match name {
         "fable" => StepProfilesConfig {
             plan: fable(),
@@ -394,6 +412,7 @@ pub fn builtin_preset(name: &str) -> Option<PresetConfig> {
             plan_revise: None,
             implement_rework: None,
             review_find_cross: None,
+            estimate: None,
         },
         "fable-build" => StepProfilesConfig {
             plan: fable(),
@@ -590,7 +609,7 @@ pub struct ModelPolicy {
     /// profile. Every entry is `Some` except
     /// [`DispatchStep::ReviewFindCross`]'s when no model is configured for
     /// it.
-    resolved: [[[Option<Profile>; 4]; 9]; Host::ALL.len()],
+    resolved: [[[Option<Profile>; 4]; DispatchStep::ALL.len()]; Host::ALL.len()],
     review_floor: ModelTier,
     plan_floor: ModelTier,
     escalation_cap: Effort,
@@ -719,6 +738,7 @@ fn step_index(step: DispatchStep) -> usize {
         DispatchStep::PlanRevise => 6,
         DispatchStep::ImplementRework => 7,
         DispatchStep::ReviewFindCross => 8,
+        DispatchStep::Estimate => 9,
     }
 }
 
@@ -977,6 +997,7 @@ impl ModelPolicy {
             DispatchStep::ImplementRework => self.steps.implement_rework.or(self.steps.implement),
             // Its tier is defined as review-find's resolved tier.
             DispatchStep::ReviewFindCross => self.steps.review_find,
+            DispatchStep::Estimate => self.steps.estimate,
         }
     }
 
@@ -1232,9 +1253,9 @@ impl ModelPolicy {
 /// Every dispatch step, in the order `rdm model show` lists them.
 ///
 /// `ReviewConsolidate`, then the escalating `PlanRevise` and
-/// `ImplementRework`, then the cross-provider `ReviewFindCross`, are appended
-/// last so the earlier steps keep their indices.
-const SHOW_STEPS: [DispatchStep; 9] = [
+/// `ImplementRework`, then the cross-provider `ReviewFindCross`, then
+/// `Estimate`, are appended last so the earlier steps keep their indices.
+const SHOW_STEPS: [DispatchStep; 10] = [
     DispatchStep::Plan,
     DispatchStep::Implement,
     DispatchStep::ReviewFind,
@@ -1244,6 +1265,7 @@ const SHOW_STEPS: [DispatchStep; 9] = [
     DispatchStep::PlanRevise,
     DispatchStep::ImplementRework,
     DispatchStep::ReviewFindCross,
+    DispatchStep::Estimate,
 ];
 
 /// Selects the preset for one run ([`select_preset`]) and builds the policy
@@ -1516,7 +1538,7 @@ mod tests {
 
     /// Every step that always resolves: [`DispatchStep::ALL`] minus the
     /// cross-provider finder, which is unset unless configured.
-    const TABLE_STEPS: [DispatchStep; 8] = [
+    const TABLE_STEPS: [DispatchStep; 9] = [
         DispatchStep::Plan,
         DispatchStep::Implement,
         DispatchStep::ReviewFind,
@@ -1525,6 +1547,7 @@ mod tests {
         DispatchStep::Mechanical,
         DispatchStep::PlanRevise,
         DispatchStep::ImplementRework,
+        DispatchStep::Estimate,
     ];
     const ALL_TIERS: [ModelTier; 4] = [
         ModelTier::Small,
@@ -1798,6 +1821,79 @@ mod tests {
     }
 
     #[test]
+    fn estimate_defaults_to_the_small_tier_profile() {
+        let policy = default_policy();
+        for (host, want) in [
+            (Host::Claude, o("opus", Effort::Low)),
+            (Host::Codex, o("gpt-6-sol", Effort::Medium)),
+            (Host::Pi, o("acp/claude/opus", Effort::Low)),
+        ] {
+            assert_eq!(
+                resolved(&policy, DispatchStep::Estimate, None, host),
+                want,
+                "{host}"
+            );
+            assert_eq!(pair(&policy, host, ModelTier::Small), want, "{host}");
+        }
+
+        // No configured floor lifts it.
+        let floored = ModelPolicy::from_config(&ModelsConfig {
+            review_floor: Some(ModelTier::Large),
+            plan_floor: Some(ModelTier::Large),
+            ..Default::default()
+        });
+        assert_eq!(
+            floored.resolve_tier(DispatchStep::Estimate, None),
+            ModelTier::Small
+        );
+    }
+
+    #[test]
+    fn estimate_preset_override_changes_its_profile() {
+        let preset = |estimate| {
+            with_preset(
+                ModelsConfig::default(),
+                "p",
+                claude_preset(PresetHostConfig {
+                    tiers: None,
+                    steps: Some(StepProfilesConfig {
+                        estimate,
+                        ..Default::default()
+                    }),
+                }),
+            )
+        };
+        let base = default_policy();
+
+        let cfg = preset(pc(Some("rater"), Some(Effort::High)));
+        let policy = ModelPolicy::for_preset(&cfg, Some("p")).unwrap();
+        assert_eq!(
+            resolved(&policy, DispatchStep::Estimate, None, Host::Claude),
+            o("rater", Effort::High)
+        );
+        for step in TABLE_STEPS {
+            for host in Host::ALL {
+                if step == DispatchStep::Estimate && host == Host::Claude {
+                    continue;
+                }
+                assert_eq!(
+                    resolved(&policy, step, None, host),
+                    resolved(&base, step, None, host),
+                    "{step} {host}"
+                );
+            }
+        }
+
+        // A model-only override keeps the resolved tier's effort.
+        let cfg = preset(pc(Some("rater"), None));
+        let policy = ModelPolicy::for_preset(&cfg, Some("p")).unwrap();
+        assert_eq!(
+            resolved(&policy, DispatchStep::Estimate, None, Host::Claude),
+            o("rater", Effort::Low)
+        );
+    }
+
+    #[test]
     fn review_verify_default_tier_is_large() {
         let policy = default_policy();
         assert_eq!(
@@ -2059,6 +2155,7 @@ mod tests {
             (DispatchStep::PlanRevise, "plan-revise"),
             (DispatchStep::ImplementRework, "implement-rework"),
             (DispatchStep::ReviewFindCross, "review-find-cross"),
+            (DispatchStep::Estimate, "estimate"),
         ];
         assert_eq!(variants.len(), DispatchStep::ALL.len());
         for (variant, expected) in variants {
@@ -2379,6 +2476,7 @@ mod tests {
                 DispatchStep::ReviewVerify,
                 DispatchStep::ReviewConsolidate,
                 DispatchStep::Mechanical,
+                DispatchStep::Estimate,
             ] {
                 assert_eq!(
                     resolved(&policy, step, hint, Host::Claude),
@@ -3552,7 +3650,7 @@ mod tests {
     }
 
     #[test]
-    fn show_view_reflects_default_bindings_and_all_nine_steps() {
+    fn show_view_reflects_default_bindings_and_all_ten_steps() {
         let policy = ModelPolicy::from_config(&ModelsConfig::default());
         let view = show_view(
             &policy,
@@ -3572,7 +3670,7 @@ mod tests {
         assert_eq!(view.plan_floor, "medium");
         assert_eq!(view.escalation_cap, "xhigh");
         assert!(view.escalation_enabled);
-        assert_eq!(view.steps.len(), 9);
+        assert_eq!(view.steps.len(), 10);
         assert_eq!(view.steps[0].step, "plan");
         assert_eq!(view.steps[0].effort.as_deref(), Some("medium"));
         assert_eq!(view.steps[1].step, "implement");
@@ -3599,7 +3697,11 @@ mod tests {
         assert_eq!(view.steps[8].model, None);
         assert_eq!(view.steps[8].effort, None);
         assert_eq!(view.steps[8].provider, None);
-        for s in &view.steps[..8] {
+        assert_eq!(view.steps[9].step, "estimate");
+        assert_eq!(view.steps[9].tier, "small");
+        assert_eq!(view.steps[9].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[9].effort.as_deref(), Some("low"));
+        for s in view.steps.iter().filter(|s| s.step != "review-find-cross") {
             assert_eq!(s.provider.as_deref(), Some("opus"), "{}", s.step);
         }
     }

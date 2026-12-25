@@ -26,5 +26,6 @@ review-consolidate  opus               high
 plan-revise         opus               high
 implement-rework    claude-sonnet-4-6  high
 review-find-cross   openai/gpt-5       high
+estimate            claude-haiku-4-5   low
 --- stderr
 --- end

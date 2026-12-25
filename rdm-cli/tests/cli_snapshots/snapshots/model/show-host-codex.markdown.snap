@@ -27,5 +27,6 @@ status: 0
 | plan-revise | gpt-6-sol | high |
 | implement-rework | gpt-6-sol | high |
 | review-find-cross | unset |  |
+| estimate | gpt-6-sol | medium |
 --- stderr
 --- end

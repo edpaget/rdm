@@ -48,6 +48,7 @@ review-consolidate  opus          xhigh
 plan-revise         opus          medium
 implement-rework    fable         xhigh
 review-find-cross   openai/gpt-x  medium
+estimate            opus          low
 ```
 
 `rdm model show` prints the tiers with what the preset changes in them, and the steps with all of it.
@@ -97,6 +98,8 @@ Two presets are built in. Both are for `claude` and set no effort:
 |---|---|
 | `fable` | `plan`, `implement`, `review-find`, `review-verify`, `review-consolidate`, and so `plan-revise` and `implement-rework` |
 | `fable-build` | `plan` and `implement`, and so `plan-revise` and `implement-rework` |
+
+Neither changes `estimate`, so a costlier model for the work does not raise the cost of rating it.
 
 A preset of the same name in the settings replaces the built-in one as a whole.
 

@@ -27,5 +27,6 @@ status: 0
 | plan-revise | gpt-6-astra | xhigh |
 | implement-rework | gpt-5-codex | high |
 | review-find-cross | openai/gpt-5 | high |
+| estimate | gpt-5-mini | low |
 --- stderr
 --- end

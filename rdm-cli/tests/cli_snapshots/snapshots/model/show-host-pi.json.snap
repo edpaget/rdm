@@ -100,6 +100,13 @@ status: 0
       "provider": null,
       "step": "review-find-cross",
       "tier": "medium"
+    },
+    {
+      "effort": "low",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "estimate",
+      "tier": "small"
     }
   ]
 }

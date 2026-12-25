@@ -43,6 +43,7 @@ fn resolve_json_exposes_default_step_tier_and_model() {
         ("review-verify", "large", "opus", "high"),
         ("mechanical", "small", "opus", "low"),
         ("review-consolidate", "large", "opus", "high"),
+        ("estimate", "small", "opus", "low"),
     ] {
         assert_eq!(
             resolve_json(&dir, &[step]),
@@ -498,6 +499,7 @@ fn show_human_lists_bindings_floor_and_steps() {
                 .and(predicate::str::is_match(r"(?m)^review-verify +opus +high$").unwrap())
                 .and(predicate::str::is_match(r"(?m)^mechanical +opus +low$").unwrap())
                 .and(predicate::str::is_match(r"(?m)^review-consolidate +opus +high$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^estimate +opus +low$").unwrap())
                 .and(predicate::str::is_match(r"(?m)^review-find-cross +unset *$").unwrap()),
         );
 }
@@ -532,7 +534,7 @@ fn show_json_is_structured() {
         })
     );
     let steps = value["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 9);
+    assert_eq!(steps.len(), 10);
     for s in steps.iter().filter(|s| s["step"] != "review-find-cross") {
         assert_eq!(s["provider"], s["model"], "{s}");
     }
@@ -554,6 +556,13 @@ fn show_json_is_structured() {
             )
         );
     }
+    assert_eq!(
+        steps[9],
+        serde_json::json!({
+            "step": "estimate", "tier": "small", "model": "opus", "effort": "low",
+            "provider": "opus"
+        })
+    );
     let review_verify = steps.iter().find(|s| s["step"] == "review-verify").unwrap();
     assert_eq!(review_verify["model"], "opus");
     assert_eq!(review_verify["tier"], "large");
@@ -608,6 +617,7 @@ fn resolve_json_covers_every_step_and_tier() {
             "mechanical",
             "plan-revise",
             "implement-rework",
+            "estimate",
         ] {
             for tier in [
                 None,

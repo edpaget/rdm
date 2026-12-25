@@ -103,6 +103,13 @@ status: 0
       "provider": "openai",
       "step": "review-find-cross",
       "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "gpt-5-mini",
+      "provider": "gpt-5-mini",
+      "step": "estimate",
+      "tier": "small"
     }
   ]
 }

@@ -154,9 +154,9 @@ fn operations() -> Vec<OperationSpec> {
         "step": described(
             string(),
             "Dispatch step: plan, implement, review-find, review-verify, review-consolidate, \
-             mechanical, the escalating plan-revise / implement-rework, or review-find-cross \
+             mechanical, the escalating plan-revise / implement-rework, review-find-cross \
              (the cross-provider finder; unset unless `[models.cross_find]` or a preset names \
-             a model)"
+             a model), or estimate (rating a phase's difficulty)"
         ),
         "tier": named(
             TIERS,

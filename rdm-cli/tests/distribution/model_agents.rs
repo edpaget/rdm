@@ -23,7 +23,7 @@ model = \"google/gemini-y\"\n\
 effort = \"low\"\n";
 
 /// Every dispatch step `rdm model resolve` takes.
-const STEPS: [&str; 9] = [
+const STEPS: [&str; 10] = [
     "plan",
     "implement",
     "review-find",
@@ -33,6 +33,7 @@ const STEPS: [&str; 9] = [
     "plan-revise",
     "implement-rework",
     "review-find-cross",
+    "estimate",
 ];
 
 /// The steps that take an escalation count.

@@ -42,6 +42,7 @@ A model is named as its host names it, for pi `<provider>/<id>`. A tier need not
 | `review-find` | `medium` | `medium` | Looking for problems, as a reviewer |
 | `review-verify` | `large` | `medium` | Checking what reviewers found, as the refuter |
 | `review-consolidate` | `large` | `medium` | Merging findings that say the same |
+| `estimate` | `small` | `small` | Rating how hard a phase is |
 | `mechanical` | `small` | `small` | Running commands and copying their output. No skill or workflow that rdm installs asks for it |
 | `review-find-cross` | none | none | Looking for problems with a model of [a second provider](model-settings.md#a-second-provider) |
 

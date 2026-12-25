@@ -144,6 +144,7 @@ const STEPS: &[&str] = &[
     "plan-revise",
     "implement-rework",
     "review-find-cross",
+    "estimate",
 ];
 
 /// One run of the binary.
