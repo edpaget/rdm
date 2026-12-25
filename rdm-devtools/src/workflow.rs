@@ -454,6 +454,16 @@ pub struct Invocation {
     pub args: Vec<Value>,
 }
 
+/// The compact JSON `json` with U+2028 and U+2029 escaped.
+///
+/// JSON leaves both as they are, but the host reads with Node's `readline`,
+/// which ends a line at them. In JSON they can stand in a string only, where
+/// the escape means the same.
+fn one_line(json: &str) -> String {
+    json.replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
 /// How a callback's JavaScript promise is settled.
 #[derive(Debug, Clone)]
 enum Settle {
@@ -975,7 +985,7 @@ impl Host {
         let Some(session) = self.session.as_mut() else {
             return Err(WorkflowError::Dead);
         };
-        if let Err(source) = session.send_line(line) {
+        if let Err(source) = session.send_line(&one_line(line)) {
             self.teardown();
             return Err(WorkflowError::Session {
                 pending: pending.to_owned(),
@@ -1093,7 +1103,7 @@ impl Host {
         let Some(session) = self.session.as_mut() else {
             return Err(WorkflowError::Dead);
         };
-        if let Err(source) = session.send_line(&settle.line(call_id)) {
+        if let Err(source) = session.send_line(&one_line(&settle.line(call_id))) {
             self.teardown();
             return Err(WorkflowError::Session {
                 pending: format!("reply to callback {call_id}"),

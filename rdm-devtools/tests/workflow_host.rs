@@ -538,6 +538,44 @@ fn a_started_call_settles_only_after_its_held_reply() {
     host.shutdown().unwrap();
 }
 
+/// Text with the two characters that JSON leaves as they are and Node's
+/// `readline` ends a line at.
+const LINE_SEPARATORS: &str = "one\u{2028}two\u{2029}three";
+
+#[test]
+fn a_request_carries_unicode_line_separators() {
+    let mut host = Host::start_default().expect("start host");
+    let module = host
+        .import(&repo_root().join(".claude/workflows/lib/estimate.mjs"))
+        .expect("import estimate.mjs");
+    let prompt = host
+        .call_export(
+            &module,
+            "buildEstimatorPrompt",
+            vec![json!(LINE_SEPARATORS)],
+        )
+        .expect("the request arrives whole");
+    let prompt = prompt.as_str().expect("a prompt");
+    assert!(prompt.contains(LINE_SEPARATORS), "{prompt:?}");
+    host.shutdown().unwrap();
+}
+
+#[test]
+fn a_callback_reply_carries_unicode_line_separators() {
+    let mut host = Host::start_default().expect("start host");
+    let answer = host.register_fn(|_| Ok(json!(LINE_SEPARATORS)));
+    assert_eq!(
+        host.call(&answer, Vec::new())
+            .expect("the reply arrives whole"),
+        json!(LINE_SEPARATORS)
+    );
+    let refuse = host.register_fn(|_| Err(LINE_SEPARATORS.to_owned()));
+    let err = host.call(&refuse, Vec::new()).unwrap_err();
+    let js = err.as_js().expect("the rejection arrives whole");
+    assert_eq!(js.message, LINE_SEPARATORS);
+    host.shutdown().unwrap();
+}
+
 /// `new Date(0).getTimezoneOffset()` in a host started with `config`: an
 /// observable of the child's `TZ` that needs no JavaScript source.
 fn epoch_offset(config: &HostConfig) -> Value {
