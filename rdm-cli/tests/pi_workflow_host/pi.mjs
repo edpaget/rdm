@@ -4,16 +4,16 @@
 // `agents.json` is a list of agents, `{when, turns, ignoresSigterm}`. The one
 // whose `when` occurs in the first prompt plays its turns in order, and the
 // last one again after that. A turn is one message of the model, as a list of
-// steps: `{text}`, `{answer}`, `{error}`, `{bash}`, `{stderr}`, `{sleep}`
-// (seconds), `{exit}` (a code), `{hang}`, `{start}`, a command that pi itself
+// steps: `{text}`, `{cut}`, a text cut off at the model's output limit,
+// `{answer}`, `{error}`, `{bash}`, `{stderr}`, `{sleep}` (seconds), `{exit}` (a code), `{hang}`, `{start}`, a command that pi itself
 // starts, in a process group of its own, as a model provider can, and
 // `{gather}`, which waits until so many agents have started, and a second more.
 // A turn that called a tool is followed by the next one, as in pi, unless it
 // only gave an accepted answer. Any other ends the prompt.
 //
 // Started with the test's directory before pi's own arguments. Records them,
-// its environment, its prompts, its number of turns and how many agents ran
-// when it started under `calls/<pid>/` there.
+// its working directory, its environment, its prompts, its number of turns and
+// how many agents ran when it started under `calls/<pid>/` there.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -30,6 +30,7 @@ mkdirSync(call, {recursive: true});
 writeFileSync(join(call, 'at-once'), String(readdirSync(calls).filter(pid => !existsSync(join(calls, pid, 'settled'))).length));
 writeFileSync(join(call, 'args.json'), JSON.stringify(args));
 writeFileSync(join(call, 'env.json'), JSON.stringify(process.env));
+writeFileSync(join(call, 'cwd'), process.cwd());
 
 // The extension's own side of an agent's process, as pi would load it.
 const configuration = JSON.parse(readFileSync(process.env.RDM_PI_AGENT, 'utf8'));
@@ -59,6 +60,7 @@ async function useTool(toolName, input, run) {
 
 const steps = {
   text: text => say({content: [{type: 'text', text}]}),
+  cut: text => say({content: [{type: 'text', text}], stopReason: 'length'}),
   error: errorMessage => say({stopReason: 'error', errorMessage}),
   answer: async value => {
     await useTool('StructuredOutput', value, input => tools.get('StructuredOutput').execute('id', input));

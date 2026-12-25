@@ -1,4 +1,4 @@
-//! The `Workflow` tool with a stand-in for pi.
+//! The `Workflow` and `Agent` tools with a stand-in for pi.
 
 use std::fs;
 use std::path::PathBuf;
@@ -40,15 +40,56 @@ return {...reply, updates};
 "#;
 const TOOL_PARAMS: [&str; 5] = ["createWorkflowTool", "options", "name", "args", "signal"];
 
+/// Calls the `Agent` tool as pi does, in a session that trusts its project
+/// unless `options.trusted` is false. Returns its reply with the texts it
+/// showed while it ran, as `updates`, and the milliseconds of every timer the
+/// extension set meanwhile, as `timers`.
+const CALL_ROLE: &str = r#"
+const updates = [], timers = [];
+const originals = {setTimeout, setInterval};
+for (const [name, set] of Object.entries(originals)) {
+  globalThis[name] = (run, ms, ...rest) => {
+    timers.push(ms);
+    return set(run, ms, ...rest);
+  };
+}
+const update = ({content}) => updates.push(content[0].text);
+const reply = await createAgentTool(options).execute('call', role, signal, update, {
+  cwd: options.cwd,
+  isProjectTrusted: () => options.trusted ?? true,
+  sessionManager: {getSessionId: () => 'the-session'},
+  modelRegistry: {
+    find: (provider, id) => `${provider}/${id}` === 'acp/claude/opus' ? {provider, id} : undefined,
+    refresh: async () => {},
+  },
+});
+Object.assign(globalThis, originals);
+return {...reply, updates, timers};
+"#;
+const ROLE_PARAMS: [&str; 4] = ["createAgentTool", "options", "role", "signal"];
+
 /// What one agent's process was started with and asked.
 struct Started {
     args: Vec<String>,
+    cwd: PathBuf,
     env: Value,
     prompts: Vec<String>,
     /// How many messages its model gave.
     turns: u32,
     /// How many agents ran when it started, itself included.
     at_once: u32,
+}
+
+impl Started {
+    fn has(&self, flag: &str) -> bool {
+        self.args.iter().any(|arg| arg == flag)
+    }
+
+    /// The value of an option.
+    fn after(&self, flag: &str) -> Option<&str> {
+        let at = self.args.iter().position(|arg| arg == flag);
+        at.map(|at| self.args[at + 1].as_str())
+    }
 }
 
 /// A project with the emitted extension, and agents that play `agents` (see
@@ -102,15 +143,51 @@ impl Project {
     }
 
     /// Calls `Workflow`, with `options` for `createWorkflowTool`.
-    fn start(&mut self, name: &str, args: Value, mut options: Value, signal: Value) -> PendingCall {
-        options["command"] = self.command();
-        options["cwd"] = json!(self.root.join("project"));
+    fn start(&mut self, name: &str, args: Value, options: Value, signal: Value) -> PendingCall {
+        let options = self.in_project(options);
         let module = self.host.import(&self.extension("workflow.mjs")).unwrap();
         let create = self.host.export(&module, "createWorkflowTool").unwrap();
         let call = self.host.compile(&TOOL_PARAMS, CALL_TOOL).unwrap();
         self.host
             .start_call(&call, vec![create, options, json!(name), args, signal])
             .unwrap()
+    }
+
+    fn in_project(&self, mut options: Value) -> Value {
+        options["command"] = self.command();
+        options["cwd"] = json!(self.root.join("project"));
+        options
+    }
+
+    /// Calls `Agent` with these parameters and defaults for the others, with
+    /// `options` for `createAgentTool`.
+    fn start_role(&mut self, params: Value, options: Value, signal: Value) -> PendingCall {
+        let options = self.in_project(options);
+        let mut role = json!({
+            "description": "planner", "prompt": "plan it", "cwd": ".",
+            "model": OTHER_MODEL, "effort": "high",
+        });
+        let given = params.as_object().unwrap().clone();
+        role.as_object_mut().unwrap().extend(given);
+        let module = self.host.import(&self.extension("role.mjs")).unwrap();
+        let create = self.host.export(&module, "createAgentTool").unwrap();
+        let call = self.host.compile(&ROLE_PARAMS, CALL_ROLE).unwrap();
+        self.host
+            .start_call(&call, vec![create, options, role, signal])
+            .unwrap()
+    }
+
+    /// The reply of `Agent`, which never throws.
+    fn role(&mut self, params: Value, options: Value) -> Value {
+        let call = self.start_role(params, options, Host::undefined());
+        js_ok(self.host.await_call(call), "Agent")
+    }
+
+    /// The message of a call of `Agent` that fails.
+    fn role_failure(&mut self, params: Value) -> String {
+        let reply = self.role(params, json!({}));
+        assert_eq!(reply["isError"], true, "{reply}");
+        text(&reply).to_owned()
     }
 
     fn call(&mut self, name: &str, args: Value, options: Value) -> Result<Value, WorkflowError> {
@@ -137,6 +214,7 @@ impl Project {
                 let dir = entry.unwrap().path();
                 Started {
                     args: serde_json::from_str(&read(dir.join("args.json"))).unwrap(),
+                    cwd: read(dir.join("cwd")).into(),
                     env: serde_json::from_str(&read(dir.join("env.json"))).unwrap(),
                     prompts: read(dir.join("prompts.jsonl"))
                         .lines()
@@ -154,6 +232,11 @@ impl Project {
         let counts = self.started().into_iter().map(|agent| agent.at_once);
         counts.max().unwrap()
     }
+}
+
+/// The first text of a tool's reply.
+fn text(reply: &Value) -> &str {
+    reply["content"][0]["text"].as_str().unwrap()
 }
 
 /// `rdm agent-config <platform> --skills` into `out`.
@@ -267,17 +350,14 @@ fn an_agent_gets_the_model_effort_and_tools_asked_for() {
             .iter()
             .find(|agent| agent.prompts[0].starts_with(prompt))
             .unwrap();
-        let after = |flag: &str| {
-            let at = agent.args.iter().position(|arg| arg == flag);
-            at.map(|at| agent.args[at + 1].as_str())
-        };
-        assert_eq!(after("--model"), Some(model), "{:?}", agent.args);
-        assert_eq!(after("--thinking"), Some(effort), "{:?}", agent.args);
-        assert_eq!(after("--tools"), Some(tools), "{:?}", agent.args);
-        assert_eq!(after("--session-id"), Some("the-session"));
-        let has = |flag: &str| agent.args.iter().any(|arg| arg == flag);
-        assert!(has("--no-mcp") && has("--approve"), "{:?}", agent.args);
-        assert_eq!(!has("--no-context-files"), context, "{:?}", agent.args);
+        assert_eq!(agent.after("--model"), Some(model), "{:?}", agent.args);
+        assert_eq!(agent.after("--thinking"), Some(effort), "{:?}", agent.args);
+        assert_eq!(agent.after("--tools"), Some(tools), "{:?}", agent.args);
+        assert_eq!(agent.after("--session-id"), Some("the-session"));
+        for flag in ["--no-mcp", "--no-skills", "--approve"] {
+            assert!(agent.has(flag), "{flag}: {:?}", agent.args);
+        }
+        assert_eq!(!agent.has("--no-context-files"), context);
         assert!(agent.env["RDM_PI_AGENT"].is_string());
     }
 }
@@ -329,38 +409,35 @@ pub const START_LATE: &str =
 /// and waits for it.
 const START_APART: &str = "bash -c 'set -m; sleep 600 & echo $! > apart; wait'";
 
-#[test]
-fn cancelling_fails_the_call_and_ends_the_agents() {
-    let mut project = Project::new(json!([
-        {"when": "commands", "turns": [[
-            {"bash": "sleep 600 & echo $! > background"},
-            {"bash": START_LATE},
-            {"bash": format!("{START_APART} &")},
-            {"start": "echo $$ > pis-own; exec sleep 600"},
-            {"bash": "trap '' TERM; echo $$ > running; while :; do sleep 1; done"},
-        ]]},
-        {"when": "stubborn", "ignoresSigterm": true, "turns": [[
-            {"bash": "echo $PPID > stubborn"},
-            {"hang": true},
-        ]]},
-    ]));
-    project.workflow(
-        "both",
-        "await parallel([() => agent('commands'), () => agent('stubborn')])
-         return {outcome: 'reviewed'}",
-    );
+/// What an agent does that leaves a process behind in every way the extension
+/// can find, and is then busy with a command that ignores SIGTERM. Each writes
+/// its process id to one of [`BUSY_FILES`].
+fn busy_turn() -> Value {
+    json!([
+        {"bash": "sleep 600 & echo $! > background"},
+        {"bash": START_LATE},
+        {"bash": format!("{START_APART} &")},
+        {"start": "echo $$ > pis-own; exec sleep 600"},
+        {"bash": "trap '' TERM; echo $$ > running; while :; do sleep 1; done"},
+    ])
+}
+const BUSY_FILES: [&str; 5] = ["background", "late", "apart", "pis-own", "running"];
+
+/// Starts a call with an abort signal, aborts it when each of `files` names a
+/// process, and checks that those and the agents have ended by the time the
+/// call has. Returns how it ended.
+fn cancel(
+    project: &mut Project,
+    files: &[&str],
+    start: impl FnOnce(&mut Project, Value) -> PendingCall,
+) -> Result<Value, WorkflowError> {
     let controller = project.host.construct("AbortController", vec![]).unwrap();
     let signal = project.host.get_ref(&controller, "signal").unwrap();
-    let call = project.start("both", json!({}), json!({}), signal);
-    let files = [
-        "background",
-        "late",
-        "apart",
-        "pis-own",
-        "running",
-        "stubborn",
-    ]
-    .map(|name| project.root.join("project").join(name));
+    let call = start(project, signal);
+    let files: Vec<PathBuf> = files
+        .iter()
+        .map(|name| project.root.join("project").join(name))
+        .collect();
     let _reaper = files.iter().fold(Reaper::new(&[]), |reaper, file| {
         reaper.pid_file(file.clone())
     });
@@ -382,12 +459,34 @@ fn cancelling_fails_the_call_and_ends_the_agents() {
     );
 
     project.host.invoke(&controller, "abort", vec![]).unwrap();
-    let message = js_err(project.host.await_call(call), "a cancelled call").message;
-    assert!(message.contains("cancelled"), "{message}");
+    let end = project.host.await_call(call);
     for (process, pid) in pids {
         let gone = gone_within(pid, Duration::from_secs(2));
         assert!(gone, "{} is alive", process.display());
     }
+    end
+}
+
+#[test]
+fn cancelling_fails_the_call_and_ends_the_agents() {
+    let mut project = Project::new(json!([
+        {"when": "commands", "turns": [busy_turn()]},
+        {"when": "stubborn", "ignoresSigterm": true, "turns": [[
+            {"bash": "echo $PPID > stubborn"},
+            {"hang": true},
+        ]]},
+    ]));
+    project.workflow(
+        "both",
+        "await parallel([() => agent('commands'), () => agent('stubborn')])
+         return {outcome: 'reviewed'}",
+    );
+    let files = [&BUSY_FILES[..], &["stubborn"]].concat();
+    let end = cancel(&mut project, &files, |project, signal| {
+        project.start("both", json!({}), json!({}), signal)
+    });
+    let message = js_err(end, "a cancelled call").message;
+    assert!(message.contains("cancelled"), "{message}");
 }
 
 #[test]
@@ -636,4 +735,155 @@ fn run_agent_needs_no_limit() {
     let args = &project.started()[0].args;
     assert!(args.contains(&"bash,edit".to_owned()), "{args:?}");
     assert!(args.contains(&"--no-approve".to_owned()), "{args:?}");
+}
+
+#[test]
+fn a_role_runs_as_asked_and_returns_its_final_message() {
+    let mut project = Project::new(json!([{"when": "plan it", "turns": [
+        [{"text": "I look around."}, {"bash": "true"}, {"stderr": "a warning"}],
+        [{"text": "The plan is saved."}],
+    ]}]));
+    let elsewhere = project.root.mkdir("worktree");
+    let reply = project.role(json!({"cwd": "../worktree"}), json!({}));
+    assert_eq!(text(&reply), "The plan is saved.");
+    assert_ne!(reply["isError"], true, "{reply}");
+
+    let mut details = reply["details"].clone();
+    assert!(details["seconds"].take().is_u64(), "{reply}");
+    assert_eq!(
+        details,
+        json!({
+            "label": "planner", "model": OTHER_MODEL, "effort": "high",
+            "seconds": null, "stderr": "a warning",
+        })
+    );
+    let updates = reply["updates"].as_array().unwrap();
+    let shown = |text: &str| {
+        updates.iter().any(|update| {
+            let update = update.as_str().unwrap();
+            update.contains("planner") && update.contains(text)
+        })
+    };
+    assert!(shown("I look around."), "{updates:?}");
+
+    let started = project.started();
+    assert_eq!(started.len(), 1);
+    let role = &started[0];
+    assert_eq!(role.cwd, elsewhere);
+    assert_eq!(role.prompts, ["plan it"]);
+    assert_eq!(role.after("--model"), Some(OTHER_MODEL));
+    assert_eq!(role.after("--thinking"), Some("high"));
+    assert_eq!(role.after("--session-id"), Some("the-session"));
+    assert!(role.has("--no-prompt-templates") && role.has("--no-context-files"));
+    for flag in ["--tools", "--no-mcp", "--no-skills"] {
+        assert!(!role.has(flag), "{flag}: {:?}", role.args);
+    }
+}
+
+#[test]
+fn a_role_that_fails_names_the_cause() {
+    let mut project = Project::new(json!([
+        {"when": "exits", "turns": [[{"exit": 3}]]},
+        {"when": "hangs", "turns": [[{"hang": true}]]},
+        {"when": "is silent", "turns": [[{"text": "I start."}, {"bash": "true"}], [{"text": ""}]]},
+        {"when": "breaks", "turns": [[{"error": "overloaded"}]]},
+        {"when": "is cut off", "turns": [[{"cut": "The plan is"}]]},
+    ]));
+    for (prompt, limit, cause) in [
+        ("exits", None, "exit code 3"),
+        ("hangs", Some(0.02), "time limit of 1.2 seconds"),
+        ("is silent", None, "without a final message"),
+        ("breaks", None, "overloaded"),
+        ("is cut off", None, "cut off"),
+    ] {
+        let mut params = json!({"description": "planner", "prompt": prompt});
+        if let Some(minutes) = limit {
+            params["timeout_minutes"] = json!(minutes);
+        }
+        let message = project.role_failure(params);
+        assert!(message.contains("planner"), "{prompt}: {message}");
+        assert!(message.contains(cause), "{prompt}: {message}");
+    }
+}
+
+#[test]
+fn cancelling_a_role_ends_what_it_started() {
+    let mut project = Project::new(json!([{"when": "", "turns": [busy_turn()]}]));
+    let end = cancel(&mut project, &BUSY_FILES, |project, signal| {
+        project.start_role(json!({}), json!({}), signal)
+    });
+    let reply = js_ok(end, "a cancelled role");
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert!(text(&reply).contains("planner"), "{reply}");
+    assert!(text(&reply).contains("cancelled"), "{reply}");
+}
+
+#[test]
+fn a_role_has_no_time_limit_of_its_own() {
+    let agents = json!([{"when": "", "turns": [[{"sleep": 3}, {"text": "done"}]]}]);
+    let mut project = Project::with_env(agents, &[(LIMIT_VARIABLE, "0.02")]);
+    let reply = project.role(json!({}), json!({}));
+    assert_eq!(text(&reply), "done");
+    let timers = reply["timers"].as_array().unwrap();
+    let longest = timers.iter().filter_map(Value::as_f64).fold(0.0, f64::max);
+    assert!(longest <= 60_000.0, "{timers:?}");
+}
+
+#[test]
+fn a_role_has_only_the_trust_the_user_gave() {
+    let mut project = Project::new(json!([{"when": "", "turns": [[{"text": "done"}]]}]));
+    let session = project.root.join("project");
+    project.root.mkdir("worktree");
+    std::os::unix::fs::symlink(&session, project.root.join("link")).unwrap();
+    for (prompt, cwd, trusted, flag) in [
+        ("one", ".", true, Some("--approve")),
+        ("two", "../link", true, Some("--approve")),
+        ("three", ".", false, Some("--no-approve")),
+        ("four", "../worktree", true, None),
+        ("five", "../worktree", false, None),
+    ] {
+        project.role(
+            json!({"prompt": prompt, "cwd": cwd}),
+            json!({"trusted": trusted}),
+        );
+        let started = project.started();
+        let role = started.iter().find(|role| role.prompts == [prompt]);
+        let role = role.unwrap();
+        for other in ["--approve", "--no-approve"] {
+            let expected = flag == Some(other);
+            assert_eq!(role.has(other), expected, "{prompt}: {:?}", role.args);
+        }
+    }
+}
+
+#[test]
+fn a_role_that_cannot_start_names_the_cause() {
+    let mut project = Project::new(json!([]));
+    let missing = project.root.join("gone");
+    let missing = missing.to_str().unwrap();
+    let file = project.extension("role.mjs");
+    let file = file.to_str().unwrap();
+    for (params, cause) in [
+        (json!({"cwd": missing}), missing),
+        (json!({"cwd": file}), file),
+        (json!({"model": "acp/claude/opsu"}), "acp/claude/opsu"),
+    ] {
+        let message = project.role_failure(params);
+        assert!(message.contains("planner"), "{message}");
+        assert!(message.contains(cause), "{message}");
+    }
+    assert!(project.started().is_empty());
+}
+
+#[test]
+fn a_long_final_message_is_returned_as_a_file() {
+    let long = format!("The plan is saved. {}", "é".repeat(25 * 1024));
+    let mut project = Project::new(json!([{"when": "", "turns": [[{"text": long}]]}]));
+    let reply = project.role(json!({}), json!({}));
+    let shown = text(&reply);
+    assert!(shown.len() < 10_000, "{} bytes", shown.len());
+    let file = reply["details"]["file"].as_str().unwrap();
+    assert!(shown.contains("The plan is saved. é"), "{shown}");
+    assert!(shown.contains(file), "{shown}");
+    assert_eq!(fs::read_to_string(file).unwrap(), long);
 }

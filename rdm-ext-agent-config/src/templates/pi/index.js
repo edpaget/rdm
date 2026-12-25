@@ -1,8 +1,9 @@
-// rdm's extension for pi: the `Workflow` tool, and its side of each agent's process.
+// rdm's extension for pi: the tools `Workflow` and `Agent`, and its side of each agent's process.
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {AGENT_VARIABLE} from './agent.mjs';
 import {registerAgent} from './child.mjs';
+import {createAgentTool} from './role.mjs';
 import {createWorkflowTool} from './workflow.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -36,15 +37,17 @@ export default function rdm(pi) {
   }
   const session = new AbortController();
   const calls = new Set();
-  const tool = createWorkflowTool({signal: session.signal});
-  pi.registerTool({
-    ...tool,
-    execute(...parameters) {
-      const call = tool.execute(...parameters);
-      calls.add(call);
-      return call.finally(() => calls.delete(call));
-    },
-  });
+  for (const create of [createWorkflowTool, createAgentTool]) {
+    const tool = create({signal: session.signal});
+    pi.registerTool({
+      ...tool,
+      execute(...parameters) {
+        const call = tool.execute(...parameters);
+        calls.add(call);
+        return call.finally(() => calls.delete(call));
+      },
+    });
+  }
   pi.on('session_shutdown', async () => {
     session.abort();
     await Promise.allSettled(calls);

@@ -1,28 +1,28 @@
 // The `Workflow` tool: runs rdm's workflow scripts, written for Claude Code, in pi.
 import {readdirSync} from 'node:fs';
-import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {ConfigurationError, requireModel, runAgent} from './agent.mjs';
+import {ConfigurationError, LONGEST_LIMIT, MINUTE_MS, requireModel, runAgent} from './agent.mjs';
+import {INLINE_BYTES, saveOutput} from './output.mjs';
 
 const WORKFLOWS = fileURLToPath(new URL('workflows/', import.meta.url));
 const MAX_AGENTS = 8;
-const MINUTE_MS = 60_000;
 const AGENT_LIMIT_MS = 8 * 60 * MINUTE_MS;
 /** Sets the time limit of each agent, in minutes; 0 removes it. */
 const LIMIT_VARIABLE = 'RDM_PI_WORKFLOW_AGENT_TIMEOUT_MINUTES';
-/** Node's longest timer, 2^31 - 1 ms, in whole minutes. */
-const LONGEST_LIMIT = 35_791;
 /** The `agent()` options this host gives a meaning to. */
 const AGENT_OPTIONS = new Set(['label', 'phase', 'schema', 'model', 'effort']);
-/** Agents limit the size of a tool result, so a longer one is only written to a file. */
-const INLINE_BYTES = 48 * 1024;
 const PROGRESS_LINES = 20;
 
 const AsyncFunction = (async () => {}).constructor;
 
-/** The time limit of each agent in ms, or undefined for none. */
+/**
+ * The time limit of each agent in ms, or undefined for none.
+ *
+ * docs/pi-support.md#time-limits: this reads the user's setting, for the agents
+ * of a workflow only.
+ */
 function agentLimit() {
   const text = process.env[LIMIT_VARIABLE];
   if (!text) return AGENT_LIMIT_MS;
@@ -65,9 +65,8 @@ function pipeline(items, ...stages) {
 
 /** Writes the result to a file, and returns what the model gets to read. */
 async function report(name, value) {
-  const file = join(await mkdtemp(join(tmpdir(), 'rdm-workflow-')), `${name}.json`);
   const json = JSON.stringify(value ?? null);
-  await writeFile(file, json);
+  const file = await saveOutput(name, 'json', json);
   const texts = Buffer.byteLength(json) <= INLINE_BYTES ? [json, `The same JSON is in ${file}`] : [
     ...['outcome', 'summary', 'reason'].filter(key => value[key] != null)
       .map(key => `${key}: ${typeof value[key] === 'string' ? value[key] : JSON.stringify(value[key])}`),

@@ -23,6 +23,9 @@ const ACP_PROVIDER = 'acp';
 const EXTENSION = fileURLToPath(new URL('index.js', import.meta.url));
 const MODEL_LIST_HELP = 'https://github.com/edpaget/rdm/blob/main/docs/pi-support.md#the-model-list';
 const REFRESH_MS = 30_000;
+export const MINUTE_MS = 60_000;
+/** The longest time limit of an agent, in minutes: Node's longest timer is 2^31 - 1 ms. */
+export const LONGEST_LIMIT = 35_791;
 /** How much of an agent's stderr is kept: its end, in characters. */
 const STDERR_LIMIT = 8192;
 
@@ -56,18 +59,24 @@ function runningPi() {
   return /^(node|bun)$/.test(basename(process.execPath)) ? ['pi'] : [process.execPath];
 }
 
+function textOf({content}) {
+  return content.filter(({type}) => type === 'text').map(({text}) => text).join('');
+}
+
 /** The connection to one pi process in RPC mode. */
 class Connection {
   #child;
   #replies = new Map();
   #requests = 0;
   #prompt;
+  #onMessage;
   stderr = '';
   /** Rejects when the process can no longer answer. */
   lost;
 
-  constructor(child) {
+  constructor(child, onMessage) {
     this.#child = child;
+    this.#onMessage = onMessage;
     const output = new StringDecoder('utf8');
     let rest = '';
     child.stdout.on('data', bytes => {
@@ -118,7 +127,11 @@ class Connection {
         this.#send({type: 'extension_ui_response', id: record.id, cancelled: true});
         break;
       case 'message_end':
-        if (this.#prompt && record.message?.role === 'assistant') this.#prompt.last = record.message;
+        if (this.#prompt && record.message?.role === 'assistant') {
+          this.#prompt.last = record.message;
+          const text = textOf(record.message);
+          if (text.trim()) this.#onMessage?.(text);
+        }
         break;
       case 'turn_end':
         if (this.#prompt?.isOver(record)) this.#settle();
@@ -172,8 +185,9 @@ function instructions(schema) {
     + `JSON Schema:\n${JSON.stringify(schema)}`;
 }
 
-function described(ms) {
-  const [amount, unit] = [[3_600_000, 'hour'], [60_000, 'minute'], [1000, 'second']]
+/** A length of time in words, such as `1.5 hours`. */
+export function described(ms) {
+  const [amount, unit] = [[60 * MINUTE_MS, 'hour'], [MINUTE_MS, 'minute'], [1000, 'second']]
     .map(([length, name]) => [ms / length, name]).find(([count]) => count >= 1) ?? [ms, 'millisecond'];
   const count = Number(amount.toFixed(1));
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
@@ -185,12 +199,16 @@ function described(ms) {
  * With `schema`, the answer is the value the agent gave its answer tool, and it
  * matches the schema: an agent that gives none, or a wrong one, is asked again
  * in the same conversation, up to three answers in all. Without, the answer is
- * the agent's last text.
+ * the text of the agent's last message, and an agent whose last message has no
+ * text, or was cut off, has failed.
+ *
+ * With `tools`, the agent has those pi tools and the answer tool, and neither
+ * MCP servers nor skills. Without, it is a role: it has what pi gives a session
+ * of the user, but for rdm's own tools that start agents.
  *
  * There is no time limit unless the caller passes `timeoutMs`; `timeoutHelp`
  * then says how a user changes it. The limit runs from the start of the process
- * to the accepted answer. `tools` are the pi tools the agent has besides the
- * answer tool.
+ * to the accepted answer.
  *
  * Rejects with the label and the cause when the agent fails, and with a
  * `ConfigurationError` when it could not run as asked. Either way, and on
@@ -201,19 +219,21 @@ function described(ms) {
  * @param {string} options.label names the agent in messages
  * @param {string} options.model `<provider>/<id>`, as pi names it
  * @param {string} options.thinking the effort, one of pi's thinking levels
- * @param {string[]} options.tools
+ * @param {string[]} [options.tools]
  * @param {string} options.cwd
  * @param {string} options.sessionId the session the agent's rdm commands belong to
- * @param {boolean} options.trusted whether pi may load the project's own resources
+ * @param {boolean} [options.trusted] whether pi may load the project's own
+ *   resources; by default pi decides, by what the user has saved for `cwd`
  * @param {object} [options.schema]
  * @param {AbortSignal} [options.signal] cancels the agent
  * @param {number} [options.timeoutMs]
  * @param {string} [options.timeoutHelp]
  * @param {string[]} [options.command] starts pi; by default the pi this runs in
  * @param {(text: string) => void} [options.onStderr] gets the end of the process's stderr
+ * @param {(text: string) => void} [options.onMessage] gets the text of each message of the model
  */
 export async function runAgent({prompt, label, model, thinking, tools, cwd, sessionId, trusted,
-  schema, signal, timeoutMs, timeoutHelp, command = runningPi(), onStderr}) {
+  schema, signal, timeoutMs, timeoutHelp, command = runningPi(), onStderr, onMessage}) {
   const failed = (cause, Kind = Error) => new Kind(`agent '${label}': ${cause}`);
   if (schema) {
     try {checkSchema(schema);}
@@ -225,15 +245,15 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
   try {
     hold = await createHold(directory);
     const configuration = join(directory, 'agent.json');
-    await writeFile(configuration, JSON.stringify({extension: EXTENSION, hold: hold.path, schema}));
+    await writeFile(configuration, JSON.stringify({extension: EXTENSION, hold: hold.path, schema, role: !tools}));
     const [program, ...first] = command;
     child = spawn(program, [...first, '--mode', 'rpc', '--no-session', '--session-id', sessionId,
       '--model', model, '--thinking', thinking,
-      '--no-mcp', '--tools', [...tools, ...schema ? [ANSWER_TOOL] : []].join(','),
-      '--no-skills', '--no-prompt-templates', ...model.startsWith(`${ACP_PROVIDER}/`) ? ['--no-context-files'] : [],
-      trusted ? '--approve' : '--no-approve', '--extension', EXTENSION],
+      ...tools ? ['--no-mcp', '--no-skills', '--tools', [...tools, ...schema ? [ANSWER_TOOL] : []].join(',')] : [],
+      '--no-prompt-templates', ...model.startsWith(`${ACP_PROVIDER}/`) ? ['--no-context-files'] : [],
+      ...trusted === undefined ? [] : [trusted ? '--approve' : '--no-approve'], '--extension', EXTENSION],
     {cwd, env: {...process.env, [AGENT_VARIABLE]: configuration}, detached: true, stdio: ['pipe', 'pipe', 'pipe']});
-    connection = new Connection(child);
+    connection = new Connection(child, onMessage);
 
     const stopped = new Promise((_, reject) => {
       onAbort = () => reject(new Error('cancelled'));
@@ -266,8 +286,11 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
       throw failed(`'${model}' cannot run at effort '${thinking}': pi would run it at '${state.thinkingLevel}'`, ConfigurationError);
     }
     if (!schema) {
-      const {content} = await connection.prompt(prompt);
-      return content.filter(({type}) => type === 'text').map(({text}) => text).join('');
+      const last = await connection.prompt(prompt);
+      if (last.stopReason === 'length') throw new Error('its final message was cut off at the model\'s output limit');
+      const text = textOf(last);
+      if (!text.trim()) throw new Error('it ended without a final message');
+      return text;
     }
     const follow = followAnswers();
     let message = prompt + instructions(schema);

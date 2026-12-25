@@ -22,16 +22,17 @@ Each writes:
 - **Six skills:** `rdm-roadmap`, `rdm-plan-review`, `rdm-review`,
   `rdm-estimate`, `rdm-revise` and `rdm-land`. Start one with
   `/skill:rdm-review`, for example, or ask for what it does.
-- **An extension**, in `extensions/rdm/`. Its `Workflow` tool runs rdm's
-  workflow scripts, the same files that Claude Code runs, and starts each of
-  their agents as a `pi` process of its own.
+- **An extension**, in `extensions/rdm/`, with two tools:
+  - `Workflow` runs rdm's workflow scripts, the same files that Claude Code runs,
+    and starts each of their agents as a `pi` process of its own.
+  - `Agent` starts one agent for a longer job, such as writing a plan or
+    implementing it, and waits for its final message. It is a `pi` process of
+    its own too, with the model, the effort and the directory that the call
+    names, and with all of pi's tools and your MCP servers. It cannot start
+    agents itself. Several calls run one after another.
 
 You can have both installations. pi then uses the extension it loads first, and
 warns that each skill exists twice.
-
-**pi loads a project's extensions and skills only if you trust the project.** An
-interactive session asks. `pi -p` and the RPC mode do not, and leave them out:
-trust the project once with `/trust`, or start pi with `--approve`.
 
 **Five skills are withheld** because pi cannot run them: `rdm-do`,
 `rdm-dispatch-phase`, `rdm-autopilot`, `rdm-backlog` and `rdm-document`. Older
@@ -39,6 +40,33 @@ versions of rdm did install them. The command names those it finds but leaves
 them alone, because you may have edited them. pi still offers them until you
 delete them. pi also reads `.agents/skills`, so in a project with rdm's Codex
 skills it offers Codex's `rdm-do`, which is not written for pi.
+
+### Trust
+
+**pi loads a project's extensions and skills only if you trust the project.** An
+interactive session asks. `pi -p` and the RPC mode do not, and leave them out:
+trust the project once with `/trust`, or start pi with `--approve`.
+
+**An agent started with `Agent` has only the trust you gave pi.** In the
+directory of your session it has what the session has. In any other, such as a
+worktree, pi decides by what you saved for that directory or one above it, then
+by the setting `defaultProjectTrust`. Without either, the agent works, but
+without the project's own `.pi/` and `.agents/skills`, even if you trust the
+repository the worktree belongs to.
+
+To trust all worktrees that rdm makes for a repository, start `pi` once in one of
+them and choose "Trust parent folder", which is `<repo>__worktrees`. This covers
+every branch checked out there later. Do not do it if you also check out the
+branches of people you do not trust: an extension in such a branch would run as
+soon as an agent starts there.
+
+**pi's trust does not cover an agent behind ACP.** Claude Code reads the
+project's own `.claude/settings.json` wherever it starts, and runs the hooks in
+it, also in a directory that pi does not trust. So with an `acp/claude/…` model,
+a branch can run commands before the model has read a line. Tried on 2026-12-24
+with claude-agent-acp 0.119.2: the `SessionStart` hook of a branch ran, while the
+pi extension in the same branch did not. For a branch you do not trust, run pi in
+a container.
 
 ## Connecting Claude
 
@@ -115,9 +143,9 @@ places that run at once. To change it, set
 number of minutes up to 35791. `0` removes the limit.
 
 **With Claude behind ACP, Claude's own limits must be raised.** For Claude, one
-`Workflow` call is one call of an MCP tool, which Claude gives up on after 60
-seconds, and after 300 seconds without a sign of life. pi runs the tool to its
-end all the same, and Claude never sees the result. Set this in pi's
+`Workflow` or `Agent` call is one call of an MCP tool, which Claude gives up on
+after 60 seconds, and after 300 seconds without a sign of life. pi runs the tool
+to its end all the same, and Claude never sees the result. Set this in pi's
 `settings.json`:
 
 ```json
@@ -127,18 +155,23 @@ end all the same, and Claude never sees the result. Set this in pi's
 ```
 
 `MCP_TOOL_TIMEOUT` is the limit for one call. `MCP_TIMEOUT` is for connecting to
-an MCP server, and has only been tried together with the first. The third is
-the limit for silence, switched off here. All of them also hold for the commands
-that Claude runs in pi, such as a build. The limit is 7 days, enough for 21 agents that hang for their
-full 8 hours one after another. If you remove the limit for agents, it is the
-only one left.
+an MCP server, and has only been tried together with the first. The third is the
+limit for silence, switched off here. All of them also hold for the commands
+that Claude runs in pi, such as a build. The limit is 7 days, enough for 21
+agents that hang for their full 8 hours one after another. If you remove the
+limit for agents, it is the only one left.
+
+**An agent started with `Agent` has no time limit**, because implementing a phase
+can take hours. The variable above does not apply to it. The model can give one
+call a limit, `timeout_minutes`, when you ask for one. With Claude behind ACP,
+the 7 days are the limit for each such agent.
 
 Measured on 2026-12-24 with these settings, pi 1.11.0, pi-acp-provider 2.1.2 and
 claude-agent-acp 0.119.2: a review of a change of ten lines, with ten agents on
 `acp/claude/opus`, was one `Workflow` call of 75 seconds, and Claude received
-its result. The longest of the agents took 26 seconds. Nothing longer has been
-measured with the 7-day values. With limits of 30 minutes, a call of 11 minutes
-came through.
+its result. The longest of the agents took 26 seconds. A single tool call that
+was silent for 62 minutes came through as well, with Claude Code 2.1.358 and a
+stand-in for the model. Nothing longer has been measured.
 
 ## When a call fails
 
@@ -149,35 +182,45 @@ A failure is never reported as a result.
   the script uses an option that the extension does not know. A setting for the
   time limit that is not a number of minutes fails it too. The message names
   what is wrong. Nothing has been reviewed.
-- **One agent fails** when its process ends early, its model reports an error,
+- **One agent of a workflow fails** when its process ends early, its model reports an error,
   it reaches its time limit, or it gives no valid answer in three attempts. The
   script goes on and reports it: a review with a failed reviewer does not
   approve.
 
-When the script finishes, the details of the tool call hold the end of what each
-agent's process wrote to stderr. pi keeps them in its session file.
+- **A call of `Agent` fails** when it is cancelled, when the directory does not
+  exist, when pi does not offer the model or the effort, when the process ends
+  early, when the model reports an error, when the limit of the call is reached,
+  or when the last message is empty or was cut off. The message names the agent
+  and the cause.
+
+The details of the tool call hold the end of what each agent's process wrote to
+stderr, for `Workflow` only when the script finishes. pi keeps them in its
+session file.
 
 ## No sandbox
 
 pi runs commands without asking, with the rights of the account that started
-it. An agent of a workflow has the shell and a tool for its answer, and none for
-editing files. That prevents accidents, not misuse: the shell can change files
-too. A code review also runs the reproductions of the defects it finds, and so
+it. An agent started with `Agent` edits files and runs commands, as your own
+session does. An agent of a workflow has the shell and a tool for its answer, and
+none for editing files. That prevents accidents, not misuse: the shell can change
+files too. A code review also runs the reproductions of the defects it finds, and so
 the change's own code, but only when you allow it. Run pi in a container if you
 do not trust the change.
 
 ## Cancelling
 
 Cancelling a call, or ending pi, ends its agents and the processes they started,
-including commands left running in the background. To find these, the extension
-keeps a process `yes …/hold-…` in the process group of each command, for as long
-as others are in it.
+including commands left running in the background and the MCP servers of an agent
+started with `Agent`. To find the commands, the extension keeps a process
+`yes …/hold-…` in the process group of each one, for as long as others are in it.
 
 **There is one exception:** a process that has left the process group of its
 command, and whose parent has ended, keeps running. A daemon does that, and so
 does a command left in the background with `setsid`, `timeout` or job control
 (`set -m`). Nothing connects it to the agent any more, so you have to end it
-yourself.
+yourself. An MCP server or another pi extension that an agent started with
+`Agent` loads can leave such a process too, and there it is enough that the
+process is in a group of its own and has lost its parent.
 
 If pi itself is killed with SIGKILL, its agents end by themselves, but commands
 they left in the background may stay.

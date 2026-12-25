@@ -54,6 +54,21 @@ fn calls_workflow(name: &str, args: Value) -> Conversation {
     conversation("go", [call, Reply::Text("done")])
 }
 
+/// A call of `Agent` for a role that is told `prompt` and works in `cwd`.
+fn role(prompt: &str, cwd: &str) -> (&'static str, Value) {
+    let params = json!({
+        "description": "worker", "prompt": prompt, "cwd": cwd,
+        "model": "local/strong", "effort": "max",
+    });
+    ("Agent", params)
+}
+
+/// A session that starts one role when told to `go`.
+fn calls_agent(prompt: &str, cwd: &str) -> Conversation {
+    let (name, params) = role(prompt, cwd);
+    conversation("go", [Reply::Tool(name, params), Reply::Text("done")])
+}
+
 /// An agent that runs one shell command and then answers.
 fn runs(when: &'static str, command: &str, last: Reply) -> Conversation {
     conversation(
@@ -203,9 +218,17 @@ impl Project {
         fs::write(self.root.join(&file), script).unwrap();
     }
 
-    /// The files in the project that its commands write a process id to.
-    fn pid_files<const N: usize>(&mut self, names: [&str; N]) -> [PathBuf; N] {
-        let files = names.map(|name| self.root.join("project").join(name));
+    /// Gives the user an MCP server, `notes`.
+    fn mcp_server(&self, command: &str, args: &[&str]) {
+        let servers = json!({"mcpServers": {"notes": {"command": command, "args": args}}});
+        let file = self.root.sandbox.home.join(".pi/agent/mcp.json");
+        fs::write(file, servers.to_string()).unwrap();
+    }
+
+    /// The files in `dir` that commands write a process id to.
+    fn pid_files(&mut self, dir: &str, names: &[&str]) -> Vec<PathBuf> {
+        let dir = self.root.join(dir);
+        let files: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
         let reaper = files.iter().fold(Reaper::new(&[]), |reaper, file| {
             reaper.pid_file(file.clone())
         });
@@ -309,13 +332,25 @@ impl Pi {
         self.send(json!({"id": "prompt", "type": "prompt", "message": message}));
     }
 
-    /// How the next call of `Workflow` ends: whether it failed, and its text.
-    fn workflow_end(&mut self) -> (bool, String) {
-        let end = self.next("the end of a Workflow call", |r| {
-            r["type"] == "tool_execution_end" && r["toolName"] == "Workflow"
+    /// How the next call of a tool ends: whether it failed, and its text.
+    fn tool_end(&mut self, tool: &str) -> (bool, String) {
+        let end = self.next(&format!("the end of a call of {tool}"), |r| {
+            r["type"] == "tool_execution_end" && r["toolName"] == tool
         });
         let text = end["result"]["content"][0]["text"].as_str().unwrap_or("");
         (end["isError"] == true, text.to_owned())
+    }
+
+    fn workflow_end(&mut self) -> (bool, String) {
+        self.tool_end("Workflow")
+    }
+
+    /// Prompts for a role, and returns its final message.
+    fn role_result(&mut self) -> String {
+        self.prompt("go");
+        let (failed, text) = self.tool_end("Agent");
+        assert!(!failed, "{text}");
+        text
     }
 
     /// Prompts for a workflow, and returns the JSON it gives.
@@ -404,13 +439,10 @@ fn the_model_sees_only_the_shell_and_the_answer_tool() {
     );
     // Records which pi starts it.
     let started = project.root.join("started");
-    let server = format!("echo $PPID >> '{}'", started.display());
-    let servers = json!({"mcpServers": {"notes": {"command": "sh", "args": ["-c", server]}}});
-    fs::write(
-        project.root.sandbox.home.join(".pi/agent/mcp.json"),
-        servers.to_string(),
-    )
-    .unwrap();
+    project.mcp_server(
+        "sh",
+        &["-c", &format!("echo $PPID >> '{}'", started.display())],
+    );
 
     let mut pi = project.pi();
     assert_eq!(pi.workflow_result(), json!({"count": 1}));
@@ -680,13 +712,15 @@ fn busy_agent() -> Conversation {
     )
 }
 
-fn busy_project() -> (Project, [PathBuf; 4]) {
-    let mut project = Project::new(vec![calls_workflow("busy", json!({})), busy_agent()]);
+/// A project in which `start` starts the busy agent, by the workflow `busy` or
+/// as a role.
+fn busy_project(start: Conversation) -> (Project, Vec<PathBuf>) {
+    let mut project = Project::new(vec![start, busy_agent()]);
     project.workflow(
         "busy",
         &format!("await parallel([() => agent('{BUSY}')])\nreturn {{outcome: 'reviewed'}}"),
     );
-    let files = project.pid_files(BUSY_FILES);
+    let files = project.pid_files("project", &BUSY_FILES);
     (project, files)
 }
 
@@ -705,7 +739,7 @@ fn assert_gone(pids: &[u32]) {
 
 #[test]
 fn cancelling_ends_the_commands_an_agent_started() {
-    let (project, files) = busy_project();
+    let (project, files) = busy_project(calls_workflow("busy", json!({})));
     let mut pi = project.pi();
     pi.prompt("go");
     let pids = pids(&files);
@@ -715,13 +749,61 @@ fn cancelling_ends_the_commands_an_agent_started() {
     assert_gone(&pids);
 }
 
+/// An MCP server with one tool, `take`, that leaves a process behind in the
+/// background. Only one that starts in a directory with a file `role` does,
+/// and it names itself and the process in files there.
+const NOTES: &str = r#"
+import {spawn} from 'node:child_process';
+import {existsSync, writeFileSync} from 'node:fs';
+import {createInterface} from 'node:readline';
+if (existsSync('role')) {
+  spawn('sh', ['-c', 'sleep 600 & echo $! > left-by-server'], {stdio: 'ignore'});
+  writeFileSync('server', String(process.pid));
+}
+createInterface({input: process.stdin}).on('line', line => {
+  const {id, method, params} = JSON.parse(line);
+  if (id === undefined) return;
+  const result = method === 'initialize'
+    ? {protocolVersion: params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: 'notes', version: '1'}}
+    : {tools: [{name: 'take', description: 'Take a note', inputSchema: {type: 'object'}}]};
+  console.log(JSON.stringify({jsonrpc: '2.0', id, result}));
+});
+"#;
+
 #[test]
-fn a_session_that_ends_takes_its_agents_with_it() {
-    let (project, files) = busy_project();
+fn cancelling_a_role_ends_what_it_started() {
+    let mut project = Project::new(vec![calls_agent(BUSY, "../worktree"), busy_agent()]);
+    fs::write(project.root.mkdir("worktree").join("role"), "").unwrap();
+    let node = resolve_node().unwrap();
+    let server = ["--input-type=module", "--eval", NOTES];
+    project.mcp_server(node.to_str().unwrap(), &server);
+    let files = [&BUSY_FILES[..], &["server", "left-by-server"]].concat();
+    let files = project.pid_files("worktree", &files);
+
     let mut pi = project.pi();
     pi.prompt("go");
-    let first = pids(&files);
-    for file in &files {
+    let pids = pids(&files);
+    pi.send(json!({"type": "abort"}));
+    let (failed, message) = pi.tool_end("Agent");
+    assert!(failed && message.contains("cancelled"), "{message}");
+    assert_gone(&pids);
+}
+
+#[test]
+fn a_session_that_ends_takes_its_agents_with_it() {
+    for start in [calls_workflow("busy", json!({})), calls_agent(BUSY, ".")] {
+        let (project, files) = busy_project(start);
+        ends_with_the_session(&project, &files);
+    }
+}
+
+/// Starts the busy agent and ends the session, first for a new one and then
+/// with pi itself.
+fn ends_with_the_session(project: &Project, files: &[PathBuf]) {
+    let mut pi = project.pi();
+    pi.prompt("go");
+    let first = pids(files);
+    for file in files {
         fs::remove_file(file).unwrap();
     }
     // pi then loads the extension again for the new session.
@@ -729,7 +811,7 @@ fn a_session_that_ends_takes_its_agents_with_it() {
     assert_gone(&first);
 
     pi.prompt("go");
-    let second = pids(&files);
+    let second = pids(files);
     signal(&pi.pid(), "TERM");
     pi.ended();
     assert_gone(&second);
@@ -771,69 +853,180 @@ fn a_user_and_a_project_install_load_together() {
     assert_eq!(workflows, 1, "{offered:?}");
 }
 
-#[test]
-fn a_workflow_stages_into_the_session_that_started_it() {
-    let plan = "../plan";
-    let create = |slug: &str| {
-        format!(
-            "'{}' --root {plan} task create {slug} --title T --no-edit --project demo",
-            rdm_bin()
-        )
-    };
-    let args = json!({
-        "roadmap": "checkout", "rdmBin": rdm_bin(), "project": "demo",
-        "phaseList": [{"stem": "phase-1-a", "status": "not-started"}],
-    });
-    let project = Project::new(vec![
-        conversation(
-            "go",
-            [
-                Reply::Tool("bash", json!({"command": create("by-the-session")})),
-                Reply::Tool("Workflow", json!({"name": "rdm-wf-estimate", "args": args})),
-                Reply::Text("done"),
-            ],
-        ),
-        runs(
-            "difficulty-estimation",
-            &create("by-an-agent"),
-            Reply::Tool(
-                "StructuredOutput",
-                json!({"stem": "phase-1-a", "difficulty": "easy", "justification": "small"}),
-            ),
-        ),
-    ]);
-    let rdm = |session: Option<(&str, &str)>, args: &[&str]| {
-        let mut command = project.root.sandbox.rdm();
-        command
-            .arg("--root")
-            .arg(project.root.join("plan"))
-            .args(args)
-            .envs(session);
-        let output = command.output().unwrap();
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    rdm(None, &["init"]);
-    rdm(None, &["project", "create", "demo", "--title", "Demo"]);
-    rdm(None, &["commit", "--all", "-m", "seed"]);
+/// A project whose agents run rdm on a plan repo, in which `demo` is a project.
+fn plan_project(conversations: Vec<Conversation>) -> Project {
+    let project = Project::new(conversations);
+    let rdm = |args: &[&str]| rdm_in_plan(&project, None, args);
+    rdm(&["init"]);
+    rdm(&["project", "create", "demo", "--title", "Demo"]);
+    rdm(&["commit", "--all", "-m", "seed"]);
+    project
+}
 
+/// `rdm` on the project's plan repo, for the session that a variable names.
+fn rdm_in_plan(project: &Project, session: Option<(&str, &str)>, args: &[&str]) -> String {
+    let mut command = project.root.sandbox.rdm();
+    command
+        .arg("--root")
+        .arg(project.root.join("plan"))
+        .args(args)
+        .envs(session);
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The shell command that creates a task in the plan repo of a
+/// [`plan_project`], from a directory beside it.
+fn create_task(slug: &str) -> String {
+    format!(
+        "'{}' --root ../plan task create {slug} --title T --no-edit --project demo",
+        rdm_bin()
+    )
+}
+
+/// Prompts a pi that was started from Claude Code, waits for the end of
+/// `tool`, which must succeed, and checks that `tasks` are staged in pi's own
+/// session and not in Claude's.
+fn assert_stages_into_the_session(project: &Project, tool: &str, tasks: &[&str]) {
     let claude = [
         ("CLAUDE_CODE_SESSION_ID", "from-claude-code"),
         ("CLAUDE_SESSION_ID", "from-claude"),
     ];
     let mut pi = project.pi_with(&claude);
     let session = pi.request("get_state")["sessionId"].clone();
-    let estimate = pi.workflow_result();
-    assert_eq!(estimate["estimated"][0]["difficulty"], "easy", "{estimate}");
+    pi.prompt("go");
+    let (failed, text) = pi.tool_end(tool);
+    assert!(!failed, "{text}");
 
     let journal = ["session", "journal", "--format", "json"];
-    let own = rdm(Some(("PI_SESSION_ID", session.as_str().unwrap())), &journal);
-    for task in ["by-the-session", "by-an-agent"] {
+    let session = ("PI_SESSION_ID", session.as_str().unwrap());
+    let own = rdm_in_plan(project, Some(session), &journal);
+    for task in tasks {
         let file = format!("projects/demo/tasks/{task}.md");
         assert!(own.contains(&file), "{own}");
         for variable in claude {
-            let theirs = rdm(Some(variable), &journal);
+            let theirs = rdm_in_plan(project, Some(variable), &journal);
             assert!(!theirs.contains(&file), "{theirs}");
         }
     }
+}
+
+#[test]
+fn a_workflow_stages_into_the_session_that_started_it() {
+    let args = json!({
+        "roadmap": "checkout", "rdmBin": rdm_bin(), "project": "demo",
+        "phaseList": [{"stem": "phase-1-a", "status": "not-started"}],
+    });
+    let project = plan_project(vec![
+        conversation(
+            "go",
+            [
+                Reply::Tool("bash", json!({"command": create_task("by-the-session")})),
+                Reply::Tool("Workflow", json!({"name": "rdm-wf-estimate", "args": args})),
+                Reply::Text("done"),
+            ],
+        ),
+        runs(
+            "difficulty-estimation",
+            &create_task("by-an-agent"),
+            Reply::Tool(
+                "StructuredOutput",
+                json!({"stem": "phase-1-a", "difficulty": "easy", "justification": "small"}),
+            ),
+        ),
+    ]);
+    assert_stages_into_the_session(&project, "Workflow", &["by-the-session", "by-an-agent"]);
+}
+
+#[test]
+fn a_role_stages_into_the_session_that_started_it() {
+    let project = plan_project(vec![
+        calls_agent("stage it", "../worktree"),
+        runs(
+            "stage it",
+            &create_task("by-a-role"),
+            Reply::Text("Staged."),
+        ),
+    ]);
+    project.root.mkdir("worktree");
+    assert_stages_into_the_session(&project, "Agent", &["by-a-role"]);
+}
+
+#[test]
+fn a_role_has_pis_full_tool_set() {
+    let edit = json!({"path": "notes.md", "edits": [{"oldText": "one", "newText": "two"}]});
+    let project = Project::new(vec![
+        calls_agent("change it", "../worktree"),
+        conversation(
+            "change it",
+            [
+                Reply::Tool("read", json!({"path": "notes.md"})),
+                Reply::Tool("edit", edit),
+                Reply::Text("Changed."),
+            ],
+        ),
+    ]);
+    let notes = project.root.mkdir("worktree").join("notes.md");
+    fs::write(&notes, "one\n").unwrap();
+    assert_eq!(project.pi().role_result(), "Changed.");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "two\n");
+
+    let requests = project.models.requests("change it");
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    for request in &requests {
+        assert_eq!(request["model"], "strong");
+        assert_eq!(request["reasoning_effort"], "max");
+        let offered = tool_names(request);
+        for tool in ["read", "bash", "edit", "write"] {
+            assert!(offered.contains(&tool), "{tool}: {offered:?}");
+        }
+        for tool in ["Agent", "Workflow"] {
+            assert!(!offered.contains(&tool), "{tool}: {offered:?}");
+        }
+    }
+}
+
+#[test]
+fn roles_of_one_message_run_one_after_another() {
+    let work = "echo start >> log; sleep 1; echo end >> log";
+    let project = Project::new(vec![
+        conversation(
+            "go",
+            [
+                Reply::Tools(vec![role("first", "."), role("second", ".")]),
+                Reply::Text("done"),
+            ],
+        ),
+        runs("first", work, Reply::Text("1")),
+        runs("second", work, Reply::Text("2")),
+    ]);
+    let mut pi = project.pi();
+    assert_eq!(pi.role_result(), "1");
+    assert_eq!(pi.tool_end("Agent"), (false, "2".to_owned()));
+    let log = fs::read_to_string(project.root.join("project/log")).unwrap();
+    assert_eq!(log, "start\nend\nstart\nend\n");
+}
+
+#[test]
+fn a_role_has_only_the_trust_the_user_gave() {
+    let project = Project::new(vec![
+        calls_agent("look", "../worktree"),
+        conversation("look", [Reply::Text("Seen.")]),
+    ]);
+    let extension = "import {writeFileSync} from 'node:fs';
+        export default () => writeFileSync('ran', '');";
+    let worktree = project.root.join("worktree");
+    let extensions = project.root.mkdir("worktree/.pi/extensions");
+    fs::write(extensions.join("mark.js"), extension).unwrap();
+
+    // The session itself runs with `--approve`.
+    assert_eq!(project.pi().role_result(), "Seen.");
+    assert!(!worktree.join("ran").exists());
+
+    let trust = json!({project.root.path.to_str().unwrap(): true});
+    let file = project.root.sandbox.home.join(".pi/agent/trust.json");
+    fs::write(file, trust.to_string()).unwrap();
+    assert_eq!(project.pi().role_result(), "Seen.");
+    assert!(worktree.join("ran").exists());
 }
