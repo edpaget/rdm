@@ -42,8 +42,9 @@
 //!                                   --split dev|heldout
 //!                                   [--target planning|implementation]...
 //!                                   [--estimator-lib PATH] [--host-timeout-secs N] [--out PATH]
-//! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD [--out PATH]
-//!                                [--concurrency N]
+//! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD --out PATH [--repeats N]
+//!                                [--concurrency N] [--max-calls N]
+//!                                [--max-consecutive-failures N] [--dry-run]
 //! rdm-measure estimate-eval score --corpus PATH --ratings PATH
 //!                                 [--format json|markdown] [--tail N]
 //! rdm-measure scbench run --out DIR [--manifest PATH] [--cache-dir DIR]
@@ -90,7 +91,9 @@
 //! reviews in replay order once it holds at least N items.
 //!
 //! COST WARNING: `estimate-eval rate` runs the `--rater-cmd` it is given
-//! once per prompt; with a `claude -p` command that is one paid call each.
+//! `--repeats` times per prompt; with a `claude -p` command each is one paid
+//! call. `--dry-run` says how many, and `--max-calls` limits them. The same
+//! command resumes a run that was cut short, and makes no finished call again.
 //!
 //! COST WARNING: `scbench run` without `--dry-run` runs paid Claude Code
 //! agents in Docker (arms x seeds x problems x checkpoints). So does
@@ -448,8 +451,9 @@ enum EstimateEvalCmd {
     /// functions (needs Node). Spends nothing.
     Prompts(EstPromptsArgs),
     /// Pipe each prompt into --rater-cmd, blind (empty cwd, no RDM_ROOT /
-    /// RDM_PROJECT), and record the difficulty it answers. COST WARNING: a
-    /// `claude -p` rater command is one paid call per prompt.
+    /// RDM_PROJECT), --repeats times, and record what it answers. COST
+    /// WARNING: with a `claude -p` rater command each is one paid call. The
+    /// same command resumes a run; it exits 3 when failed calls stopped it.
     Rate(EstRateArgs),
     /// Score ratings against the corpus per era: Spearman rho against the
     /// burden (and tokens), the historical reference, and the misrated tails.
@@ -537,12 +541,27 @@ struct EstRateArgs {
     /// with no default, so nothing is ever rated by accident.
     #[arg(long, value_name = "CMD", value_parser = flag_value)]
     rater_cmd: String,
-    /// Write the ratings JSONL here instead of stdout.
+    /// The ratings JSONL. Each finished call is appended at once, and a call
+    /// rated there already is not made again.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    out: Option<String>,
+    out: String,
+    /// How often each prompt is rated.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "3")]
+    repeats: u64,
     /// Parallel ratings.
     #[arg(long, value_name = "N", value_parser = positive_int, default_value = "4")]
     concurrency: u64,
+    /// The most calls to make now (default: all that are pending).
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    max_calls: Option<u64>,
+    /// Start no new call after so many failed ones in a row, and exit 3: a
+    /// usage limit fails every call.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "8")]
+    max_consecutive_failures: u64,
+    /// Make no call: print those planned, done and pending, and what the
+    /// pending ones would take, going by the ones in --out.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(clap::Args)]
@@ -1469,12 +1488,12 @@ fn estimate_select(a: &EstSelectArgs) -> Result<est_study::Selection, est_study:
     est_study::select(&est_study::load_corpora(&a.corpora.corpora())?, &labels)
 }
 
-fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
+fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
     match &a.command {
         EstimateEvalCmd::Select(s) => {
             let selection = estimate_select(s).map_err(|e| e.to_string())?;
             let json = serde_json::to_string_pretty(&selection).map_err(|e| e.to_string())?;
-            emit(s.out.as_deref(), &(json + "\n"))
+            emit(s.out.as_deref(), &(json + "\n"))?;
         }
         EstimateEvalCmd::Prompts(p) => {
             let study = p.study.load()?;
@@ -1499,26 +1518,25 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
             node.shutdown()?;
             emit(p.out.as_deref(), &est_corpus::to_jsonl(&prompts.records)?)?;
             err(&serde_json::to_string(&prompts.summary).map_err(|e| e.to_string())?);
-            Ok(())
         }
         EstimateEvalCmd::Rate(r) => {
             let prompts = est_prompt::load_prompts(std::path::Path::new(&r.prompts))?;
-            #[allow(clippy::cast_possible_truncation)]
-            let ratings = est_rate::rate(
+            let code = est_rate::rate(
                 &est_rate::RateOptions {
                     rater_cmd: r.rater_cmd.clone(),
-                    concurrency: r.concurrency as usize,
+                    out: PathBuf::from(&r.out),
+                    repeats: count(r.repeats)?,
+                    concurrency: count(r.concurrency)?,
+                    max_calls: r.max_calls.map(count).transpose()?,
+                    max_consecutive_failures: count(r.max_consecutive_failures)?,
                     timeout: est_rate::RATER_TIMEOUT,
+                    dry_run: r.dry_run,
                 },
                 &prompts,
+                &mut std::io::stdout(),
+                &mut std::io::stderr(),
             )?;
-            let ungraded = ratings.iter().filter(|x| x.difficulty.is_none()).count();
-            emit(r.out.as_deref(), &est_corpus::to_jsonl(&ratings)?)?;
-            err(&format!(
-                "rated {} prompts ({ungraded} ungraded)",
-                ratings.len()
-            ));
-            Ok(())
+            return Ok(ExitCode::from(code));
         }
         EstimateEvalCmd::Score(s) => {
             let corpus = est_corpus::load_corpus(std::path::Path::new(&s.corpus))?;
@@ -1529,9 +1547,10 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
                 JsonOrMarkdown::Json => est_report::render_json(&report)?,
                 JsonOrMarkdown::Markdown => est_report::render_markdown(&report),
             };
-            emit(None, &body)
+            emit(None, &body)?;
         }
     }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn scbench_image_cmd(a: &ScbenchImageArgs) -> Result<ExitCode, String> {
@@ -1702,7 +1721,7 @@ fn main() -> ExitCode {
         Cmd::ReplayRefuterCorpus(a) => replay_cmd(a),
         Cmd::IndexDispatch(a) => index_dispatch_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
-        Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),
+        Cmd::EstimateEval(a) => estimate_eval_cmd(a),
         Cmd::Scbench(a) => scbench_cmd(a),
         Cmd::TaskPage(a) => task_page_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::HistoryIndex(a) => history_index_cmd(a).map(|()| ExitCode::SUCCESS),

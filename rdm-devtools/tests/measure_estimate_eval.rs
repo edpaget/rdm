@@ -7,7 +7,7 @@ mod measure_support;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use measure_support::{fails, json, ok, run, stderr, stdout};
+use measure_support::{fails, json, ok, run, run_with, stderr, stdout};
 use rdm_devtools::measure::DEFAULT_HOST_TIMEOUT;
 use rdm_devtools::measure::estimate_history::corpus::{
     CorpusItem, Outcome, PlanAbsent, PlanRound, PlanSnapshot, StageOutcome, to_jsonl,
@@ -532,4 +532,380 @@ fn prompts_need_a_corpus_and_a_split() {
     }
     let e = refused(&run(&["estimate-eval", "prompts", "--split", "dev"]));
     assert!(e.contains("--corpus"), "{e}");
+}
+
+/// A rater that spends nothing. It answers from a marker in the prompt:
+/// `<base=hard>` is the answer, `<base=hard/4>` one with a size, and of
+/// `<base=hard,easy>` it gives the first, then the second, and so on, for the
+/// item that `<item=N>` names. A prompt that says `RATE AS other` is answered
+/// from `<other=...>` instead. Anything that is no difficulty is passed on as
+/// it is, and while the usage limit is reached every call fails.
+struct Rater {
+    dir: tempfile::TempDir,
+}
+
+const RATER: &str = r##"#!/bin/sh
+p=$(cat)
+dir=${0%/*}
+printf '%s|%s|%s\n' "$PWD" "$(ls -A | wc -l | tr -d ' ')" "${RDM_ROOT-unset}" >> "$dir/calls"
+[ -e "$dir/limit" ] && exit 1
+name=base
+case $p in *"RATE AS "*) name=${p#*RATE AS }; name=${name%%[!a-z]*};; esac
+rest=${p#*"<$name="}
+answer=${rest%%>*}
+case $answer in *,*)
+    item=${p#*<item=}; seen=$dir/seen-$name-${item%%>*}
+    echo >> "$seen"
+    n=$(($(wc -l < "$seen")))
+    while [ "$n" -gt 1 ]; do answer=${answer#*,}; n=$((n - 1)); done
+    answer=${answer%%,*};;
+esac
+size=
+case $answer in */*) size=",\\\"size\\\":${answer#*/}"; answer=${answer%/*};; esac
+printf '{"type":"result","is_error":false,"result":"{\\"difficulty\\":\\"%s\\"%s}",' "$answer" "$size"
+printf '"total_cost_usd":0.02,"modelUsage":{"model-of-%s":{}},' "$name"
+printf '"usage":{"input_tokens":10,"output_tokens":7,"cache_read_input_tokens":30,"cache_creation_input_tokens":60}}'
+"##;
+
+impl Rater {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bin = dir.path().join("rater");
+        std::fs::write(&bin, RATER).expect("rater");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        Self { dir }
+    }
+
+    fn command(&self) -> String {
+        s(&self.dir.path().join("rater")).to_owned()
+    }
+
+    /// The calls made so far, each its directory, the files in it and its
+    /// `RDM_ROOT`.
+    fn calls(&self) -> Vec<Vec<String>> {
+        let text = std::fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default();
+        let fields = |l: &str| l.split('|').map(str::to_owned).collect();
+        text.lines().map(fields).collect()
+    }
+
+    /// Makes every call fail from now on, or no longer.
+    fn limit(&self, reached: bool) {
+        let limit = self.dir.path().join("limit");
+        if reached {
+            std::fs::write(limit, "").expect("limit");
+        } else {
+            std::fs::remove_file(limit).expect("no limit");
+        }
+    }
+
+    /// Rates `prompts` into `out`.
+    fn rate(&self, prompts: &Path, out: &Path, extra: &[&str]) -> Output {
+        let home = tempfile::tempdir().expect("home");
+        let command = self.command();
+        let args = [
+            "estimate-eval",
+            "rate",
+            "--prompts",
+            s(prompts),
+            "--out",
+            s(out),
+        ];
+        run_with(
+            &[&args, &["--rater-cmd", &command][..], extra].concat(),
+            &[("HOME", s(home.path())), ("RDM_ROOT", "/must/not/leak")],
+        )
+    }
+}
+
+/// A prompts file with one prompt for each of `answers`, for items named
+/// `task/t0` and on.
+fn prompts_for(dir: &Path, answers: &[&str]) -> PathBuf {
+    let line = |(i, a): (usize, &&str)| {
+        value!({
+            "project": "rdm",
+            "id": format!("task/t{i}"),
+            "targets": ["planning", "implementation"],
+            "input": "body",
+            "prompt": format!("Rate <item={i}> <base={a}>"),
+            "promptSha256": format!("sha{i}"),
+            "estimatorLibSha256": "lib",
+        })
+    };
+    let lines: Vec<Value> = answers.iter().enumerate().map(line).collect();
+    let path = dir.join("prompts.jsonl");
+    std::fs::write(&path, to_jsonl(&lines).expect("jsonl")).expect("write");
+    path
+}
+
+fn ratings(path: &Path) -> Vec<Value> {
+    jsonl(&std::fs::read_to_string(path).expect("ratings"))
+}
+
+/// `<id> <repeat> <difficulty>` of each rating.
+fn summary(ratings: &[Value]) -> Vec<String> {
+    let of = |r: &Value| {
+        let id = r["id"].as_str().expect("id").trim_start_matches("task/");
+        format!(
+            "{id} {} {}",
+            r["repeat"],
+            r["difficulty"].as_str().unwrap_or("-")
+        )
+    };
+    ratings.iter().map(of).collect()
+}
+
+#[test]
+fn rate_is_blind_ordered_and_never_coerces() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let answers = ["hard", "trivial", "GARBAGE", "easy"];
+    let prompts = prompts_for(tmp.path(), &answers);
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    let o = rater.rate(&prompts, &out, &["--concurrency", "3", "--repeats", "2"]);
+    assert_eq!(ok(&o), "");
+    let got = ratings(&out);
+    assert_eq!(
+        summary(&got),
+        [
+            "t0 1 hard",
+            "t0 2 hard",
+            "t1 1 trivial",
+            "t1 2 trivial",
+            "t2 1 -",
+            "t2 2 -",
+            "t3 1 easy",
+            "t3 2 easy",
+        ]
+    );
+    assert!(
+        got[4]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("garbage"))
+    );
+    let mut first = got[0].clone();
+    assert!(first["seconds"].take().is_number());
+    assert_eq!(
+        first,
+        value!({
+            "project": "rdm",
+            "id": "task/t0",
+            "targets": ["planning", "implementation"],
+            "promptSha256": "sha0",
+            "estimatorLibSha256": "lib",
+            "rater": rater.command(),
+            "repeat": 1,
+            "difficulty": "hard",
+            "models": ["model-of-base"],
+            "usage": {"input": 10, "output": 7, "cacheRead": 30, "cacheWrite": 60},
+            "costUsd": 0.02,
+            "seconds": null,
+        })
+    );
+    let calls = rater.calls();
+    assert_eq!(calls.len(), 8);
+    for call in calls {
+        assert_ne!(call[0], s(&measure_support::repo_root()));
+        assert_eq!(call[1], "0", "the rater's directory is empty: {call:?}");
+        assert_eq!(call[2], "unset", "RDM_ROOT is stripped: {call:?}");
+    }
+}
+
+#[test]
+fn a_size_rating_is_recorded() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let answers = ["hard/4", "easy/9", "easy/2.5", "easy/null", "easy"];
+    let prompts = prompts_for(tmp.path(), &answers);
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    ok(&rater.rate(&prompts, &out, &["--repeats", "1"]));
+    let got = ratings(&out);
+    assert_eq!(got[0]["size"], 4);
+    assert_eq!(got[0]["sizeError"], Value::Null);
+    for invalid in &got[1..3] {
+        assert_eq!(invalid["size"], Value::Null);
+        assert!(
+            invalid["sizeError"]
+                .as_str()
+                .is_some_and(|e| e.contains("from 1 to 5"))
+        );
+        assert_eq!(invalid["difficulty"], "easy", "the difficulty still counts");
+    }
+    for absent in &got[3..] {
+        assert_eq!(
+            (&absent["size"], &absent["sizeError"]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+}
+
+#[test]
+fn rate_resumes_without_repeating_a_finished_call() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prompts = prompts_for(tmp.path(), &["hard", "easy", "moderate"]);
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    let rate = |extra: &[&str]| {
+        let before = rater.calls().len();
+        let o = rater.rate(&prompts, &out, &[&["--concurrency", "1"], extra].concat());
+        (o, rater.calls().len() - before)
+    };
+    // Stopped by its limit of calls, after the first pass and one more.
+    let (o, calls) = rate(&["--max-calls", "4"]);
+    ok(&o);
+    assert_eq!(calls, 4);
+    assert!(
+        stderr(&o).contains("5 of 9 planned call(s) pending"),
+        "{}",
+        stderr(&o)
+    );
+    let got = summary(&ratings(&out));
+    assert_eq!(
+        got,
+        ["t0 1 hard", "t0 2 hard", "t1 1 easy", "t2 1 moderate"]
+    );
+
+    // Stopped by failures.
+    rater.limit(true);
+    let (o, calls) = rate(&["--max-consecutive-failures", "2"]);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert_eq!(calls, 2);
+    let e = stderr(&o);
+    assert!(e.contains("5 of 9 planned call(s) pending"), "{e}");
+    assert!(e.contains("stopped after 2 consecutive failures"), "{e}");
+    assert!(e.contains("re-run the same command to resume"), "{e}");
+    assert_eq!(ratings(&out).len(), 6, "the failed calls are recorded");
+    rater.limit(false);
+
+    // Killed in the middle of a line: that call is lost, and no other.
+    let text = std::fs::read_to_string(&out).expect("ratings");
+    let last = text.lines().nth(3).expect("a rating of t1");
+    assert!(
+        last.contains("task/t1") && last.contains("\"repeat\":2"),
+        "{last}"
+    );
+    std::fs::write(&out, format!("{text}{}", &last[..last.len() / 2])).expect("write");
+    let (o, calls) = rate(&["--max-calls", "1"]);
+    ok(&o);
+    assert_eq!(calls, 1);
+
+    // The same command finishes the run, and then has nothing to do.
+    let (o, calls) = rate(&[]);
+    ok(&o);
+    assert_eq!(calls, 4);
+    let whole = std::fs::read_to_string(&out).expect("ratings");
+    assert_eq!(
+        summary(&ratings(&out)),
+        [
+            "t0 1 hard",
+            "t0 2 hard",
+            "t0 3 hard",
+            "t1 1 easy",
+            "t1 2 easy",
+            "t1 3 easy",
+            "t2 1 moderate",
+            "t2 2 moderate",
+            "t2 3 moderate",
+        ],
+        "the failed lines are gone"
+    );
+    let (o, calls) = rate(&[]);
+    ok(&o);
+    assert_eq!(calls, 0);
+    assert_eq!(std::fs::read_to_string(&out).expect("ratings"), whole);
+
+    // More repeats add only the missing passes.
+    let (o, calls) = rate(&["--repeats", "5"]);
+    ok(&o);
+    assert_eq!(calls, 6);
+}
+
+#[test]
+fn rate_adds_to_no_ratings_of_another_module_or_rater() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prompts = prompts_for(tmp.path(), &["hard"]);
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    ok(&rater.rate(&prompts, &out, &["--repeats", "1"]));
+    let made = std::fs::read_to_string(&out).expect("ratings");
+
+    let other = Rater::new();
+    let e = refused(&other.rate(&prompts, &out, &[]));
+    assert!(
+        e.contains(&rater.command()) && e.contains(&other.command()),
+        "{e}"
+    );
+    let edited = std::fs::read_to_string(&prompts).expect("prompts");
+    std::fs::write(&prompts, edited.replace("\"lib\"", "\"lib2\"")).expect("write");
+    let e = refused(&rater.rate(&prompts, &out, &[]));
+    assert!(e.contains("estimator module lib, not lib2"), "{e}");
+    assert_eq!(std::fs::read_to_string(&out).expect("ratings"), made);
+
+    // `rate` never writes a line it cannot read, except as the last.
+    std::fs::write(&prompts, edited).expect("write");
+    std::fs::write(&out, format!("{made}{{\"id\":\n")).expect("write");
+    let e = refused(&rater.rate(&prompts, &out, &[]));
+    assert!(e.contains("line 2 is not a rating"), "{e}");
+    assert_eq!((rater.calls().len(), other.calls().len()), (1, 0));
+}
+
+#[test]
+fn a_rating_made_for_one_target_serves_the_other_with_the_same_prompt() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prompts = prompts_for(tmp.path(), &["hard"]);
+    let both = std::fs::read_to_string(&prompts).expect("prompts");
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    std::fs::write(&prompts, both.replace("\"planning\",", "")).expect("write");
+    ok(&rater.rate(&prompts, &out, &["--repeats", "1"]));
+    assert_eq!(ratings(&out)[0]["targets"], value!(["implementation"]));
+    std::fs::write(&prompts, both).expect("write");
+    ok(&rater.rate(&prompts, &out, &["--repeats", "1"]));
+    assert_eq!(
+        ratings(&out)[0]["targets"],
+        value!(["planning", "implementation"])
+    );
+    assert_eq!(rater.calls().len(), 1);
+}
+
+#[test]
+fn a_dry_run_says_what_is_left_and_calls_nobody() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prompts = prompts_for(tmp.path(), &["hard", "easy", "NONSENSE"]);
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    let dry = |extra: &[&str]| ok(&rater.rate(&prompts, &out, &[&["--dry-run"], extra].concat()));
+    let text = dry(&[]);
+    assert!(
+        text.contains("planned 9 call(s), done 0, pending 9, of which this command would make 9")
+    );
+    assert!(text.contains("projection: none"), "{text}");
+    assert!(!out.exists());
+    assert_eq!(rater.calls().len(), 0);
+
+    ok(&rater.rate(&prompts, &out, &["--repeats", "1"]));
+    let made = std::fs::read_to_string(&out).expect("ratings");
+    // Two of the three are done. The seven left are taken to cost what they
+    // did: 100 input tokens, 7 output tokens and $0.02 each.
+    let text = dry(&["--max-calls", "4"]);
+    assert!(
+        text.contains("planned 9 call(s), done 2, pending 7, of which this command would make 4")
+    );
+    assert!(
+        text.contains("from 2 graded call(s): 700 input tokens (cached ones included), 49 output tokens, $0.14, "),
+        "{text}"
+    );
+    assert_eq!(rater.calls().len(), 3);
+    assert_eq!(std::fs::read_to_string(&out).expect("ratings"), made);
+}
+
+#[test]
+fn rate_needs_a_rater_command_and_a_file_for_its_ratings() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prompts = prompts_for(tmp.path(), &["hard"]);
+    let rater = Rater::new();
+    let command = rater.command();
+    let rate = ["estimate-eval", "rate", "--prompts", s(&prompts)];
+    for (given, missing) in [
+        (["--out", s(&tmp.path().join("o"))], "--rater-cmd"),
+        (["--rater-cmd", &command], "--out"),
+    ] {
+        let e = refused(&run(&[&rate[..], &given].concat()));
+        assert!(e.contains(missing), "{e}");
+    }
+    assert_eq!(rater.calls().len(), 0);
 }

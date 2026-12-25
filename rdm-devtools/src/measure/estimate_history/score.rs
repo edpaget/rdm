@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::corpus::{CorpusItem, DIFFICULTIES, ERAS, Outcome, StageOutcome, item_label};
 use super::rate::Rating;
+use super::stats::median_rating;
 
 /// The `instrument` value of a score report.
 pub const INSTRUMENT: &str = "rdm-measure estimate-eval score";
@@ -253,12 +254,38 @@ fn score_era(era: &str, rated: &[(&CorpusItem, &str)], n_ungraded: usize, tail: 
     }
 }
 
+/// One rating per item, in order of first appearance: the median of its
+/// repeats, rounded down to a difficulty.
+fn medians(ratings: &[Rating]) -> Vec<Rating> {
+    let repeats = ratings.iter().map(|r| r.repeat).max().unwrap_or(0);
+    let mut items: Vec<Rating> = Vec::new();
+    let mut graded: Vec<Vec<f64>> = Vec::new();
+    for r in ratings {
+        let same = |i: &Rating| (&i.project, &i.id) == (&r.project, &r.id);
+        let at = items.iter().position(same).unwrap_or_else(|| {
+            items.push(r.clone());
+            graded.push(Vec::new());
+            items.len() - 1
+        });
+        let ordinal = r.difficulty.as_deref().and_then(difficulty_ordinal);
+        graded[at].extend(ordinal.map(f64::from));
+    }
+    for (item, graded) in items.iter_mut().zip(&graded) {
+        // A median lies on the scale of the difficulties.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let level = median_rating(graded, repeats).map(|m| m as usize);
+        item.difficulty = level.map(|l| DIFFICULTIES[l].to_owned());
+    }
+    items
+}
+
 /// Scores `ratings` against `corpus`, per era, joining the two on project and
 /// id together. A rating whose difficulty is
 /// `null` or outside [`DIFFICULTIES`] counts as ungraded, never as a rating;
 /// `tail` caps each misrated list.
 #[must_use]
 pub fn score(corpus: &[CorpusItem], ratings: &[Rating], tail: usize) -> ScoreReport {
+    let ratings = &medians(ratings);
     let by_key: BTreeMap<_, &CorpusItem> = corpus.iter().map(|i| (key(i), i)).collect();
     let mut unmatched = Vec::new();
     let mut rated: BTreeMap<&str, Vec<(&CorpusItem, &str)>> = BTreeMap::new();
@@ -303,14 +330,25 @@ pub fn score(corpus: &[CorpusItem], ratings: &[Rating], tail: usize) -> ScoreRep
 mod tests {
     use super::*;
     use crate::measure::estimate_history::corpus::tests::item;
+    use crate::measure::estimate_history::rate::Usage;
 
     fn rating(id: &str, d: Option<&str>) -> Rating {
         Rating {
             project: "p".to_owned(),
             id: id.to_owned(),
+            targets: Vec::new(),
             prompt_sha256: String::new(),
+            estimator_lib_sha256: String::new(),
+            rater: String::new(),
+            repeat: 1,
             difficulty: d.map(str::to_owned),
+            size: None,
+            size_error: None,
             error: None,
+            models: Vec::new(),
+            usage: Usage::default(),
+            cost_usd: None,
+            seconds: 0.0,
         }
     }
 

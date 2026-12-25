@@ -1,5 +1,5 @@
 //! Integration tests for `rdm-measure mine-estimate-corpus` and
-//! `rdm-measure estimate-eval rate|score`.
+//! `rdm-measure estimate-eval score`.
 
 mod measure_support;
 mod synthetic_history;
@@ -7,11 +7,11 @@ mod synthetic_history;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::path::{Path, PathBuf};
 
-use measure_support::{fails, fixture, golden, json, ok, run, run_with};
+use measure_support::{fails, fixture, golden, json, ok, run};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
 use rdm_core::ops::{self, BodyUpdate};
-use rdm_devtools::measure::estimate_history::corpus::{CorpusItem, Outcome, load_corpus, to_jsonl};
+use rdm_devtools::measure::estimate_history::corpus::{CorpusItem, Outcome, load_corpus};
 use rdm_ext_plans::ops::CreatePlan;
 use rdm_ext_reviews::model::Verdict;
 use rdm_ext_roadmaps::model::PhaseStatus;
@@ -547,108 +547,6 @@ fn a_mined_item_takes_its_tokens_from_the_dispatch_index_file() {
     args.extend(["--project", "demo", "--dispatch-index", s(&index)]);
     let e = fails(&run(&args));
     assert!(e.contains("index.jsonl") && e.contains("line 1"), "{e}");
-}
-
-/// Writes a fake rater: it records its cwd, the number of entries in it
-/// and `RDM_ROOT`, then answers with a real `claude -p --output-format json`
-/// envelope whose `result` names the difficulty the prompt text spells.
-fn fake_rater(dir: &Path) -> (PathBuf, PathBuf) {
-    let record = dir.join("calls.txt");
-    let bin = dir.join("rater");
-    let script = format!(
-        r#"#!/bin/sh
-d=$(cat)
-printf '%s|%s|%s\n' "$PWD" "$(ls -A | wc -l | tr -d ' ')" "${{RDM_ROOT-unset}}" >> "{record}"
-printf '{{"type":"result","subtype":"success","is_error":false,"result":"{{\\"stem\\":\\"x\\",\\"difficulty\\":\\"%s\\",\\"justification\\":\\"j\\"}}","session_id":"s","usage":{{"input_tokens":1,"output_tokens":1}}}}' "$d"
-"#,
-        record = s(&record)
-    );
-    std::fs::write(&bin, script).expect("rater");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    (bin, record)
-}
-
-#[test]
-fn rate_is_blind_ordered_and_never_coerces() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let (bin, record) = fake_rater(tmp.path());
-    let answers = ["hard", "trivial", "GARBAGE", "easy", "moderate", "hard"];
-    let prompts: Vec<Value> = answers
-        .iter()
-        .enumerate()
-        .map(|(i, a)| {
-            serde_json::json!({
-                "project": "p",
-                "id": format!("task/t{i}"),
-                "targets": ["planning", "implementation"],
-                "input": "body",
-                "prompt": a,
-                "promptSha256": format!("sha{i}"),
-                "estimatorLibSha256": "lib",
-            })
-        })
-        .collect();
-    let prompts_path = tmp.path().join("prompts.jsonl");
-    std::fs::write(&prompts_path, to_jsonl(&prompts).expect("jsonl")).expect("prompts");
-    let out = tmp.path().join("ratings.jsonl");
-    let home = tempfile::tempdir().expect("home");
-    ok(&run_with(
-        &[
-            "estimate-eval",
-            "rate",
-            "--prompts",
-            s(&prompts_path),
-            "--rater-cmd",
-            s(&bin),
-            "--concurrency",
-            "3",
-            "--out",
-            s(&out),
-        ],
-        &[("HOME", s(home.path())), ("RDM_ROOT", "/must/not/leak")],
-    ));
-    let ratings = jsonl(&std::fs::read_to_string(&out).expect("ratings"));
-    let ids: Vec<&str> = ratings.iter().map(|r| r["id"].as_str().unwrap()).collect();
-    assert_eq!(
-        ids,
-        [
-            "task/t0", "task/t1", "task/t2", "task/t3", "task/t4", "task/t5"
-        ]
-    );
-    let got: Vec<Option<&str>> = ratings.iter().map(|r| r["difficulty"].as_str()).collect();
-    assert_eq!(
-        got,
-        [
-            Some("hard"),
-            Some("trivial"),
-            None,
-            Some("easy"),
-            Some("moderate"),
-            Some("hard")
-        ]
-    );
-    assert!(ratings[2]["error"].as_str().is_some());
-    assert!(ratings.iter().all(|r| r["project"] == "p"));
-    assert_eq!(ratings[0]["promptSha256"], "sha0");
-
-    let calls = std::fs::read_to_string(&record).expect("record");
-    assert_eq!(calls.lines().count(), 6);
-    for line in calls.lines() {
-        let parts: Vec<&str> = line.split('|').collect();
-        assert_ne!(parts[0], s(&measure_support::repo_root()), "{line}");
-        assert_eq!(parts[1], "0", "the rater's cwd is empty: {line}");
-        assert_eq!(parts[2], "unset", "RDM_ROOT is stripped: {line}");
-    }
-}
-
-#[test]
-fn rate_without_a_rater_command_runs_nothing() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let prompts = tmp.path().join("prompts.jsonl");
-    std::fs::write(&prompts, "").expect("prompts");
-    let err = fails(&run(&["estimate-eval", "rate", "--prompts", s(&prompts)])).to_lowercase();
-    assert!(err.contains("rater-cmd"), "{err}");
 }
 
 /// Mines the synthetic history with the checked-in index and exclusions:

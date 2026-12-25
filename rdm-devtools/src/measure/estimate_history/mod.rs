@@ -17,9 +17,10 @@
 //!   counts.
 //! - `estimate-eval prompts` builds the prompts of one split with the estimator
 //!   module's own functions ([`prompt`]); it spends nothing.
-//! - `estimate-eval rate` pipes each prompt into a rater command the caller
-//!   names, blind to the plan repo ([`rate`]). COST: this is the only step
-//!   that can spend, and only with an explicit `--rater-cmd`.
+//! - `estimate-eval rate` pipes each prompt several times into a rater command
+//!   the caller names, blind to the plan repo, and resumes a run that was cut
+//!   short ([`rate`]). COST: this is the only step that can spend, and only
+//!   with an explicit `--rater-cmd`.
 //! - `estimate-eval score` is pure: per-era Spearman correlation of the
 //!   ratings with the burden of rework and escalation, and the misrated
 //!   tails ([`score`], [`report`]). [`stats`] has the statistics for scoring

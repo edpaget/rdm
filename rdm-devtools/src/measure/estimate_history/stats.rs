@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use super::score::{ranks, spearman};
+use crate::measure::jsnum::percentile;
 use crate::measure::refuter_agreement::paired::{
     Z80, Z975, cluster_resample, estimable_mdd, percentile_interval, std_dev,
 };
@@ -24,6 +25,15 @@ pub const MIN_PER_CLASS: usize = 5;
 /// The share of the draws, in percent, in which a statistic must be defined
 /// for an interval of it to be given.
 pub const MIN_DEFINED_PERCENT: usize = 95;
+
+/// The rating of an item that was rated `repeats` times, `graded` being the
+/// repeats that gave a rating: their median, for an even number the mean of
+/// the middle two. `None` unless more than half of the repeats did.
+// docs/estimator-history-eval.md#the-rating-of-an-item
+#[must_use]
+pub fn median_rating(graded: &[f64], repeats: usize) -> Option<f64> {
+    (graded.len() * 2 > repeats).then(|| percentile(graded, 0.5))
+}
 
 /// One rated item.
 #[derive(Debug, Clone, PartialEq)]
@@ -349,6 +359,17 @@ mod tests {
         let (l, h) = e.interval.expect("an interval");
         close(Some(l), low);
         close(Some(h), high);
+    }
+
+    #[test]
+    fn an_item_is_rated_by_the_median_of_more_than_half_its_repeats() {
+        assert_eq!(median_rating(&[3.0, 0.0, 1.0], 3), Some(1.0));
+        assert_eq!(median_rating(&[3.0, 0.0, 2.0, 1.0], 4), Some(1.5));
+        assert_eq!(median_rating(&[2.0, 3.0], 3), Some(2.5));
+        assert_eq!(median_rating(&[2.0, 3.0], 4), None, "half is not enough");
+        assert_eq!(median_rating(&[2.0], 1), Some(2.0));
+        assert_eq!(median_rating(&[], 1), None);
+        assert_eq!(median_rating(&[], 0), None);
     }
 
     #[test]

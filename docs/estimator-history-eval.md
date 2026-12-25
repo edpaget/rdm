@@ -355,6 +355,13 @@ project without one is refused. `rdm` needs none.
 Everything here is computed for one target at a time. `estimate-eval score`
 does not use it yet.
 
+### The rating of an item
+
+The ratings count 0 (`trivial`) to 3 (`hard`). An item's rating is the median
+of its k repeats, for an even number of ratings the mean of the middle two; k
+is the largest repeat in the ratings file. A repeat can be ungraded: an item
+counts when more than half of its k repeats have a rating.
+
 ### AUC and rho
 
 The **AUC** is the probability that an item with rework is rated above an item
@@ -466,11 +473,12 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval prompts \
   --projects ~/rdm-bench/estimator/study/projects.json --split dev \
   --estimator-lib /path/to/candidate-estimate.mjs --out prompts.jsonl
 
-# 2. Rate (COST: one rater call per prompt). The prompt arrives on stdin; the
-#    rater runs in an empty temporary directory with RDM_ROOT/RDM_PROJECT
-#    removed. Disable tools so it cannot look anything up.
+# 2. Rate (COST: --repeats rater calls per prompt, 3 by default). First with
+#    --dry-run, which calls nobody. The prompt arrives on stdin; the rater runs
+#    in an empty temporary directory with RDM_ROOT/RDM_PROJECT removed. Disable
+#    tools so it cannot look anything up.
 cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval rate \
-  --prompts prompts.jsonl --concurrency 4 --out ratings.jsonl \
+  --prompts prompts.jsonl --out ratings.jsonl \
   --rater-cmd 'claude -p --model opus --effort low --output-format json --tools ""'
 
 # 3. Score (pure, free, repeatable).
@@ -496,10 +504,14 @@ counts: the prompts and what they were built from for each target, the items
 left out by reason, and the search for [names of held-out
 items](#a-prompt-that-names-a-held-out-item).
 
-`rate` reads the `difficulty` from a `claude -p --output-format json`
-envelope (the last `StructuredOutput` input, else the `result` text) or from
-bare JSON. A failed call or an answer outside the four ratings is recorded as
-`difficulty: null` and counted as ungraded, never coerced.
+`rate` rates each prompt `--repeats` times, one line of `--out` per call. It
+reads the `difficulty` from a `claude -p --output-format json` envelope (the
+last `StructuredOutput` input, else the `result` text) or from bare JSON. A
+failed call or an answer outside the four ratings is recorded as
+`difficulty: null` and counted as ungraded, never coerced. The answer may also
+have a `size`, a whole number from 1 to 5; another value is left out with the
+reason in `sizeError`, and the difficulty still counts. The models, tokens and
+cost are those the envelope names.
 
 `score` reports, per era: the rated and ungraded counts; Spearman's rho
 (average ranks for ties) of the rating against the burden, and against tokens
@@ -509,6 +521,29 @@ the burden over the same rated items; and the misrated tails —
 nearest-rank 75th percentile and above zero) and **overrated** (rated `hard`,
 burden zero, no parks or escalations). The tails are the anchor material for
 the planned new prompt.
+
+### Resuming a rating run
+
+Each finished call is appended to `--out` at once, so a run that is killed
+loses only the calls in flight. The same command resumes it: a call (item,
+prompt and repeat) that `--out` has a rating for is not made again, and one
+that ended ungraded is. A finished run makes no call when repeated, and
+`--repeats 5` after 3 makes only the two missing passes.
+
+- The first repeat of every item comes before the second of any, so a run cut
+  short holds whole passes.
+- `--max-calls N` makes at most N calls now, and exits 0.
+- After `--max-consecutive-failures` failed calls in a row (default 8) no new
+  call starts, and the command exits 3. A usage limit fails every call.
+- `--dry-run` calls nobody. It prints the calls planned, done and pending, and
+  projects tokens, cost and time from the rated calls in `--out`.
+- An `--out` made with another estimator module or another rater command is
+  refused.
+- A last line that a crash cut short is dropped, and its call made again. Any
+  other line that is not a rating is an error.
+
+At the end the file is put in the order of the prompts and their repeats, and
+the failed calls that were made again are dropped from it.
 
 ### A prompt that names a held-out item
 
