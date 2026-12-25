@@ -104,6 +104,22 @@ pub fn run_git_at_with_input(
     process::git_command_with_input(Some(path), args, input).map_err(|e| spawn_failure(&e))
 }
 
+/// Run a git command as [`run_git_at`] does, giving `each` every NUL-terminated
+/// part of its output as it comes. The output returned has only the status and
+/// what git wrote to its standard error.
+///
+/// # Errors
+///
+/// Returns [`Error::Git`] if git is not installed, the spawn fails, or its
+/// output cannot be read.
+pub(crate) fn run_git_split(
+    path: &Path,
+    args: &[&str],
+    each: impl FnMut(&[u8]),
+) -> Result<std::process::Output> {
+    process::git_command_split(Some(path), args, each).map_err(|e| spawn_failure(&e))
+}
+
 /// The error of a git command that could not be run at all.
 fn spawn_failure(error: &std::io::Error) -> Error {
     if error.kind() == std::io::ErrorKind::NotFound {

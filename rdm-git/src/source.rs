@@ -21,6 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::process::Output;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use gix::objs::Kind;
@@ -31,9 +32,10 @@ use rdm_kernel::source::{
     listing_dir,
 };
 
-use crate::run_git_at;
+use crate::{run_git_at, run_git_split};
 
-/// How much file content one [`GitSourceRepo`] keeps in its [`ReadCache`].
+/// How much one [`GitSourceRepo`] keeps in its [`ReadCache`], file content and
+/// the paths it was read by.
 const READ_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A source repository rooted at a filesystem path, read through `gix` and
@@ -393,7 +395,8 @@ fn tree_path(
 /// A commit `git` could not fetch is remembered only to not go to the remote
 /// for it again; it is still found once it is here.
 struct ReadCache {
-    /// The most file content held, in bytes.
+    /// The most held, in bytes: file content, and the keys, as a file's path
+    /// may be longer than its content.
     limit: usize,
     held: usize,
     entries: HashMap<(String, String), SourceEntry>,
@@ -413,9 +416,10 @@ impl ReadCache {
     }
 
     /// Keeps `entry`, dropping everything held when it would pass the limit.
-    /// A file larger than the limit is not kept.
+    /// An entry larger than the limit is not kept.
     fn insert(&mut self, key: (String, String), entry: SourceEntry) {
-        let size = content_len(&entry);
+        let key_len = key.0.len() + key.1.len();
+        let size = key_len + content_len(&entry);
         if size > self.limit {
             return;
         }
@@ -425,7 +429,7 @@ impl ReadCache {
         }
         self.held += size;
         if let Some(replaced) = self.entries.insert(key, entry) {
-            self.held -= content_len(&replaced);
+            self.held -= key_len + content_len(&replaced);
         }
     }
 }
@@ -607,35 +611,59 @@ pub fn ls_tree_files_argv(commit: &str, dir: &str) -> Vec<String> {
     argv
 }
 
-/// Parses `git ls-tree -r -z` output — `<mode> <type> <sha>\t<path>` entries,
-/// each ended by NUL — into the entries it lists: each one's kind by its mode,
-/// and its ID, which for a submodule is its commit.
+/// Parses one entry of `git ls-tree -r -z` output, `<mode> <type>
+/// <sha>\t<path>`: its kind is by its mode, and its ID that of its object, which
+/// for a submodule is its commit.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Git`] naming an entry of any other shape, so an entry is
-/// never silently left out of the listing.
-fn parse_ls_tree_files(bytes: &[u8]) -> Result<Vec<ListedFile>> {
+/// Returns [`Error::Git`] naming the entry when it has any other shape, so an
+/// entry is never silently left out of the listing.
+fn parse_ls_tree_file(entry: &[u8]) -> Result<ListedFile> {
+    let entry = String::from_utf8_lossy(entry);
+    let (mode, id, path) = entry
+        .split_once('\t')
+        .and_then(|(meta, path)| {
+            let mut fields = meta.split(' ');
+            Some((fields.next()?, fields.nth(1)?, path))
+        })
+        .ok_or_else(|| Error::Git(format!("unexpected `git ls-tree` entry: {entry}")))?;
+    let kind = match mode {
+        "120000" => ListedKind::Symlink,
+        "160000" => ListedKind::Gitlink,
+        _ => ListedKind::File,
+    };
+    Ok(ListedFile {
+        path: path.to_string(),
+        kind,
+        id: Some(id.to_string()),
+    })
+}
+
+/// What `git ls-tree -r -z`, with the arguments `argv`, lists in the repository
+/// at `root`, by path. Each entry is parsed as git prints it, so the printed
+/// list is never held beside the parsed one.
+///
+/// # Errors
+///
+/// Returns [`Error::Git`] when git fails, also after it listed some entries,
+/// and for an entry [`parse_ls_tree_file`] refuses.
+fn list_files(root: &Path, argv: &[String]) -> Result<Vec<ListedFile>> {
     let mut files = Vec::new();
-    for entry in bytes.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
-        let entry = String::from_utf8_lossy(entry);
-        let (mode, id, path) = entry
-            .split_once('\t')
-            .and_then(|(meta, path)| {
-                let mut fields = meta.split(' ');
-                Some((fields.next()?, fields.nth(1)?, path))
-            })
-            .ok_or_else(|| Error::Git(format!("unexpected `git ls-tree` entry: {entry}")))?;
-        let kind = match mode {
-            "120000" => ListedKind::Symlink,
-            "160000" => ListedKind::Gitlink,
-            _ => ListedKind::File,
-        };
-        files.push(ListedFile {
-            path: path.to_string(),
-            kind,
-            id: Some(id.to_string()),
-        });
+    let mut unexpected = None;
+    let borrowed: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let out = run_git_split(root, &borrowed, |entry| {
+        if entry.is_empty() || unexpected.is_some() {
+            return;
+        }
+        match parse_ls_tree_file(entry) {
+            Ok(file) => files.push(file),
+            Err(err) => unexpected = Some(err),
+        }
+    })?;
+    succeeded(&out)?;
+    if let Some(err) = unexpected {
+        return Err(err);
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
@@ -727,12 +755,18 @@ fn run_ok(root: &Path, argv: &[String]) -> Result<Option<Vec<u8>>> {
 fn run_or_fail(root: &Path, argv: &[String]) -> Result<Vec<u8>> {
     let borrowed: Vec<&str> = argv.iter().map(String::as_str).collect();
     let out = run_git_at(root, &borrowed)?;
-    if !out.status.success() {
-        return Err(Error::Git(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ));
-    }
+    succeeded(&out)?;
     Ok(out.stdout)
+}
+
+/// Refuses the output of a git that failed, with what it wrote to stderr.
+fn succeeded(out: &Output) -> Result<()> {
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(Error::Git(
+        String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    ))
 }
 
 /// Trims trailing whitespace off a single-line git result, mapping an empty
@@ -824,8 +858,8 @@ impl SourceRepo for GitSourceRepo {
                 Some((SourceObjectKind::Tree, _)) => {}
             }
         }
-        let listed = run_or_fail(&self.root, &ls_tree_files_argv(&commit, dir))?;
-        Ok(SourceListing::Files(parse_ls_tree_files(&listed)?))
+        let files = list_files(&self.root, &ls_tree_files_argv(&commit, dir))?;
+        Ok(SourceListing::Files(files))
     }
 
     fn read_object(&self, id: &str) -> Result<Option<Vec<u8>>> {
@@ -2865,7 +2899,7 @@ mod tests {
         }
         git(p, &["add", "."]);
         git(p, &["commit", "-m", "base"]);
-        let repo = GitSourceRepo::with_read_cache(p, 10);
+        let repo = GitSourceRepo::with_read_cache(p, 90);
         for _ in 0..2 {
             for (name, len) in [("a", 6), ("b", 6), ("large", 40), ("b", 6)] {
                 assert_eq!(
@@ -2873,7 +2907,8 @@ mod tests {
                     SourceEntry::Blob(name.repeat(len).into_bytes()),
                     "{name}"
                 );
-                assert_eq!(repo.read.lock().unwrap().held, 6, "{name}");
+                // The content, the commit's hash and the path.
+                assert_eq!(repo.read.lock().unwrap().held, 6 + 40 + 1, "{name}");
             }
         }
     }

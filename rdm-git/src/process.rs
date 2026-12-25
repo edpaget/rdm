@@ -1,7 +1,8 @@
 //! Single git-subprocess spawner shared by every git call site in the crate.
 //!
 //! All process spawning routes through [`git_command`], through
-//! [`git_command_with_input`] where git reads its standard input, or through
+//! [`git_command_with_input`] where git reads its standard input, through
+//! [`git_command_split`] where its output is taken as it comes, or through
 //! [`crate::network`] where it may have to be stopped. All build the `git`
 //! command in one place, which scrubs the ambient `GIT_DIR`/`GIT_WORK_TREE`/
 //! `GIT_INDEX_FILE` environment variables once, and hardens every child to be
@@ -11,7 +12,7 @@
 //! the raw [`std::io::Result`] themselves, so behavior is identical to the
 //! previously duplicated spawners.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -78,6 +79,49 @@ pub(crate) fn git_command_with_input(
         scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
         child.wait_with_output()
     })
+}
+
+/// Spawns `git` as [`git_command`] does, without a standard input, and gives
+/// `each` every NUL-terminated part of its output while git prints it, without
+/// the NUL. So an output of any size is never held as a whole. Returns the
+/// status and the error output, and an empty standard output.
+///
+/// The error output is read meanwhile, so neither pipe can fill up and leave
+/// both sides waiting. What `each` was given before a git that fails may be only
+/// a part of what there is.
+pub(crate) fn git_command_split(
+    cwd: Option<&Path>,
+    args: &[&str],
+    mut each: impl FnMut(&[u8]),
+) -> std::io::Result<Output> {
+    let mut child = command(cwd, args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take();
+    std::thread::scope(|scope| {
+        let ended = scope.spawn(move || child.wait_with_output());
+        // The pipe is closed after this, also when a read fails: a git that
+        // still prints then ends, and with it the thread.
+        let read = stdout.map_or(Ok(()), |stdout| split(BufReader::new(stdout), &mut each));
+        let output = match ended.join() {
+            Ok(output) => output,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+        read.and(output)
+    })
+}
+
+/// Gives `each` every NUL-terminated part of `from`, and what follows the last
+/// NUL when that is anything.
+fn split(mut from: impl BufRead, each: &mut impl FnMut(&[u8])) -> std::io::Result<()> {
+    let mut part = Vec::new();
+    while from.read_until(0, &mut part)? > 0 {
+        each(part.strip_suffix(&[0]).unwrap_or(&part));
+        part.clear();
+    }
+    Ok(())
 }
 
 /// `git` with `args` in `cwd`, in the environment [`git_command`] describes.
