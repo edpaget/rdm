@@ -362,6 +362,7 @@ fn kind_rank(kind: SourceKind) -> u8 {
 }
 
 /// A run's unit entries in start order, with their windows.
+#[derive(Default)]
 struct UnitWindows {
     /// Indices into the run's `units`, sorted by `started` then position.
     order: Vec<usize>,
@@ -384,6 +385,155 @@ fn unit_windows(units: &[RunUnit], run_end: Option<Timestamp>) -> UnitWindows {
         })
         .collect();
     UnitWindows { order, windows }
+}
+
+/// The windows of one session's runs and of their unit entries: which of them
+/// owns an instant.
+///
+/// This is the one ownership rule of the join (see [Windows](self#windows)):
+/// an instant belongs to the run with the latest `started` at or before it,
+/// if that run has not ended by then, and within that run to the unit entry
+/// chosen the same way. An open run ends where the session's next run starts,
+/// and an entry with no `ended` where the next entry starts, else with its
+/// run.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::Timestamp;
+/// use rdm_ext_runs::cost_report::{SessionWindows, WindowOwner};
+/// use rdm_ext_runs::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
+///
+/// let t = |s: &str| -> Timestamp { s.parse().unwrap_or_default() };
+/// let run = |id: &str, started: &str, units| Run {
+///     id: id.into(),
+///     project: "demo".into(),
+///     driver: RunDriver::Autopilot,
+///     target: RunTarget::Roadmap("auth".into()),
+///     session_uuid: Some("s1".into()),
+///     args: None,
+///     status: RunStatus::Open,
+///     started: t(started),
+///     ended: None,
+///     stop_reason: None,
+///     units,
+/// };
+/// let unit = RunUnit {
+///     unit: "login".into(),
+///     attempt: 1,
+///     started: t("2026-01-01T10:01:00Z"),
+///     ended: Some(t("2026-01-01T10:03:00Z")),
+///     outcome: None,
+///     rounds: vec![],
+/// };
+/// let first = run("r1", "2026-01-01T10:00:00Z", vec![unit]);
+/// let second = run("r2", "2026-01-01T11:00:00Z", vec![]);
+/// // The runs are given in any order; an owner names them by position.
+/// let windows = SessionWindows::new(&[&second, &first]);
+/// let owner = |s: &str| windows.owner(t(s));
+/// assert_eq!(owner("2026-01-01T09:59:00Z"), None);
+/// assert_eq!(owner("2026-01-01T10:02:00Z"), Some(WindowOwner { run: 1, unit: Some(0) }));
+/// assert_eq!(owner("2026-01-01T10:03:00Z"), Some(WindowOwner { run: 1, unit: None }));
+/// assert_eq!(owner("2026-01-01T11:00:00Z"), Some(WindowOwner { run: 0, unit: None }));
+/// assert_eq!(windows.run_end(1), Some(t("2026-01-01T11:00:00Z")));
+/// ```
+pub struct SessionWindows {
+    /// Positions in the slice given, sorted by `started` then id.
+    order: Vec<usize>,
+    /// The window of `order[k]`.
+    windows: Vec<Window>,
+    /// The unit windows of each run, by its position in the slice given.
+    units: Vec<UnitWindows>,
+}
+
+/// What [`SessionWindows::owner`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowOwner {
+    /// The run's position in the slice [`SessionWindows::new`] was given.
+    pub run: usize,
+    /// The unit entry's position in that run's `units`; `None` between its
+    /// unit entries.
+    pub unit: Option<usize>,
+}
+
+impl SessionWindows {
+    /// The windows of `runs`: every run of one session, of any target, since
+    /// each run bounds the open run before it.
+    #[must_use]
+    pub fn new(runs: &[&Run]) -> Self {
+        let mut order: Vec<usize> = (0..runs.len()).collect();
+        order.sort_by(|&a, &b| {
+            runs[a]
+                .started
+                .cmp(&runs[b].started)
+                .then_with(|| runs[a].id.cmp(&runs[b].id))
+        });
+        let windows: Vec<Window> = order
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| Window {
+                start: runs[i].started,
+                end: runs[i]
+                    .ended
+                    .or_else(|| order.get(k + 1).map(|&j| runs[j].started)),
+            })
+            .collect();
+        let mut units: Vec<UnitWindows> = Vec::with_capacity(runs.len());
+        units.resize_with(runs.len(), UnitWindows::default);
+        for (&i, w) in order.iter().zip(&windows) {
+            units[i] = unit_windows(&runs[i].units, w.end);
+        }
+        Self {
+            order,
+            windows,
+            units,
+        }
+    }
+
+    /// The run, and the unit entry within it, whose window holds `ts`;
+    /// `None` when no run's does.
+    #[must_use]
+    pub fn owner(&self, ts: Timestamp) -> Option<WindowOwner> {
+        let run = self.order[owner(&self.windows, ts)?];
+        let units = &self.units[run];
+        Some(WindowOwner {
+            run,
+            unit: owner(&units.windows, ts).map(|k| units.order[k]),
+        })
+    }
+
+    /// Where the window of the run at position `run` ends; `None` when it is
+    /// unbounded, or there is no such run.
+    #[must_use]
+    pub fn run_end(&self, run: usize) -> Option<Timestamp> {
+        let k = self.order.iter().position(|&i| i == run)?;
+        self.windows[k].end
+    }
+
+    /// Where the window of unit entry `unit` of the run at position `run`
+    /// ends; `None` when it is unbounded, or there is no such entry.
+    #[must_use]
+    pub fn unit_end(&self, run: usize, unit: usize) -> Option<Timestamp> {
+        let units = self.units.get(run)?;
+        let k = units.order.iter().position(|&i| i == unit)?;
+        units.windows[k].end
+    }
+}
+
+/// A session's runs, as positions among all of them, with their windows.
+struct SessionRuns {
+    runs: Vec<usize>,
+    windows: SessionWindows,
+}
+
+impl SessionRuns {
+    fn new(all: &[Run], runs: Vec<usize>) -> Self {
+        let session: Vec<&Run> = runs.iter().map(|&i| &all[i]).collect();
+        Self {
+            windows: SessionWindows::new(&session),
+            runs,
+        }
+    }
 }
 
 /// Where an item with a timestamp lands.
@@ -427,8 +577,6 @@ struct Join<'a> {
     targeted: Vec<usize>,
     /// For each run, its position in `targeted`.
     target_pos: Vec<Option<usize>>,
-    run_windows: Vec<Window>,
-    unit_windows: Vec<UnitWindows>,
     accs: Vec<RunAcc>,
     totals: UsageLedger,
     phases: BTreeMap<String, UsageLedger>,
@@ -439,29 +587,21 @@ struct Join<'a> {
 }
 
 impl Join<'_> {
-    fn place(&self, session_runs: &[usize], ts: Timestamp, errored: bool) -> Place {
-        let windows: Vec<Window> = session_runs.iter().map(|&i| self.run_windows[i]).collect();
-        let Some(k) = owner(&windows, ts) else {
+    fn place(&self, session_runs: &SessionRuns, ts: Timestamp, errored: bool) -> Place {
+        let Some(owner) = session_runs.windows.owner(ts) else {
             return Place::Excluded;
         };
-        let ri = session_runs[k];
+        let ri = session_runs.runs[owner.run];
         let Some(pos) = self.target_pos[ri] else {
             return Place::Excluded;
         };
         if errored {
             return Place::Errored(pos);
         }
-        let uw = &self.unit_windows[ri];
-        match owner(&uw.windows, ts) {
+        match owner.unit {
             None => Place::Overhead(pos),
-            Some(k) => {
-                let ui = uw.order[k];
-                if self.runs[ri].units[ui].is_complete() {
-                    Place::Unit(pos, ui)
-                } else {
-                    Place::Incomplete(pos, ui)
-                }
-            }
+            Some(ui) if self.runs[ri].units[ui].is_complete() => Place::Unit(pos, ui),
+            Some(ui) => Place::Incomplete(pos, ui),
         }
     }
 
@@ -521,7 +661,7 @@ impl Join<'_> {
     fn join_session(
         &mut self,
         report: &SessionReport,
-        session_runs: &[usize],
+        session_runs: &SessionRuns,
         session: &mut SessionAcc,
     ) {
         for source in &report.sources {
@@ -537,7 +677,7 @@ impl Join<'_> {
         &mut self,
         report: &SessionReport,
         source: &SourceReport,
-        session_runs: &[usize],
+        session_runs: &SessionRuns,
         session: &mut SessionAcc,
     ) {
         let Some(anchor) = source
@@ -589,7 +729,7 @@ impl Join<'_> {
         &mut self,
         report: &SessionReport,
         source: &SourceReport,
-        session_runs: &[usize],
+        session_runs: &SessionRuns,
         session: &mut SessionAcc,
     ) {
         for r in &source.requests {
@@ -724,37 +864,16 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
         target_pos[i] = Some(pos);
     }
 
-    // Every run of every target, grouped by session and sorted by start.
+    // Every run of every target, grouped by session.
     let mut by_session: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, run) in runs.iter().enumerate() {
         if let Some(uuid) = run.session_uuid.as_deref() {
             by_session.entry(uuid).or_default().push(i);
         }
     }
-    let mut run_windows: Vec<Window> = runs
-        .iter()
-        .map(|r| Window {
-            start: r.started,
-            end: r.ended,
-        })
-        .collect();
-    for indices in by_session.values_mut() {
-        indices.sort_by(|&a, &b| {
-            runs[a]
-                .started
-                .cmp(&runs[b].started)
-                .then_with(|| runs[a].id.cmp(&runs[b].id))
-        });
-        for (k, &i) in indices.iter().enumerate() {
-            if runs[i].ended.is_none() {
-                run_windows[i].end = indices.get(k + 1).map(|&j| runs[j].started);
-            }
-        }
-    }
-    let unit_windows: Vec<UnitWindows> = runs
-        .iter()
-        .zip(&run_windows)
-        .map(|(r, w)| unit_windows(&r.units, w.end))
+    let by_session: BTreeMap<&str, SessionRuns> = by_session
+        .into_iter()
+        .map(|(uuid, indices)| (uuid, SessionRuns::new(runs, indices)))
         .collect();
 
     // Each distinct session of this roadmap's runs, located and reaped once.
@@ -787,8 +906,6 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
             .collect(),
         targeted,
         target_pos,
-        run_windows,
-        unit_windows,
         totals: UsageLedger::new(),
         phases: BTreeMap::new(),
         phases_total: UsageLedger::new(),
@@ -802,9 +919,11 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
     let mut warnings = Vec::new();
     for (uuid, result) in &reaped {
         let Ok(report) = result else { continue };
-        let session_runs = by_session.get(uuid).cloned().unwrap_or_default();
+        let Some(session_runs) = by_session.get(uuid) else {
+            continue;
+        };
         let mut acc = SessionAcc::default();
-        join.join_session(report, &session_runs, &mut acc);
+        join.join_session(report, session_runs, &mut acc);
         let mut items = std::mem::take(&mut acc.items);
         if let Some((label, ledger)) = acc.untimestamped_main.take() {
             items.push(SessionUnattributedItem {
@@ -878,24 +997,31 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
         if !run.is_complete() {
             counts.incomplete += 1;
         }
-        let uw = &join.unit_windows[i];
+        // A run with no session has only itself to be bounded by.
+        let alone;
+        let session_runs = match run.session_uuid.as_deref().and_then(|u| by_session.get(u)) {
+            Some(session_runs) => session_runs,
+            None => {
+                alone = SessionRuns::new(runs, vec![i]);
+                &alone
+            }
+        };
+        let windows = &session_runs.windows;
+        let at = session_runs.runs.iter().position(|&r| r == i).unwrap_or(0);
         let units = run
             .units
             .iter()
             .enumerate()
-            .map(|(ui, u)| {
-                let k = uw.order.iter().position(|&o| o == ui).unwrap_or(ui);
-                UnitCost {
-                    unit: u.unit.clone(),
-                    attempt: u.attempt,
-                    started: u.started,
-                    ended: u.ended,
-                    window_end: uw.windows.get(k).and_then(|w| w.end),
-                    complete: u.is_complete(),
-                    outcome: u.outcome.clone(),
-                    wall_clock_ms: u.ended.map(|e| millis(u.started, e)),
-                    usage: summary(&acc.units[ui]),
-                }
+            .map(|(ui, u)| UnitCost {
+                unit: u.unit.clone(),
+                attempt: u.attempt,
+                started: u.started,
+                ended: u.ended,
+                window_end: windows.unit_end(at, ui),
+                complete: u.is_complete(),
+                outcome: u.outcome.clone(),
+                wall_clock_ms: u.ended.map(|e| millis(u.started, e)),
+                usage: summary(&acc.units[ui]),
             })
             .collect();
         if state == RunJoin::Joined {
@@ -919,7 +1045,7 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
             join: state,
             started: run.started,
             ended: run.ended,
-            window_end: join.run_windows[i].end,
+            window_end: windows.run_end(at),
             wall_clock_ms: run.ended.map(|e| millis(run.started, e)),
             totals: summary(&acc.total),
             models: model_rows(&acc.total),
