@@ -78,6 +78,8 @@ use rdm_transcript::transcript::{
 use rdm_transcript::usage::{RequestUsage, TokenUsage, ToolUse};
 use serde::{Deserialize, Serialize};
 
+use crate::measure::lane_workflow::{LaneWorkflow, bare};
+
 /// Where SCBench copies Claude Code's `~/.claude/projects`, under a
 /// checkpoint directory.
 pub const PROJECTS_DIR: &str = "agent/workspace/projects";
@@ -184,12 +186,6 @@ impl From<&TokenUsage> for Tokens {
     }
 }
 
-/// The last `:`-separated segment of `s` (`rdm:rdm-effort-medium` ->
-/// `rdm-effort-medium`).
-fn bare(s: &str) -> &str {
-    s.rsplit(':').next().unwrap_or(s)
-}
-
 fn input_str<'a>(t: &'a ToolUse, key: &str) -> &'a str {
     t.input
         .get(key)
@@ -199,10 +195,10 @@ fn input_str<'a>(t: &'a ToolUse, key: &str) -> &'a str {
 
 /// The stage of workflow `name` (with or without a plugin prefix).
 fn workflow_stage(name: &str) -> Stage {
-    match bare(name) {
-        "rdm-wf-plan-review" => Stage::PlanReview,
-        "rdm-wf-review-refute-fix" => Stage::CodeReview,
-        _ => Stage::Other,
+    match LaneWorkflow::named(name) {
+        LaneWorkflow::PlanReview => Stage::PlanReview,
+        LaneWorkflow::CodeReview => Stage::CodeReview,
+        LaneWorkflow::Estimate | LaneWorkflow::Other => Stage::Other,
     }
 }
 

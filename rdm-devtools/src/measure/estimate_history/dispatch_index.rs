@@ -25,6 +25,7 @@ use rdm_transcript::usage::{RequestUsage, UNKNOWN_MODEL};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::measure::lane_workflow::LaneWorkflow;
 use crate::measure::refuter_agreement::dispatch::run_pool;
 
 /// The `instrument` value of the count summary.
@@ -35,9 +36,6 @@ pub const FROM_RUN_ROUND: &str = "run-round";
 
 /// The [`Profile::source`] of a profile the agent's own transcript names.
 pub const FROM_TRANSCRIPT: &str = "transcript";
-
-/// The Workflow that rates phases.
-const ESTIMATE_WORKFLOW: &str = "rdm-wf-estimate";
 
 /// How much of a prompt is read for the agent's role.
 const OPENING_CHARS: usize = 200;
@@ -534,7 +532,9 @@ fn read_session(
             out.unanchored += 1;
             continue;
         };
-        if source.workflow_name.as_deref() == Some(ESTIMATE_WORKFLOW) {
+        let in_workflow = (source.kind == SourceKind::WorkflowAgent)
+            .then(|| workflow_role(source.workflow_name.as_deref()));
+        if in_workflow == Some(Role::Rater) {
             let run_id = source.run_id.as_deref().unwrap_or_default();
             let args = sidecars
                 .entry(run_id)
@@ -547,8 +547,8 @@ fn read_session(
                 continue;
             };
             let spend = out.unit(project, runs[run], unit);
-            let role = if source.kind == SourceKind::WorkflowAgent {
-                workflow_role(source.workflow_name.as_deref())
+            let role = if let Some(role) = in_workflow {
+                role
             } else {
                 let top = topmost(source, &agents);
                 let facts = transcripts.facts(&top.id)?;
@@ -651,11 +651,14 @@ fn topmost<'a>(
     top
 }
 
-fn workflow_role(workflow: Option<&str>) -> Role {
-    match workflow {
-        Some("rdm-wf-plan-review") => Role::PlanReviewer,
-        Some("rdm-wf-review-refute-fix") => Role::CodeReviewer,
-        _ => Role::Other,
+/// The role of an agent of the Workflow called `name`.
+fn workflow_role(name: Option<&str>) -> Role {
+    // docs/estimator-history-eval.md#roles
+    match name.map(LaneWorkflow::named) {
+        Some(LaneWorkflow::PlanReview) => Role::PlanReviewer,
+        Some(LaneWorkflow::CodeReview) => Role::CodeReviewer,
+        Some(LaneWorkflow::Estimate) => Role::Rater,
+        Some(LaneWorkflow::Other) | None => Role::Other,
     }
 }
 
@@ -881,6 +884,39 @@ mod tests {
                 "{opening} / {description}"
             );
         }
+    }
+
+    #[test]
+    fn a_workflow_agent_has_the_role_of_its_workflow_with_or_without_a_plugin() {
+        for (name, want) in [
+            ("rdm-wf-plan-review", Role::PlanReviewer),
+            ("rdm-wf-review-refute-fix", Role::CodeReviewer),
+            ("rdm-wf-estimate", Role::Rater),
+            ("rdm-wf-backlog", Role::Other),
+        ] {
+            assert_eq!(workflow_role(Some(name)), want, "{name}");
+            let prefixed = format!("rdm:{name}");
+            assert_eq!(workflow_role(Some(&prefixed)), want, "{prefixed}");
+        }
+        assert_eq!(workflow_role(None), Role::Other);
+    }
+
+    #[test]
+    fn an_index_that_names_a_unit_entry_twice_is_refused() {
+        let line = |attempt: u32| {
+            let record = serde_json::json!({
+                "project": "p", "run": "run-1", "unit": "core", "item": "phase/r/core",
+                "attempt": attempt, "outcome": "reviewed",
+                "startedAt": "2026-11-02T10:00:00Z", "endedAt": "2026-11-02T11:00:00Z",
+                "tokens": 1, "roles": {}, "planner": null, "implementer": null,
+                "implementationStartedAt": null, "implementers": [],
+            });
+            format!("{record}\n")
+        };
+        let two = parse_index(&[line(1), line(2)].concat()).unwrap();
+        assert_eq!(two.len(), 2);
+        let e = parse_index(&[line(1), line(1)].concat()).unwrap_err();
+        assert!(e.contains("line 2") && e.contains("unit core"), "{e}");
     }
 
     #[test]

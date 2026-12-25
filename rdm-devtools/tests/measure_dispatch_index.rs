@@ -6,6 +6,7 @@
 
 mod measure_support;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use measure_support::{fails, json, ok, run, stderr};
@@ -40,12 +41,14 @@ fn ts(time: &str) -> Timestamp {
     at(time).parse().expect("timestamp")
 }
 
-/// A plan repo with project `p` and `runs`.
+/// A plan repo with `runs` and their projects.
 fn plan_repo(runs: &[Run]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut store = GitStore::init(dir.path()).expect("git init");
     ops::init::init(&mut store).expect("rdm init");
-    ops::project::create_project(&mut store, "p", "P").expect("project");
+    for project in runs.iter().map(|r| &r.project).collect::<BTreeSet<_>>() {
+        ops::project::create_project(&mut store, project, project).expect("project");
+    }
     write_runs(&mut store, runs);
     dir
 }
@@ -57,7 +60,7 @@ fn write_runs(store: &mut GitStore, runs: &[Run]) {
             body: String::new(),
             unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
-        rdm_ext_runs::ops::write_run(store, "p", &run.id, &doc).expect("run");
+        rdm_ext_runs::ops::write_run(store, &run.project, &run.id, &doc).expect("run");
     }
     store.commit().expect("flush");
     store.commit_whole_tree("runs").expect("git commit");
@@ -216,7 +219,14 @@ fn small_session(root: &Path, id: &str, output: u64) {
     Session { root, id }.main(&[spent]);
 }
 
+/// The index of project `p`, and its counts.
 fn index(archive: &Path, repo: &Path) -> (Vec<DispatchRecord>, Value) {
+    let (records, mut counts) = index_projects(archive, repo, "p");
+    (records, counts["p"].take())
+}
+
+/// The index of the comma-separated `projects`, and the counts of each.
+fn index_projects(archive: &Path, repo: &Path, projects: &str) -> (Vec<DispatchRecord>, Value) {
     let o = run(&[
         "index-dispatch",
         "--archive",
@@ -224,11 +234,11 @@ fn index(archive: &Path, repo: &Path) -> (Vec<DispatchRecord>, Value) {
         "--root",
         s(repo),
         "--project",
-        "p",
+        projects,
     ]);
     let text = ok(&o);
     let records = parse_index(&text).expect("index");
-    (records, json(stderr(&o).trim())["projects"]["p"].take())
+    (records, json(stderr(&o).trim())["projects"].take())
 }
 
 #[test]
@@ -519,6 +529,138 @@ fn a_rater_belongs_to_its_items_first_unit_after_it() {
         .collect();
     assert_eq!(rated, [("core", 2, 1)]);
     assert_eq!(counts["ratersWithoutUnit"], 1);
+}
+
+#[test]
+fn projects_that_share_a_session_each_get_their_own_units_and_raters() {
+    let archive = tempfile::tempdir().expect("tempdir");
+    let session = Session {
+        root: archive.path(),
+        id: "s1",
+    };
+    session.main(&[
+        returned("wf_elsewhere", "09:10"),
+        returned("wf_unnamed", "09:20"),
+        returned("wf_q", "09:30"),
+        request("m1", "10:02", [0, 1, 0, 0, 0], said()),
+        request("m2", "10:07", [0, 10, 0, 0, 0], launch("tu-1")),
+        request("m3", "10:12", [0, 100, 0, 0, 0], said()),
+        request("m4", "11:01", [0, 1000, 0, 0, 0], said()),
+    ]);
+    for (wf, stem, args, output) in [
+        // Nobody asked for the project of this one.
+        ("wf_elsewhere", "core", json!({"project": "x"}), 5),
+        // This one names no project, so any that shares the session may own
+        // it; only `q` has the phase.
+        ("wf_unnamed", "late", json!({}), 6),
+        // Both have this phase.
+        ("wf_q", "core", json!({"project": "q"}), 7),
+    ] {
+        let mut args = args;
+        args["roadmap"] = "r".into();
+        session.workflow(
+            wf,
+            "rdm-wf-estimate",
+            &format!("estimate:rate:{stem}"),
+            &args,
+            &[request(wf, "09:05", [0, output, 0, 0, 0], said())],
+        );
+    }
+    session.agent(
+        "planner",
+        "tu-1",
+        None,
+        &[
+            prompt("You are the planner."),
+            request("a1", "10:08", [0, 20, 0, 0, 0], said()),
+        ],
+    );
+    // The two runs have the same id, and their `core` units overlap: what was
+    // spent from 10:05 to 10:10 counts for both.
+    let of = |project: &str, units: Vec<RunUnit>| Run {
+        project: project.to_owned(),
+        ..a_run("run-1", roadmap(), Some("s1"), units)
+    };
+    let repo = plan_repo(&[
+        of("p", vec![unit("core", 1, "10:00", Some("10:10"))]),
+        of(
+            "q",
+            vec![
+                unit("core", 1, "10:05", Some("10:15")),
+                unit("late", 1, "11:00", Some("11:10")),
+            ],
+        ),
+        of("x", vec![unit("core", 1, "10:00", Some("10:10"))]),
+    ]);
+    let (records, counts) = index_projects(archive.path(), repo.path(), "q,p");
+    let got: Vec<_> = records
+        .iter()
+        .map(|r| {
+            let rated = r.roles.get(&Role::Rater).map(|r| r.output);
+            (r.project.as_str(), r.unit.as_str(), r.tokens, rated)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("p", "core", 31, None),
+            ("q", "core", 130, Some(7)),
+            ("q", "late", 1000, Some(6)),
+        ]
+    );
+    let all_matched = |units: u64| {
+        json!({
+            "units": units,
+            "matched": units,
+            "unmatched": {},
+            "ratersWithoutUnit": 0,
+            "unanchoredAgents": 0,
+            "agentsOfUnknownRole": 0,
+        })
+    };
+    assert_eq!(counts, json!({"p": all_matched(1), "q": all_matched(2)}));
+}
+
+#[test]
+fn agents_that_cannot_be_placed_or_named_are_counted() {
+    let archive = tempfile::tempdir().expect("tempdir");
+    let session = Session {
+        root: archive.path(),
+        id: "s1",
+    };
+    session.main(&[request("m1", "10:01", [0, 1, 0, 0, 0], launch("tu-1"))]);
+    session.agent(
+        "nameless",
+        "tu-1",
+        None,
+        &[
+            prompt("Look around."),
+            request("a1", "10:02", [10, 20, 0, 0, 0], said()),
+        ],
+    );
+    session.agent(
+        "lost",
+        "tu-gone",
+        None,
+        &[
+            prompt("You are the planner."),
+            request("b1", "10:03", [300, 400, 0, 0, 0], said()),
+        ],
+    );
+    let core = unit("core", 1, "10:00", Some("10:40"));
+    let repo = plan_repo(&[a_run("run-1", roadmap(), Some("s1"), vec![core])]);
+    let (records, counts) = index(archive.path(), repo.path());
+    let spent: Vec<_> = records[0]
+        .roles
+        .iter()
+        .map(|(role, r)| (*role, r.agents, r.input, r.output))
+        .collect();
+    assert_eq!(
+        spent,
+        [(Role::Orchestrator, 1, 0, 1), (Role::Other, 1, 10, 20)]
+    );
+    assert_eq!(counts["unanchoredAgents"], 1);
+    assert_eq!(counts["agentsOfUnknownRole"], 1);
 }
 
 #[test]

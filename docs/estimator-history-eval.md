@@ -183,6 +183,9 @@ their main transcript launched, and the agents of unknown role.
 | `rater` | the agents of `rdm-wf-estimate` |
 | `other` | everything else |
 
+A Workflow is known by its name, with or without a plugin prefix
+(`rdm:rdm-wf-estimate`).
+
 For a planner or an implementer, the first of these words in the opening 200
 characters of the prompt decides, else the first in the agent's description. An
 agent launched by another agent takes the role of the one the main session

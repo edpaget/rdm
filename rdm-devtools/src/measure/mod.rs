@@ -42,6 +42,7 @@ pub mod jsdate;
 pub mod jsjson;
 pub mod jsnum;
 pub mod lane_tokens;
+pub mod lane_workflow;
 pub mod refuter_agreement;
 pub mod scbench;
 pub mod sidecar;
