@@ -46,12 +46,15 @@ pub const FOLDS: usize = 5;
 /// make the optimum unique when the items do not settle one of them.
 const OTHER_STRENGTH: f64 = 0.001;
 
-/// The largest change of a term in the last sweep. The weights are written to
+/// The largest change of a term in the last step. The weights are written to
 /// six decimals.
 const TOLERANCE: f64 = 1e-9;
 
-/// The most sweeps over the terms. The loss is strictly convex, and real fits
-/// take some hundreds.
+/// The most Newton steps. The loss is strictly convex, and fits take a handful.
+const MAX_STEPS: usize = 1_000;
+
+/// The most sweeps over the terms for one step. Where two terms go together,
+/// it takes thousands.
 const MAX_SWEEPS: usize = 100_000;
 
 /// An item before it is scored.
@@ -310,45 +313,98 @@ fn float(n: usize) -> f64 {
 /// The coefficients that minimise the mean log loss of `rework` plus half of
 /// each term's strength times the square of its coefficient.
 ///
-/// It goes round the terms, and moves each by a Newton step within its bounds.
-/// A step that would not lower the loss is halved. The loss is strictly
-/// convex, so where it settles does not depend on where it starts.
+/// Each Newton step goes to where the quadratic model of the loss is lowest
+/// within the bounds. A step that would not lower the loss is halved. The loss
+/// is strictly convex, so where it settles does not depend on where it starts.
 fn minimise(terms: &[Term], rework: &[bool]) -> Result<Vec<f64>, FitError> {
     let n = float(rework.len());
     let mut coefficients = vec![0.0; terms.len()];
     let mut logits = vec![0.0; rework.len()];
-    for _ in 0..MAX_SWEEPS {
-        let mut largest = 0.0_f64;
-        for (term, at) in terms.iter().zip(&mut coefficients) {
-            let (mut slope, mut curvature) = (0.0, 0.0);
-            for (i, (logit, rework)) in logits.iter().zip(rework).enumerate() {
-                let p = probability(*logit);
-                slope += (p - f64::from(u8::from(*rework))) * term.at(i);
-                curvature += p * (1.0 - p) * term.at(i) * term.at(i);
-            }
-            let slope = slope / n + term.strength * *at;
-            let curvature = curvature / n + term.strength;
-            let mut step = (*at - slope / curvature).clamp(term.low, term.high) - *at;
-            let change = |step: f64| {
-                let of_item = |(i, (logit, rework)): (usize, (&f64, &bool))| {
-                    item_loss(logit + step * term.at(i), *rework) - item_loss(*logit, *rework)
-                };
-                let loss: f64 = logits.iter().zip(rework).enumerate().map(of_item).sum();
-                loss / n + term.strength * step * (*at + step / 2.0)
-            };
-            // Near the optimum the change is lost in rounding, and the step is
-            // sound as it is.
-            while step.abs() > TOLERANCE && change(step) > 1e-15 {
-                step /= 2.0;
-            }
-            *at += step;
-            for (i, logit) in logits.iter_mut().enumerate() {
-                *logit += step * term.at(i);
-            }
-            largest = largest.max(step.abs());
+    for _ in 0..MAX_STEPS {
+        let chances: Vec<f64> = logits.iter().map(|l| probability(*l)).collect();
+        let mut slopes = Vec::with_capacity(terms.len());
+        let mut curvatures = Vec::with_capacity(terms.len());
+        for (j, (term, at)) in terms.iter().zip(&coefficients).enumerate() {
+            let missed = chances.iter().zip(rework).zip(&term.x);
+            let slope: f64 = missed
+                .map(|((p, rework), x)| (p - f64::from(u8::from(*rework))) * x)
+                .sum();
+            slopes.push(slope / n + term.strength * at);
+            let bent: Vec<f64> = chances
+                .iter()
+                .zip(&term.x)
+                .map(|(p, x)| p * (1.0 - p) * x)
+                .collect();
+            let row = terms.iter().enumerate().map(|(k, other)| {
+                let sum: f64 = bent.iter().zip(&other.x).map(|(b, x)| b * x).sum();
+                sum / n + if j == k { term.strength } else { 0.0 }
+            });
+            curvatures.push(row.collect::<Vec<f64>>());
+        }
+        let mut step = lowest(terms, &coefficients, &slopes, &curvatures)?;
+
+        let moves: Vec<f64> = (0..rework.len())
+            .map(|i| terms.iter().zip(&step).map(|(t, s)| t.at(i) * s).sum())
+            .collect();
+        let change = |part: f64| {
+            let loss: f64 = logits
+                .iter()
+                .zip(&moves)
+                .zip(rework)
+                .map(|((l, m), rework)| item_loss(l + part * m, *rework) - item_loss(*l, *rework))
+                .sum();
+            let held: f64 = terms
+                .iter()
+                .zip(&step)
+                .zip(&coefficients)
+                .map(|((t, s), at)| t.strength * part * s * (at + part * s / 2.0))
+                .sum();
+            loss / n + held
+        };
+        let largest = step.iter().fold(0.0_f64, |l, s| l.max(s.abs()));
+        let mut part = 1.0;
+        // Near the optimum the change is lost in rounding, and the step is
+        // sound as it is.
+        while largest * part > TOLERANCE && change(part) > 1e-15 {
+            part /= 2.0;
+        }
+        step.iter_mut().for_each(|s| *s *= part);
+        for (at, s) in coefficients.iter_mut().zip(&step) {
+            *at += s;
+        }
+        for (logit, m) in logits.iter_mut().zip(&moves) {
+            *logit += part * m;
         }
         if largest <= TOLERANCE {
             return Ok(coefficients);
+        }
+    }
+    Err(FitError::NotSettled)
+}
+
+/// The step from `coefficients` to where the quadratic with these `slopes` and
+/// `curvatures` is lowest within the bounds of the terms. It goes round the
+/// terms and moves one at a time.
+fn lowest(
+    terms: &[Term],
+    coefficients: &[f64],
+    slopes: &[f64],
+    curvatures: &[Vec<f64>],
+) -> Result<Vec<f64>, FitError> {
+    let mut step = vec![0.0; terms.len()];
+    for _ in 0..MAX_SWEEPS {
+        let mut largest = 0.0_f64;
+        for (j, term) in terms.iter().enumerate() {
+            let row = &curvatures[j];
+            let slope = slopes[j] + row.iter().zip(&step).map(|(c, s)| c * s).sum::<f64>();
+            let from = coefficients[j] + step[j];
+            let to = (from - slope / row[j]).clamp(term.low, term.high);
+            step[j] = to - coefficients[j];
+            largest = largest.max((to - from).abs());
+        }
+        // Finer than what is asked of the whole, which it is a part of.
+        if largest <= TOLERANCE / 10.0 {
+            return Ok(step);
         }
     }
     Err(FitError::NotSettled)
