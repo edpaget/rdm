@@ -27,6 +27,19 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Workflows hold only judging agents](workflows-hold-only-judging-agents.md) | A workflow script dispatches only agents that judge. The caller reads and writes, and passes names, never documents |
 | [Codex judgments run through `codex exec`](codex-judgments-run-through-codex-exec.md) | Each Codex judgment is a fresh `codex exec`, and its parent process does all writes |
 | [`reviewed` is gated by rdm](reviewed-is-gated-by-rdm.md) | rdm itself refuses `reviewed` without an approved plan and a matching change review |
+| [No status `planned`](no-planned-status.md) | rdm has no status `planned`. Whether an item has an approved plan is read from the plan |
+| [Unreviewed documents are not marked](unreviewed-documents-are-not-marked.md) | Nothing on an item says that its document awaits a review. Whether it had one is read from its reviews |
+| [Reviews store bare commits](reviews-store-bare-commits.md) | A review stores commit ids. Links are made from them when it is read |
+| [Change reviews read the configured source](change-reviews-read-the-configured-source.md) | A change review falls back to the configured repository. `link check` reads only the checkout it runs in |
+| [Follow-ups approve through their chain](follow-ups-approve-through-their-chain.md) | An approving follow-up counts only with the reviews it builds on, back to a full one |
+| [The gate is off by default](the-reviewed-gate-is-off-by-default.md) | `reviewed` is not checked until a plan repo or a project turns the gate on |
+| [The override is for people](the-override-is-for-people.md) | No orchestrating skill passes over the gate. A person can, with a reason |
+| [The override never covers a dirty worktree](the-override-never-covers-a-dirty-worktree.md) | The override passes over missing records, never over uncommitted work |
+| [One verify command](one-verify-command.md) | A project has one verify command, which rdm runs whole |
+| [Guessed verify commands are not configured](guessed-verify-commands-are-not-configured.md) | A command that an agent worked out goes into the item's plan, never into the configuration |
+| [Work lands by fast-forward](land-by-fast-forward.md) | Work lands by rebase and fast-forward. Where that is not possible the landing stops |
+| [Landing is asked for](landing-is-asked-for.md) | Reviewed work stays on its branch until someone asks for it to be landed |
+| [Landed phases share the landed commit](landed-phases-share-the-landed-commit.md) | Every phase that lands with a roadmap's branch records the landed tip |
 | [Plan reviewers stay separate](plan-reviewers-stay-separate.md) | Each subject of a review has its own finder. The ones that always run are not merged |
 | [Refuter calls are shared](refuter-calls-are-shared.md) | One refuter checks several findings and gives each its own verdict |
 | [Refuters stay on the strongest model](refuters-stay-on-the-strongest-model.md) | Refuters are not moved to a cheaper model |
@@ -38,6 +51,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | Record | Decision |
 |---|---|
 | [Workflow JavaScript is tested under Node](workflow-javascript-is-tested-under-node.md) | Rust tests run the shipped JavaScript in a Node process, and Rust owns the scenarios and assertions |
+| [Slow checks stay out of the commit hook](slow-checks-stay-out-of-the-commit-hook.md) | This repository's commit hook runs only quick checks. The slow ones run once for each phase, and at landing |
 
 ## Documents
 
