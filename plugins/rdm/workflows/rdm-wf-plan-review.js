@@ -3857,11 +3857,16 @@ function persistEscalationCause(result) {
 // the review, in this session or a later one, that it was a late one (see LATE_AFTER). The
 // `Trust model:` paragraph says that security was not reviewed, or that the review was not
 // told (see TRUST_MODEL_NOTES).
+//
+// The evidence leaves out each `fileCommand` (see withFiling), which the finding's comment
+// holds. It repeats the finding's texts, and this text is one argument of a command, whose
+// size Linux limits, while a review can find any number of old violations.
 function persistReviewSummary(result) {
   const r = result || {};
   const late = r.fixRounds >= LATE_AFTER ? '\n\nLate review: ' + r.fixRounds + ' fix rounds came before it, so only a serious finding holds the work back.' : '';
   const trust = r.record && r.record.trustModel ? '\n\nTrust model: ' + r.record.trustModel.note : '';
-  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + late + trust + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
+  const evidence = r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, (key, value) => (key === 'fileCommand' ? undefined : value), 2) : '';
+  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + late + trust + evidence;
   if (r.outcome === 'escalated') {
     const cause = persistEscalationCause(r);
     const failure = cause !== '' ? cause + '\n\n' : '';

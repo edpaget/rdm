@@ -945,13 +945,18 @@ fn judged(
     Ok((drive_as(lib, args, &agent)?, agent))
 }
 
+/// The evidence that the stored summary of `review` ends with.
+pub(crate) fn stored_evidence(review: &Value) -> Result<Value, Failure> {
+    let summary = review["body"].as_str().unwrap_or_default();
+    summary
+        .split_once("Review evidence:\n")
+        .and_then(|(_, json)| serde_json::from_str(json.trim()).ok())
+        .ok_or_else(|| Failure::Check(format!("no evidence in the summary: {summary}")))
+}
+
 /// The table of criteria in the stored summary of `review`.
 fn stored_table(review: &Value) -> Result<Vec<Value>, Failure> {
-    let summary = review["body"].as_str().unwrap_or_default();
-    let evidence = summary
-        .split_once("Review evidence:\n")
-        .and_then(|(_, json)| serde_json::from_str::<Value>(json.trim()).ok())
-        .ok_or_else(|| Failure::Check(format!("no evidence in the summary: {summary}")))?;
+    let evidence = stored_evidence(review)?;
     Ok(evidence["acTable"].as_array().cloned().unwrap_or_default())
 }
 

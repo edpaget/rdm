@@ -9,6 +9,7 @@
 
 use serde_json::{Value, json};
 
+use crate::contract::stored_evidence;
 use crate::disposition::panel;
 use crate::driver::{Fx, PROJECT, land, persist_args};
 use crate::guidance::{doc, drive_as, reviewed};
@@ -800,6 +801,34 @@ fn a_stored_comment_holds_the_command_and_no_other() {
                 check!(labelled(&own, "Not filed:").is_empty(), "{id}: {own}");
             }
         }
+        Ok(())
+    });
+}
+
+/// A command repeats the texts of its finding, and `rdm review start` gets the
+/// whole summary as one argument, whose size is limited on Linux.
+#[test]
+fn the_summary_of_a_stored_review_holds_no_command() {
+    run_real(|lib| {
+        let fx = touched()?;
+        let r = old(lib, &fx, vec![breach("old", json!({}))], json!({}))?;
+        let (review, _) = land(&fx, &r)?;
+        let mut want = finding(&r, "old")?;
+        if let Some(fields) = want.as_object_mut() {
+            fields.remove("fileCommand");
+        }
+        let evidence = stored_evidence(&review)?;
+        check_eq!(
+            find(&evidence, "survivors", "old"),
+            Some(&want),
+            "the rest of the finding is in the summary"
+        );
+        let comment = stored(&review, "old")?;
+        let body = comment["body"].as_str().unwrap_or_default();
+        check!(
+            body.trim_end().ends_with(&command(&r, "old")?),
+            "and the command is in the comment: {body}"
+        );
         Ok(())
     });
 }
