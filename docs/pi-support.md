@@ -77,8 +77,9 @@ project's own `.claude/settings.json` wherever it starts, and runs the hooks in
 it, also in a directory that pi does not trust. So with an `acp/claude/…` model,
 a branch can run commands before the model has read a line. Tried on 2026-12-24
 with claude-agent-acp 0.119.2: the `SessionStart` hook of a branch ran, while the
-pi extension in the same branch did not. For a branch you do not trust, run pi in
-a container.
+pi extension in the same branch did not. Do not start an agent on such a branch
+in your own account. [A container](#running-pi-in-a-container) limits what the
+branch can reach, but only to what you put into it.
 
 ## Connecting Claude
 
@@ -264,8 +265,126 @@ it. An agent started with `Agent` edits files and runs commands, as your own
 session does. An agent of a workflow has the shell and a tool for its answer, and
 none for editing files. That prevents accidents, not misuse: the shell can change
 files too. A code review also runs the reproductions of the defects it finds, and so
-the change's own code, but only when you allow it. Run pi in a container if you
-do not trust the change.
+the change's own code, but only when you allow it. If you do not trust the change, or
+let pi work unwatched, [run pi in a container](#running-pi-in-a-container).
+
+## Running pi in a container
+
+A container limits what the commands of pi and its agents can reach. That matters
+most for a run with `--auto`, which nobody watches.
+
+**What it limits.** Commands see only the directories you mount and the variables
+you pass: not your home directory, your SSH keys, your other projects or the
+processes of your machine. When the container ends, every process in it ends.
+
+**What it does not limit.** A command in the container can still
+
+- change or delete everything you mount: the repository with all its branches, and
+  the plan repo. That includes `.git/config` and `.git/hooks`, from which git runs
+  commands on your machine the next time you use the repository there,
+- read the login token, which an agent needs, and send it somewhere,
+- use the network: the internet, and what your machine lets the container reach.
+
+**pi's trust setting is no protection here.** With an `acp/claude/…` model, the
+hooks in a branch's `.claude/settings.json` run as soon as an agent starts in its
+checkout, also when pi does not trust the project (see [Trust](#trust)). Tried in
+this container: such a hook read the login token and listed the plan repo. So for
+a branch of somebody you do not trust,
+
+- mount clones that you made for this purpose, of the repository and of the plan
+  repo, and read what changed before you use them outside the container,
+- pass a token that you can revoke, and revoke it afterwards.
+
+### The image
+
+You need a release of rdm later than 0.25.0, which has neither the extension nor
+these skills. Its Linux binary needs glibc 2.39 or later, so the image is based on
+Debian 13. The one in pi's own documentation, Debian 12, is too old for it.
+
+Put the settings that `rdm agent-config pi --skills` prints into a file
+`settings.json` (they are also under [Time limits](#time-limits)), and next to it
+this `Dockerfile`:
+
+```dockerfile
+FROM node:24-trixie-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates git procps ripgrep xz-utils \
+  && rm -rf /var/lib/apt/lists/*
+
+# Add here what your project's build, tests and git hooks need.
+
+RUN npm install -g @edpaget/rdm @earendil-works/pi-coding-agent @agentclientprotocol/claude-agent-acp
+
+# The user of the container gets your user id, and so owns what you mount.
+ARG UID=1000
+RUN usermod --uid "$UID" node
+USER node
+
+COPY --chown=node settings.json /home/node/.pi/agent/settings.json
+RUN pi install npm:pi-acp-provider && rdm agent-config pi --skills --user
+
+ENTRYPOINT ["pi"]
+```
+
+```bash
+docker build -t pi-rdm --build-arg UID="$(id -u)" .
+```
+
+`--user` installs rdm's skills for every project in the container, so pi does not
+have to trust yours to have them. Leave `defaultProjectTrust` as it is: pi then
+leaves out a project's own `.pi/` wherever it cannot ask. Set it to `always` only
+if you trust every branch of the repository. Otherwise an extension in a
+contributor's branch runs as soon as an agent starts there, with the token and the
+mounted repositories in its reach.
+
+### Starting it
+
+Get a token for your Claude login with `claude setup-token`, and put it into the
+variable `CLAUDE_CODE_OAUTH_TOKEN`. Do not mount `~/.claude`: it holds your own
+login, your settings and your sessions of all projects.
+
+```bash
+repo=$HOME/work/shop/shop     # your repository
+plan=$HOME/work/shop-plans    # your plan repo
+
+docker run --rm -it --init \
+  -v "$(dirname "$repo"):$(dirname "$repo")" \
+  -v "$plan:$plan" -e RDM_ROOT="$plan" \
+  -v pi-rdm:/home/node/.pi/agent \
+  -e CLAUDE_CODE_OAUTH_TOKEN \
+  -e GIT_AUTHOR_NAME="$(git config user.name)" -e GIT_AUTHOR_EMAIL="$(git config user.email)" \
+  -e GIT_COMMITTER_NAME="$(git config user.name)" -e GIT_COMMITTER_EMAIL="$(git config user.email)" \
+  -w "$repo" pi-rdm
+```
+
+- **The directory that holds the repository is mounted, at the same path.** rdm
+  puts worktrees beside the repository, in `<repo>__worktrees`, and git records
+  their absolute paths. Everything else in that directory is within reach too, so
+  give the repository a directory of its own.
+- **The volume `pi-rdm` keeps the list of models and your sessions.** pi learns
+  Claude's models only in an interactive session, so start one first, as above.
+  Docker fills the volume from the image only while it is empty: after you build
+  the image again, remove it with `docker volume rm pi-rdm`. That deletes the
+  sessions too.
+- **If git reports "dubious ownership"**, the user ids differ. Build the image with
+  the id that owns the repositories, or add them to git's `safe.directory` in the
+  container.
+
+For a run without questions, leave out `-t` and add the prompt at the end:
+
+```bash
+docker run --rm -i --init … pi-rdm -p "/skill:rdm-do <roadmap> <phase> --auto"
+```
+
+You can approve a plan from your own machine, because it is the same plan repo. The
+container has no login for your git remotes, so push from there too.
+
+Tried on 2026-12-24 with Docker 29.10.1 on an ARM Mac, pi 1.11.0, pi-acp-provider
+2.1.2 and claude-agent-acp 0.119.2: `pi --list-models`, `rdm roadmap list`, a
+worktree, and commits in both repositories. rdm was built from source, because the
+release does not exist yet. Claude started and answered with a made-up token and a
+stand-in for its API. Not tried: a real login, a whole phase, and a Linux host.
 
 ## Cancelling
 
