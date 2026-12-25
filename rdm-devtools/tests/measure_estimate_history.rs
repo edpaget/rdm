@@ -299,7 +299,11 @@ fn miner_end_to_end_over_a_git_plan_repo() {
     ok(&o);
     let summary: Value =
         serde_json::from_str(measure_support::stderr(&o).trim()).expect("summary json");
-    assert_eq!(summary["mined"], 4, "{summary}");
+    assert_eq!(
+        summary["projects"]["p"]["eras"],
+        serde_json::json!({"effort": {"mined": 4, "reworkedOrParked": 2, "withTokens": 0}}),
+        "{summary}"
+    );
 
     let items = load_corpus(&out).expect("valid corpus");
     let by_id = |suffix: &str| -> &CorpusItem {
@@ -310,6 +314,8 @@ fn miner_end_to_end_over_a_git_plan_repo() {
     };
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
     assert!(!ids.iter().any(|i| i.contains("unfinished")), "{ids:?}");
+
+    assert!(items.iter().all(|i| i.project == "p"));
 
     let bouncy = by_id("bouncy");
     assert_eq!(bouncy.pre_dispatch_body.trim(), "the plan as written");
@@ -360,8 +366,99 @@ fn miner_end_to_end_over_a_git_plan_repo() {
     ok(&o);
     let summary: Value =
         serde_json::from_str(measure_support::stderr(&o).trim()).expect("summary json");
-    assert_eq!(summary["mined"], 0);
-    assert_eq!(summary["excluded"]["exclusion-window"], 4);
+    let project = &summary["projects"]["p"];
+    assert_eq!(project["eras"], serde_json::json!({}));
+    assert_eq!(project["excluded"]["exclusion-window"], 4);
+}
+
+/// Projects `alpha` and `beta`, each with one finished task `secret-chore`;
+/// beta's was parked on the way.
+fn two_project_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = GitStore::init(dir.path()).expect("git init");
+    ops::init::init(&mut store).expect("rdm init");
+    for (project, statuses) in [
+        ("alpha", &["in-progress", "done"][..]),
+        (
+            "beta",
+            &["in-progress", "needs-review", "in-progress", "done"],
+        ),
+    ] {
+        ops::project::create_project(&mut store, project, project).expect("project");
+        seed_task(
+            &mut store,
+            SeedTask {
+                project,
+                slug: "secret-chore",
+                title: "Secret title",
+                priority: Priority::Low,
+                tags: None,
+                body: Some("secret body"),
+                close_reason: None,
+            },
+        )
+        .expect("task");
+        land(&mut store, "add task");
+        for st in statuses {
+            set_task_status(
+                &mut store,
+                rdm_devtools::kinds(),
+                project,
+                "secret-chore",
+                st,
+            )
+            .expect("task update");
+            land(&mut store, "task");
+        }
+    }
+    dir
+}
+
+#[test]
+fn one_run_mines_several_projects_within_the_era_bounds_it_is_given() {
+    let repo = two_project_repo();
+    let mine = |extra: &[&str]| {
+        let mut args = vec!["mine-estimate-corpus", "--root", s(repo.path())];
+        args.extend(extra);
+        run(&args)
+    };
+    // Repeated and comma-separated name the same two projects.
+    let o = mine(&["--project", "beta", "--project", "alpha"]);
+    let corpus = ok(&o);
+    assert_eq!(ok(&mine(&["--project", "beta,alpha"])), corpus);
+    let got: Vec<_> = jsonl(&corpus)
+        .iter()
+        .map(|i| (i["project"].clone(), i["id"].clone(), i["era"].clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("alpha".into(), "task/secret-chore".into(), "effort".into()),
+            ("beta".into(), "task/secret-chore".into(), "effort".into()),
+        ]
+    );
+    let text = measure_support::stderr(&o);
+    assert!(!text.to_lowercase().contains("secret"), "{text}");
+    let summary: Value = serde_json::from_str(text.trim()).expect("summary json");
+    let era = |reworked: u64| serde_json::json!({"effort": {"mined": 1, "reworkedOrParked": reworked, "withTokens": 0}});
+    assert_eq!(summary["projects"]["alpha"]["eras"], era(0));
+    assert_eq!(summary["projects"]["beta"]["eras"], era(1));
+
+    let later = [
+        "--project",
+        "alpha",
+        "--tier-era-start",
+        "2990-01-01T00:00:00Z",
+        "--effort-era-start",
+        "2991-01-01T00:00:00Z",
+    ];
+    assert_eq!(jsonl(&ok(&mine(&later)))[0]["era"], "pre-tier");
+    let mut reversed = later;
+    reversed.swap(3, 5);
+    let e = fails(&mine(&reversed));
+    assert!(e.contains("--tier-era-start"), "{e}");
+    let e = fails(&mine(&["--project", "alpha,nope"]));
+    assert!(e.contains("nope"), "{e}");
 }
 
 #[test]
@@ -373,6 +470,9 @@ fn the_frozen_corpus_loads_validates_and_covers_every_era() {
             "no corpus item in era {era}"
         );
     }
+    if let Some(i) = items.iter().find(|i| i.project != "rdm") {
+        panic!("a record of another project is checked in: {}", i.project);
+    }
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
     // Strictly increasing: sorted, and therefore unique.
     if let Some(w) = ids.windows(2).find(|w| w[0] >= w[1]) {
@@ -382,6 +482,7 @@ fn the_frozen_corpus_loads_validates_and_covers_every_era() {
 
 fn two_item_corpus(dir: &Path) -> PathBuf {
     let item = |id: &str, body: &str| CorpusItem {
+        project: "p".to_owned(),
         id: id.to_owned(),
         kind: "task".to_owned(),
         title: id.to_owned(),
@@ -506,6 +607,7 @@ fn rate_is_blind_ordered_and_never_coerces() {
         .enumerate()
         .map(|(i, a)| {
             serde_json::json!({
+                "project": "p",
                 "id": format!("task/t{i}"),
                 "prompt": a,
                 "promptSha256": format!("sha{i}"),
@@ -553,6 +655,7 @@ fn rate_is_blind_ordered_and_never_coerces() {
         ]
     );
     assert!(ratings[2]["error"].as_str().is_some());
+    assert!(ratings.iter().all(|r| r["project"] == "p"));
     assert_eq!(ratings[0]["promptSha256"], "sha0");
 
     let calls = std::fs::read_to_string(&record).expect("record");

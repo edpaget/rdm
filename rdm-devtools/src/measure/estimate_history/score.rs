@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::corpus::{CorpusItem, DIFFICULTIES, ERAS, Outcome};
+use super::corpus::{CorpusItem, DIFFICULTIES, ERAS, Outcome, item_label};
 use super::rate::Rating;
 
 /// The `instrument` value of a score report.
@@ -92,6 +92,8 @@ fn round4(x: f64) -> f64 {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TailEntry {
+    /// The item's project.
+    pub project: String,
     /// The item id.
     pub id: String,
     /// The item title.
@@ -132,7 +134,8 @@ pub struct EraScore {
     pub p75_burden: Option<u32>,
     /// Rated trivial/easy with burden >= `p75_burden` and > 0, burden desc.
     pub underrated: Vec<TailEntry>,
-    /// Rated hard with burden 0 and no parks or escalations, by id.
+    /// Rated hard with burden 0 and no parks or escalations, by project and
+    /// id.
     pub overrated: Vec<TailEntry>,
 }
 
@@ -144,7 +147,7 @@ pub struct ScoreReport {
     pub instrument: &'static str,
     /// Ratings read.
     pub n_ratings: usize,
-    /// Rating ids with no corpus item (ignored).
+    /// Ratings with no corpus item (ignored), each as `<project> <id>`.
     pub unmatched_ratings: Vec<String>,
     /// One score per era, in [`ERAS`] order.
     pub eras: Vec<EraScore>,
@@ -162,8 +165,14 @@ pub fn p75(values: &[u32]) -> Option<u32> {
     Some(v[rank.max(1) - 1])
 }
 
+/// What identifies a corpus item: its id alone may exist in two projects.
+fn key(item: &CorpusItem) -> (&str, &str) {
+    (&item.project, &item.id)
+}
+
 fn tail_entry(item: &CorpusItem, rating: &str) -> TailEntry {
     TailEntry {
+        project: item.project.clone(),
         id: item.id.clone(),
         title: item.title.clone(),
         rating: rating.to_owned(),
@@ -197,24 +206,26 @@ fn score_era(era: &str, rated: &[(&CorpusItem, &str)], n_ungraded: usize, tail: 
     let (refx, refy) = split(&reference);
 
     let p = p75(&rated.iter().map(|(i, _)| i.burden).collect::<Vec<_>>());
-    let mut underrated: Vec<TailEntry> = rated
+    let mut underrated: Vec<&(&CorpusItem, &str)> = rated
         .iter()
         .filter(|(i, r)| {
             matches!(*r, "trivial" | "easy") && i.burden > 0 && p.is_some_and(|p| i.burden >= p)
         })
-        .map(|(i, r)| tail_entry(i, r))
         .collect();
-    underrated.sort_by(|a, b| b.burden.cmp(&a.burden).then_with(|| a.id.cmp(&b.id)));
-    underrated.truncate(tail);
-    let mut overrated: Vec<TailEntry> = rated
+    underrated.sort_by_key(|(i, _)| (std::cmp::Reverse(i.burden), key(i)));
+    let mut overrated: Vec<&(&CorpusItem, &str)> = rated
         .iter()
         .filter(|(i, r)| {
             *r == "hard" && i.burden == 0 && i.outcome.parks == 0 && i.outcome.escalations == 0
         })
-        .map(|(i, r)| tail_entry(i, r))
         .collect();
-    overrated.sort_by(|a, b| a.id.cmp(&b.id));
-    overrated.truncate(tail);
+    overrated.sort_by_key(|(i, _)| key(i));
+    let entries = |rows: &[&(&CorpusItem, &str)]| {
+        rows.iter()
+            .take(tail)
+            .map(|(i, r)| tail_entry(i, r))
+            .collect()
+    };
 
     EraScore {
         era: era.to_owned(),
@@ -226,23 +237,24 @@ fn score_era(era: &str, rated: &[(&CorpusItem, &str)], n_ungraded: usize, tail: 
         n_reference: reference.len(),
         reference_rho_burden: spearman(&refx, &refy).map(round4),
         p75_burden: p,
-        underrated,
-        overrated,
+        underrated: entries(&underrated),
+        overrated: entries(&overrated),
     }
 }
 
-/// Scores `ratings` against `corpus`, per era. A rating whose difficulty is
+/// Scores `ratings` against `corpus`, per era, joining the two on project and
+/// id together. A rating whose difficulty is
 /// `null` or outside [`DIFFICULTIES`] counts as ungraded, never as a rating;
 /// `tail` caps each misrated list.
 #[must_use]
 pub fn score(corpus: &[CorpusItem], ratings: &[Rating], tail: usize) -> ScoreReport {
-    let by_id: BTreeMap<&str, &CorpusItem> = corpus.iter().map(|i| (i.id.as_str(), i)).collect();
+    let by_key: BTreeMap<_, &CorpusItem> = corpus.iter().map(|i| (key(i), i)).collect();
     let mut unmatched = Vec::new();
     let mut rated: BTreeMap<&str, Vec<(&CorpusItem, &str)>> = BTreeMap::new();
     let mut ungraded: BTreeMap<&str, usize> = BTreeMap::new();
     for r in ratings {
-        let Some(item) = by_id.get(r.id.as_str()) else {
-            unmatched.push(r.id.clone());
+        let Some(item) = by_key.get(&(r.project.as_str(), r.id.as_str())) else {
+            unmatched.push(item_label(&r.project, &r.id));
             continue;
         };
         match r
@@ -255,7 +267,7 @@ pub fn score(corpus: &[CorpusItem], ratings: &[Rating], tail: usize) -> ScoreRep
         }
     }
     for v in rated.values_mut() {
-        v.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+        v.sort_by(|a, b| key(a.0).cmp(&key(b.0)));
     }
     let eras = ERAS
         .iter()
@@ -283,6 +295,7 @@ mod tests {
 
     fn rating(id: &str, d: Option<&str>) -> Rating {
         Rating {
+            project: "p".to_owned(),
             id: id.to_owned(),
             prompt_sha256: String::new(),
             difficulty: d.map(str::to_owned),
@@ -378,8 +391,26 @@ mod tests {
         let r = score(&corpus, &ratings, 10);
         assert_eq!(r.eras[1].n_rated, 0);
         assert_eq!(r.eras[1].n_ungraded, 2);
-        assert_eq!(r.unmatched_ratings, ["nope"]);
+        assert_eq!(r.unmatched_ratings, ["p nope"]);
         assert_eq!(r.n_ratings, 3);
+    }
+
+    #[test]
+    fn a_rating_reaches_only_the_item_of_its_own_project() {
+        let of = |project: &str, burden| CorpusItem {
+            project: project.to_owned(),
+            ..item("task/same", "tier", bounces(burden))
+        };
+        let corpus = vec![of("p", 1), of("q", 7)];
+        let rated = |project: &str, d| Rating {
+            project: project.to_owned(),
+            ..rating("task/same", Some(d))
+        };
+        let r = score(&corpus, &[rated("q", "easy"), rated("r", "easy")], 10);
+        assert_eq!(r.eras[1].n_rated, 1);
+        assert_eq!(r.eras[1].p75_burden, Some(7));
+        assert_eq!(r.eras[1].underrated[0].project, "q");
+        assert_eq!(r.unmatched_ratings, ["r task/same"]);
     }
 
     #[test]

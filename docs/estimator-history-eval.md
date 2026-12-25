@@ -226,53 +226,53 @@ _None._
 
 #### pre-tier: overrated (rated hard, zero burden)
 
-| Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
-|---|---|---|---|---|---|---|---|---|
-| `phase/agent-worktree-runs/phase-1-worktree-lifecycle` — rdm worktree lifecycle (project-repo create/list/remove) | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/agent-worktree-runs/phase-4-pi-auto-review-extension` — Pi auto-review TypeScript extension + agent-config wiring | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/decouple-and-decompose/phase-2-decouple-git-from-core` — Move git-porcelain errors and VCS verbs out of core | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/decouple-and-decompose/phase-3-pull-index-regen-into-core` — Make INDEX regeneration a core post-condition | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/decouple-and-decompose/phase-4-core-request-types-for-clear-flags` — Core BodyUpdate/TagsUpdate/PriorityUpdate request types | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/rdm-tui/phase-3-phase-detail` — Phase and task detail screens with markdown rendering | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| Project | Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
+|---|---|---|---|---|---|---|---|---|---|
+| rdm | `phase/agent-worktree-runs/phase-1-worktree-lifecycle` — rdm worktree lifecycle (project-repo create/list/remove) | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/agent-worktree-runs/phase-4-pi-auto-review-extension` — Pi auto-review TypeScript extension + agent-config wiring | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/decouple-and-decompose/phase-2-decouple-git-from-core` — Move git-porcelain errors and VCS verbs out of core | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/decouple-and-decompose/phase-3-pull-index-regen-into-core` — Make INDEX regeneration a core post-condition | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/decouple-and-decompose/phase-4-core-request-types-for-clear-flags` — Core BodyUpdate/TagsUpdate/PriorityUpdate request types | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/rdm-tui/phase-3-phase-detail` — Phase and task detail screens with markdown rendering | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
 
 #### tier: underrated (rated trivial/easy, burden >= P75)
 
-| Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
-|---|---|---|---|---|---|---|---|---|
-| `phase/plan-review-engine-hardening/phase-10-fix-stale-plan-review-model-omission-comment` — Update lib/review.mjs's stale 'plan-review passes no findModel' comment | easy | easy | 2 | 0 | 0 | 0 | 1 | 0 |
-| `phase/review-state-surface-consistency/phase-6-roadmap-status-ignores-review-states` — Roadmap status computation ignores needs-review/reviewed phases | easy | easy | 1 | 0 | 0 | 1 | 0 | 0 |
+| Project | Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
+|---|---|---|---|---|---|---|---|---|---|
+| rdm | `phase/plan-review-engine-hardening/phase-10-fix-stale-plan-review-model-omission-comment` — Update lib/review.mjs's stale 'plan-review passes no findModel' comment | easy | easy | 2 | 0 | 0 | 0 | 1 | 0 |
+| rdm | `phase/review-state-surface-consistency/phase-6-roadmap-status-ignores-review-states` — Roadmap status computation ignores needs-review/reviewed phases | easy | easy | 1 | 0 | 0 | 1 | 0 | 0 |
 
 #### tier: overrated (rated hard, zero burden)
 
-| Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
-|---|---|---|---|---|---|---|---|---|
-| `phase/agent-orchestrated-dispatch/phase-18-change-review-anchor-and-gate-edge-cases` — Change-review anchoring, drift counting and gate error contracts have unhandled edge cases | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/agent-orchestrated-dispatch/phase-20-close-source-read-and-persist-defects` — Close the confirmed change-review source-read and persist-ladder defects | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/autonomous-roadmap-execution/phase-6-autonomous-roadmap-loop` — Autonomous roadmap loop (autopilot) | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/backlog-grooming/phase-3-merge-and-retire` — Merge duplicate tasks and retire outdated ones with provenance | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/bound-review-fan-out/phase-5-collapse-always-on-finders` — Collapse the always-on plan finders into one agent; record why code mode cannot follow | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/codex-agent-support/phase-1-codex-platform-prose-lane` — Codex platform, portable skills, and repository bootstrap | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/codex-agent-support/phase-2-codex-orchestration-spike` — Spike: Codex execution against the canonical orchestration architecture | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/core-api-ergonomics/phase-2-consolidate-phase-estimate-core-entry` — Consolidate phase create/update + estimate into a single core entry point | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/dispatch-dev-discipline/phase-2-reviewed-requires-clean-worktree` — Reviewed requires a clean worktree: commit what the review produced | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/fix-worktree-review-firing/phase-6-dispatch-and-triggers` — Dispatch + triggers for the one-worktree model | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| Project | Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
+|---|---|---|---|---|---|---|---|---|---|
+| rdm | `phase/agent-orchestrated-dispatch/phase-18-change-review-anchor-and-gate-edge-cases` — Change-review anchoring, drift counting and gate error contracts have unhandled edge cases | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/agent-orchestrated-dispatch/phase-20-close-source-read-and-persist-defects` — Close the confirmed change-review source-read and persist-ladder defects | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/autonomous-roadmap-execution/phase-6-autonomous-roadmap-loop` — Autonomous roadmap loop (autopilot) | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/backlog-grooming/phase-3-merge-and-retire` — Merge duplicate tasks and retire outdated ones with provenance | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/bound-review-fan-out/phase-5-collapse-always-on-finders` — Collapse the always-on plan finders into one agent; record why code mode cannot follow | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/codex-agent-support/phase-1-codex-platform-prose-lane` — Codex platform, portable skills, and repository bootstrap | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/codex-agent-support/phase-2-codex-orchestration-spike` — Spike: Codex execution against the canonical orchestration architecture | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/core-api-ergonomics/phase-2-consolidate-phase-estimate-core-entry` — Consolidate phase create/update + estimate into a single core entry point | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/dispatch-dev-discipline/phase-2-reviewed-requires-clean-worktree` — Reviewed requires a clean worktree: commit what the review produced | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/fix-worktree-review-firing/phase-6-dispatch-and-triggers` — Dispatch + triggers for the one-worktree model | hard | - | 0 | 0 | 0 | 0 | 0 | 0 |
 
 #### effort: underrated (rated trivial/easy, burden >= P75)
 
-| Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
-|---|---|---|---|---|---|---|---|---|
-| `phase/retire-done-lines/phase-2-remove-emacs-done-line` — Remove the Emacs done-line commands and commit-buffer offer | easy | easy | 1 | 1 | 0 | 0 | 0 | 0 |
+| Project | Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
+|---|---|---|---|---|---|---|---|---|---|
+| rdm | `phase/retire-done-lines/phase-2-remove-emacs-done-line` — Remove the Emacs done-line commands and commit-buffer offer | easy | easy | 1 | 1 | 0 | 0 | 0 | 0 |
 
 #### effort: overrated (rated hard, zero burden)
 
-| Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
-|---|---|---|---|---|---|---|---|---|
-| `phase/code-as-linkable-target/phase-3-total-anchor-links` — Stored comments keep their degradation reason and intended path | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/code-as-linkable-target/phase-4-reverse-lookup-from-code` — Reverse lookup: what annotates this code location | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/consolidate-review-findings/phase-3-semantic-consolidator-agent` — Add the semantic consolidator agent to buildReviewPipeline | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/emacs-integration/phase-1-core-resolver-runner` — Pure core: context resolver, argv builder, async JSON runner | hard | moderate | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/emacs-integration/phase-7-review-display-resolution` — Review display: overlays, the requests queue, resolution, and the revision handoff | hard | moderate | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/emacs-workaround-removal/phase-4-search-list-tree` — Search, tree and list: multi-type search, structured hits with status, status filters and roadmap progress | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/line-range-review-anchors/phase-2-line-range-anchor` — Line-range anchors for document reviews | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/model-effort-profiles/phase-6-thread-effort-through-the-lane` — Thread the resolved effort to every lane agent | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
-| `phase/scbench-maintainability-benchmark/phase-8-clean-interrupt-teardown` — Stop a run cleanly on interrupt | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| Project | Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |
+|---|---|---|---|---|---|---|---|---|---|
+| rdm | `phase/code-as-linkable-target/phase-3-total-anchor-links` — Stored comments keep their degradation reason and intended path | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/code-as-linkable-target/phase-4-reverse-lookup-from-code` — Reverse lookup: what annotates this code location | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/consolidate-review-findings/phase-3-semantic-consolidator-agent` — Add the semantic consolidator agent to buildReviewPipeline | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/emacs-integration/phase-1-core-resolver-runner` — Pure core: context resolver, argv builder, async JSON runner | hard | moderate | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/emacs-integration/phase-7-review-display-resolution` — Review display: overlays, the requests queue, resolution, and the revision handoff | hard | moderate | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/emacs-workaround-removal/phase-4-search-list-tree` — Search, tree and list: multi-type search, structured hits with status, status filters and roadmap progress | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/line-range-review-anchors/phase-2-line-range-anchor` — Line-range anchors for document reviews | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/model-effort-profiles/phase-6-thread-effort-through-the-lane` — Thread the resolved effort to every lane agent | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |
+| rdm | `phase/scbench-maintainability-benchmark/phase-8-clean-interrupt-teardown` — Stop a run cleanly on interrupt | hard | hard | 0 | 0 | 0 | 0 | 0 | 0 |

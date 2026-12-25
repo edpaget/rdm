@@ -51,7 +51,9 @@ pub struct Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CorpusItem {
-    /// `phase/<roadmap>/<stem>` or `task/<slug>`.
+    /// The project the item belongs to.
+    pub project: String,
+    /// `phase/<roadmap>/<stem>` or `task/<slug>`, unique within the project.
     pub id: String,
     /// `phase` or `task`.
     pub kind: String,
@@ -78,7 +80,14 @@ pub struct CorpusItem {
     pub burden: u32,
 }
 
-/// Why a corpus record is invalid.
+/// An item named with its project, `<project> <id>`: two projects may hold
+/// the same id, so an id alone does not say which item is meant.
+#[must_use]
+pub fn item_label(project: &str, id: &str) -> String {
+    format!("{project} {id}")
+}
+
+/// Why a corpus record is invalid. An `item` is named as [`item_label`] does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CorpusError {
     /// A line is not a JSON corpus record.
@@ -92,15 +101,15 @@ pub enum CorpusError {
     EmptyBody(String),
     /// The era is not one of [`ERAS`].
     UnknownEra {
-        /// The item id.
-        id: String,
+        /// The item.
+        item: String,
         /// The era found.
         era: String,
     },
     /// The stored burden does not match the outcome's components.
     BurdenMismatch {
-        /// The item id.
-        id: String,
+        /// The item.
+        item: String,
         /// The stored value.
         stored: u32,
         /// The value the components give.
@@ -108,8 +117,8 @@ pub enum CorpusError {
     },
     /// The recorded difficulty is not one of [`DIFFICULTIES`].
     UnknownDifficulty {
-        /// The item id.
-        id: String,
+        /// The item.
+        item: String,
         /// The value found.
         difficulty: String,
     },
@@ -121,22 +130,22 @@ impl std::fmt::Display for CorpusError {
             Self::Malformed { line, message } => {
                 write!(f, "corpus line {line} is not a corpus record: {message}")
             }
-            Self::EmptyBody(id) => write!(f, "{id}: the pre-dispatch body is empty"),
-            Self::UnknownEra { id, era } => write!(
+            Self::EmptyBody(item) => write!(f, "{item}: the pre-dispatch body is empty"),
+            Self::UnknownEra { item, era } => write!(
                 f,
-                "{id}: unknown era {era:?} (expected one of {})",
+                "{item}: unknown era {era:?} (expected one of {})",
                 ERAS.join(", ")
             ),
             Self::BurdenMismatch {
-                id,
+                item,
                 stored,
                 computed,
             } => write!(
                 f,
-                "{id}: stored burden {stored} does not match its components ({computed})"
+                "{item}: stored burden {stored} does not match its components ({computed})"
             ),
-            Self::UnknownDifficulty { id, difficulty } => {
-                write!(f, "{id}: unknown recorded difficulty {difficulty:?}")
+            Self::UnknownDifficulty { item, difficulty } => {
+                write!(f, "{item}: unknown recorded difficulty {difficulty:?}")
             }
         }
     }
@@ -150,12 +159,13 @@ impl std::error::Error for CorpusError {}
 ///
 /// The first invariant the record breaks.
 pub fn validate_item(item: &CorpusItem) -> Result<(), CorpusError> {
+    let label = || item_label(&item.project, &item.id);
     if item.pre_dispatch_body.trim().is_empty() {
-        return Err(CorpusError::EmptyBody(item.id.clone()));
+        return Err(CorpusError::EmptyBody(label()));
     }
     if !ERAS.contains(&item.era.as_str()) {
         return Err(CorpusError::UnknownEra {
-            id: item.id.clone(),
+            item: label(),
             era: item.era.clone(),
         });
     }
@@ -163,14 +173,14 @@ pub fn validate_item(item: &CorpusItem) -> Result<(), CorpusError> {
         && !DIFFICULTIES.contains(&d.as_str())
     {
         return Err(CorpusError::UnknownDifficulty {
-            id: item.id.clone(),
+            item: label(),
             difficulty: d.clone(),
         });
     }
     let computed = burden(&item.outcome);
     if computed != item.burden {
         return Err(CorpusError::BurdenMismatch {
-            id: item.id.clone(),
+            item: label(),
             stored: item.burden,
             computed,
         });
@@ -240,8 +250,10 @@ pub fn split_of(id: &str) -> &'static str {
 pub(crate) mod tests {
     use super::*;
 
+    /// An item of project `p`.
     pub(crate) fn item(id: &str, era: &str, outcome: Outcome) -> CorpusItem {
         CorpusItem {
+            project: "p".to_owned(),
             id: id.to_owned(),
             kind: "phase".to_owned(),
             title: id.to_owned(),
@@ -278,7 +290,7 @@ pub(crate) mod tests {
         it.pre_dispatch_body = "  \n".to_owned();
         assert_eq!(
             validate_item(&it),
-            Err(CorpusError::EmptyBody("task/t".to_owned()))
+            Err(CorpusError::EmptyBody("p task/t".to_owned()))
         );
 
         let mut it = item("task/t", "bronze-age", Outcome::default());
@@ -293,7 +305,7 @@ pub(crate) mod tests {
         assert_eq!(
             validate_item(&it),
             Err(CorpusError::BurdenMismatch {
-                id: "task/t".to_owned(),
+                item: "p task/t".to_owned(),
                 stored: 3,
                 computed: 0
             })

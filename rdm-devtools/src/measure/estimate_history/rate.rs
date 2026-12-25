@@ -36,6 +36,8 @@ pub const STRIPPED_ENV: [&str; 2] = ["RDM_ROOT", "RDM_PROJECT"];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rating {
+    /// The corpus item's project.
+    pub project: String,
     /// The corpus item id.
     pub id: String,
     /// The sha256 of the prompt the rating answers.
@@ -123,12 +125,14 @@ pub struct RateOptions {
 }
 
 fn rate_one(opts: &RateOptions, record: &PromptRecord) -> Result<Rating, String> {
-    let ungraded = |error: String| Rating {
+    let rating = |difficulty: Option<String>, error: Option<String>| Rating {
+        project: record.project.clone(),
         id: record.id.clone(),
         prompt_sha256: record.prompt_sha256.clone(),
-        difficulty: None,
-        error: Some(error),
+        difficulty,
+        error,
     };
+    let ungraded = |error: String| rating(None, Some(error));
     // The prompt lives in one temp dir and the rater runs in another, empty
     // one, so its cwd holds nothing to read.
     let input = tempfile::tempdir().map_err(|e| format!("cannot create a temp dir: {e}"))?;
@@ -153,12 +157,7 @@ fn rate_one(opts: &RateOptions, record: &PromptRecord) -> Result<Rating, String>
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             Ok(match parse_rater_output(&stdout) {
-                Ok(d) => Rating {
-                    id: record.id.clone(),
-                    prompt_sha256: record.prompt_sha256.clone(),
-                    difficulty: Some(d),
-                    error: None,
-                },
+                Ok(d) => rating(Some(d), None),
                 Err(e) => ungraded(e),
             })
         }

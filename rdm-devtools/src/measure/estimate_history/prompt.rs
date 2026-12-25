@@ -105,6 +105,8 @@ impl EstimatorPrompt for NodeEstimatorPrompt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptRecord {
+    /// The corpus item's project.
+    pub project: String,
     /// The corpus item id.
     pub id: String,
     /// The full prompt.
@@ -153,6 +155,7 @@ pub fn build_prompts(
         .map(|item| {
             let prompt = estimator.build(&item.pre_dispatch_body)?;
             Ok(PromptRecord {
+                project: item.project.clone(),
                 id: item.id.clone(),
                 prompt_sha256: sha256(&prompt),
                 prompt,
@@ -199,6 +202,7 @@ mod tests {
             .collect();
         let all = build_prompts(&corpus, Split::All, &mut Echo, "lib").unwrap();
         assert_eq!(all.len(), 40);
+        assert_eq!(all[0].project, "p");
         assert_eq!(all[0].prompt, "rate: do the thing");
         assert_eq!(all[0].prompt_sha256, sha256("rate: do the thing"));
         let held = build_prompts(&corpus, Split::Heldout, &mut Echo, "lib").unwrap();

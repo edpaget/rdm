@@ -30,8 +30,9 @@
 //!     (--max-calls N | --dry-run | --report [--format markdown|json] [--bootstrap N])
 //!     [--max-consecutive-failures N] [--concurrency N] [--claude-bin PATH]
 //!     --rdm-bin PATH [--rdm-root DIR] [--work-dir DIR]
-//! rdm-measure mine-estimate-corpus [--root DIR] [--project P] [--with-tokens]
+//! rdm-measure mine-estimate-corpus [--root DIR] [--project P]... [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
+//!                                   [--tier-era-start TIME] [--effort-era-start TIME]
 //!                                   [--concurrency N] [--out PATH]
 //! rdm-measure estimate-eval prompts [--corpus PATH] [--split heldout|dev|all]
 //!                                   [--estimator-lib PATH] [--out PATH]
@@ -354,9 +355,10 @@ struct MineEstimateArgs {
     /// The plan repo (default: $RDM_ROOT).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     root: Option<String>,
-    /// The project to mine (default: $RDM_PROJECT, else `rdm`).
+    /// A project to mine; repeatable and comma-separated (default:
+    /// $RDM_PROJECT, else `rdm`).
     #[arg(long, value_name = "P", value_parser = flag_value)]
-    project: Option<String>,
+    project: Vec<String>,
     /// Join run records to Claude Code transcripts for token counts.
     #[arg(long)]
     with_tokens: bool,
@@ -367,6 +369,16 @@ struct MineEstimateArgs {
     /// (the checked-in one is tests/fixtures/estimate-history/exclusions.json).
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     exclusions: Option<String>,
+    /// When the `tier` era begins (RFC 3339; default: when rdm's own source
+    /// gained phase difficulty). Give it for a plan repo whose users got that
+    /// rdm later.
+    #[arg(long, value_name = "TIME")]
+    tier_era_start: Option<rdm_kernel::Timestamp>,
+    /// When the `effort` era begins (RFC 3339; default: when rdm's own source
+    /// resolved tiers to model and effort profiles). It must be after the
+    /// start of the `tier` era.
+    #[arg(long, value_name = "TIME")]
+    effort_era_start: Option<rdm_kernel::Timestamp>,
     /// How many item histories to read at once; it changes no result.
     #[arg(long, value_name = "N", value_parser = positive_int, default_value = "6")]
     concurrency: u64,
@@ -1286,11 +1298,16 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
             .map(PathBuf::from)
             .ok_or("no plan repo: pass --root or set RDM_ROOT")?,
     };
-    let project = a
-        .project
-        .clone()
-        .or_else(|| std::env::var("RDM_PROJECT").ok())
-        .unwrap_or_else(|| "rdm".to_owned());
+    let projects = if a.project.is_empty() {
+        vec![std::env::var("RDM_PROJECT").unwrap_or_else(|_| "rdm".to_owned())]
+    } else {
+        comma_split(&a.project)
+    };
+    if projects.is_empty() {
+        return Err("--project names no project".to_owned());
+    }
+    let eras = est_miner::EraBounds::new(a.tier_era_start, a.effort_era_start)
+        .map_err(|e| format!("--tier-era-start / --effort-era-start: {e}"))?;
     let mut exclusions = match &a.exclusions {
         Some(p) => est_miner::load_exclusions(std::path::Path::new(p))?,
         None => Vec::new(),
@@ -1312,8 +1329,9 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
     let result = est_miner::mine(
         &store,
         &est_miner::MineOptions {
-            project,
+            projects,
             exclusions,
+            eras,
             tokens: source
                 .as_ref()
                 .map(|s| s as &dyn rdm_transcript::transcript::TranscriptSource),

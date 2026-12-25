@@ -29,14 +29,15 @@ fn tail_table(out: &mut String, rows: &[TailEntry]) {
         return;
     }
     out.push_str(
-        "| Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |\n\
-         |---|---|---|---|---|---|---|---|---|\n",
+        "| Project | Item | Rating | Recorded | Burden | Plan CR | Code CR | Bounces | Parks | Escalations |\n\
+         |---|---|---|---|---|---|---|---|---|---|\n",
     );
     for t in rows {
         let o = &t.outcome;
         let _ = writeln!(
             out,
-            "| `{}` — {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | `{}` — {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            t.project,
             t.id,
             t.title.replace('|', "\\|"),
             t.rating,
