@@ -1,0 +1,54 @@
+# The shared layer
+
+Extensions do not depend on each other. What several of them have to agree on is therefore below all of them, in `rdm-core`. Two smaller libraries hold what the built-in extensions, and what the makers of web pages, have in common.
+
+The rule for what may be added is in [Layering](../../standards/layering.md#what-each-layer-holds).
+
+## What is shared
+
+"All" means nearly every built-in extension. "The adapters" are the CLI and the server.
+
+| Part of `rdm-core` | Who uses it | What they have to agree on |
+|---|---|---|
+| The names of kinds, layouts and relations, and which slugs are reserved | All, the adapters | One spelling. A link that one extension writes is read by another |
+| The names of items: how `task/fix-login` or `phase/auth/1` is read and written | Links, plans, reviews, roadmaps, tasks, gates, worktrees, guidance, search, web, the adapters | The same text names the same item for all of them |
+| What a review can be about | Reviews, plans, links, gates, guidance | Which target a text such as `change/<sha>` stands for |
+| Fields that several kinds have: priority, difficulty, tier, the reason of an override | Roadmaps, tasks, plans, models, gates | Which values there are, how each is written and how it is printed |
+| Documents as they are read and written with typed fields | The owners of the kinds | A document that one rdm wrote loads in another, and [keys that nobody declares](../plan-data/undeclared-keys.md) stay |
+| Projects, and creating a plan repo | `rdm init`, projects, and all that list projects | What a project is. `rdm init` creates one before any extension runs |
+| Configuration: the two files, their [keys](../plan-data/configuration.md#keys) and which value wins | The adapters, projects, gates, models, roadmaps, worktrees, citations, guidance, web | One set of keys, checked in one place. A command and the server come to the same value |
+| Where the plan repo and the user's configuration are | The adapters, models, projects | It has to be known before there is a host |
+| Which source repository is read | Links, the adapters | [The same choice](../review/source-repository.md#where-rdm-looks) wherever a change is reviewed. `rdm link check` is stricter, on purpose |
+| Changes of a status | Roadmaps, tasks, worktrees | What a [change of status](../plan-data/statuses.md) sets and clears, for a phase and for a task |
+| The history of a document over its revisions | Roadmaps, tasks | `rdm phase history` and `rdm task history` list the same commits in the same form |
+| New ids made from the time | Reviews, runs | One form, which sorts by time |
+| What a review comment or a link points to in code | Links, reviews | Backlinks and reviews describe a place and its state alike |
+| What is seen in a worktree: which commit, and whether it is clean | Worktrees, gates | One extension looks, and the other decides by it |
+| JSON that several commands print, such as the plans of an item | Plans, roadmaps, tasks, links, reviews | A script reads one form |
+| The numbers of the lines of a body | Reviews, the CLI | A line that is quoted by its number is the same line for a review |
+| Errors | All, the adapters | What went wrong has the same message and the same class for each of them |
+
+`rdm-core` declares no kind of document and has no operation.
+
+## The extension toolkit
+
+`rdm-extkit` is a library for the built-in extensions. It holds:
+
+- how input is turned into values, and how an error or a warning gets the name of its extension;
+- the parts of schemas that many operations repeat;
+- how an extension reads items that it does not own: by calling the operations of their owner, so that a missing owner is noticed;
+- the steps before a change of status: looking at the worktree and asking the gate;
+- when an item was last changed, as the lists show it;
+- globs over the files of a source repository.
+
+What it does by calling operations, a program can do too.
+
+## The HTML library
+
+`rdm-html` turns markdown and `rdm:` links into HTML, and has the page frame, the stylesheet and the form of HAL answers. The pages of `rdm-ext-web` and those that `rdm-server` makes itself therefore look alike. It takes the address of a document's page from the host, and knows no kind.
+
+## What is not shared
+
+- **What one feature decides or refuses** is in the extension of that feature, with its own error codes.
+- **A program that is an extension** links none of these libraries. It has the messages of the protocol, and what it has to agree on with others is in [the specs of plan data](../plan-data/README.md).
+- **Configuration has no part for extensions.** `rdm.toml` has fixed keys, and an extension cannot declare one.

@@ -14,7 +14,7 @@ Every read, write and delete of a plan document goes through the `Store` trait. 
 - **`Store` is the only seam for plan data.** The plan-repo port, `PlanRepo`, covers the session's changeset, merges and remotes. It is not generic over `Store`: a store that has one offers it through `VersionedStore::plan_repo`.
 - **The kernel holds the traits and the machinery:** `Store`, `VersionedStore`, `PlanRepo`, `MemoryStore`, the staging overlay, the session journal and the file locks.
 - **Each backend is a crate of its own** that implements the kernel's traits and returns `rdm_kernel::Result`. `rdm-store-fs` provides `FsStore`, which writes atomically through a temporary file and a rename. `rdm-store-git` provides `GitStore`, which wraps `FsStore`, adds git commits and implements `PlanRepo`. A new backend, such as S3 or SQLite, is a new crate.
-- **Writes are staged.** `Store::write()` and `Store::delete()` stage a change, and `Store::commit()` flushes all of them atomically. A read sees what is staged. So a batch of changes never reaches the disk in part.
+- **Writes are staged.** `Store::write()` and `Store::delete()` stage a change, and `Store::commit()` flushes all of them atomically. A read sees what is staged. So a batch of changes never reaches the disk in part. [Staging](../specs/architecture/storage.md#staging) says what a caller sees.
 - **`MemoryStore` is a complete store,** staging included, and not a mock. Core's tests use it directly.
 
 #### Machinery is not data

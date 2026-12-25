@@ -19,7 +19,7 @@ Each domain rule lives in one place: the extension crate (`rdm-ext-*`) that owns
 | Extension, `rdm-ext-*` | One feature whole: its rules, operations, refusals, JSON and rendering, and the declaration, typed model and parsing of each kind it owns |
 | Adapter, `rdm-cli` and `rdm-server` | Wiring a store to an extension host, dispatching operations and formatting output ([`PRINCIPLE-2`](adapters.md#principle-2--interaction-layers-are-thin-adapters)) |
 
-[What the shared crates hold, and why](../extension-architecture.md#what-the-shared-crates-hold-and-why) lists core's modules, each with the reason it is shared.
+[What is shared](../specs/architecture/shared-layer.md#what-is-shared) says who uses each part of `rdm-core`, and what they have to agree on.
 
 - **A feature's crate is its one source of truth.** Its command and its host operations both call it.
 - **The host assembles the kind registry.** It starts from `rdm_core::vocabulary::base_registry()` and adds the kinds each extension declares (`rdm_host::Extension::kinds`). An adapter reads the registry of its host.
@@ -27,42 +27,26 @@ Each domain rule lives in one place: the extension crate (`rdm-ext-*`) that owns
 
 #### What each crate may depend on
 
-A crate depends only on crates its arrows point to:
+A crate depends only on the crates that its row names:
 
-```mermaid
-flowchart TD
-    cli[rdm-cli] --> server[rdm-server]
-    cli --> ext["rdm-ext-*"]
-    cli --> core[rdm-core]
-    cli --> host[rdm-host]
-    cli --> storegit[rdm-store-git]
-    cli --> storefs[rdm-store-fs]
-    cli --> git[rdm-git]
-    server --> core
-    server --> host
-    server --> html[rdm-html]
-    server --> storegit
-    server --> storefs
-    server --> git
-    ext --> extkit[rdm-extkit]
-    ext --> core
-    ext --> host
-    ext -. "rdm-ext-web only" .-> html
-    ext -. "rdm-ext-worktrees only" .-> git
-    ext -. "rdm-ext-runs only" .-> transcript[rdm-transcript]
-    extkit --> core
-    extkit --> host
-    html --> host
-    storegit --> storefs
-    storegit --> git
-    core --> kernel[rdm-kernel]
-    host --> kernel
-    storefs --> kernel
-    git --> kernel
-```
+| Crate | May depend on |
+|---|---|
+| `rdm-cli` | `rdm-server`, `rdm-ext-*`, `rdm-core`, `rdm-host`, `rdm-store-git`, `rdm-store-fs`, `rdm-git`, `rdm-kernel` |
+| `rdm-server` | `rdm-core`, `rdm-host`, `rdm-html`, `rdm-store-git`, `rdm-store-fs`, `rdm-git`, `rdm-kernel` |
+| `rdm-ext-*`, every extension | `rdm-extkit`, `rdm-core`, `rdm-host`, `rdm-kernel` |
+| `rdm-ext-web`, and no other extension | also `rdm-html` |
+| `rdm-ext-worktrees`, and no other extension | also `rdm-git` |
+| `rdm-ext-runs`, and no other extension | also `rdm-transcript` |
+| `rdm-extkit` | `rdm-core`, `rdm-host`, `rdm-kernel` |
+| `rdm-html` | `rdm-host`, `rdm-kernel` |
+| `rdm-store-git` | `rdm-store-fs`, `rdm-git`, `rdm-kernel` |
+| `rdm-core`, `rdm-host`, `rdm-store-fs`, `rdm-git` | `rdm-kernel` |
+| `rdm-kernel`, `rdm-transcript` | no rdm crate |
 
-- **Any crate drawn above `rdm-kernel` may depend on it directly,** and does so to name a kernel item. Only the crates that depend on nothing else show the arrow. `rdm-kernel` and `rdm-transcript` depend on no rdm crate.
-- **The graph covers `[dependencies]`.** Tests may depend on more, and so may `rdm-devtools`, which is not shipped.
+[Components](../specs/architecture/components.md#dependencies) draws the layers and says what each crate depends on now.
+
+- **A crate that names a kernel item depends on `rdm-kernel` itself.**
+- **The table covers `[dependencies]`.** Tests may depend on more, and so may `rdm-devtools`, which is not shipped.
 - **An extension never depends on another extension.** It reaches one through the host's `call`.
 - **`rdm-server` depends on no extension.** It learns of them from its host.
 - **Core and the kernel know neither their consumers nor their storage backend.** Backends, `rdm-git` and `rdm-host` do not reach core, so they cannot see a domain type.

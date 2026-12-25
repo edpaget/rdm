@@ -5,9 +5,9 @@
 //! extension crates never depend on one another: the vocabulary and base
 //! registry, the field types and reference grammar kinds share, the shared
 //! error enum, the plan repo's configuration and scope, and the few
-//! operations more than one owner calls. It declares no kind. Every module
-//! and the reason it is shared are listed in `docs/extension-architecture.md`
-//! § "What the shared crates hold, and why".
+//! operations more than one owner calls. It declares no kind.
+//! `docs/specs/architecture/shared-layer.md#what-is-shared` says who uses each
+//! part and what they have to agree on.
 //!
 //! It re-exports nothing from `rdm-kernel`: a crate that names a kernel item
 //! depends on `rdm-kernel` and imports it from `rdm_kernel`.
