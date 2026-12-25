@@ -1,6 +1,6 @@
 # Reproductions
 
-A defect of a change is confirmed by running its reproduction, and that runs the code under review with the rights of the user. So nothing is run until the caller says that the change comes from the project's own writers. rdm cannot tell who wrote it.
+A defect of a change is confirmed by running its reproduction, with the rights of the user. Nothing is run until [the caller says](../../decisions/reproductions-are-asked-for.md) that the change comes from the project's own writers.
 
 ## Who allows it
 
@@ -8,7 +8,7 @@ The caller states that every commit under review was written by someone who can 
 
 | Caller | Says so with | Reproductions run |
 |---|---|---|
-| The skill `rdm-dispatch-phase`, and through it `rdm-do` and `rdm-autopilot` | `worktreeId` | Always. It reviews what its own agent wrote |
+| The skill `rdm-dispatch-phase`, and through it `rdm-do` and `rdm-autopilot` | `worktreeId` | Always |
 | The skill `rdm-review` | `--run-reproductions`, or a yes to its question | Only then |
 | A direct call of `rdm-wf-review-refute-fix` for a phase or task | `worktreeId` | Only then |
 | The same without a phase or task | Nothing. `worktreeId` is refused | Never |

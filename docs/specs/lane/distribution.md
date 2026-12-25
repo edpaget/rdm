@@ -19,7 +19,7 @@ Withheld rdm-document (pi cannot run it yet)
 
 | Host | With `--skills` | In a project | With `--user` |
 |---|---|---|---|
-| `claude` | 11 skills, five [workflow scripts](engines.md), six [agent definitions](agent-definitions.md), and further ones for models without a short name | `.claude/` | `~/.claude/` |
+| `claude` | 11 skills, five [workflow scripts](engines.md), six [agent definitions](agent-definitions.md), and further ones for models without a short name | `.claude/` | `~/.claude/`, the skills alone |
 | `codex` | Four skills, and [a runtime](codex-runtime.md) for reviews and estimates | `.agents/` | `~/.agents/` |
 | `pi` | Eight skills, and [an extension](pi.md) with three of the workflow scripts | `.pi/` | `~/.pi/agent/` |
 
@@ -35,9 +35,9 @@ Without `--skills`, a host gets one file of instructions, such as `CLAUDE.md` or
 
 ## Names
 
-Each workflow script begins with `rdm-wf-`, and no skill does. Claude Code lists both in one place, so a skill and a script need different names.
+Each workflow script begins with `rdm-wf-`, and [no skill does](../../decisions/engine-names-keep-their-prefix.md).
 
-In [the plugin](#the-plugin) the skills lose `rdm-`, since Claude Code puts the name of the plugin in front. The scripts and the agents keep their names:
+In [the plugin](#the-plugin) Claude Code puts `rdm:` in front of each name. The skills [lose their `rdm-`](../../decisions/plugin-skills-drop-the-prefix.md), and the scripts and the agents keep theirs:
 
 | Installed with `--skills` | In the plugin |
 |---|---|
@@ -57,11 +57,11 @@ A skill that pi does not get is [never removed](pi.md#skills), and only named.
 
 `claude plugin marketplace add edpaget/rdm` and `claude plugin install rdm@rdm` install rdm as a plugin of Claude Code. It has the 11 skills, the five scripts and the five definitions for efforts. `rdm agent-config claude --plugin --out <dir>` writes the same tree.
 
-A plugin is the same for everyone, so some things are left to those who use it:
+Some things are left to those who use the plugin:
 
-- **The binary.** A skill that starts a script takes what follows `--rdm-bin`, else `RDM_BIN`, else the `rdm` in `PATH`. If there is none, it stops and says how to set one.
+- **The binary.** A skill that starts a script [looks for it](engines.md#the-binary-and-the-project). If there is none, it stops and says how to set one.
 - **The project** is found [as for any command](../plan-data/configuration.md). `RDM_ROOT` and `RDM_PROJECT` have no effect on the tree that is written. `--project` does.
-- **Models without a short name** need definitions that follow the settings of the plan repo. `rdm agent-config claude --agents --out <dir>` writes [these alone](agent-definitions.md#other-models).
+- **Models without a short name** need definitions that [the plugin does not have](../../decisions/the-plugin-ships-static-agents.md). `rdm agent-config claude --agents --out <dir>` writes [these alone](agent-definitions.md#other-models).
 
 ## Refusals
 

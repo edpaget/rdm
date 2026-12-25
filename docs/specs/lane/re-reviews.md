@@ -37,7 +37,7 @@ Each finding that held an earlier review of the item back goes to a refuter agai
 | The refuter finds | What follows |
 |---|---|
 | It no longer fails | Its new comment is stored closed, as fixed |
-| It fails as it did in one of the records | [`escalated`](outcomes.md#what-follows), since the fix had no effect |
+| It fails as it did in one of the records | [`escalated`](outcomes.md#what-follows) |
 | It fails in another way | `rework`, like a new finding |
 | A comment on it was closed `wont-fix` and is in `settled`, and its reason still holds | It is an observation |
 

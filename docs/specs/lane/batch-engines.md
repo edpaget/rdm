@@ -79,7 +79,7 @@ Each agent answers with these:
 | `proposals` | yes | list of objects | What to do. The list may be empty |
 | `proposals[].command` | yes | string, not empty | The command for it |
 | `proposals[].rationale` | yes | string, not empty | The reason |
-| `openQuestions` | yes | list of strings | What a person has to look at first |
+| `openQuestions` | yes | list of strings | What a person has to look at first. The list may be empty, but no entry in it is |
 
 ### What `rdm-wf-backlog` returns
 

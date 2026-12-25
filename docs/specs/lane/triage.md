@@ -4,7 +4,7 @@ When a review of a change is stored, the driver of [a dispatch](dispatch.md) goe
 
 ## Which comments
 
-The driver takes the review that was just made, whatever its verdict, and every other submitted one that asks for changes to this item: to its document, to its plans, or to commits that implement one of them. It goes through the comments that are open. `rdm review requests` is not the place to look, since it lists the reviews of the whole project.
+The driver takes the review that was just made, whatever its verdict, and every other submitted one that asks for changes to this item: to its document, to its plans, or to commits that implement one of them. It goes through the comments that are open. It [does not use `rdm review requests`](../../decisions/triage-reads-the-items-own-reviews.md).
 
 First a review by agents has to be stored, with [the commands that the script returned](recorded-reviews.md#running-the-commands). If they fail, the item is parked. A place that rdm refuses [is no failure](recorded-reviews.md#anchors-that-do-not-hold).
 
@@ -54,7 +54,7 @@ When no comment is open, the review is closed with `--state addressed`, `rdm lin
 
 ## A review that finishes late
 
-After two [fix rounds](outcomes.md#late-reviews) the text of the review has a line that begins with `Late review:`. Each commit would now need yet another review, so little is still changed:
+After two [fix rounds](outcomes.md#late-reviews) the text of the review has a line that begins with `Late review:`. From then on [little is still changed](../../decisions/late-rounds-hold-back-less.md):
 
 - A `confirmed` comment is fixed as before. It is serious, or it would not hold the work back.
 - A `let-through` one becomes a task. It is closed with a reply that names the task and says that the finding was confirmed.

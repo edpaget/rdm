@@ -64,7 +64,7 @@ A nested field with `yes` is required where its object is given.
 
 | Field | Review | Required | Type | Meaning |
 |---|---|---|---|---|
-| `findings` | `code` | `correctness`, `tests`, `architecture`, `api-docs`, `changelog`, `security`, `follow-up` | list of objects | The findings. Empty when there are none |
+| `findings` | `code` | `correctness`, `tests`, `architecture`, `api-docs`, `changelog`, `security`, `follow-up` | list of objects | The findings. Empty when there are none. A list nested once more, as `{ findings: [...] }`, is accepted and flattened |
 | `findings` | `plan` | `scope`, `specification`, `intent-alignment`, `code-change`, `confirmation`, `architectural-fit` | list of objects | The same |
 | `could_not_start` | all | no | string, not empty | The error that kept the reviewer from reading what it was to review. Then [it did not run](review-pipeline.md#when-an-agent-fails), whatever else it says |
 | `ac` | `code` | `ac` | list of objects | The [criteria](criteria.md), from `ac` alone |

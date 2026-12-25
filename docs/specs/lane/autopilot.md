@@ -15,13 +15,13 @@ flowchart TD
 
 ## The loop
 
-`/rdm-autopilot <roadmap>` starts it. The roadmap has to be named: which one to work on is for a person to decide.
+`/rdm-autopilot <roadmap>` starts it. The roadmap has to be named, and the run [works on no other](../../decisions/a-run-drives-one-roadmap.md).
 
 1. It records the run, so that [its cost](roadmap-costs.md) can be worked out later.
 2. It has the phases without a rating [rated](batch-engines.md#estimating-a-roadmap). If that fails, it warns and goes on. The phase is then worked on with the default tier.
 3. It asks `rdm next` for a phase and [dispatches](dispatch.md) it, until something [stops it](#when-it-stops).
 
-A phase is dispatched with the `Skill` tool in the same session. An agent started with the `Agent` tool of Claude Code has no `Workflow` tool, and could not start the reviews.
+A phase is dispatched with the `Skill` tool in the same session, and [not handed to an agent](../../decisions/the-driver-runs-in-the-main-session.md).
 
 `rdm next` gives the first phase, by number, that is `not-started` or `in-progress`. It passes over the others, and with them a phase that an earlier run left `blocked`. Neither rdm nor the summary says that one was passed over.
 
@@ -61,7 +61,7 @@ The run goes on for hours, and a request for a permission would hold it up. So i
 
 A phase is dispatched once. What has to be reworked is reworked inside the dispatch.
 
-A parked phase stops the run because the phases of a roadmap share a branch. The next one would be built on work that is known to be in doubt.
+A parked phase [ends the run](../../decisions/a-parked-phase-ends-the-run.md).
 
 ## After an interruption
 

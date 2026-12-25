@@ -32,7 +32,7 @@ The first line that applies decides.
 **For a change:**
 
 1. A reviewer did not run, or there is no table of criteria with at least one row, or it has a criterion twice: `escalated`. A [follow-up](re-reviews.md#the-follow-up) needs no table.
-2. A finding of an earlier review is confirmed, and still fails as it did: `escalated`. The fix had no effect, and another round would not have one either.
+2. A finding of an earlier review is confirmed, and [still fails as it did](../../decisions/rework-is-bounded-by-progress.md): `escalated`.
 3. There were four or more fix rounds, and a finding is confirmed: `escalated`. A person chooses between a new plan and another round.
 4. A finding is confirmed: `rework`.
 5. A claim that would have held the work back is `could-not-run`: `escalated`.

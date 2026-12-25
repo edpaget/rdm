@@ -75,7 +75,7 @@ On [pi](pi.md), waiting ends the reply, and the run record with it. When the per
 | Rework implementer, an agent | Fixes what the verification or the review found |
 | The driver itself | Starts both reviews, verifies, decides on comments, writes every status |
 
-Each of the four agents runs on [the profile](model-profiles.md#steps) of its step. The driver does none of their work: a planner that reviews its own plan checks nothing. And it leaves none of its own to an agent, since an agent [cannot start a workflow](autopilot.md#the-loop).
+Each of the four agents runs on [the profile](model-profiles.md#steps) of its step. The driver does none of their work: a planner that reviews its own plan checks nothing. And it [leaves none of its own to an agent](../../decisions/the-driver-runs-in-the-main-session.md).
 
 ## What each agent is told
 

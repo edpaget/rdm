@@ -2,7 +2,7 @@
 
 Claude Code starts an agent from a definition, a file in `.claude/agents/` with a name, a model and an effort. rdm writes the definitions through which a planner or an implementer gets the [profile](model-profiles.md) that was resolved for it. `rdm model resolve --format json` names the one to use as `agent`.
 
-They are needed because the call that starts an agent in Claude Code takes no effort, and as model one of `opus`, `sonnet`, `haiku` and `fable` alone. A definition can name another model, and an effort. The workflow scripts that rdm installs pass both themselves and use no definition, and nothing on the other hosts uses one.
+The call that starts an agent in Claude Code can name one of the models `opus`, `sonnet`, `haiku` and `fable`. Another model comes from a definition, and so does [the effort](../../decisions/effort-comes-from-agent-definitions.md). The workflow scripts that rdm installs pass both themselves and use no definition, and nothing on the other hosts uses one.
 
 ## Efforts
 

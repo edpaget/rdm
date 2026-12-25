@@ -15,7 +15,7 @@ Both begin without the conversation that started them. Their rdm commands belong
 
 ## Agents of a workflow
 
-A script runs as in Claude Code. If it gives an agent an option that the extension does not know, the call fails, so that a script does not do something else in pi without anyone noticing.
+A script runs as in Claude Code. If it gives an agent an option that the extension does not know, [the call fails](#when-a-call-fails).
 
 An answer that does not have the right form, or none at all, is asked for again. After three attempts the agent has failed.
 
@@ -33,11 +33,11 @@ A model of the provider `acp` is another coding agent, such as Claude Code. It r
 
 ## Time limits
 
-**An agent of a workflow may run for 8 hours.** That ends one that hangs, and is no budget for the work. The time counts from the start of its process to its accepted answer, and not while it waits for its turn.
+**An agent of a workflow may run for 8 hours.** The time counts from the start of its process to its accepted answer, and not while it waits for its turn.
 
 `RDM_PI_WORKFLOW_AGENT_TIMEOUT_MINUTES` sets another limit, in the environment in which pi starts: a number of minutes up to 35791, or `0` for none.
 
-**A role has no limit**, because implementing a phase can take hours. The variable does not apply to it. A call can set one with `timeout_minutes`, and does when the user asks for it.
+**A role [has no limit](../../decisions/roles-have-no-time-limit.md).** The variable does not apply to it. A call can set one with `timeout_minutes`, and does when the user asks for it.
 
 With Claude behind pi, [Claude Code's own limits](pi.md#settings-for-claude-behind-pi) come on top.
 
@@ -65,7 +65,7 @@ The result of a workflow is in a file in either case.
 
 ## When a call fails
 
-**The whole call of `Workflow` fails**, whatever its agents found, when
+**The [whole call](../../decisions/a-wrong-setting-fails-the-call.md) of `Workflow` fails**, whatever its agents found, when
 
 | Message | Cause |
 |---|---|

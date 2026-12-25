@@ -84,7 +84,7 @@ For users unable to use the plugin marketplace:
 rdm agent-config claude --skills --out <dir>
 ```
 
-Not the recommended path — see `docs/guides/changing-the-lane.md`.
+Not the recommended path.
 
 ## Dogfooding
 
