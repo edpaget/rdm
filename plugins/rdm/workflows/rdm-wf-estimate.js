@@ -116,8 +116,9 @@ const ESTIMATE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // which may be far costlier than rating difficulty needs. The caller resolves
 // them, because only it knows which host it is.
 //
-// Implements docs/specs/lane/batch-engines.md#estimating-a-roadmap: a run is refused here,
-// before any agent, unless both are present and the effort is a known one.
+// Implements https://github.com/edpaget/rdm/blob/main/docs/specs/lane/batch-engines.md#refusals:
+// a run is refused here, before any agent, unless both are present and the
+// effort is a known one.
 function parseRaterProfile(a, rdmBin) {
   const model = typeof a.model === 'string' ? a.model.trim() : '';
   const effort = typeof a.effort === 'string' ? a.effort.trim() : '';

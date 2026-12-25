@@ -99,7 +99,7 @@ Two presets are built in. Both are for `claude` and set no effort:
 | `fable` | `plan`, `implement`, `review-find`, `review-verify`, `review-consolidate`, and so `plan-revise` and `implement-rework` |
 | `fable-build` | `plan` and `implement`, and so `plan-revise` and `implement-rework` |
 
-Neither changes `estimate`, so a costlier model for the work does not raise the cost of rating it.
+Neither changes `estimate`.
 
 A preset of the same name in the settings replaces the built-in one as a whole.
 

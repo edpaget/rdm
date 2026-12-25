@@ -159,7 +159,7 @@ These end the script with an error, besides [those that all scripts have](engine
 |---|---|
 | `estimate: a roadmap slug is required …` | `rdm-wf-estimate` without `roadmap` |
 | `estimate: --phase must be a positive integer phase number` | `phase` is no number, or less than 1 |
-| `estimate: the rater needs <arguments> …` | `model`, `effort` or both are missing. The text has the command that prints them |
+| `estimate: the rater needs <arguments> …` | `model`, `effort` or both are missing, blank or not text. The message has the command that prints them |
 | `estimate: effort must be one of low, medium, high, xhigh, max (got "<text>") …` | `effort` is none of these |
 | `backlog: --older-than must be a non-negative integer (got "<text>")` | `olderThan` is no number of days |
 

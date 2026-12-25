@@ -25,7 +25,7 @@
   "cli-full/rdm-roadmap/SKILL.md": "3506f21d1bd14671cce52c907ee57e1ca9f1be00aeec1b0a24985cac34ae44e1",
   "workflows/rdm-wf-backlog.js": "1469f1cfe8bdeb59195f759e9ca6a7ec070c253f7849df568e118abd8b144bfc",
   "workflows/rdm-wf-document.js": "5a20860d7521fdd8f2a69c06cdef7685090ca728decebd8e775a44ca1fe8d0a0",
-  "workflows/rdm-wf-estimate.js": "16dff9ae1c22701f559e270109df4a6a6c0b338ef7be8e04070e94e4ebcd9f62",
+  "workflows/rdm-wf-estimate.js": "3fb85ab7723551e6de4ca676aff07582c76ce60cc6afb8c9f9daf6340cf97b9f",
   "workflows/rdm-wf-plan-review.js": "18aa02935aec8f346ca53d703db9b7ea1c83854135510be3f10ca6a846fc0131",
   "workflows/rdm-wf-review-refute-fix.js": "70c83be132da1c01394fffe0e3e6ca34c014a621cb45cd0e4c95787b587d8632"
 }

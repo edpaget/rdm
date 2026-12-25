@@ -71,7 +71,7 @@ export function createJudgmentAgent(ctx, models, spec) {
     const label = opts.label ?? '';
     const role = opts.agentType ?? (label.startsWith('find:') ? 'finder' : label.startsWith('refute:') ? 'refuter' : label.startsWith('consolidate:') ? 'consolidator' : undefined);
     if (!['finder','refuter','consolidator','estimator'].includes(role)) throw new Error('Unsupported judgment role');
-    // Implements docs/specs/lane/codex-runtime.md#models: the dispatch step whose profile each role runs on.
+    // Implements https://github.com/edpaget/rdm/blob/main/docs/specs/lane/codex-runtime.md#models: the dispatch step whose profile each role runs on.
     const step = role === 'finder' ? 'review-find' : role === 'refuter' ? 'review-verify' : role === 'consolidator' ? 'review-consolidate' : 'estimate';
     const binding = models[step];
     if (!binding) throw new Error(`Missing model configuration for ${step}`);
