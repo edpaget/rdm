@@ -618,6 +618,23 @@ pub mod view {
         Ok(phase_hint(view, &phase))
     }
 
+    /// A parked phase that `phase.next` passed over, as far as its view reads
+    /// it: a reason can have many lines, so it is left to `review blocked`.
+    #[derive(Deserialize)]
+    struct Parked {
+        number: u32,
+        stem: String,
+    }
+
+    /// The parked phases as one line, `1 one, 3 three`.
+    fn parked_line(parked: &[Parked]) -> String {
+        let named: Vec<String> = parked
+            .iter()
+            .map(|phase| format!("{} {}", phase.number, phase.stem))
+            .collect();
+        named.join(", ")
+    }
+
     /// What `phase.next` returns, by its `result`.
     #[derive(Deserialize)]
     #[serde(tag = "result", rename_all = "kebab-case")]
@@ -630,15 +647,21 @@ pub mod view {
             difficulty: Option<String>,
             #[serde(default)]
             model: Option<String>,
+            #[serde(default)]
+            parked: Vec<Parked>,
         },
         BlockedOnDependencies {
             unmet: Vec<String>,
         },
-        Nothing,
+        Nothing {
+            #[serde(default)]
+            parked: Vec<Parked>,
+        },
     }
 
     /// `phase.next`: the phase to work on next, with its estimate when it
-    /// has one; else what blocks the roadmap, or that nothing is left.
+    /// has one; else what blocks the roadmap, or that nothing is left. The
+    /// parked phases it passed over are named after either.
     ///
     /// # Errors
     ///
@@ -651,6 +674,7 @@ pub mod view {
                 status,
                 difficulty,
                 model,
+                parked,
             } => {
                 let mut fields = vec![("Phase", format!("{number} {stem}")), ("Status", status)];
                 if let Some(difficulty) = difficulty {
@@ -659,12 +683,22 @@ pub mod view {
                 if let Some(model) = model {
                     fields.push(("Model", model));
                 }
+                if !parked.is_empty() {
+                    fields.push(("Parked before it", parked_line(&parked)));
+                }
                 View::new().fields(fields)
             }
             Next::BlockedOnDependencies { unmet } => {
                 View::new().paragraph(format!("Blocked on dependencies: {}", unmet.join(", ")))
             }
-            Next::Nothing => View::new().paragraph("Nothing actionable."),
+            Next::Nothing { parked } => {
+                let view = View::new().paragraph("Nothing actionable.");
+                if parked.is_empty() {
+                    view
+                } else {
+                    view.fields([("Parked", parked_line(&parked))])
+                }
+            }
         })
     }
 
@@ -1208,6 +1242,26 @@ pub mod view {
                     .unwrap()
                     .text(&NoSpell),
                 "Nothing actionable.\n"
+            );
+            let parked = json!([
+                { "number": 1, "stem": "one", "blocked_reason": "[code] two\nlines" },
+                { "number": 3, "stem": "three" }
+            ]);
+            let after_parked = next(&json!({
+                "result": "phase", "roadmap": "r", "number": 4, "stem": "four",
+                "status": "not-started", "model": "large", "parked": parked
+            }))
+            .unwrap();
+            assert_eq!(
+                after_parked.text(&NoSpell),
+                "Phase: 4 four\nStatus: not-started\nModel: large\n\
+                 Parked before it: 1 one, 3 three\n"
+            );
+            assert_eq!(
+                next(&json!({ "result": "nothing", "parked": parked }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Nothing actionable.\n\nParked: 1 one, 3 three\n"
             );
             assert!(next(&json!({ "result": "bogus" })).is_err());
         }

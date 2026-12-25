@@ -4,6 +4,10 @@
 //! should be worked on next *within one roadmap*. An autonomous roadmap loop
 //! drives off this contract instead of eyeballing `phase list`.
 //!
+//! A phase parked as `blocked` is never the answer, but the answer names the
+//! parked phases that stand before it, so a caller can decide whether to start
+//! work after them.
+//!
 //! Scope is one roadmap at a time: callers name the roadmap. Choosing *which*
 //! roadmap to advance stays a human decision — there is no project-wide scan or
 //! cross-roadmap traversal here.
@@ -15,6 +19,18 @@ use crate::model::PhaseStatus;
 use crate::ops::roadmap::{RoadmapStatus, computed_status};
 use rdm_core::model::{Difficulty, ModelTier};
 use rdm_kernel::store::Store;
+
+/// A `blocked` phase that the selection passed over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ParkedPhase {
+    /// Phase number (1-based ordering).
+    pub number: u32,
+    /// Phase file stem.
+    pub stem: String,
+    /// Why the phase was parked, if recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+}
 
 /// A phase selected as the next actionable item in a roadmap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -33,6 +49,10 @@ pub struct NextPhase {
     /// Model tier that should run the phase, if assigned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelTier>,
+    /// The `blocked` phases that stand before this one, in number order. One
+    /// that stands after it is not listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<ParkedPhase>,
 }
 
 /// The result of resolving the next actionable phase in a roadmap.
@@ -42,6 +62,9 @@ pub struct NextPhase {
 /// - [`NextActionable::BlockedOnDependencies`] →
 ///   `{"result":"blocked-on-dependencies","unmet":[...]}`
 /// - [`NextActionable::Nothing`] → `{"result":"nothing"}`
+///
+/// The first and the last also carry `parked`, the [`ParkedPhase`]s passed
+/// over, when there are any.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", rename_all = "kebab-case")]
 pub enum NextActionable {
@@ -56,7 +79,11 @@ pub enum NextActionable {
     },
     /// Dependencies (if any) are met, but no phase is actionable — every phase
     /// is terminal or otherwise non-actionable.
-    Nothing,
+    Nothing {
+        /// Every `blocked` phase of the roadmap, in number order.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        parked: Vec<ParkedPhase>,
+    },
 }
 
 /// Resolves the next actionable phase in a single roadmap.
@@ -74,6 +101,10 @@ pub enum NextActionable {
 /// the lower number). Phases in `needs-review`, `reviewed`, `done`, `blocked`,
 /// or `wont-fix` are skipped. If none qualify, returns
 /// [`NextActionable::Nothing`].
+///
+/// Either answer names the `blocked` phases the scan passed in its `parked`.
+/// Only the status decides: a resumed phase keeps its `blocked_reason` but is
+/// not parked.
 ///
 /// # Errors
 ///
@@ -98,7 +129,10 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
         }
     }
 
-    // Lowest-numbered actionable phase.
+    // Lowest-numbered actionable phase. docs/autonomous-loop.md#the-loop-driver:
+    // a parked phase is stepped over, but named, so that the caller decides
+    // whether later work may start.
+    let mut parked = Vec::new();
     let phases = crate::io::list_phases(store, project, roadmap)?;
     for (stem, phase_doc) in phases {
         let status = phase_doc.frontmatter.status;
@@ -110,11 +144,19 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
                 status,
                 difficulty: phase_doc.frontmatter.difficulty,
                 model: phase_doc.frontmatter.model,
+                parked,
             }));
+        }
+        if status == PhaseStatus::Blocked {
+            parked.push(ParkedPhase {
+                number: phase_doc.frontmatter.phase,
+                stem,
+                blocked_reason: phase_doc.frontmatter.blocked_reason,
+            });
         }
     }
 
-    Ok(NextActionable::Nothing)
+    Ok(NextActionable::Nothing { parked })
 }
 
 /// Returns whether a dependency roadmap is complete (all phases terminal).

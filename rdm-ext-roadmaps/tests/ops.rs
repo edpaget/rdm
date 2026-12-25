@@ -4909,7 +4909,7 @@ fn update_roadmap_empty_body_allowed_with_flag() {
 
 // -- next_actionable tests --
 
-use rdm_ext_roadmaps::ops::next::{NextActionable, next_actionable};
+use rdm_ext_roadmaps::ops::next::{NextActionable, ParkedPhase, next_actionable};
 
 /// Creates `count` phases in a roadmap, returning nothing. Phases are numbered
 /// 1..=count with stems `phase-N-pN`.
@@ -4990,7 +4990,7 @@ fn next_actionable_all_terminal_returns_nothing() {
     set_status(&mut store, "two-way", "p1", PhaseStatus::Done);
     set_status(&mut store, "two-way", "p2", PhaseStatus::WontFix);
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
-    assert_eq!(result, NextActionable::Nothing);
+    assert_eq!(result, NextActionable::Nothing { parked: vec![] });
 }
 
 #[test]
@@ -5001,7 +5001,55 @@ fn next_actionable_skips_non_actionable_non_terminal() {
     set_status(&mut store, "two-way", "p2", PhaseStatus::Reviewed);
     set_status(&mut store, "two-way", "p3", PhaseStatus::Blocked);
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
-    assert_eq!(result, NextActionable::Nothing);
+    assert_eq!(
+        result,
+        NextActionable::Nothing {
+            parked: vec![ParkedPhase {
+                number: 3,
+                stem: "p3".to_string(),
+                blocked_reason: None,
+            }]
+        }
+    );
+}
+
+#[test]
+fn next_actionable_names_the_parked_phases_before_the_answer() {
+    let mut store = setup_with_roadmap();
+    make_phases(&mut store, "two-way", 4);
+    let mut parked = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "p1").unwrap();
+    parked.frontmatter.status = PhaseStatus::Blocked;
+    parked.frontmatter.blocked_reason = Some("[code] two tests fail".to_string());
+    rdm_ext_roadmaps::io::write_phase(&mut store, "fbm", "two-way", "p1", &parked).unwrap();
+    set_status(&mut store, "two-way", "p2", PhaseStatus::Reviewed);
+    set_status(&mut store, "two-way", "p4", PhaseStatus::Blocked);
+
+    match next_actionable(&store, "fbm", "two-way").unwrap() {
+        NextActionable::Phase(p) => {
+            assert_eq!(p.number, 3);
+            assert_eq!(
+                p.parked,
+                [ParkedPhase {
+                    number: 1,
+                    stem: "p1".to_string(),
+                    blocked_reason: Some("[code] two tests fail".to_string()),
+                }]
+            );
+        }
+        other => panic!("expected Phase 3, got {other:?}"),
+    }
+
+    // Resumed: the reason is still recorded, but the phase is not parked.
+    set_status(&mut store, "two-way", "p1", PhaseStatus::InProgress);
+    let resumed = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "p1").unwrap();
+    assert!(resumed.frontmatter.blocked_reason.is_some());
+    match next_actionable(&store, "fbm", "two-way").unwrap() {
+        NextActionable::Phase(p) => {
+            assert_eq!(p.number, 1);
+            assert_eq!(p.parked, []);
+        }
+        other => panic!("expected Phase 1, got {other:?}"),
+    }
 }
 
 #[test]

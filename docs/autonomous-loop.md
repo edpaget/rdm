@@ -321,6 +321,12 @@ The result discriminates on `result`:
 `done`, `blocked`, and `wont-fix`. So a reviewed phase is automatically stepped
 over, and a *parked* (`blocked`) phase is stepped over too by the next run.
 
+`rdm next` names the parked phases it stepped over. A `phase` answer carries
+`parked`, the blocked phases that stand before that phase, and a `nothing` answer
+carries it with every blocked phase of the roadmap. Each entry has `number`,
+`stem` and, when one was recorded, `blocked_reason`. The key is absent when no
+phase is parked. This loop does not act on it.
+
 ### Interpreting a dispatch outcome
 
 A phase is dispatched once. Rework happens inside the dispatch, so all the loop

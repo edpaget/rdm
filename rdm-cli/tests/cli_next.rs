@@ -183,6 +183,56 @@ fn next_complete_roadmap_nothing_actionable() {
 }
 
 #[test]
+fn next_names_the_parked_phases_it_passed_over() {
+    let dir = TempDir::new().unwrap();
+    init(&dir);
+    create_roadmap(&dir, "r");
+    create_phase(&dir, "r", "one");
+    create_phase(&dir, "r", "two");
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["phase", "update", "one", "--status", "blocked"])
+        .args(["--reason", "[code] two tests fail", "--no-edit"])
+        .args(["--roadmap", "r", "--project", "fbm"])
+        .assert()
+        .success();
+    let next = |format: &str| {
+        let assert = rdm()
+            .arg("--root")
+            .arg(dir.path())
+            .args(["next", "--roadmap", "r", "--project", "fbm"])
+            .args(["--format", format])
+            .assert()
+            .success();
+        String::from_utf8(assert.get_output().stdout.clone()).unwrap()
+    };
+    let json = || serde_json::from_str::<serde_json::Value>(&next("json")).unwrap();
+    let parked = serde_json::json!([
+        { "number": 1, "stem": "one", "blocked_reason": "[code] two tests fail" }
+    ]);
+
+    assert_eq!(
+        json(),
+        serde_json::json!({
+            "result": "phase", "roadmap": "r", "number": 2, "stem": "two",
+            "status": "not-started", "parked": parked
+        })
+    );
+    assert_eq!(
+        next("text"),
+        "Phase: 2 two\nStatus: not-started\nParked before it: 1 one\n"
+    );
+
+    set_phase_status(&dir, "r", "two", "done");
+    assert_eq!(
+        json(),
+        serde_json::json!({ "result": "nothing", "parked": parked })
+    );
+    assert_eq!(next("text"), "Nothing actionable.\n\nParked: 1 one\n");
+}
+
+#[test]
 fn next_blocked_on_unmet_dependency() {
     let dir = TempDir::new().unwrap();
     init(&dir);

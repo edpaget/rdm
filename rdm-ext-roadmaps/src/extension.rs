@@ -786,8 +786,9 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: command(&[]).command(CommandHint::default().path(&["next"]).about(
                 "The lowest-numbered not-started or in-progress phase, once every roadmap \
-                 this one depends on is done. Read-only: \"blocked on dependencies\" and \
-                 \"nothing actionable\" are answers, not errors, so all three exit 0.",
+                 this one depends on is done. Parked (blocked) phases it passed over are \
+                 named. Read-only: \"blocked on dependencies\" and \"nothing actionable\" \
+                 are answers, not errors, so all three exit 0.",
             )),
         },
         Op {
