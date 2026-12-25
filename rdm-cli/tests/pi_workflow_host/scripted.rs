@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rdm_devtools::workflow::{Host, PendingCall, resolve_node};
+use rdm_devtools::workflow::{Host, HostConfig, PendingCall, resolve_node};
 use serde_json::{Value, json};
 
 use crate::node_process::{
@@ -101,6 +101,7 @@ pub struct Project {
     // Dropped first: it reads the process ids from files under `root`.
     _reaper: Reaper,
     root: Root,
+    config: HostConfig,
     host: Host,
 }
 
@@ -122,6 +123,7 @@ impl Project {
         let project = Self {
             _reaper,
             root,
+            config,
             host,
         };
         project.play(agents);
@@ -131,6 +133,21 @@ impl Project {
     /// Agents that start from here on play `agents`.
     pub fn play(&self, agents: Value) {
         fs::write(self.root.join("agents.json"), agents.to_string()).unwrap();
+    }
+
+    /// Kills the process that runs the tools, as SIGKILL ends pi, and starts
+    /// another.
+    pub fn restart(&mut self) {
+        signal(&format!("-{}", self.host.pid()), "KILL");
+        self.host = Host::start(&self.config).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Waits until an agent has written a process id to `file`, in the
+    /// session's directory.
+    pub fn wait_for(&self, file: &str) {
+        let file = self.root.join("project").join(file);
+        let written = until(Duration::from_secs(60), || read_pid(&file).is_some());
+        assert!(written, "{} was not written", file.display());
     }
 
     fn extension(&self, file: &str) -> PathBuf {
@@ -467,6 +484,12 @@ pub const START_LATE: &str =
 /// Starts a process in a process group of its own, writes its id to `apart`,
 /// and waits for it.
 const START_APART: &str = "bash -c 'set -m; sleep 600 & echo $! > apart; wait'";
+
+/// The work of a role that is killed within it, and of one that comes after it
+/// in the same directory. The first names its pi in `role` and its shell in
+/// `running`, and does not end.
+pub const CUT_OFF_WORK: &str = "if test -e work; then cp work found; else
+    echo half > work; echo $PPID > role; echo $$ > running; exec sleep 600; fi";
 
 /// What an agent does that leaves a process behind in every way the extension
 /// can find, and is then busy with a command that ignores SIGTERM. Each writes
@@ -885,6 +908,35 @@ fn cancelling_a_role_ends_what_it_started() {
     let message = tool_failure(&reply);
     assert!(message.contains("planner"), "{message}");
     assert!(message.contains("cancelled"), "{message}");
+}
+
+#[test]
+fn a_killed_role_can_run_again() {
+    let mut project = Project::new(json!([{"when": "", "turns": [
+        [{"bash": CUT_OFF_WORK}], [{"text": "It is done."}],
+    ]}]));
+    for (cwd, whole_session) in [("one", false), ("two", true)] {
+        let dir = project.root.mkdir(cwd);
+        let _reaper = Reaper::new(&[]).pid_file(dir.join("running"));
+        let params = json!({"cwd": dir});
+        let call = project.start_role(params.clone(), json!({}), Host::undefined());
+        let running = || read_pid(&dir.join("running")).is_some();
+        assert!(until(Duration::from_secs(60), running), "{cwd}");
+        if whole_session {
+            project.restart();
+        } else {
+            let role = read_pid(&dir.join("role")).unwrap();
+            signal(&role.to_string(), "KILL");
+            let reply = js_ok(project.host.await_call(call), "a killed role");
+            let message = tool_failure(&reply);
+            assert!(message.contains("SIGKILL"), "{message}");
+        }
+
+        let reply = project.role(params, json!({}));
+        assert_eq!(text(&reply), "It is done.", "{cwd}");
+        let found = fs::read_to_string(dir.join("found")).unwrap();
+        assert_eq!(found, "half\n", "{cwd}");
+    }
 }
 
 #[test]

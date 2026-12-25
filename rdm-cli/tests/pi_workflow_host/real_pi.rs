@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rdm_devtools::process::{ProcessSpec, Session, SessionError};
+use rdm_devtools::process::{Hooks, ProcessSpec, Session, SessionError, run_bounded};
 use rdm_devtools::workflow::{resolve_node, resolve_pi};
 use serde_json::{Value, json};
 
 use crate::node_process::{Reaper, Root, gone_within, read_pid, signal, until};
 use crate::sandbox::{Sandbox, rdm_bin};
-use crate::scripted::{COUNT_SCHEMA, START_LATE, emit};
+use crate::scripted::{COUNT_SCHEMA, CUT_OFF_WORK, START_LATE, emit};
 
 /// How long pi gets for one step, on a loaded machine.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -117,6 +117,17 @@ fn first_prompt(body: &Value) -> String {
     let messages = body["messages"].as_array().unwrap();
     let user = messages.iter().find(|message| message["role"] == "user");
     user.unwrap()["content"].to_string()
+}
+
+/// The text of a message, which pi sends as a string or in parts.
+fn content(message: &Value) -> String {
+    match &message["content"] {
+        Value::String(text) => text.clone(),
+        parts => {
+            let parts = parts.as_array().unwrap().iter();
+            parts.filter_map(|part| part["text"].as_str()).collect()
+        }
+    }
 }
 
 fn serve(mut stream: TcpStream, conversations: &[Conversation], kept: &Mutex<Vec<Value>>) {
@@ -257,6 +268,16 @@ impl Project {
     }
 
     fn pi_with(&self, env: &[(&str, &str)]) -> Pi {
+        let mut spec = self.command().args(["--mode", "rpc"]);
+        for (key, value) in env {
+            spec = spec.env(key, value);
+        }
+        let session = Session::spawn(&spec).unwrap_or_else(|e| panic!("{e}"));
+        Pi(Some(session))
+    }
+
+    /// Starts pi in the project, with the user's directories.
+    fn command(&self) -> ProcessSpec {
         let mut spec = ProcessSpec::new(resolve_pi().unwrap());
         for key in Sandbox::removals() {
             spec = spec.env_remove(key);
@@ -275,8 +296,7 @@ impl Project {
         let dirs = [node.parent().unwrap().to_path_buf()]
             .into_iter()
             .chain(std::env::split_paths(&path));
-        spec = spec
-            .args(["--mode", "rpc", "--approve", "--model", "local/session"])
+        spec.args(["--approve", "--model", "local/session"])
             .args(["--thinking", "medium"])
             .cwd(self.root.join("project"))
             .env("PATH", std::env::join_paths(dirs).unwrap())
@@ -285,12 +305,7 @@ impl Project {
             .env(
                 "PI_CODING_AGENT_DIR",
                 self.root.sandbox.home.join(".pi/agent"),
-            );
-        for (key, value) in env {
-            spec = spec.env(key, value);
-        }
-        let session = Session::spawn(&spec).unwrap_or_else(|e| panic!("{e}"));
-        Pi(Some(session))
+            )
     }
 }
 
@@ -824,6 +839,61 @@ fn cancelling_a_role_ends_what_it_started() {
     let (failed, message) = pi.tool_end("Agent");
     assert!(failed && message.contains("cancelled"), "{message}");
     assert_gone(&pids);
+}
+
+#[test]
+fn a_role_runs_again_after_pi_was_killed() {
+    let mut project = Project::new(vec![
+        calls_agent("implement it", "../worktree"),
+        runs("implement it", CUT_OFF_WORK, Reply::Text("It is done.")),
+    ]);
+    let worktree = project.root.mkdir("worktree");
+    let files = project.pid_files("worktree", &["role", "running"]);
+    let mut pi = project.pi();
+    pi.prompt("go");
+    pids(&files);
+    signal(&pi.pid(), "KILL");
+    pi.ended();
+
+    assert_eq!(project.pi().role_result(), "It is done.");
+    let found = fs::read_to_string(worktree.join("found")).unwrap();
+    assert_eq!(found, "half\n");
+}
+
+#[test]
+fn a_skill_runs_without_a_session_of_the_user() {
+    let project = Project::new(vec![conversation(
+        "the-roadmap",
+        [
+            Reply::Tool("bash", json!({"command": "echo done > ran"})),
+            Reply::Text("The summary."),
+        ],
+    )]);
+    // Its input is empty and at its end, as with `< /dev/null`.
+    let spec = project.command().timeout(PATIENCE);
+    let spec = spec.args(["-p", "/skill:rdm-autopilot the-roadmap"]);
+    let run = run_bounded(&spec, Hooks::default()).unwrap_or_else(|e| panic!("{e}"));
+    let printed = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(printed.trim(), "The summary.");
+    assert!(project.root.join("project/ran").exists());
+
+    let skill = project
+        .root
+        .join("project/.pi/skills/rdm-autopilot/SKILL.md");
+    let written = fs::read_to_string(skill).unwrap();
+    let body = written.splitn(3, "---\n").last().unwrap().trim();
+    let request = &project.models.requests("the-roadmap")[0];
+    let user = request["messages"].as_array().unwrap().iter();
+    let user = user.filter(|message| message["role"] == "user");
+    let prompt: String = user.map(content).collect();
+    assert!(prompt.contains(body), "{prompt}");
+    assert_eq!(
+        tool_names(request)
+            .iter()
+            .filter(|n| ["Agent", "Skill", "Workflow"].contains(n))
+            .count(),
+        3
+    );
 }
 
 #[test]

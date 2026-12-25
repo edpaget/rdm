@@ -1,6 +1,8 @@
 //! A code review that the `Workflow` tool ran, saved with the script it
 //! returns, and the `reviewed` gate that asks for it.
 
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -167,13 +169,26 @@ fn finding_agents(item: &Item) -> Vec<Value> {
 /// workflow returned, and returns the saved review.
 fn review(repo: &PlanRepo, item: &Item, agents: Vec<Value>) -> Result<Value, Failure> {
     let result = Project::new(json!(agents)).result(REVIEW, review_args(item));
-    let script = result["persistScript"].as_str();
-    let script = script.unwrap_or_else(|| panic!("no script: {result}"));
-    // As the model runs it: in bash, in the plan repo's environment. No `rdm`
-    // is on the path, so only the one the workflow was given can run.
-    let printed = repo.run_ok(&Run::bare().shell(Shell::BashStrict), script)?;
+    save(repo, &result, "ladder")
+}
+
+/// Saves a review in the rdm session `session`, and returns it.
+fn save(repo: &PlanRepo, result: &Value, session: &str) -> Result<Value, Failure> {
+    let printed = repo.run_ok(&saving(session), script(result))?;
     let id = review_id(&printed).unwrap_or_else(|| panic!("no review: {printed}"));
     repo.review(PROJECT, &id)
+}
+
+/// The script that a workflow returned for its review.
+fn script(result: &Value) -> &str {
+    let script = result["persistScript"].as_str();
+    script.unwrap_or_else(|| panic!("no script: {result}"))
+}
+
+/// How the model runs that script: in bash, in the plan repo's environment. No
+/// `rdm` is on the path, so only the one the workflow was given can run.
+fn saving(session: &str) -> Run {
+    Run::bare().shell(Shell::BashStrict).session(session)
 }
 
 /// Asks for the status `reviewed`, as `rdm-dispatch-phase` does: from the
@@ -283,5 +298,99 @@ fn a_tool_failure_is_no_review() -> Outcome {
     assert!(reply["details"].get("toolFailure").is_none(), "{reply}");
     let result: Value = serde_json::from_str(text(&reply)).expect("JSON");
     assert_eq!(result["outcome"], "rework", "{result}");
+    Ok(())
+}
+
+/// The change reviews of `item`, and those of them that count.
+fn change_reviews(repo: &PlanRepo, item: &Item) -> Result<(Vec<Value>, Vec<Value>), Failure> {
+    let on = format!("change/{}", item.change.expected_head);
+    let all = repo.reviews_on(PROJECT, &on)?;
+    let submitted = |review: &&Value| review["state"] == "submitted";
+    let counting = all.iter().filter(submitted).cloned().collect();
+    Ok((all, counting))
+}
+
+/// Has `item` reviewed, and kills the shell that saves the review when it
+/// submits it, before rdm does so or after.
+fn killed_at_submit(repo: &PlanRepo, item: &Item, before: bool) -> Result<(), Failure> {
+    let rdm = rdm_bin();
+    let submit = if before { "" } else { r#""$rdm" "$@""# };
+    let wrapper = format!(
+        r#"#!/bin/sh
+rdm='{rdm}'
+if [ "$1 $2" = "review submit" ]; then
+  {submit}
+  kill -KILL "$PPID"
+  exit 1
+fi
+exec "$rdm" "$@"
+"#
+    );
+    let file = repo.dir.path().join("rdm-until-submit");
+    std::fs::write(&file, wrapper)?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+    let mut args = review_args(item);
+    args["rdmBin"] = json!(file);
+
+    let result = Project::new(json!(clean_agents())).result(REVIEW, args);
+    let killed = repo.run(&saving("first"), script(&result))?;
+    assert_eq!(killed.status.signal(), Some(9), "{killed:?}");
+    Ok(())
+}
+
+#[test]
+fn a_review_killed_partway_is_saved_once() -> Outcome {
+    // While a reviewer works.
+    let (repo, [item, _]) = fixture()?;
+    let reviewing = [
+        &[json!({"when": "(correctness).", "turns": [[
+            {"bash": "echo $$ > reviewing"}, {"hang": true},
+        ]]})][..],
+        &clean_agents()[..],
+    ];
+    let mut project = Project::new(json!(reviewing.concat()));
+    let _lost = project.start(REVIEW, review_args(&item), json!({}), Value::Null);
+    project.wait_for("reviewing");
+    project.restart();
+    assert!(change_reviews(&repo, &item)?.0.is_empty());
+    project.play(json!(clean_agents()));
+    save(&repo, &project.result(REVIEW, review_args(&item)), "second")?;
+    let (all, submitted) = change_reviews(&repo, &item)?;
+    assert_eq!((all.len(), submitted.len()), (1, 1), "{all:?}");
+
+    // While the review is saved, before it is submitted.
+    let (repo, [item, _]) = fixture()?;
+    killed_at_submit(&repo, &item, true)?;
+    let (all, submitted) = change_reviews(&repo, &item)?;
+    assert_eq!((all.len(), submitted.len()), (1, 0), "{all:?}");
+    save(&repo, &project.result(REVIEW, review_args(&item)), "second")?;
+    let (all, submitted) = change_reviews(&repo, &item)?;
+    assert_eq!((all.len(), submitted.len()), (2, 1), "{all:?}");
+    let marked = mark_reviewed(&repo, &item)?;
+    assert!(marked.status.success(), "{marked:?}");
+
+    // After it is submitted, before it is committed.
+    let (repo, [item, _]) = fixture()?;
+    killed_at_submit(&repo, &item, false)?;
+    let (_, submitted) = change_reviews(&repo, &item)?;
+    let [prior] = &submitted[..] else {
+        panic!("not one submitted review: {submitted:?}");
+    };
+    let plan = item.plan.trim_start_matches("plan/");
+    let shown = ["plan", "show", plan, "--no-body", "--format", "json"];
+    let plan = repo.json(&[&shown[..], &["--project", PROJECT]].concat())?;
+    let mut args = review_args(&item);
+    args["prior"] = json!({
+        "review": prior["id"], "verdict": prior["verdict"],
+        "head": item.change.expected_head, "implements": item.plan,
+        "gating": [], "reviews": plan["change_reviews"],
+    });
+    let again = project.result(REVIEW, args);
+    assert_eq!(again["reReview"], "none", "{again}");
+    assert!(again.get("persistScript").is_none(), "{again}");
+    let (all, submitted) = change_reviews(&repo, &item)?;
+    assert_eq!((all.len(), submitted.len()), (1, 1), "{all:?}");
+    let marked = mark_reviewed(&repo, &item)?;
+    assert!(marked.status.success(), "{marked:?}");
     Ok(())
 }
