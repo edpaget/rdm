@@ -441,6 +441,27 @@ fn it_leads_to_the_source_and_the_documents() {
     );
 }
 
+/// The numbers of the two sides differ, so a link to the wrong one shows.
+#[test]
+fn only_the_changed_lines_of_a_section_lead_to_its_document() {
+    let base = "# A\nfirst\nold\nlast\n";
+    let head = "# A\nadded\nfirst\nnew\nlast\n";
+    let page = page(&Tour::new(&[("docs/a.md", base)], &[("docs/a.md", head)]));
+    let (_, block) = page.split_once("<h3>Its text</h3>").unwrap();
+    let (_, block) = block.split_once("<code>").unwrap();
+    let (block, _) = block.split_once("</code>").unwrap();
+    let href = |rev: &str, line: u32| source(format!("rdm:src/docs/a.md@{rev}#L{line}"));
+    let expected = [
+        " 1  # A".to_string(),
+        format!("<a {}>+2</a>  added", href(HEAD, 2)),
+        " 3  first".to_string(),
+        format!("<a {}>-3</a>  old", href(BASE, 3)),
+        format!("<a {}>+4</a>  new", href(HEAD, 4)),
+        " 5  last".to_string(),
+    ];
+    assert_eq!(block.lines().collect::<Vec<_>>(), expected);
+}
+
 #[test]
 fn what_the_source_repository_holds_is_text() {
     let evil = "<script>alert(1)</script>";

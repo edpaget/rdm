@@ -1176,6 +1176,35 @@ fn a_text_the_output_has_no_room_for_is_left_out_and_counted() {
     }
 }
 
+/// Nothing of it is unchanged, so its own text is there and has no line.
+#[test]
+fn an_added_or_removed_section_there_is_no_room_for_is_not_said_to_be_shown() {
+    let document = format!("# H\n{}\n", "x".repeat(900_000));
+    let paths = [1, 2, 3, 4, 5].map(|n| format!("docs/{n}.md"));
+    let documents = paths.each_ref().map(|path| (path.as_str(), &document[..]));
+    for (tour, whole, left_out) in [
+        (
+            Tour::new(&[], &documents),
+            "Lines 1-2, all added.",
+            "+1-2  (too much to show)",
+        ),
+        (
+            Tour::new(&documents, &[]),
+            "Lines 1-2, all removed.",
+            "-1-2  (too much to show)",
+        ),
+    ] {
+        let output = tour.show();
+        let last = &output["stops"][4];
+        assert_eq!(last["text"], json!([]));
+        assert_eq!(last["text_changes"][0]["text"], Value::Null);
+        for shown in [text(&output), plain(&page(&tour))] {
+            assert_eq!(shown.matches(whole).count(), 4, "{whole}");
+            assert_eq!(shown.matches(left_out).count(), 1, "{left_out}");
+        }
+    }
+}
+
 /// How many changed lines `runs` are.
 fn changed(runs: &[RunJson]) -> u32 {
     runs.iter().map(|run| run.end - run.start + 1).sum()

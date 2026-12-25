@@ -49,8 +49,9 @@ pub struct StopJson {
     /// when the section was removed.
     pub lines: LineRange,
     /// The lines of its own text, without its subsections, that are not in
-    /// [`text_changes`](Self::text_changes); always serialized, `null` when the
-    /// output limit left them out.
+    /// [`text_changes`](Self::text_changes): every line, the changed ones too,
+    /// when that is `null`. Always serialized, `null` when the output limit
+    /// left them out.
     pub text: Option<Vec<LinesJson>>,
     /// The sections directly beneath it.
     pub subsections: Vec<SubsectionJson>,
@@ -65,14 +66,18 @@ pub struct StopJson {
     pub linked_from: Option<Vec<LinkedFromJson>>,
 }
 
-/// Consecutive lines of a section's own text that did not change.
+/// Consecutive lines of a section's own text that are not in its
+/// [`text_changes`](StopJson::text_changes). They did not change, unless that
+/// is `null` or the section's status is [`Unknown`](Status::Unknown): then it
+/// is not said which of them did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinesJson {
     /// The first line.
     pub start: u32,
     /// The last line.
     pub end: u32,
-    /// The lines, each with its line feed.
+    /// The lines, each with its line feed, but for a last line of the file
+    /// that has none.
     pub text: String,
 }
 
