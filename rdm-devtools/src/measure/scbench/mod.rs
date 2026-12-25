@@ -235,11 +235,12 @@ pub fn run(
 /// selecting none ([`Manifest::select_arms`], [`Manifest::select_problems`];
 /// `--problems: no problem "<n>" in the manifest's [problems] subset; ...`,
 /// with nothing read or spawned and `--out` not created), a manifest
-/// environment or model file that cannot be read or parsed (naming its path, with
-/// nothing spawned and `--out` not created), a signal recorded
-/// before the run starts (`interrupted by <SIG> before the run started; ...`,
-/// with nothing spawned and `--out` not created) or during it (see
-/// [`exec::execute`]); the binary prints it and exits 1.
+/// environment file that cannot be read or parsed, or a model file that
+/// [`RunModels::read`] refuses (either naming its path, with nothing spawned
+/// and `--out` not created), a signal recorded before the run starts
+/// (`interrupted by <SIG> before the run started; ...`, with nothing spawned
+/// and `--out` not created) or during it (see [`exec::execute`]); the binary
+/// prints it and exits 1.
 pub fn run_with(
     opts: &RunOptions,
     interrupts: &crate::process::Interrupts,

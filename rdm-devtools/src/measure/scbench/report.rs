@@ -85,7 +85,7 @@ use super::rescore::{self, Trapped};
 use super::slopes::{
     self, ArmVariance, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
 };
-use super::stages::{Pricing, Stage, StageUsage, Tokens};
+use super::stages::{Breakdown, Pricing, Stage, StageUsage, Tokens};
 use super::stats;
 
 /// The report JSON's file name, beside the run record.
@@ -1009,6 +1009,16 @@ struct Unit {
 }
 
 impl Unit {
+    /// The breakdowns of its checkpoints that have one: what every
+    /// per-checkpoint stage figure is averaged over.
+    fn breakdowns(&self) -> Vec<&Breakdown> {
+        self.problems
+            .iter()
+            .flat_map(|p| &p.checkpoints)
+            .filter_map(|c| c.stages.as_ref())
+            .collect()
+    }
+
     /// Its problems with each trapped checkpoint replaced by the re-scored
     /// one; `None` without a finished re-score.
     fn substituted(&self) -> Option<Vec<ProblemOutput>> {
@@ -1555,20 +1565,15 @@ fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
     out
 }
 
-/// One stage's (dollars, tokens) per checkpoint; dollars are `None` without
-/// a model file.
+/// One stage's (dollars, tokens) per checkpoint; dollars are `None` when the
+/// run has no price at all.
 type StageValue = (Option<f64>, f64);
 
 /// Per stage, one unit's [`StageValue`] over its checkpoints with a
 /// breakdown; `None` when it has none.
 #[allow(clippy::cast_precision_loss)]
 fn unit_stage_values(unit: &Unit) -> Option<BTreeMap<Stage, StageValue>> {
-    let breakdowns: Vec<_> = unit
-        .problems
-        .iter()
-        .flat_map(|p| &p.checkpoints)
-        .filter_map(|c| c.stages.as_ref())
-        .collect();
+    let breakdowns = unit.breakdowns();
     if breakdowns.is_empty() {
         return None;
     }
@@ -1635,15 +1640,7 @@ fn arm_stage_models(arm: &ArmUnits) -> Option<Vec<StageModel>> {
     let units: Vec<_> = arm
         .units
         .iter()
-        .map(|u| {
-            let breakdowns: Vec<_> = u
-                .problems
-                .iter()
-                .flat_map(|p| &p.checkpoints)
-                .filter_map(|c| c.stages.as_ref())
-                .collect();
-            (u.seed, breakdowns)
-        })
+        .map(|u| (u.seed, u.breakdowns()))
         .filter(|(_, breakdowns)| !breakdowns.is_empty())
         .collect();
     if units.is_empty() {

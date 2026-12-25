@@ -150,9 +150,10 @@ fn preflight(
 /// When the manifest cannot be loaded, `--problems` names a problem outside
 /// the manifest's `[problems] subset` or selects none
 /// ([`Manifest::select_problems`]; refused before the preflight, with
-/// nothing spawned and `--out` not created), a prompt or model file cannot
-/// be read or parsed (likewise before the preflight), `--out` is used, the
-/// `--baseline` name is invalid, the signal handling cannot be installed
+/// nothing spawned and `--out` not created), a prompt file cannot be read or
+/// parsed or [`RunModels::read`] refuses a model file (both likewise before
+/// the preflight), `--out` is used, the `--baseline` name is invalid, the
+/// signal handling cannot be installed
 /// (`cannot install SIGINT/SIGTERM handling: ...`), a signal arrives during
 /// the preflight (`ladder: interrupted by <SIG> during the preflight; no
 /// slop-code command ran`, which takes precedence over a preflight failure),
