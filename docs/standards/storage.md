@@ -27,7 +27,7 @@ The kernel has two lock primitives, which differ in what it means not to get the
 |---|---|---|
 | Protects | A section nothing else protects | Nothing: it only spares a wasted attempt in the common case |
 | Without the lock | The operation is refused | The operation goes on |
-| Callers | The filesystem store's tree lock, and the git store's sync lock (`<git-dir>/rdm/sync.lock`), which one fetch, pull or push holds from beginning to end | The scoped commit, whose compare-and-swap on HEAD is what makes it correct |
+| Callers | The filesystem store's tree lock, and the git store's sync lock (`<git-dir>/rdm/sync.lock`), which one fetch, pull or push holds from beginning to end. Also the agent launcher's lock, which a command holds while it changes the session records. A launch holds it until its start has been decided, in every place, the editor's command and the background start included | The scoped commit, whose compare-and-swap on HEAD is what makes it correct |
 
 #### Locks are taken in one order
 
@@ -43,6 +43,7 @@ Then:
 - **The sync lock never meets a turn,** because the host refuses `remote.*` from inside another call. It is held while a remote answers, so nothing that writes, commits or discards may take it.
 - **Short locks are held for one lookup or update,** with nothing taken, read or called meanwhile. They are the lock on the table of turns, the lock of the edge cache (`rdm_host::EdgeCache`), and those on the state and the kept files of the index of last commits (`rdm_host::HistoryIndex`).
 - **The update turn of that index is held while git reads new commits.** A call may take it while it has its turn with an extension process, never the reverse. Whoever holds it takes no store lock and calls no extension.
+- **The agent launcher's lock meets none of these.** While it is held, nothing writes to a store and no other extension is called.
 
 #### Why
 

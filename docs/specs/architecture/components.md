@@ -26,6 +26,7 @@ flowchart TD
     ext --> host
     ext -. "rdm-ext-web" .-> html
     ext -. "rdm-ext-worktrees" .-> git
+    ext -. "rdm-ext-agents" .-> process["rdm-process"]
     ext -. "rdm-ext-runs" .-> transcript["rdm-transcript"]
     extkit --> core
     extkit --> host
@@ -35,7 +36,7 @@ flowchart TD
     core --> kernel["rdm-kernel"]
     host --> kernel
     storefs --> kernel
-    git --> kernel
+    git --> process
 ```
 
 An operation of an extension reaches another extension through the [host](requests.md#one-operation-through-the-host), so there is no arrow between extensions.
@@ -55,6 +56,7 @@ An operation of an extension reaches another extension through the [host](reques
 | `rdm-store-fs` | Plan data in a directory |
 | `rdm-store-git` | Plan data in a git repository, and its commits, merges and remotes |
 | `rdm-git` | Runs `git`, and reads source repositories and their worktrees |
+| `rdm-process` | Runs a program until it ends, a limit is over or it is told to stop, and returns what it printed |
 | `rdm-transcript` | Reads the session transcripts of Claude Code and counts their tokens |
 | `rdm-devtools` | Tools for the development of rdm. They are not shipped |
 
@@ -64,10 +66,11 @@ These are the rdm crates that each crate is built with. The crates that only its
 
 | Crate | Always | With a feature |
 |---|---|---|
-| `rdm-cli` | `rdm-core`, `rdm-host`, `rdm-kernel`, `rdm-store-fs` | `rdm-ext-agent-config`, `rdm-ext-citations`, `rdm-ext-gates`, `rdm-ext-guidance`, `rdm-ext-links`, `rdm-ext-models`, `rdm-ext-plans`, `rdm-ext-projects`, `rdm-ext-reviews`, `rdm-ext-roadmaps`, `rdm-ext-runs`, `rdm-ext-search`, `rdm-ext-tasks`, `rdm-ext-web`, `rdm-ext-worktrees`, `rdm-git`, `rdm-server`, `rdm-store-git` |
+| `rdm-cli` | `rdm-core`, `rdm-host`, `rdm-kernel`, `rdm-store-fs` | `rdm-ext-agent-config`, `rdm-ext-agents`, `rdm-ext-citations`, `rdm-ext-gates`, `rdm-ext-guidance`, `rdm-ext-links`, `rdm-ext-models`, `rdm-ext-plans`, `rdm-ext-projects`, `rdm-ext-reviews`, `rdm-ext-roadmaps`, `rdm-ext-runs`, `rdm-ext-search`, `rdm-ext-tasks`, `rdm-ext-web`, `rdm-ext-worktrees`, `rdm-git`, `rdm-server`, `rdm-store-git` |
 | `rdm-core` | `rdm-kernel` | none |
 | `rdm-devtools` | `rdm-core`, `rdm-ext-models`, `rdm-ext-plans`, `rdm-ext-reviews`, `rdm-ext-roadmaps`, `rdm-ext-runs`, `rdm-ext-tasks`, `rdm-ext-worktrees`, `rdm-host`, `rdm-kernel`, `rdm-store-fs`, `rdm-store-git`, `rdm-transcript` | none |
 | `rdm-ext-agent-config` | `rdm-core`, `rdm-extkit`, `rdm-host` | none |
+| `rdm-ext-agents` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-kernel`, `rdm-process` | none |
 | `rdm-ext-citations` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-kernel` | none |
 | `rdm-ext-gates` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-kernel` | none |
 | `rdm-ext-guidance` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-kernel` | none |
@@ -83,10 +86,11 @@ These are the rdm crates that each crate is built with. The crates that only its
 | `rdm-ext-web` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-html`, `rdm-kernel` | none |
 | `rdm-ext-worktrees` | `rdm-core`, `rdm-extkit`, `rdm-git`, `rdm-host`, `rdm-kernel` | none |
 | `rdm-extkit` | `rdm-core`, `rdm-host`, `rdm-kernel` | none |
-| `rdm-git` | `rdm-kernel` | none |
+| `rdm-git` | `rdm-kernel`, `rdm-process` | none |
 | `rdm-host` | `rdm-kernel` | none |
 | `rdm-html` | `rdm-host`, `rdm-kernel` | none |
 | `rdm-kernel` | none | none |
+| `rdm-process` | none | none |
 | `rdm-server` | `rdm-core`, `rdm-host`, `rdm-html`, `rdm-kernel`, `rdm-store-fs` | `rdm-git`, `rdm-store-git` |
 | `rdm-store-fs` | `rdm-kernel` | none |
 | `rdm-store-git` | `rdm-git`, `rdm-kernel`, `rdm-store-fs` | none |

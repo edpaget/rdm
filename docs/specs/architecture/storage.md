@@ -47,5 +47,6 @@ rdm makes commits and reads most git objects by itself. It runs the program `git
 |---|---|---|
 | Sessions, changesets and locks | [The git directory](../plan-data/changesets.md#where) of the plan repo. It is never committed | No |
 | The user's configuration | [The global file](../plan-data/configuration.md#files) | No |
+| Agent sessions | [The user's state directory](../agents/list.md#what-is-recorded), with a lock of its own | No |
 | `rdm.toml` | The plan repo | A change does. A command also reads it before there is a store, to find out how to open one |
 | Source repositories | Where the project says | No. [Reading one](../review/source-repository.md#what-is-never-written) changes nothing in it |

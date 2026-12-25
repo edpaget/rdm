@@ -1,6 +1,6 @@
 # Built-in extensions
 
-What rdm does with plan data is done by extensions, and 15 of them are built into it. They declare operations and ask the host for documents, as an [extension that is a program of its own](../extensions/README.md) does. This page says what each one owns, and where a program can do less.
+What rdm does with plan data is done by extensions, and 16 are built into it. They declare operations and ask the host for documents, as an [extension that is a program of its own](../extensions/README.md) does. This page says what each one owns, and where a program can do less.
 
 ## The extensions
 
@@ -18,11 +18,14 @@ Each is a crate, `rdm-ext-` and the name. It owns the operations whose names sta
 | `runs` | `run.*`, `cost.*` | `run` | `roadmaps`, `tasks`, `models` |
 | `links` | `link.*`, `migrate.*` | | `reviews` |
 | `agent-config` | `agent-config.*` | | `models` |
+| `agents` | `agent.*` | | |
 | `gates` | `gate.*` | | `plans`, `reviews` |
 | `worktrees` | `worktree.*`, `review.source`, `verify.run` | | `roadmaps`, `tasks` |
 | `guidance` | `guidance.*` | | `roadmaps`, `tasks`, `plans`, `reviews` |
 | `citations` | `citation.*`, `tour.*` | | `worktrees` |
 | `web` | `web.*` | | `projects`, `roadmaps`, `tasks`, `reviews`, `plans`, `links`, `search` |
+
+`agents` works on no plan data. It starts [sessions of coding agents](../agents/README.md) on the user's machine and lists them. It reads no item, and its sessions belong to no project.
 
 ## The host's own two
 

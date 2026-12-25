@@ -15,7 +15,7 @@ Each domain rule lives in one place: the extension crate (`rdm-ext-*`) that owns
 |---|---|
 | Kernel, `rdm-kernel` | Mechanism: generic documents and their frontmatter, the kind registry, `rdm:` links, the edge table, tags, the read-only source port, the relocate primitive, and the store, session and lock machinery. It names no domain kind |
 | Core, `rdm-core` | What more than one extension must agree on. It declares no kind, and re-exports nothing from the kernel |
-| Shared libraries | `rdm-host`, which runs extensions; `rdm-extkit`, the glue extensions share, and not one itself; `rdm-html`, the rendering that `rdm-server` and `rdm-ext-web` share |
+| Shared libraries | `rdm-host`, which runs extensions; `rdm-extkit`, the glue extensions share, and not one itself; `rdm-html`, the rendering that `rdm-server` and `rdm-ext-web` share; `rdm-process`, which runs a program that must end in time, and uses the file system only for unnamed temporary files |
 | Extension, `rdm-ext-*` | One feature whole: its rules, operations, refusals, JSON and rendering, and the declaration, typed model and parsing of each kind it owns |
 | Adapter, `rdm-cli` and `rdm-server` | Wiring a store to an extension host, dispatching operations and formatting output ([`PRINCIPLE-2`](adapters.md#principle-2--interaction-layers-are-thin-adapters)) |
 
@@ -37,11 +37,13 @@ A crate depends only on the crates that its row names:
 | `rdm-ext-web`, and no other extension | also `rdm-html` |
 | `rdm-ext-worktrees`, and no other extension | also `rdm-git` |
 | `rdm-ext-runs`, and no other extension | also `rdm-transcript` |
+| `rdm-ext-agents`, and no other extension | also `rdm-process` |
 | `rdm-extkit` | `rdm-core`, `rdm-host`, `rdm-kernel` |
 | `rdm-html` | `rdm-host`, `rdm-kernel` |
 | `rdm-store-git` | `rdm-store-fs`, `rdm-git`, `rdm-kernel` |
-| `rdm-core`, `rdm-host`, `rdm-store-fs`, `rdm-git` | `rdm-kernel` |
-| `rdm-kernel`, `rdm-transcript` | no rdm crate |
+| `rdm-git` | `rdm-kernel`, `rdm-process` |
+| `rdm-core`, `rdm-host`, `rdm-store-fs` | `rdm-kernel` |
+| `rdm-kernel`, `rdm-process`, `rdm-transcript` | no rdm crate |
 
 [Components](../specs/architecture/components.md#dependencies) draws the layers and says what each crate depends on now.
 
@@ -71,6 +73,8 @@ Everything that represents plan data goes through the `Store`, without exception
 A new module with direct I/O in core or the kernel fits one of these cases and names it in its module docs. Anything else belongs in an I/O crate. A third case needs a change to this document.
 
 `rdm-ext-agent-config` is exempt in one operation. `agent-config.emit`, which `rdm agent-config` runs, writes skills and plugin files into a consumer's source repository, and removes the workflows a newer one superseded. That repository is not a plan repo and has no store. The operation is local, so it writes from the adapter's process. The crate's generators return content and touch no file.
+
+`rdm-ext-agents` is exempt for its own records. Its local operations, `agent.*`, keep [one record for each session, and a lock file](../specs/agents/list.md#what-is-recorded), in the user's state directory. That is state of one machine, belongs to no project and is no plan data.
 
 #### Why
 
