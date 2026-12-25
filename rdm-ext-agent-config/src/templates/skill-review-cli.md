@@ -12,7 +12,7 @@ description: Review implementation of an rdm phase or task
   - Workflow
 {{/}}---
 
-{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-review`, which pi adds below the skill.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-review`, or the `args` given to `Skill`. It stands below the skill.
 
 {{/}}Review the implementation of an rdm phase or task. `$ARGUMENTS` should be `<roadmap-slug> <phase-number>` for a phase, or `--task <task-slug>` for a task, optionally followed by `--run-reproductions` (see step 1.4) and/or `--models <preset>` (see step 1.1).
 

@@ -9,7 +9,7 @@ description: Land a reviewed rdm item to `main` with linear history (rebase + me
   - Agent
 {{/}}---
 
-{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-land`, which pi adds below the skill.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-land`, or the `args` given to `Skill`. It stands below the skill.
 
 {{/}}Land **one** `reviewed` rdm item onto `main` with **linear history** and then clean up after it. {{claude}}This is the landing tail of autonomous execution: `rdm-dispatch-phase` / `rdm-autopilot` drive an item to `reviewed` on its `roadmap/<slug>` (or `task/<slug>`) branch but deliberately **never touch `main`**.{{/}}{{pi}}An item is implemented and reviewed on its `roadmap/<slug>` (or `task/<slug>`) branch, and nothing before this skill touches `main`.{{/}} This skill performs that final, consequential integration — rebasing the branch onto `main` and fast-forwarding — and then marks the landed item(s) `done` itself, directly.
 

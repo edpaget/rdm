@@ -8,7 +8,7 @@ description: Act on document reviews requesting changes — work each comment an
   - Grep
 {{/}}---
 
-{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-revise`, which pi adds below the skill.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-revise`, or the `args` given to `Skill`. It stands below the skill.
 
 {{/}}Act on submitted document reviews with verdict `request-changes`: work through each comment, apply the requested edits through `rdm` update commands, and drive the review to `addressed`. This is not `rdm-review` (which reviews *implementations*) — this skill acts on *document* reviews of roadmaps, phases, and tasks.
 

@@ -6,7 +6,7 @@ description: Rate each phase's difficulty and assign a model tier from its body
   - Workflow
 {{/}}---
 
-{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-estimate`, which pi adds below the skill.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-estimate`, or the `args` given to `Skill`. It stands below the skill.
 
 {{/}}Rate the difficulty of an rdm roadmap's phases by invoking the **`rdm-wf-estimate` Workflow** {{claude}}(`.claude/workflows/rdm-wf-estimate.js`, provisioned automatically by `rdm agent-config claude --skills`){{/}}{{pi}}(run by the `Workflow` tool of rdm's pi extension, which `rdm agent-config pi --skills` installs with this skill){{/}}. This skill is a **thin shim**: it parses the invocation, hands off to the workflow, and prints the summary the workflow returns. All the loop logic — filtering to the unestimated phases, the parallel rating fan-out, and building the difficulty writeback — lives in the workflow, not in this prose.
 

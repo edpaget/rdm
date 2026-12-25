@@ -1,9 +1,11 @@
-// rdm's extension for pi: the tools `Workflow` and `Agent`, and its side of each agent's process.
+// rdm's extension for pi: the tools `Workflow`, `Agent` and `Skill`, and
+// its side of each agent's process.
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {AGENT_VARIABLE} from './agent.mjs';
 import {registerAgent} from './child.mjs';
 import {createAgentTool} from './role.mjs';
+import {registerSkills} from './skills.mjs';
 import {createWorkflowTool} from './workflow.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -48,6 +50,7 @@ export default function rdm(pi) {
       },
     });
   }
+  registerSkills(pi);
   pi.on('session_shutdown', async () => {
     session.abort();
     await Promise.allSettled(calls);

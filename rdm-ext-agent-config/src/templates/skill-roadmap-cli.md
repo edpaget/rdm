@@ -9,7 +9,7 @@ description: Create an rdm roadmap with phases for a topic
   - AskUserQuestion
 {{/}}---
 
-{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-roadmap`, which pi adds below the skill.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-roadmap`, or the `args` given to `Skill`. It stands below the skill.
 
 {{/}}Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
 

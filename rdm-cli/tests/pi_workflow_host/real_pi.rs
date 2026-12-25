@@ -63,10 +63,14 @@ fn role(prompt: &str, cwd: &str) -> (&'static str, Value) {
     ("Agent", params)
 }
 
+fn role_reply(prompt: &str, cwd: &str) -> Reply {
+    let (name, params) = role(prompt, cwd);
+    Reply::Tool(name, params)
+}
+
 /// A session that starts one role when told to `go`.
 fn calls_agent(prompt: &str, cwd: &str) -> Conversation {
-    let (name, params) = role(prompt, cwd);
-    conversation("go", [Reply::Tool(name, params), Reply::Text("done")])
+    conversation("go", [role_reply(prompt, cwd), Reply::Text("done")])
 }
 
 /// An agent that runs one shell command and then answers.
@@ -218,6 +222,18 @@ impl Project {
         fs::write(self.root.join(&file), script).unwrap();
     }
 
+    /// Installs rdm's files for the user as well.
+    fn install_for_user(&self) {
+        let output = self
+            .root
+            .sandbox
+            .rdm()
+            .args(["agent-config", "pi", "--skills", "--user"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
     /// Gives the user an MCP server, `notes`.
     fn mcp_server(&self, command: &str, args: &[&str]) {
         let servers = json!({"mcpServers": {"notes": {"command": command, "args": args}}});
@@ -332,13 +348,20 @@ impl Pi {
         self.send(json!({"id": "prompt", "type": "prompt", "message": message}));
     }
 
-    /// How the next call of a tool ends: whether it failed, and its text.
-    fn tool_end(&mut self, tool: &str) -> (bool, String) {
+    /// How the next call of a tool ends: whether it failed, and its texts.
+    fn tool_texts(&mut self, tool: &str) -> (bool, Vec<String>) {
         let end = self.next(&format!("the end of a call of {tool}"), |r| {
             r["type"] == "tool_execution_end" && r["toolName"] == tool
         });
-        let text = end["result"]["content"][0]["text"].as_str().unwrap_or("");
-        (end["isError"] == true, text.to_owned())
+        let texts = end["result"]["content"].as_array().unwrap().iter();
+        let texts = texts.map(|part| part["text"].as_str().unwrap().to_owned());
+        (end["isError"] == true, texts.collect())
+    }
+
+    /// How the next call of a tool ends: whether it failed, and its first text.
+    fn tool_end(&mut self, tool: &str) -> (bool, String) {
+        let (failed, texts) = self.tool_texts(tool);
+        (failed, texts.into_iter().next().unwrap())
     }
 
     fn workflow_end(&mut self) -> (bool, String) {
@@ -828,14 +851,7 @@ fn a_user_and_a_project_install_load_together() {
     ]);
     let body = format!("return agent('count them', {{schema: {COUNT_SCHEMA}}})");
     project.workflow("count", &body);
-    let output = project
-        .root
-        .sandbox
-        .rdm()
-        .args(["agent-config", "pi", "--skills", "--user"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    project.install_for_user();
     // Whichever copy pi loads first has to find it.
     let copy = |dir: &Path| dir.join("extensions/rdm/workflows/count.js");
     fs::copy(
@@ -978,7 +994,7 @@ fn a_role_has_pis_full_tool_set() {
         assert_eq!(request["model"], "strong");
         assert_eq!(request["reasoning_effort"], "max");
         let offered = tool_names(request);
-        for tool in ["read", "bash", "edit", "write"] {
+        for tool in ["read", "bash", "edit", "write", "Skill"] {
             assert!(offered.contains(&tool), "{tool}: {offered:?}");
         }
         for tool in ["Agent", "Workflow"] {
@@ -1029,4 +1045,160 @@ fn a_role_has_only_the_trust_the_user_gave() {
     fs::write(file, trust.to_string()).unwrap();
     assert_eq!(project.pi().role_result(), "Seen.");
     assert!(worktree.join("ran").exists());
+}
+
+/// A call of `Skill`, whose parameters are the skill and `more`.
+fn skill(name: &str, more: Value) -> Reply {
+    let mut params = json!({"skill": name});
+    let more = more.as_object().unwrap().clone();
+    params.as_object_mut().unwrap().extend(more);
+    Reply::Tool("Skill", params)
+}
+
+#[test]
+fn skill_returns_the_instructions_with_the_arguments() {
+    let project = Project::new(vec![
+        conversation(
+            "go",
+            [
+                skill("rdm-revise", json!({"args": "the-review"})),
+                skill("rdm-revize", json!({})),
+                role_reply("look", "../worktree"),
+                Reply::Text("done"),
+            ],
+        ),
+        conversation(
+            "look",
+            [skill("rdm-revise", json!({})), Reply::Text("Seen.")],
+        ),
+    ]);
+    let installed = project.root.join("project/.pi/skills/rdm-revise/SKILL.md");
+    let written = fs::read_to_string(&installed).unwrap();
+    let body = written.splitn(3, "---\n").last().unwrap().trim();
+    project.root.mkdir("worktree");
+
+    let mut pi = project.pi();
+    pi.prompt("go");
+    let (failed, text) = pi.tool_end("Skill");
+    assert!(!failed, "{text}");
+    assert!(text.contains(body), "{text}");
+    let after = text.split(body).last().unwrap();
+    assert!(after.contains("the-review"), "{after}");
+
+    let (failed, message) = pi.tool_end("Skill");
+    assert!(failed, "{message}");
+    for part in ["rdm-revize", "rdm-revise"] {
+        assert!(message.contains(part), "{message}");
+    }
+
+    // pi has no skill in a directory without one, but the installation does.
+    pi.tool_end("Agent");
+    let told = told(&project.models.requests("look")[1]);
+    assert!(told.contains(installed.to_str().unwrap()), "{told}");
+}
+
+#[test]
+fn a_long_skill_comes_in_parts() {
+    // Long enough to move the cuts, if these depended on it.
+    let args = format!("the-item {}", "x".repeat(1500));
+    let part = |part: u32| skill("long", json!({"args": args, "part": part}));
+    let project = Project::new(vec![conversation(
+        "go",
+        [
+            skill("long", json!({"args": args})),
+            // The model may leave out the arguments.
+            skill("long", json!({"part": 2})),
+            part(2),
+            part(3),
+            part(4),
+            Reply::Text("done"),
+        ],
+    )]);
+    let mut lines: Vec<String> = (1..=1200)
+        .map(|line| format!("{line}. Weiter so, wie es hier heißt."))
+        .collect();
+    lines.insert(600, "é".repeat(30_000));
+    let body = lines.join("\n");
+    let dir = project.root.mkdir("project/.pi/skills/long");
+    let written = format!("---\nname: long\ndescription: Long.\n---\n\n{body}\n");
+    fs::write(dir.join("SKILL.md"), written).unwrap();
+
+    let mut pi = project.pi();
+    pi.prompt("go");
+    let mut next = |args: bool| {
+        let (failed, texts) = pi.tool_texts("Skill");
+        assert!(!failed, "{texts:?}");
+        let size: usize = texts.iter().map(String::len).sum();
+        assert!(size <= 48 * 1024, "{size} bytes");
+        assert_eq!(texts.iter().any(|text| text.contains("the-item")), args);
+        let (_, rest) = texts[0].split_once("\n\n").unwrap();
+        let (part, _) = rest.rsplit_once("\n</skill>").unwrap();
+        part.to_owned()
+    };
+    let first = next(true);
+    let without = next(false);
+    let second = next(true);
+    assert_eq!(without, second);
+    let third = next(true);
+    assert!(
+        first + &second + &third == body,
+        "the parts are not the skill"
+    );
+
+    let (failed, message) = pi.tool_end("Skill");
+    assert!(failed && message.contains("part 4"), "{message}");
+}
+
+#[test]
+fn the_installations_skill_wins_over_codexs() {
+    // The session and the role each get the skill as typed text, by the tool
+    // and in the list of the system prompt.
+    let project = Project::new(vec![
+        conversation(
+            "for-the-role",
+            [skill("rdm-revise", json!({})), Reply::Text("Seen.")],
+        ),
+        conversation(
+            "for-the-session",
+            [
+                skill("rdm-revise", json!({})),
+                role_reply("/skill:rdm-revise for-the-role", "."),
+                Reply::Text("done"),
+            ],
+        ),
+    ]);
+    fs::remove_dir_all(project.root.join("project/.pi")).unwrap();
+    project.install_for_user();
+    emit(&project.root, "codex", "project");
+    let file = |dir: &str| format!("{dir}/rdm-revise/SKILL.md");
+    let codex = project.root.join(&file("project/.agents/skills"));
+    assert!(codex.exists());
+    let user = project.root.sandbox.home.join(file(".pi/agent/skills"));
+    let own = project.root.join(&file("project/.pi/skills"));
+
+    let given = |expected: &Path| {
+        let before = |when: &str| project.models.requests(when).len();
+        let before = ["for-the-session", "for-the-role"].map(|when| (when, before(when)));
+        let mut pi = project.pi();
+        pi.prompt("/skill:rdm-revise for-the-session");
+        let (failed, text) = pi.tool_end("Agent");
+        assert!(!failed, "{text}");
+        for (when, before) in before {
+            let requests = &project.models.requests(when)[before..];
+            let system = requests[0]["messages"][0].to_string();
+            let texts = [system, first_prompt(&requests[0]), told(&requests[1])];
+            for text in texts {
+                for path in [&codex, &user, &own] {
+                    let named = text.contains(path.to_str().unwrap());
+                    assert_eq!(named, path == expected, "{when}: {text}");
+                }
+            }
+        }
+    };
+    given(&user);
+
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let text = "---\nname: rdm-revise\ndescription: Mine.\n---\n\nMy own way.\n";
+    fs::write(&own, text).unwrap();
+    given(&own);
 }

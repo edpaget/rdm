@@ -22,7 +22,7 @@ Each writes:
 - **Six skills:** `rdm-roadmap`, `rdm-plan-review`, `rdm-review`,
   `rdm-estimate`, `rdm-revise` and `rdm-land`. Start one with
   `/skill:rdm-review`, for example, or ask for what it does.
-- **An extension**, in `extensions/rdm/`, with two tools:
+- **An extension**, in `extensions/rdm/`, with three tools:
   - `Workflow` runs rdm's workflow scripts, the same files that Claude Code runs,
     and starts each of their agents as a `pi` process of its own.
   - `Agent` starts one agent for a longer job, such as writing a plan or
@@ -30,16 +30,31 @@ Each writes:
     its own too, with the model, the effort and the directory that the call
     names, and with all of pi's tools and your MCP servers. It cannot start
     agents itself. Several calls run one after another.
+  - `Skill` gives the model the instructions of a skill with the arguments for
+    it, so that one skill can use another. An agent started with `Agent` has it
+    too. A skill that is too long for one tool result comes in parts.
 
 You can have both installations. pi then uses the extension it loads first, and
-warns that each skill exists twice.
+warns that each skill exists twice. If another extension of yours has a tool
+called `Workflow`, `Agent` or `Skill`, pi does not start and names the two
+extensions: remove one of them.
 
 **Five skills are withheld** because pi cannot run them: `rdm-do`,
 `rdm-dispatch-phase`, `rdm-autopilot`, `rdm-backlog` and `rdm-document`. Older
 versions of rdm did install them. The command names those it finds but leaves
 them alone, because you may have edited them. pi still offers them until you
-delete them. pi also reads `.agents/skills`, so in a project with rdm's Codex
-skills it offers Codex's `rdm-do`, which is not written for pi.
+delete them.
+
+### Skills for Codex
+
+pi also reads `.agents/skills`, where rdm installs its skills for Codex. For a
+skill that both installations have, such as `rdm-revise`, the extension makes
+sure that pi's copy runs: when you type `/skill:rdm-revise`, when the model uses
+`Skill`, and in the list of skills that the model sees. A version of your own in
+the project's `.pi/skills` comes before both.
+
+A skill that only Codex has stays as it is, and pi offers it. Such a skill is
+`rdm-do`, which is not written for pi.
 
 ### Trust
 
@@ -52,7 +67,7 @@ directory of your session it has what the session has. In any other, such as a
 worktree, pi decides by what you saved for that directory or one above it, then
 by the setting `defaultProjectTrust`. Without either, the agent works, but
 without the project's own `.pi/` and `.agents/skills`, even if you trust the
-repository the worktree belongs to.
+repository the worktree belongs to. It still gets rdm's own skills, with `Skill`.
 
 To trust all worktrees that rdm makes for a repository, start `pi` once in one of
 them and choose "Trust parent folder", which is `<repo>__worktrees`. This covers

@@ -1290,7 +1290,7 @@ created no workflow runs, which is itself the Q1 evidence.
 the `workflows/` directory of an extension for the pi coding agent
 (`rdm-ext-agent-config/src/templates/pi/`). The extension's `Workflow` tool takes
 `{ name, args }` and runs any script in that directory. For its users, see
-[pi support](pi-support.md). The extension's other tool, `Agent`, starts a role
+[pi support](pi-support.md). The extension's `Agent` tool starts a role
 such as a planner or an implementer. A role is no agent of a workflow: it has
 pi's full set of tools and no time limit, and none of what follows applies to it.
 A script gets this from `Workflow`:

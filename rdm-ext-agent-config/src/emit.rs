@@ -468,8 +468,9 @@ pub fn generate_codex_runtime() -> Vec<WorkflowFile> {
 }
 
 /// Returns rdm's extension for the pi coding agent. Its `Workflow` tool runs
-/// the scripts of [`generate_pi_workflows`], and its `Agent` tool starts one
-/// agent, such as a planner or an implementer.
+/// the scripts of [`generate_pi_workflows`], its `Agent` tool starts one agent,
+/// such as a planner or an implementer, and its `Skill` tool loads a skill, one
+/// of [`generate_pi_skills`] before one of [`generate_codex_skills`].
 ///
 /// Paths are relative to the extension's own directory, `.pi/extensions/rdm`
 /// in a project and `~/.pi/agent/extensions/rdm` for a user. The files import
@@ -489,6 +490,7 @@ pub fn generate_pi_extension() -> Vec<WorkflowFile> {
         ("index.js", include_str!("templates/pi/index.js")),
         ("workflow.mjs", include_str!("templates/pi/workflow.mjs")),
         ("role.mjs", include_str!("templates/pi/role.mjs")),
+        ("skills.mjs", include_str!("templates/pi/skills.mjs")),
         ("agent.mjs", include_str!("templates/pi/agent.mjs")),
         ("output.mjs", include_str!("templates/pi/output.mjs")),
         ("child.mjs", include_str!("templates/pi/child.mjs")),

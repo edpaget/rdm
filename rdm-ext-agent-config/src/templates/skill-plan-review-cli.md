@@ -11,7 +11,7 @@ description: Review the plan for an rdm roadmap, phase, or task before implement
   - AskUserQuestion
 {{/}}---
 
-{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-plan-review`, which pi adds below the skill.
+{{pi}}`$ARGUMENTS` in this skill is the text typed after `/skill:rdm-plan-review`, or the `args` given to `Skill`. It stands below the skill.
 
 {{/}}Review the *plan* of an rdm roadmap, phase, or task — not its implementation. This skill is a thin shim over the **`rdm-wf-plan-review` Workflow** {{claude}}(`.claude/workflows/rdm-wf-plan-review.js`, provisioned automatically by `rdm agent-config claude --skills`){{/}}{{pi}}(run by the `Workflow` tool of rdm's pi extension, which `rdm agent-config pi --skills` installs with this skill){{/}}, which runs the whole pipeline end to end. Invoke that workflow and report its result; the domain notes below exist so a human reader understands what it does and can drive it interactively when the workflow is unavailable.
 
