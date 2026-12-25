@@ -79,6 +79,17 @@ fn a_new_fingerprint_creates_a_task_with_every_one_given_once() {
 }
 
 #[test]
+fn no_fingerprints_create_a_task_without_any() {
+    let mut store = setup();
+    seed(&mut store, "open", TaskStatus::Open, &["k1"]);
+    seed(&mut store, "fixed", TaskStatus::Done, &["k2"]);
+    let filing = file(&mut store, "a", &[]).unwrap();
+    assert_eq!(earlier_of(&store, "a", filing), []);
+    let doc = load_task(&store, PROJECT, "a").unwrap();
+    assert_eq!(doc.frontmatter.fingerprints, None);
+}
+
+#[test]
 fn each_carrier_is_reported_with_the_fingerprints_it_has() {
     let mut store = setup();
     seed(&mut store, "one", TaskStatus::Open, &["k1", "not-given"]);

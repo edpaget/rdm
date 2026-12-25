@@ -56,12 +56,28 @@ pub enum Filing {
 ///
 /// # Errors
 ///
-/// [`Error::BlankFingerprint`] if a fingerprint is empty or only
-/// whitespace. As [`list_tasks`](crate::io::list_tasks): the project does
-/// not exist, or one of its tasks cannot be read, which could be the one
-/// that carries the fingerprint. As
-/// [`create_task`](crate::ops::create_task) when no fingerprint is known:
-/// the slug is taken, or the task cannot be written.
+/// Nothing is written when it fails. A task that cannot be read fails it,
+/// because that task could be the one that carries a fingerprint.
+///
+/// - [`Error::BlankFingerprint`] if a fingerprint is empty or only
+///   whitespace.
+/// - [`CoreError::ProjectNotFound`] if the project does not exist.
+/// - [`CoreError::FrontmatterMissing`] if a task of the project has no
+///   frontmatter.
+/// - [`CoreError::FrontmatterParse`] if the frontmatter of a task of the
+///   project is invalid, or that of the new task cannot be serialized.
+/// - [`CoreError::DuplicateSlug`] if no fingerprint is known and the slug is
+///   taken.
+/// - [`CoreError::Io`] if the tasks cannot be listed or read, or the new one
+///   cannot be written.
+///
+/// Each `CoreError` is a [`rdm_core::error::Error`], in an [`Error::Core`].
+///
+/// [`CoreError::ProjectNotFound`]: rdm_core::error::Error::ProjectNotFound
+/// [`CoreError::FrontmatterMissing`]: rdm_core::error::Error::FrontmatterMissing
+/// [`CoreError::FrontmatterParse`]: rdm_core::error::Error::FrontmatterParse
+/// [`CoreError::DuplicateSlug`]: rdm_core::error::Error::DuplicateSlug
+/// [`CoreError::Io`]: rdm_core::error::Error::Io
 pub fn file_task(
     store: &mut impl Store,
     req: CreateTask<'_>,
