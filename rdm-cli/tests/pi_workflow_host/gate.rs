@@ -1,0 +1,226 @@
+//! A code review that the `Workflow` tool ran, saved with the script it
+//! returns, and the `reviewed` gate that asks for it.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::plan_fixture::{Pin, PlanRepo, Run, Shell, SourceRepo, pin, review_id};
+use crate::sandbox::rdm_bin;
+use crate::scripted::{Project, clean_agents};
+use crate::workflow_support::{Failure, Outcome};
+
+const PROJECT: &str = "shop";
+const CRITERIA: &str = "## Acceptance criteria\n\n- It works";
+
+/// A phase or a task with an approved plan and a committed change in its
+/// worktree.
+struct Item {
+    /// What names it for the workflow.
+    target: Value,
+    /// The command that names it, without `show` or `update`.
+    kind: &'static str,
+    /// The arguments that name it after `show` or `update`.
+    name: Vec<&'static str>,
+    plan: &'static str,
+    change: Pin,
+}
+
+impl Item {
+    fn command<'a>(&'a self, verb: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec![self.kind, verb];
+        args.extend(&self.name);
+        args.extend(["--project", PROJECT]);
+        args.extend(more);
+        args
+    }
+
+    fn status(&self, repo: &PlanRepo) -> Result<Value, Failure> {
+        let item = repo.json(&self.command("show", &["--format", "json"]))?;
+        Ok(item["status"].clone())
+    }
+}
+
+/// Creates the plan `slug` for `item` and approves it.
+fn approve_plan(repo: &PlanRepo, slug: &str, item: &str) -> Outcome {
+    let of_project = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["--no-edit", "--project", PROJECT]);
+        repo.ok("seed", &args)
+    };
+    of_project(&[
+        "plan",
+        "create",
+        slug,
+        "--title",
+        slug,
+        "--implements",
+        item,
+        "--body",
+        "Do it.",
+    ])?;
+    let on = format!("plan/{slug}");
+    let started = of_project(&["review", "start", "--on", &on, "--format", "json"])?;
+    let review: Value = serde_json::from_str(&started).expect(&started);
+    let id = review["id"].as_str().expect(&started);
+    of_project(&[
+        "review",
+        "submit",
+        id,
+        "--verdict",
+        "approve",
+        "--body",
+        "It is sound.",
+    ])?;
+    Ok(())
+}
+
+/// A plan repo whose `reviewed` gate is on, with a phase and a task. The
+/// default project is another one, so that a command which leaves its project
+/// out finds nothing.
+fn fixture() -> Result<(PlanRepo, [Item; 2]), Failure> {
+    let repo = PlanRepo::with_decoy(&[PROJECT])?;
+    let of_project = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["--project", PROJECT]);
+        repo.ok("seed", &args)
+    };
+    of_project(&["config", "set", "gates.reviewed", "true"])?;
+    let titled = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["--title", "T", "--body", CRITERIA, "--no-edit"]);
+        of_project(&args)
+    };
+    titled(&["roadmap", "create", "checkout"])?;
+    titled(&[
+        "phase",
+        "create",
+        "cart",
+        "--number",
+        "1",
+        "--roadmap",
+        "checkout",
+    ])?;
+    titled(&["task", "create", "tidy"])?;
+    approve_plan(&repo, "cart-plan", "phase/checkout/phase-1-cart")?;
+    approve_plan(&repo, "tidy-plan", "task/tidy")?;
+    repo.ok("seed", &["commit", "-m", "chore(plan): seed"])?;
+
+    let source = SourceRepo::init(&repo)?;
+    let change = |item: &str, file: &str| {
+        let worktree = source.add_worktree(&repo, item, PROJECT)?;
+        pin(Path::new(&worktree), &[file])
+    };
+    let phase = Item {
+        target: json!({"roadmap": "checkout", "phase": "phase-1-cart"}),
+        kind: "phase",
+        name: vec!["phase-1-cart", "--roadmap", "checkout"],
+        plan: "plan/cart-plan",
+        change: change("checkout", "cart.txt")?,
+    };
+    let task = Item {
+        target: json!({"task": "tidy"}),
+        kind: "task",
+        name: vec!["tidy"],
+        plan: "plan/tidy-plan",
+        change: change("task/tidy", "tidy.txt")?,
+    };
+    Ok((repo, [phase, task]))
+}
+
+/// Has `item` reviewed by `agents`, saves the review with the script the
+/// workflow returned, and returns the saved review.
+fn review(repo: &PlanRepo, item: &Item, agents: Vec<Value>) -> Result<Value, Failure> {
+    let mut args = json!({
+        "mode": "code", "rdmBin": rdm_bin(), "project": PROJECT,
+        "implements": item.plan, "gate": false, "persist": true,
+    });
+    for more in [&item.target, &item.change.args()] {
+        let more = more.as_object().expect("an object").clone();
+        args.as_object_mut().expect("an object").extend(more);
+    }
+    let result = Project::new(json!(agents)).result("rdm-wf-review-refute-fix", args);
+    let script = result["persistScript"].as_str();
+    let script = script.unwrap_or_else(|| panic!("no script: {result}"));
+    // As the model runs it: in bash, in the plan repo's environment. No `rdm`
+    // is on the path, so only the one the workflow was given can run.
+    let printed = repo.run_ok(&Run::bare().shell(Shell::BashStrict), script)?;
+    let id = review_id(&printed).unwrap_or_else(|| panic!("no review: {printed}"));
+    repo.review(PROJECT, &id)
+}
+
+/// Asks for the status `reviewed`, as `rdm-dispatch-phase` does: from the
+/// source repo, with the change that was reviewed.
+fn mark_reviewed(repo: &PlanRepo, item: &Item) -> Result<std::process::Output, Failure> {
+    let change = &item.change;
+    repo.rdm_in(
+        "gate",
+        &item.command(
+            "update",
+            &[
+                "--status",
+                "reviewed",
+                "--source",
+                &change.source,
+                "--base",
+                &change.base,
+                "--expected-head",
+                &change.expected_head,
+                "--expected-branch",
+                &change.expected_branch,
+                "--no-edit",
+            ],
+        ),
+        &repo.dir.path().join("src"),
+    )
+}
+
+#[test]
+fn an_approving_review_lets_the_gate_accept() -> Outcome {
+    let (repo, items) = fixture()?;
+    for item in &items {
+        let review = review(&repo, item, clean_agents())?;
+        assert_eq!(review["verdict"], "approve", "{review}");
+        let marked = mark_reviewed(&repo, item)?;
+        assert!(marked.status.success(), "{}: {marked:?}", item.kind);
+        assert_eq!(item.status(&repo)?, "reviewed", "{}", item.kind);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_requesting_review_makes_the_gate_refuse() -> Outcome {
+    let (repo, items) = fixture()?;
+    for item in &items {
+        let file = format!("{}.txt", item.name[0].trim_start_matches("phase-1-"));
+        let mut agents = vec![
+            json!({"when": "(architecture).", "turns": [[{"answer": {"findings": [{
+                "id": "twice", "kind": "structural", "concern": "architecture",
+                "location": format!("{file}:1"), "what_fails": "The text exists twice.",
+                "why": "One copy goes stale.", "recommendation": "Keep one.",
+                "problem": "duplicated-logic",
+                "places": [{"path": file, "quote": "shipped"}, {"path": file, "quote": "shipped"}],
+            }]}}]]}),
+            json!({"when": "the READ-ONLY refuter", "turns": [[{"answer": {"verdicts": [{
+                "finding": "c0", "verdict": "confirmed", "found": "Both are there.",
+            }]}}]]}),
+        ];
+        agents.extend(clean_agents());
+        let before = item.status(&repo)?;
+
+        let review = review(&repo, item, agents)?;
+        assert_eq!(review["verdict"], "request-changes", "{review}");
+        assert_eq!(review["state"], "submitted", "{review}");
+
+        // The plan is approved, so what the gate misses is an approved change.
+        let marked = mark_reviewed(&repo, item)?;
+        let message = String::from_utf8_lossy(&marked.stderr);
+        assert!(!marked.status.success(), "{}: {marked:?}", item.kind);
+        assert!(
+            message.contains("no approving change review implements"),
+            "{message}"
+        );
+        assert_eq!(item.status(&repo)?, before, "{}", item.kind);
+    }
+    Ok(())
+}

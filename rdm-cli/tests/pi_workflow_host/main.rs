@@ -6,7 +6,13 @@
 //!   protocol, not that pi speaks it.
 //! - [`real_pi`]: the real pi loads the emitted files, with a model that the
 //!   test plays.
+//! - [`gate`]: a review that `Workflow` ran, saved in a real plan repo, and
+//!   the `reviewed` gate.
 //! - [`skills`]: what the emitted skills tell the model to use exists.
+
+#[macro_use]
+#[path = "../common/workflow_support.rs"]
+mod workflow_support;
 
 #[path = "../common/sandbox.rs"]
 mod sandbox;
@@ -17,6 +23,10 @@ mod node_process;
 #[path = "../common/skill_commands.rs"]
 mod skill_commands;
 
+#[path = "../common/plan_fixture.rs"]
+mod plan_fixture;
+
+mod gate;
 mod real_pi;
 mod scripted;
 mod skills;

@@ -94,7 +94,7 @@ impl Started {
 
 /// A project with the emitted extension, and agents that play `agents` (see
 /// `pi.mjs`).
-struct Project {
+pub struct Project {
     // Dropped first: it reads the process ids from files under `root`.
     _reaper: Reaper,
     root: Root,
@@ -102,7 +102,7 @@ struct Project {
 }
 
 impl Project {
-    fn new(agents: Value) -> Self {
+    pub fn new(agents: Value) -> Self {
         Self::with_env(agents, &[])
     }
 
@@ -196,7 +196,7 @@ impl Project {
     }
 
     /// The value a workflow returned, read from the tool's first text.
-    fn result(&mut self, name: &str, args: Value) -> Value {
+    pub fn result(&mut self, name: &str, args: Value) -> Value {
         let reply = js_ok(self.call(name, args, json!({})), name);
         serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
     }
@@ -255,7 +255,7 @@ pub fn emit(root: &Root, platform: &str, out: &str) {
 pub const COUNT_SCHEMA: &str = "{type: 'object', properties: {count: {type: 'integer'}}, required: ['count'], additionalProperties: false}";
 
 /// Agents that find nothing: reviewers of either mode, and an estimator.
-fn clean_agents() -> Vec<Value> {
+pub fn clean_agents() -> Vec<Value> {
     let criteria = json!([[{"answer": {
         "ac": [{"criterion": "It works", "verdict": "demonstrated", "command": "true"}],
         "findings": [],

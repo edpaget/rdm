@@ -3,8 +3,8 @@
 //! worktrees, and a shell runner for the commands a workflow hands back.
 //!
 //! Included with `#[path = "../common/plan_fixture.rs"] mod plan_fixture;` by
-//! the `workflow_review`, `workflow_passes`, `distribution`, `cli_loops`
-//! and `concurrency` binaries, each of which also
+//! the `workflow_review`, `workflow_passes`, `distribution`, `cli_loops`,
+//! `pi_workflow_host` and `concurrency` binaries, each of which also
 //! includes `common/workflow_support.rs` and `common/sandbox.rs` (this file
 //! names both through `crate::`, which is why it is under `tests/common/`
 //! and not a test target of its own).
