@@ -1,26 +1,32 @@
 //! Pure scoring: the burden composite, Spearman rank correlation, and the
-//! per-era score of a set of blind ratings against the corpus outcomes.
+//! score of a file of blind ratings against what happened to the items.
 //!
-//! Eras are never pooled: the models and the review pipeline changed between
-//! them, so a correlation across eras would mostly measure the era.
+//! Each [`Target`] is scored alone. A stratum is one project in one era, and
+//! items are compared only within one: the models and the review pipeline
+//! changed between eras, and projects are reviewed differently, so a
+//! comparison across them would mostly measure that.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::Serialize;
 
-use super::corpus::{CorpusItem, DIFFICULTIES, ERAS, Outcome, StageOutcome, item_label};
-use super::rate::Rating;
-use super::stats::median_rating;
-
-/// The `instrument` value of a score report.
-pub const INSTRUMENT: &str = "rdm-measure estimate-eval score";
+use super::corpus::{CorpusItem, DIFFICULTIES, Outcome, StageOutcome, item_label};
+use super::dispatch_index::DispatchRecord;
+use super::rate::{Rating, load_ratings};
+use super::stats::{
+    Agreement, Aucs, Row, StrataStats, Stratum, agreement, median_rating, score_strata,
+};
+use super::study::{Place, Split, Study, StudyError};
+use super::target::{Target, UNKNOWN_EFFORT, planning_stopped_without_rework};
+use crate::measure::refuter_agreement::dispatch::EFFORTS;
 
 /// The rework/escalation burden of an outcome:
 /// `planChangesRequested + codeChangesRequested + reviewBounces +
 /// 2 * (parks + escalations)`.
 ///
-/// The components stay in every report, so a different weighting is a pure
-/// recomputation over the same corpus.
+/// The components stay in the corpus, so a different weighting is a pure
+/// recomputation over it.
 #[must_use]
 pub fn burden(o: &Outcome) -> u32 {
     o.plan_changes_requested
@@ -95,86 +101,205 @@ pub fn spearman(xs: &[f64], ys: &[f64]) -> Option<f64> {
     Some(sxy / (sxx * syy).sqrt())
 }
 
-/// Rounds to four decimals, so reports and goldens are stable.
-fn round4(x: f64) -> f64 {
-    (x * 10_000.0).round() / 10_000.0
+/// The ratings one estimator gave to the items of a study.
+#[derive(Debug, Clone)]
+pub struct Side {
+    /// The estimator module its prompts were built with.
+    pub estimator_lib_sha256: String,
+    /// The rater command. It can hold a local path, so no report prints it.
+    pub rater: String,
+    /// The models that answered.
+    pub models: BTreeSet<String>,
+    /// How often each item was rated: the largest repeat in the file.
+    pub repeats: usize,
+    ratings: BTreeMap<(Target, String, String), Vec<Rating>>,
 }
 
-/// One entry of a misrated tail.
+impl Side {
+    /// Reads the ratings at `path` of the dev items of `study`.
+    ///
+    /// # Errors
+    ///
+    /// [`StudyError::Ratings`] when the file cannot be read or holds none;
+    /// [`StudyError::UnknownItem`] and [`StudyError::NotDev`] for a rating of
+    /// an item the study does not have or that is not a dev item; and
+    /// [`StudyError::MixedRatings`] when the ratings are of more than one
+    /// estimator module or rater, or of two prompts for one estimate.
+    // docs/estimator-history-eval.md#scoring-a-candidate: what `score` refuses.
+    pub fn load(path: &Path, study: &Study) -> Result<Self, StudyError> {
+        let read = load_ratings(path).map_err(StudyError::Ratings)?;
+        let Some(first) = read.first() else {
+            let message = format!("{} holds no rating", path.display());
+            return Err(StudyError::Ratings(message));
+        };
+        let mixed = |what| StudyError::MixedRatings {
+            path: path.to_owned(),
+            what,
+        };
+        let places: BTreeMap<_, Place> = study
+            .items
+            .iter()
+            .map(|i| (key(i), study.place(i)))
+            .collect();
+        let mut side = Self {
+            estimator_lib_sha256: first.estimator_lib_sha256.clone(),
+            rater: first.rater.clone(),
+            models: BTreeSet::new(),
+            repeats: 0,
+            ratings: BTreeMap::new(),
+        };
+        for rating in &read {
+            let item = || item_label(&rating.project, &rating.id);
+            match places.get(&(rating.project.as_str(), rating.id.as_str())) {
+                None => return Err(StudyError::UnknownItem(item())),
+                Some(place) if !Split::Dev.holds(*place) => {
+                    return Err(StudyError::NotDev {
+                        item: item(),
+                        place: *place,
+                    });
+                }
+                Some(_) => {}
+            }
+            if rating.estimator_lib_sha256 != side.estimator_lib_sha256 {
+                return Err(mixed("estimator modules"));
+            }
+            if rating.rater != side.rater {
+                return Err(mixed("rater commands"));
+            }
+            side.repeats = side.repeats.max(rating.repeat);
+            side.models.extend(rating.models.iter().cloned());
+            for target in &rating.targets {
+                let of = (*target, rating.project.clone(), rating.id.clone());
+                let same = side.ratings.entry(of).or_default();
+                if same
+                    .first()
+                    .is_some_and(|r| r.prompt_sha256 != rating.prompt_sha256)
+                {
+                    return Err(mixed("prompts for one item"));
+                }
+                same.push(rating.clone());
+            }
+        }
+        Ok(side)
+    }
+
+    /// The targets it has ratings for.
+    #[must_use]
+    pub fn targets(&self) -> Vec<Target> {
+        let rated = |t: &Target| self.ratings.keys().any(|(of, ..)| of == t);
+        Target::ALL.into_iter().filter(rated).collect()
+    }
+
+    /// The ratings of `item` for `target`, one per repeat.
+    fn of(&self, target: Target, item: &CorpusItem) -> &[Rating] {
+        self.ratings
+            .get(&(target, item.project.clone(), item.id.clone()))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The levels `item` was given for `target`, a failed call giving none.
+    fn levels(&self, target: Target, item: &CorpusItem) -> Vec<f64> {
+        let level = |r: &Rating| r.difficulty.as_deref().and_then(difficulty_ordinal);
+        let given = self.of(target, item).iter().filter_map(level);
+        given.map(f64::from).collect()
+    }
+
+    fn sizes(&self, target: Target, item: &CorpusItem) -> Vec<f64> {
+        let given = self.of(target, item).iter().filter_map(|r| r.size);
+        given.map(f64::from).collect()
+    }
+
+    fn median(&self, target: Target, item: &CorpusItem) -> Option<f64> {
+        median_rating(&self.levels(target, item), self.repeats)
+    }
+}
+
+/// The items of a stratum, or of all of them, that its statistics leave out,
+/// and how well the repeats agree.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Coverage {
+    /// Eligible items without a rating: never rated, or too many of their
+    /// repeats failed.
+    pub ungraded: usize,
+    /// In a comparison, items that only one side has a rating for.
+    pub uncompared: usize,
+    /// How well the repeats agree; `None` when no item has two.
+    pub agreement: Option<Agreement>,
+}
+
+/// The items whose agent was given one effort level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffortScore {
+    /// The effort, or [`UNKNOWN_EFFORT`].
+    pub effort: &'static str,
+    /// The items.
+    pub items: usize,
+    /// Those with rework.
+    pub rework: usize,
+    /// Their strata combined, those that have an AUC.
+    pub combined: Aucs,
+}
+
+/// How the size ratings of a stratum follow the size of the work.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SizeScore {
+    /// The stratum.
+    pub stratum: String,
+    /// Its items that have both a size and an implementer's context.
+    pub items: usize,
+    /// Spearman's rho of the two.
+    pub rho: Option<f64>,
+}
+
+/// An item that was misrated.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TailEntry {
-    /// The item's project.
+    /// Its project.
     pub project: String,
-    /// The item id.
+    /// Its id.
     pub id: String,
-    /// The item title.
+    /// Its title.
     pub title: String,
-    /// The candidate's rating.
-    pub rating: String,
-    /// The difficulty recorded at dispatch, if any.
-    pub recorded_difficulty: Option<String>,
-    /// The item's burden.
+    /// The rating of each repeat; `null` where a call failed.
+    pub ratings: Vec<Option<String>>,
+    /// Its burden for the target.
     pub burden: u32,
-    /// The burden's components.
-    pub outcome: Outcome,
+    /// How the stage the target is about went.
+    pub outcome: StageOutcome,
 }
 
-/// The score within one era.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// The misrated items of one target. They name items, so they are for a local
+/// file only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EraScore {
-    /// The era.
-    pub era: String,
-    /// Corpus items in the era that were rated with a valid difficulty.
-    pub n_rated: usize,
-    /// Corpus items in the era whose rating is `null` (ungraded).
-    pub n_ungraded: usize,
-    /// rho(candidate rating, burden) over the rated items.
-    pub rho_burden: Option<f64>,
-    /// Rated items with a token count.
-    pub n_tokens: usize,
-    /// rho(candidate rating, tokens) over those.
-    pub rho_tokens: Option<f64>,
-    /// Rated items with a recorded difficulty.
-    pub n_reference: usize,
-    /// rho(recorded difficulty, burden) over those: the historical rater, on
-    /// the same items. `None` when fewer than three have one (always so in
-    /// `pre-tier`, which predates difficulty).
-    pub reference_rho_burden: Option<f64>,
-    /// The 75th-percentile burden of the rated items (nearest rank).
-    pub p75_burden: Option<u32>,
-    /// Rated trivial/easy with burden >= `p75_burden` and > 0, burden desc.
+pub struct Tails {
+    /// Rated `easy` or below, with rework: the highest burden first.
     pub underrated: Vec<TailEntry>,
-    /// Rated hard with burden 0 and no parks or escalations, by project and
-    /// id.
+    /// Rated `hard`, without rework.
     pub overrated: Vec<TailEntry>,
 }
 
-/// The full score of one ratings file against a corpus.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScoreReport {
-    /// Always [`INSTRUMENT`].
-    pub instrument: &'static str,
-    /// Ratings read.
-    pub n_ratings: usize,
-    /// Ratings with no corpus item (ignored), each as `<project> <id>`.
-    pub unmatched_ratings: Vec<String>,
-    /// One score per era, in [`ERAS`] order.
-    pub eras: Vec<EraScore>,
-}
-
-/// The nearest-rank 75th percentile of `values` (`None` when empty).
-#[must_use]
-pub fn p75(values: &[u32]) -> Option<u32> {
-    if values.is_empty() {
-        return None;
-    }
-    let mut v = values.to_vec();
-    v.sort_unstable();
-    let rank = (v.len() * 3).div_ceil(4);
-    Some(v[rank.max(1) - 1])
+/// The score for one target, unrounded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetScore {
+    /// The target.
+    pub target: Target,
+    /// The statistics of each stratum, by name, and of all combined.
+    pub stats: StrataStats,
+    /// What each stratum leaves out, in the same order.
+    pub coverage: Vec<Coverage>,
+    /// The same over all strata.
+    pub overall: Coverage,
+    /// By the effort the agent was given.
+    pub effort: Vec<EffortScore>,
+    /// By stratum; `None` when no rating has a size or there is no index.
+    pub size: Option<Vec<SizeScore>>,
+    /// The items eligible for planning that count as clean although their
+    /// planning was parked or escalated.
+    pub stopped_without_rework: usize,
+    /// The misrated items.
+    pub tails: Tails,
 }
 
 /// What identifies a corpus item: its id alone may exist in two projects.
@@ -182,181 +307,290 @@ fn key(item: &CorpusItem) -> (&str, &str) {
     (&item.project, &item.id)
 }
 
-fn tail_entry(item: &CorpusItem, rating: &str) -> TailEntry {
-    TailEntry {
-        project: item.project.clone(),
-        id: item.id.clone(),
-        title: item.title.clone(),
-        rating: rating.to_owned(),
-        recorded_difficulty: item.recorded_difficulty.clone(),
-        burden: item.burden,
-        outcome: item.outcome.clone(),
+/// What is resampled as a whole with `item`: its roadmap, or the task itself.
+// docs/estimator-history-eval.md#bootstrap
+fn unit(item: &CorpusItem) -> &str {
+    if item.id.starts_with("phase/") {
+        item.id
+            .rsplit_once('/')
+            .map_or(&item.id, |(roadmap, _)| roadmap)
+    } else {
+        &item.id
     }
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn score_era(era: &str, rated: &[(&CorpusItem, &str)], n_ungraded: usize, tail: usize) -> EraScore {
-    let ord = |d: &str| f64::from(difficulty_ordinal(d).unwrap_or(0));
-    let xs: Vec<f64> = rated.iter().map(|(_, r)| ord(r)).collect();
-    let burdens: Vec<f64> = rated.iter().map(|(i, _)| f64::from(i.burden)).collect();
-
-    let with_tokens: Vec<_> = rated
-        .iter()
-        .filter_map(|(i, r)| i.outcome.tokens.map(|t| (ord(r), t as f64)))
-        .collect();
-    let reference: Vec<_> = rated
-        .iter()
-        .filter_map(|(i, _)| {
-            i.recorded_difficulty
-                .as_deref()
-                .and_then(difficulty_ordinal)
-                .map(|d| (f64::from(d), f64::from(i.burden)))
-        })
-        .collect();
-    let split = |v: &[(f64, f64)]| -> (Vec<f64>, Vec<f64>) { v.iter().copied().unzip() };
-    let (tx, ty) = split(&with_tokens);
-    let (refx, refy) = split(&reference);
-
-    let p = p75(&rated.iter().map(|(i, _)| i.burden).collect::<Vec<_>>());
-    let mut underrated: Vec<&(&CorpusItem, &str)> = rated
-        .iter()
-        .filter(|(i, r)| {
-            matches!(*r, "trivial" | "easy") && i.burden > 0 && p.is_some_and(|p| i.burden >= p)
-        })
-        .collect();
-    underrated.sort_by_key(|(i, _)| (std::cmp::Reverse(i.burden), key(i)));
-    let mut overrated: Vec<&(&CorpusItem, &str)> = rated
-        .iter()
-        .filter(|(i, r)| {
-            *r == "hard" && i.burden == 0 && i.outcome.parks == 0 && i.outcome.escalations == 0
-        })
-        .collect();
-    overrated.sort_by_key(|(i, _)| key(i));
-    let entries = |rows: &[&(&CorpusItem, &str)]| {
-        rows.iter()
-            .take(tail)
-            .map(|(i, r)| tail_entry(i, r))
-            .collect()
-    };
-
-    EraScore {
-        era: era.to_owned(),
-        n_rated: rated.len(),
-        n_ungraded,
-        rho_burden: spearman(&xs, &burdens).map(round4),
-        n_tokens: with_tokens.len(),
-        rho_tokens: spearman(&tx, &ty).map(round4),
-        n_reference: reference.len(),
-        reference_rho_burden: spearman(&refx, &refy).map(round4),
-        p75_burden: p,
-        underrated: entries(&underrated),
-        overrated: entries(&overrated),
-    }
-}
-
-/// One rating per item, in order of first appearance: the median of its
-/// repeats, rounded down to a difficulty.
-fn medians(ratings: &[Rating]) -> Vec<Rating> {
-    let repeats = ratings.iter().map(|r| r.repeat).max().unwrap_or(0);
-    let mut items: Vec<Rating> = Vec::new();
-    let mut graded: Vec<Vec<f64>> = Vec::new();
-    for r in ratings {
-        let same = |i: &Rating| (&i.project, &i.id) == (&r.project, &r.id);
-        let at = items.iter().position(same).unwrap_or_else(|| {
-            items.push(r.clone());
-            graded.push(Vec::new());
-            items.len() - 1
-        });
-        let ordinal = r.difficulty.as_deref().and_then(difficulty_ordinal);
-        graded[at].extend(ordinal.map(f64::from));
-    }
-    for (item, graded) in items.iter_mut().zip(&graded) {
-        // A median lies on the scale of the difficulties.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let level = median_rating(graded, repeats).map(|m| m as usize);
-        item.difficulty = level.map(|l| DIFFICULTIES[l].to_owned());
-    }
-    items
-}
-
-/// Scores `ratings` against `corpus`, per era, joining the two on project and
-/// id together. A rating whose difficulty is
-/// `null` or outside [`DIFFICULTIES`] counts as ungraded, never as a rating;
-/// `tail` caps each misrated list.
-#[must_use]
-pub fn score(corpus: &[CorpusItem], ratings: &[Rating], tail: usize) -> ScoreReport {
-    let ratings = &medians(ratings);
-    let by_key: BTreeMap<_, &CorpusItem> = corpus.iter().map(|i| (key(i), i)).collect();
-    let mut unmatched = Vec::new();
-    let mut rated: BTreeMap<&str, Vec<(&CorpusItem, &str)>> = BTreeMap::new();
-    let mut ungraded: BTreeMap<&str, usize> = BTreeMap::new();
-    for r in ratings {
-        let Some(item) = by_key.get(&(r.project.as_str(), r.id.as_str())) else {
-            unmatched.push(item_label(&r.project, &r.id));
-            continue;
-        };
-        match r
-            .difficulty
-            .as_deref()
-            .filter(|d| difficulty_ordinal(d).is_some())
-        {
-            Some(d) => rated.entry(item.era.as_str()).or_default().push((item, d)),
-            None => *ungraded.entry(item.era.as_str()).or_default() += 1,
+/// The largest context an implementer of each item's earliest indexed unit
+/// worked in.
+fn peak_contexts(index: &[DispatchRecord]) -> BTreeMap<(&str, &str), f64> {
+    let mut earliest: BTreeMap<(&str, &str), &DispatchRecord> = BTreeMap::new();
+    for record in index {
+        let seen = earliest
+            .entry((&record.project, &record.item))
+            .or_insert(record);
+        if record.started_at < seen.started_at {
+            *seen = record;
         }
     }
-    for v in rated.values_mut() {
-        v.sort_by(|a, b| key(a.0).cmp(&key(b.0)));
+    let peak = |r: &DispatchRecord| r.implementers.iter().map(|i| i.peak_context_tokens).max();
+    #[allow(clippy::cast_precision_loss)]
+    earliest
+        .into_iter()
+        .filter_map(|(item, r)| Some((item, peak(r)? as f64)))
+        .collect()
+}
+
+/// Scores the ratings `side` gave for `target` to `items`, which are of one
+/// split, and compares them with those of `baseline`. `index` gives the
+/// contexts the sizes are held against.
+///
+/// # Errors
+///
+/// [`StudyError::NoLabel`] for an item of a project the study does not have.
+// docs/estimator-history-eval.md#two-targets: only the items the target is
+// observed for are read, and nothing of the other target's.
+pub fn score_target(
+    study: &Study,
+    items: &[&CorpusItem],
+    target: Target,
+    side: &Side,
+    baseline: Option<&Side>,
+    index: Option<&[DispatchRecord]>,
+) -> Result<TargetScore, StudyError> {
+    let mut by_stratum: BTreeMap<String, Vec<(&CorpusItem, u32)>> = BTreeMap::new();
+    for item in items {
+        if let Some(burden) = target.burden(item) {
+            let of = by_stratum.entry(study.stratum(item)?).or_default();
+            of.push((item, burden));
+        }
     }
-    let eras = ERAS
-        .iter()
-        .map(|era| {
-            score_era(
-                era,
-                rated.get(era).map_or(&[][..], Vec::as_slice),
-                ungraded.get(era).copied().unwrap_or(0),
-                tail,
-            )
+
+    let mut scored: Vec<(Stratum, Vec<&CorpusItem>)> = Vec::new();
+    let mut coverage = Vec::new();
+    let mut every_level = Vec::new();
+    for (name, eligible) in &by_stratum {
+        let mut stratum = (
+            Stratum {
+                name: name.clone(),
+                rows: Vec::new(),
+            },
+            Vec::new(),
+        );
+        let mut left_out = Coverage::default();
+        let mut levels = Vec::new();
+        for (item, burden) in eligible {
+            levels.push(side.levels(target, item));
+            let rating = side.median(target, item);
+            let theirs = baseline.map(|b| b.median(target, item));
+            left_out.ungraded += usize::from(rating.is_none());
+            // docs/estimator-history-eval.md#comparing-with-a-baseline: both
+            // sides are scored on the items both have a rating for.
+            left_out.uncompared +=
+                usize::from(theirs.is_some_and(|t| t.is_some() != rating.is_some()));
+            if let (Some(rating), None | Some(Some(_))) = (rating, theirs) {
+                stratum.0.rows.push(Row {
+                    unit: unit(item).to_owned(),
+                    burden: *burden,
+                    rating,
+                    baseline: theirs.flatten(),
+                });
+                stratum.1.push(*item);
+            }
+        }
+        left_out.agreement = agreement(&levels);
+        coverage.push(left_out);
+        every_level.extend(levels);
+        scored.push(stratum);
+    }
+
+    let strata: Vec<Stratum> = scored.iter().map(|(s, _)| s.clone()).collect();
+    let overall = Coverage {
+        ungraded: coverage.iter().map(|c| c.ungraded).sum(),
+        uncompared: coverage.iter().map(|c| c.uncompared).sum(),
+        agreement: agreement(&every_level),
+    };
+    Ok(TargetScore {
+        target,
+        stats: score_strata(target.name(), &strata),
+        coverage,
+        overall,
+        effort: by_effort(target, &scored),
+        size: index.and_then(|index| by_size(target, &by_stratum, side, index)),
+        stopped_without_rework: match target {
+            Target::Planning => by_stratum
+                .values()
+                .flatten()
+                .filter(|(item, _)| planning_stopped_without_rework(item))
+                .count(),
+            Target::Implementation => 0,
+        },
+        tails: tails(target, by_stratum.values().flatten(), side),
+    })
+}
+
+// docs/estimator-history-eval.md#effort-and-size: the strata are kept apart
+// within a level as they are over all of them.
+fn by_effort(target: Target, scored: &[(Stratum, Vec<&CorpusItem>)]) -> Vec<EffortScore> {
+    let levels = EFFORTS.into_iter().chain([UNKNOWN_EFFORT]);
+    let of = |effort: &'static str| {
+        let given = |(stratum, items): &(Stratum, Vec<&CorpusItem>)| Stratum {
+            name: stratum.name.clone(),
+            rows: stratum
+                .rows
+                .iter()
+                .zip(items)
+                .filter(|(_, item)| target.effort(item) == effort)
+                .map(|(row, _)| row.clone())
+                .collect(),
+        };
+        let strata: Vec<Stratum> = scored
+            .iter()
+            .map(given)
+            .filter(|s| !s.rows.is_empty())
+            .collect();
+        let rows = || strata.iter().flat_map(|s| &s.rows);
+        (!strata.is_empty()).then(|| EffortScore {
+            effort,
+            items: rows().count(),
+            rework: rows().filter(|r| r.burden > 0).count(),
+            combined: score_strata(target.name(), &strata).combined,
         })
-        .collect();
-    ScoreReport {
-        instrument: INSTRUMENT,
-        n_ratings: ratings.len(),
-        unmatched_ratings: unmatched,
-        eras,
+    };
+    levels.filter_map(of).collect()
+}
+
+fn by_size(
+    target: Target,
+    by_stratum: &BTreeMap<String, Vec<(&CorpusItem, u32)>>,
+    side: &Side,
+    index: &[DispatchRecord],
+) -> Option<Vec<SizeScore>> {
+    let sized = |item: &CorpusItem| !side.sizes(target, item).is_empty();
+    if !by_stratum.values().flatten().any(|(item, _)| sized(item)) {
+        return None;
     }
+    let peaks = peak_contexts(index);
+    let of = |(stratum, items): (&String, &Vec<(&CorpusItem, u32)>)| {
+        let (sizes, contexts): (Vec<f64>, Vec<f64>) = items
+            .iter()
+            .filter_map(|(item, _)| {
+                let size = median_rating(&side.sizes(target, item), side.repeats)?;
+                Some((size, *peaks.get(&key(item))?))
+            })
+            .unzip();
+        SizeScore {
+            stratum: stratum.clone(),
+            items: sizes.len(),
+            rho: spearman(&sizes, &contexts),
+        }
+    };
+    Some(by_stratum.iter().map(of).collect())
+}
+
+fn tails<'a>(
+    target: Target,
+    eligible: impl Iterator<Item = &'a (&'a CorpusItem, u32)>,
+    side: &Side,
+) -> Tails {
+    let mut tails = Tails::default();
+    for (item, burden) in eligible {
+        let tail = match side.median(target, item) {
+            Some(m) if m <= 1.0 && *burden > 0 => &mut tails.underrated,
+            Some(m) if m >= 3.0 && *burden == 0 => &mut tails.overrated,
+            _ => continue,
+        };
+        let ratings = side.of(target, item);
+        tail.push(TailEntry {
+            project: item.project.clone(),
+            id: item.id.clone(),
+            title: item.title.clone(),
+            ratings: ratings.iter().map(|r| r.difficulty.clone()).collect(),
+            burden: *burden,
+            outcome: match target {
+                Target::Planning => item.planning,
+                Target::Implementation => item.implementation,
+            },
+        });
+    }
+    let by_name = |t: &TailEntry| (t.project.clone(), t.id.clone());
+    tails
+        .underrated
+        .sort_by_key(|t| (std::cmp::Reverse(t.burden), by_name(t)));
+    tails.overrated.sort_by_key(by_name);
+    tails
+}
+
+/// A ratings file scored, and compared with a baseline's.
+#[derive(Debug, Clone)]
+pub struct Scored {
+    /// The ratings.
+    pub side: Side,
+    /// The baseline's.
+    pub baseline: Option<Side>,
+    /// One score for each target.
+    pub targets: Vec<TargetScore>,
+}
+
+/// Scores the ratings at `ratings` of the dev items of `study` for `targets`,
+/// or for every target they have when that is empty.
+///
+/// # Errors
+///
+/// As for [`Side::load`], and [`StudyError::NoTarget`] when a side has no
+/// ratings for a target that is scored.
+pub fn score_dev(
+    study: &Study,
+    ratings: &Path,
+    baseline: Option<&Path>,
+    targets: &[Target],
+    index: Option<&[DispatchRecord]>,
+) -> Result<Scored, StudyError> {
+    let side = Side::load(ratings, study)?;
+    let theirs = baseline.map(|path| Side::load(path, study)).transpose()?;
+    let targets = if targets.is_empty() {
+        side.targets()
+    } else {
+        Target::chosen(targets)
+    };
+    for (path, side) in [(Some(ratings), Some(&side)), (baseline, theirs.as_ref())] {
+        let (Some(path), Some(side)) = (path, side) else {
+            continue;
+        };
+        let rated = side.targets();
+        if let Some(target) = targets.iter().find(|t| !rated.contains(t)) {
+            return Err(StudyError::NoTarget {
+                path: path.to_owned(),
+                target: *target,
+            });
+        }
+    }
+    let dev: Vec<&CorpusItem> = study
+        .items
+        .iter()
+        .filter(|i| Split::Dev.holds(study.place(i)))
+        .collect();
+    let targets = targets
+        .into_iter()
+        .map(|t| score_target(study, &dev, t, &side, theirs.as_ref(), index))
+        .collect::<Result<_, _>>()?;
+    Ok(Scored {
+        side,
+        baseline: theirs,
+        targets,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::measure::estimate_history::corpus::tests::item;
-    use crate::measure::estimate_history::rate::Usage;
 
-    fn rating(id: &str, d: Option<&str>) -> Rating {
-        Rating {
-            project: "p".to_owned(),
-            id: id.to_owned(),
-            targets: Vec::new(),
-            prompt_sha256: String::new(),
-            estimator_lib_sha256: String::new(),
-            rater: String::new(),
-            repeat: 1,
-            difficulty: d.map(str::to_owned),
-            size: None,
-            size_error: None,
-            error: None,
-            models: Vec::new(),
-            usage: Usage::default(),
-            cost_usd: None,
-            seconds: 0.0,
-        }
-    }
-
-    fn bounces(n: u32) -> Outcome {
-        Outcome {
-            review_bounces: n,
-            ..Outcome::default()
-        }
+    #[test]
+    fn the_phases_of_one_roadmap_are_resampled_together() {
+        let unit_of = |id: &str| unit(&item(id, "tier", Outcome::default())).to_owned();
+        let phase = unit_of("phase/a-roadmap/phase-1-x");
+        assert_eq!(phase, unit_of("phase/a-roadmap/phase-2-y"));
+        assert_ne!(phase, unit_of("phase/another/phase-1-x"));
+        assert_ne!(unit_of("task/a"), unit_of("task/b"));
     }
 
     #[test]
@@ -396,119 +630,5 @@ mod tests {
         assert_eq!(spearman(&[1.0, 2.0], &[1.0, 2.0]), None);
         assert_eq!(spearman(&[1.0, 1.0, 1.0], &[1.0, 2.0, 3.0]), None);
         assert_eq!(spearman(&[1.0, 2.0, 3.0], &[1.0, 2.0]), None);
-    }
-
-    #[test]
-    fn p75_is_nearest_rank() {
-        assert_eq!(p75(&[]), None);
-        assert_eq!(p75(&[5]), Some(5));
-        assert_eq!(p75(&[1, 2, 3, 4]), Some(3));
-        assert_eq!(p75(&[4, 3, 2, 1, 0]), Some(3));
-    }
-
-    #[test]
-    fn eras_never_pool() {
-        let corpus = vec![
-            item("a", "tier", bounces(0)),
-            item("b", "tier", bounces(1)),
-            item("c", "tier", bounces(2)),
-            item("z", "effort", bounces(9)),
-        ];
-        let base = vec![
-            rating("a", Some("trivial")),
-            rating("b", Some("easy")),
-            rating("c", Some("hard")),
-        ];
-        let alone = score(&corpus, &base, 10);
-        let mut with_other = base.clone();
-        with_other.push(rating("z", Some("trivial")));
-        let both = score(&corpus, &with_other, 10);
-        assert_eq!(alone.eras[1], both.eras[1]);
-        assert_eq!(alone.eras[1].rho_burden, Some(1.0));
-        assert_eq!(both.eras[2].n_rated, 1);
-        assert_eq!(both.eras[0].n_rated, 0);
-    }
-
-    #[test]
-    fn ungraded_and_unmatched_ratings_are_not_counted_as_rated() {
-        let corpus = vec![item("a", "tier", bounces(0)), item("b", "tier", bounces(1))];
-        let ratings = vec![
-            rating("a", None),
-            rating("b", Some("medium")),
-            rating("nope", Some("easy")),
-        ];
-        let r = score(&corpus, &ratings, 10);
-        assert_eq!(r.eras[1].n_rated, 0);
-        assert_eq!(r.eras[1].n_ungraded, 2);
-        assert_eq!(r.unmatched_ratings, ["p nope"]);
-        assert_eq!(r.n_ratings, 3);
-    }
-
-    #[test]
-    fn a_rating_reaches_only_the_item_of_its_own_project() {
-        let of = |project: &str, burden| CorpusItem {
-            project: project.to_owned(),
-            ..item("task/same", "tier", bounces(burden))
-        };
-        let corpus = vec![of("p", 1), of("q", 7)];
-        let rated = |project: &str, d| Rating {
-            project: project.to_owned(),
-            ..rating("task/same", Some(d))
-        };
-        let r = score(&corpus, &[rated("q", "easy"), rated("r", "easy")], 10);
-        assert_eq!(r.eras[1].n_rated, 1);
-        assert_eq!(r.eras[1].p75_burden, Some(7));
-        assert_eq!(r.eras[1].underrated[0].project, "q");
-        assert_eq!(r.unmatched_ratings, ["r task/same"]);
-    }
-
-    #[test]
-    fn tails_select_at_the_boundaries() {
-        // Burdens 0,1,2,3 -> P75 (nearest rank) = 2.
-        let mut parked_hard = item("e", "tier", Outcome::default());
-        parked_hard.outcome.parks = 1; // burden left at 0 to isolate the park rule
-        let corpus = vec![
-            item("a", "tier", bounces(0)),
-            item("b", "tier", bounces(1)),
-            item("c", "tier", bounces(2)),
-            item("d", "tier", bounces(3)),
-            parked_hard,
-        ];
-        let ratings = vec![
-            rating("a", Some("hard")),    // clean hard: overrated
-            rating("b", Some("easy")),    // below P75: not underrated
-            rating("c", Some("trivial")), // exactly P75: underrated
-            rating("d", Some("easy")),    // above P75: underrated, first
-            rating("e", Some("hard")),    // zero burden but parked: excluded
-        ];
-        let r = score(&corpus, &ratings, 10);
-        let era = &r.eras[1];
-        assert_eq!(era.p75_burden, Some(2));
-        let under: Vec<&str> = era.underrated.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(under, ["d", "c"]);
-        let over: Vec<&str> = era.overrated.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(over, ["a"]);
-        assert_eq!(score(&corpus, &ratings, 1).eras[1].underrated.len(), 1);
-    }
-
-    #[test]
-    fn reference_rho_uses_the_recorded_difficulty_of_the_rated_items() {
-        let mut corpus = vec![
-            item("a", "effort", bounces(0)),
-            item("b", "effort", bounces(1)),
-            item("c", "effort", bounces(2)),
-        ];
-        for (it, d) in corpus.iter_mut().zip(["hard", "moderate", "easy"]) {
-            it.recorded_difficulty = Some(d.to_owned());
-        }
-        let ratings = vec![
-            rating("a", Some("trivial")),
-            rating("b", Some("easy")),
-            rating("c", Some("moderate")),
-        ];
-        let era = &score(&corpus, &ratings, 10).eras[2];
-        assert_eq!(era.rho_burden, Some(1.0));
-        assert_eq!(era.reference_rho_burden, Some(-1.0));
-        assert_eq!(era.n_reference, 3);
     }
 }

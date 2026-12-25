@@ -45,8 +45,11 @@
 //! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD --out PATH [--repeats N]
 //!                                [--concurrency N] [--max-calls N]
 //!                                [--max-consecutive-failures N] [--dry-run]
-//! rdm-measure estimate-eval score --corpus PATH --ratings PATH
-//!                                 [--format json|markdown] [--tail N]
+//! rdm-measure estimate-eval score --corpus PATH... --projects PATH [--registry DIR]
+//!                                 --ratings PATH [--baseline PATH]
+//!                                 [--target planning|implementation]...
+//!                                 [--dispatch-index PATH]... [--tails PATH]
+//!                                 [--format json|markdown]
 //! rdm-measure scbench run --out DIR [--manifest PATH] [--cache-dir DIR]
 //!                         [--arms NAME,...] [--problems NAME,...] [--seeds N]
 //!                         [--workers N] [--uv-bin PATH] [--docker-bin PATH] [--claude-bin PATH]
@@ -455,8 +458,9 @@ enum EstimateEvalCmd {
     /// WARNING: with a `claude -p` rater command each is one paid call. The
     /// same command resumes a run; it exits 3 when failed calls stopped it.
     Rate(EstRateArgs),
-    /// Score ratings against the corpus per era: Spearman rho against the
-    /// burden (and tokens), the historical reference, and the misrated tails.
+    /// Score the ratings of the dev split for planning and implementation
+    /// apart: the AUC against rework per project and era and combined, with
+    /// intervals, and with --baseline the paired difference. No spend.
     Score(EstScoreArgs),
 }
 
@@ -566,18 +570,28 @@ struct EstRateArgs {
 
 #[derive(clap::Args)]
 struct EstScoreArgs {
-    /// Corpus JSONL from `mine-estimate-corpus`.
-    #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    corpus: String,
-    /// Ratings JSONL from `estimate-eval rate`.
+    #[command(flatten)]
+    study: EstStudyArgs,
+    /// Ratings JSONL from `estimate-eval rate`, of the dev split.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     ratings: String,
+    /// The ratings of the estimator to compare with, of the same split.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    baseline: Option<String>,
+    /// Only this target; repeatable (default: every one the ratings are for).
+    #[arg(long, value_enum)]
+    target: Vec<Target>,
+    /// Dispatch index from `index-dispatch`; repeatable. Size ratings are held
+    /// against the contexts in it.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    dispatch_index: Vec<String>,
+    /// Write the misrated items to this JSON file. It names items and quotes
+    /// titles, so keep it out of the repository.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    tails: Option<String>,
     /// Output format.
     #[arg(long, value_enum, default_value = "json")]
     format: JsonOrMarkdown,
-    /// Cap on each misrated tail.
-    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "10")]
-    tail: u64,
 }
 
 #[derive(clap::Args)]
@@ -1539,13 +1553,32 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
             return Ok(ExitCode::from(code));
         }
         EstimateEvalCmd::Score(s) => {
-            let corpus = est_corpus::load_corpus(std::path::Path::new(&s.corpus))?;
-            let ratings = est_rate::load_ratings(std::path::Path::new(&s.ratings))?;
-            #[allow(clippy::cast_possible_truncation)]
-            let report = est_score::score(&corpus, &ratings, s.tail as usize);
+            let study = s.study.load()?;
+            let mut index = Vec::new();
+            for path in &s.dispatch_index {
+                index.extend(est_index::load_index(std::path::Path::new(path))?);
+            }
+            let scored = est_score::score_dev(
+                &study,
+                std::path::Path::new(&s.ratings),
+                s.baseline.as_ref().map(std::path::Path::new),
+                &s.target,
+                (!s.dispatch_index.is_empty()).then_some(&index),
+            )
+            .map_err(|e| e.to_string())?;
+            if let Some(path) = &s.tails {
+                let tails: std::collections::BTreeMap<&str, &est_score::Tails> = scored
+                    .targets
+                    .iter()
+                    .map(|t| (t.target.name(), &t.tails))
+                    .collect();
+                let json = serde_json::to_string_pretty(&tails).map_err(|e| e.to_string())?;
+                fs::write(path, json + "\n")
+                    .map_err(|e| format!("cannot write --tails {path:?}: {e}"))?;
+            }
             let body = match s.format {
-                JsonOrMarkdown::Json => est_report::render_json(&report)?,
-                JsonOrMarkdown::Markdown => est_report::render_markdown(&report),
+                JsonOrMarkdown::Json => est_report::render_json(&scored)?,
+                JsonOrMarkdown::Markdown => est_report::render_markdown(&scored),
             };
             emit(None, &body)?;
         }

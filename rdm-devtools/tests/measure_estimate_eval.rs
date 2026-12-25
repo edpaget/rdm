@@ -909,3 +909,634 @@ fn rate_needs_a_rater_command_and_a_file_for_its_ratings() {
     }
     assert_eq!(rater.calls().len(), 0);
 }
+
+/// The items of a study with 6 of 13 dev items of rdm and 6 of 15 of orchard
+/// reworked, enough for an interval in each stratum.
+fn larger_study_items() -> Vec<CorpusItem> {
+    [
+        tasks("rdm", 8, 10),
+        tasks("orchard", 8, 12),
+        tasks("harbour", 5, 7),
+        tasks("quarry", 1, 2),
+    ]
+    .concat()
+}
+
+fn reworked(item: &CorpusItem) -> bool {
+    item.outcome.code_changes_requested > 0
+}
+
+/// Gives every item a body with the answers a [`Rater`] is to give for it: the
+/// one to today's prompt and the one to a candidate's.
+fn mark(items: &mut [CorpusItem], answers: impl Fn(&CorpusItem) -> (&'static str, &'static str)) {
+    for (n, item) in items.iter_mut().enumerate() {
+        let (base, other) = answers(item);
+        item.pre_dispatch_body = format!("<item={n}> <base={base}> <other={other}>");
+    }
+}
+
+/// A candidate whose prompts are rated by the `<other=...>` answers.
+const OTHER: &str = "export const buildEstimatorPrompt = (body) => `RATE AS other\n${body}`;\n";
+
+/// A candidate with an implementation prompt of its own, which carries on the
+/// answer in the plan.
+const OTHER_BY_PLAN: &str =
+    "export const buildEstimatorPrompt = (body) => `RATE AS other\n${body}`;
+export const buildImplementationEstimatorPrompt = ({ plan }) => `RATE AS other\nPLAN ${plan}`;
+";
+
+impl Files {
+    /// Builds the dev prompts, of today's estimator or of `module`, and rates
+    /// them into the file `name`.
+    fn rated(&self, name: &str, module: Option<&Path>, rater: &Rater, repeats: &str) -> PathBuf {
+        let prompts = self.path(&format!("{name}-prompts.jsonl"));
+        let mut args = vec!["--out", s(&prompts)];
+        args.extend(module.iter().flat_map(|m| ["--estimator-lib", s(m)]));
+        ok(&self.prompts("dev", &args));
+        let out = self.path(name);
+        let how = ["--repeats", repeats, "--max-consecutive-failures", "99"];
+        ok(&rater.rate(&prompts, &out, &how));
+        out
+    }
+
+    fn score(&self, ratings: &Path, extra: &[&str]) -> Output {
+        self.study_eval("score", &[&["--ratings", s(ratings)], extra].concat())
+    }
+}
+
+/// The entry of `rows` whose `field` is `name`.
+fn named<'a>(rows: &'a Value, field: &str, name: &str) -> &'a Value {
+    let mut rows = rows.as_array().expect("rows").iter();
+    rows.find(|r| r[field] == name)
+        .unwrap_or_else(|| panic!("no {name}"))
+}
+
+fn of_target<'a>(report: &'a Value, target: &str) -> &'a Value {
+    named(&report["targets"], "target", target)
+}
+
+fn point(x: f64) -> Value {
+    value!({"value": x, "low": x, "high": x})
+}
+
+#[test]
+fn a_candidate_is_compared_with_the_baseline_through_a_fake_rater() {
+    let mut items = larger_study_items();
+    // The baseline cannot tell the items apart. The candidate rates every
+    // reworked item hard, except one of rdm's.
+    mark(&mut items, |i| {
+        let missed = i.id == "task/plain-rdm-job-1";
+        let other = if reworked(i) && !missed {
+            "hard"
+        } else {
+            "easy"
+        };
+        ("moderate", other)
+    });
+    let files = Files::study(&items);
+    let rater = Rater::new();
+    let baseline = files.rated("baseline.jsonl", None, &rater, "1");
+    let module = files.module("other.mjs", OTHER);
+    let candidate = files.rated("candidate.jsonl", Some(&module), &rater, "1");
+
+    let alone = json(&ok(&files.score(&baseline, &[])));
+    let compared = json(&ok(&files.score(&candidate, &["--baseline", s(&baseline)])));
+    assert_eq!(alone["targets"].as_array().map(Vec::len), Some(2));
+    for target in ["planning", "implementation"] {
+        let t = of_target(&alone, target);
+        assert_eq!(t["combined"]["auc"], point(0.5));
+        assert_eq!(t["combined"].get("difference"), None);
+        assert_eq!(
+            t["minimumDetectable"],
+            value!({"value": null, "from": "auc"})
+        );
+
+        let t = of_target(&compared, target);
+        let names: Vec<&Value> = t["strata"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["stratum"])
+            .collect();
+        assert_eq!(
+            names,
+            ["A/effort", "rdm/effort"],
+            "the tuning projects only"
+        );
+        let a = named(&t["strata"], "stratum", "A/effort");
+        assert_eq!((&a["items"], &a["rework"]), (&value!(15), &value!(6)));
+        assert_eq!(a["auc"], point(1.0));
+        assert_eq!(a["baselineAuc"], point(0.5));
+        assert_eq!(a["difference"], point(0.5));
+        assert_eq!(a["rho"], point(1.0));
+
+        // Of rdm's 6 x 7 pairs the candidate orders 35 and ties 7.
+        let rdm = named(&t["strata"], "stratum", "rdm/effort");
+        assert_eq!((&rdm["items"], &rdm["rework"]), (&value!(13), &value!(6)));
+        assert_eq!(rdm["auc"]["value"], 0.9167);
+        assert_eq!(rdm["difference"]["value"], 0.4167);
+        assert_eq!(rdm["rho"]["value"], 0.8539);
+        // Combined, 92.5 of 42 + 54 pairs.
+        let all = &t["combined"];
+        assert_eq!((&all["items"], &all["rework"]), (&value!(28), &value!(12)));
+        assert_eq!(all["auc"]["value"], 0.9635);
+        assert_eq!(all["baselineAuc"], point(0.5));
+        assert_eq!(all["difference"]["value"], 0.4635);
+        for estimate in [
+            &rdm["auc"],
+            &rdm["difference"],
+            &rdm["rho"],
+            &all["auc"],
+            &all["difference"],
+        ] {
+            let [low, value, high] =
+                ["low", "value", "high"].map(|k| estimate[k].as_f64().expect("a number"));
+            assert!(low < value && value <= high, "{estimate}");
+        }
+        assert_eq!(all.get("rho"), None, "rho is given for each stratum only");
+        assert_eq!(t["noAuc"], value!([]));
+        assert_eq!(t["minimumDetectable"]["from"], "difference");
+        assert!(
+            t["minimumDetectable"]["value"]
+                .as_f64()
+                .is_some_and(|m| m > 0.0)
+        );
+    }
+
+    let args = ["--baseline", s(&baseline), "--format", "markdown"];
+    let text = ok(&files.score(&candidate, &args));
+    assert!(
+        text.contains("### planning") && text.contains("### implementation"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| A/effort | 15 | 6 | 0 | 0 | 1.0000 [1.0000, 1.0000] | 0.5000 [0.5000, 0.5000] | 0.5000 [0.5000, 0.5000] | 1.0000 [1.0000, 1.0000] |"),
+        "{text}"
+    );
+}
+
+#[test]
+fn each_target_counts_only_the_items_observed_for_it() {
+    let mut items = larger_study_items();
+    let without_plan = |id: &str, planning, implementation| CorpusItem {
+        plan: None,
+        plan_absent: Some(PlanAbsent::NoPlan),
+        ..item("orchard", id, "dev", planning, implementation)
+    };
+    items.extend([
+        item("orchard", "task/only-planned-here", "dev", Some(2), None),
+        item("orchard", "task/only-built-here", "dev", None, Some(0)),
+        item("orchard", "task/never-looked-at", "dev", None, None),
+        without_plan("task/planned-without-plan", Some(1), Some(1)),
+        without_plan("task/built-without-plan", None, Some(1)),
+    ]);
+    let mut stopped = item("rdm", "task/parked-in-planning", "dev", Some(0), Some(0));
+    stopped.planning.parks = 1;
+    stopped.planning.burden = stage_burden(&stopped.planning);
+    items.push(stopped);
+    mark(&mut items, |i| {
+        (if reworked(i) { "hard" } else { "easy" }, "-")
+    });
+    let files = Files::study(&items);
+    let ratings = files.rated("ratings.jsonl", None, &Rater::new(), "1");
+    let score = |files: &Files| json(&ok(&files.score(&ratings, &[])));
+    let before = score(&files);
+    let counts = |target: &str, stratum: &str| {
+        let r = named(&of_target(&before, target)["strata"], "stratum", stratum);
+        [&r["items"], &r["rework"], &r["ungraded"]].map(|n| n.as_u64().expect("a count"))
+    };
+    assert_eq!(counts("planning", "A/effort"), [17, 8, 0]);
+    assert_eq!(counts("implementation", "A/effort"), [16, 6, 0]);
+    // A parked planning without a change request is no rework, and is counted.
+    assert_eq!(counts("planning", "rdm/effort"), [14, 6, 0]);
+    assert_eq!(of_target(&before, "planning")["stoppedWithoutRework"], 1);
+    assert_eq!(
+        of_target(&before, "implementation").get("stoppedWithoutRework"),
+        None
+    );
+
+    // The implementation of one dev item turns out otherwise.
+    let turned = items.iter_mut().find(|i| i.split == "dev" && reworked(i));
+    turned.expect("a reworked dev item").implementation = stage(Some(0));
+    files.write("corpus.jsonl", &to_jsonl(&items).expect("jsonl"));
+    let selection = files.path("registry/heldout-projects.json");
+    ok(&files.eval("select", &["--out", s(&selection)]));
+    let after = score(&files);
+    assert_eq!(
+        of_target(&after, "planning"),
+        of_target(&before, "planning")
+    );
+    assert_ne!(
+        of_target(&after, "implementation"),
+        of_target(&before, "implementation")
+    );
+
+    let only = json(&ok(&files.score(&ratings, &["--target", "planning"])));
+    assert_eq!(only["targets"], value!([of_target(&before, "planning")]));
+}
+
+#[test]
+fn rate_repeats_each_item_and_score_reports_agreement() {
+    let mut items = larger_study_items();
+    mark(&mut items, |i| {
+        let answer = match i.id.as_str() {
+            "task/plain-orchard-job-9" => "trivial,trivial,hard",
+            "task/plain-orchard-job-10" => "hard,easy,NONE",
+            "task/plain-orchard-job-11" => "easy,NONE,NONE",
+            _ if reworked(i) => "hard",
+            _ => "easy",
+        };
+        (answer, "-")
+    });
+    let files = Files::study(&items);
+    let rater = Rater::new();
+    let out = files.rated("ratings.jsonl", None, &rater, "3");
+    assert_eq!(rater.calls().len(), 28 * 3);
+    let lines = ratings(&out);
+    assert_eq!(lines.len(), 28 * 3);
+
+    let report = json(&ok(&files.score(&out, &[])));
+    assert_eq!(report["ratings"]["repeats"], 3);
+    let planning = of_target(&report, "planning");
+    let a = named(&planning["strata"], "stratum", "A/effort");
+    // The item with one rating of three is left out.
+    assert_eq!((&a["items"], &a["ungraded"]), (&value!(14), &value!(1)));
+    // Twelve items always agree; of one the three pairs are 0, 3 and 3 levels
+    // apart, and of one the only pair is 2.
+    assert_eq!(
+        a["agreement"],
+        value!({"items": 14, "equalPairs": 0.881, "allEqual": 0.8571, "meanDifference": 0.2857})
+    );
+    assert_eq!(
+        named(&planning["strata"], "stratum", "rdm/effort")["agreement"],
+        value!({"items": 13, "equalPairs": 1.0, "allEqual": 1.0, "meanDifference": 0.0})
+    );
+    assert_eq!(
+        planning["combined"]["agreement"],
+        value!({"items": 27, "equalPairs": 0.9383, "allEqual": 0.9259, "meanDifference": 0.1481})
+    );
+    // Their medians are trivial and moderate: of the 6 x 8 pairs none is
+    // ordered wrongly.
+    assert_eq!(a["auc"]["value"], 1.0);
+
+    let once = files.rated("once.jsonl", None, &Rater::new(), "1");
+    let text = ok(&files.score(&once, &["--format", "markdown"]));
+    assert!(
+        text.contains("| n/a | n/a | n/a |"),
+        "one repeat cannot agree: {text}"
+    );
+}
+
+#[test]
+fn an_item_only_one_side_rated_is_not_compared() {
+    let mut items = larger_study_items();
+    mark(&mut items, |i| {
+        let level = if reworked(i) { "hard" } else { "easy" };
+        match i.id.as_str() {
+            "task/plain-orchard-job-9" => ("NONE", level),
+            "task/plain-orchard-job-10" => (level, "NONE"),
+            "task/plain-orchard-job-11" => ("NONE", "NONE"),
+            _ => (level, level),
+        }
+    });
+    let files = Files::study(&items);
+    let rater = Rater::new();
+    let baseline = files.rated("baseline.jsonl", None, &rater, "1");
+    let module = files.module("other.mjs", OTHER);
+    let candidate = files.rated("candidate.jsonl", Some(&module), &rater, "1");
+    let report = json(&ok(&files.score(&candidate, &["--baseline", s(&baseline)])));
+    let t = of_target(&report, "implementation");
+    for row in [named(&t["strata"], "stratum", "A/effort"), &t["combined"]] {
+        assert_eq!(
+            (&row["uncompared"], &row["ungraded"]),
+            (&value!(2), &value!(2))
+        );
+        assert_eq!(row["difference"], point(0.0));
+    }
+    assert_eq!(named(&t["strata"], "stratum", "A/effort")["items"], 12);
+}
+
+#[test]
+fn score_breaks_the_result_down_by_the_effort_given() {
+    let profile = |effort: Option<&str>| {
+        Some(
+            serde_json::from_value(
+                value!({"model": "a-model", "effort": effort, "source": "run-round"}),
+            )
+            .expect("a profile"),
+        )
+    };
+    let mut items = larger_study_items();
+    for (n, i) in items.iter_mut().enumerate() {
+        i.implementer = profile(Some(if n % 2 == 0 { "high" } else { "low" }));
+        i.planner = if n % 2 == 0 {
+            profile(Some("max"))
+        } else {
+            None
+        };
+    }
+    // Low effort is rated backwards, high effort rightly.
+    let low = |i: &CorpusItem| i.planner.is_none();
+    mark(&mut items, |i| {
+        (
+            if reworked(i) == low(i) {
+                "easy"
+            } else {
+                "hard"
+            },
+            "-",
+        )
+    });
+    let files = Files::study(&items);
+    let ratings = files.rated("ratings.jsonl", None, &Rater::new(), "1");
+    let report = json(&ok(&files.score(&ratings, &[])));
+    let rows = |target: &str| -> Vec<(String, u64, f64)> {
+        let of = |r: &Value| {
+            let effort = r["effort"].as_str().expect("an effort").to_owned();
+            (
+                effort,
+                r["items"].as_u64().unwrap(),
+                r["auc"]["value"].as_f64().unwrap(),
+            )
+        };
+        of_target(&report, target)["effort"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(of)
+            .collect()
+    };
+    let dev = |low_only: bool| {
+        let tunes =
+            |i: &&CorpusItem| ["rdm", "orchard"].contains(&i.project.as_str()) && i.split == "dev";
+        items
+            .iter()
+            .filter(tunes)
+            .filter(|i| low(i) == low_only)
+            .count() as u64
+    };
+    let (lows, highs) = (dev(true), dev(false));
+    assert_eq!(
+        rows("implementation"),
+        [("low".into(), lows, 0.0), ("high".into(), highs, 1.0)]
+    );
+    assert_eq!(
+        rows("planning"),
+        [("max".into(), highs, 1.0), ("unknown".into(), lows, 0.0)]
+    );
+}
+
+/// A dispatch index record of `item` whose implementers had those contexts.
+fn indexed(item: &CorpusItem, attempt: u32, day: u32, contexts: &[usize]) -> Value {
+    let at = format!("2026-10-{day:02}T00:00:00Z");
+    let implementer = |peak: &usize| {
+        value!({
+            "agent": "a", "startedAt": at, "model": null, "effort": null,
+            "peakContextTokens": peak, "compacted": false,
+        })
+    };
+    value!({
+        "project": item.project,
+        "run": format!("run-of-{}-{}", item.project, item.id),
+        "unit": "a-unit",
+        "item": item.id,
+        "attempt": attempt,
+        "outcome": "reviewed",
+        "startedAt": at,
+        "endedAt": at,
+        "tokens": 1,
+        "roles": {},
+        "planner": null,
+        "implementer": null,
+        "implementationStartedAt": at,
+        "implementers": contexts.iter().map(implementer).collect::<Vec<_>>(),
+    })
+}
+
+#[test]
+fn sizes_are_held_against_the_implementers_contexts() {
+    let sizes = ["easy/1", "easy/2", "easy/3", "easy/4"];
+    let mut items = larger_study_items();
+    let at = |i: &CorpusItem| i.id.rsplit('-').next().unwrap().parse::<usize>().unwrap();
+    mark(&mut items, |i| (sizes[at(i) % 4], "-"));
+    let files = Files::study(&items);
+    let ratings = files.rated("ratings.jsonl", None, &Rater::new(), "1");
+    let mut records = Vec::new();
+    for i in items
+        .iter()
+        .filter(|i| i.split == "dev" && i.project == "orchard")
+    {
+        // A later unit, listed first, tells the opposite. The largest of the
+        // implementers' contexts counts, whichever of them had it.
+        let size = at(i) % 4;
+        records.push(indexed(i, 2, 9, &[1000 - size]));
+        records.push(indexed(i, 1, 3, &[5, 100 + size, 7]));
+    }
+    // Of rdm two items only, which is too few.
+    let rdm = items
+        .iter()
+        .filter(|i| i.split == "dev" && i.project == "rdm");
+    records.extend(rdm.take(2).map(|i| indexed(i, 1, 3, &[at(i)])));
+    let (a, b) = records.split_at(4);
+    let a = files.write("index-a.jsonl", &to_jsonl(a).expect("jsonl"));
+    let b = files.write("index-b.jsonl", &to_jsonl(b).expect("jsonl"));
+    let index = ["--dispatch-index", s(&a), "--dispatch-index", s(&b)];
+    let report = json(&ok(&files.score(&ratings, &index)));
+    for target in ["planning", "implementation"] {
+        assert_eq!(
+            of_target(&report, target)["size"],
+            value!([
+                {"stratum": "A/effort", "items": 15, "rho": 1.0},
+                {"stratum": "rdm/effort", "items": 2, "rho": null},
+            ])
+        );
+    }
+    let without = json(&ok(&files.score(&ratings, &[])));
+    assert_eq!(of_target(&without, "planning").get("size"), None);
+    let text = ok(&files.score(&ratings, &["--format", "markdown"]));
+    assert!(!text.contains("peak context"), "{text}");
+}
+
+#[test]
+fn the_tails_name_the_misrated_items_in_a_file_and_nothing_else_does() {
+    let mut items = larger_study_items();
+    let at = |id: &str| items.iter().position(|i| i.id == id).expect("an item");
+    let [twice, once, clean] = [1, 2, 9].map(|n| at(&format!("task/plain-orchard-job-{n}")));
+    items[twice].outcome.superseded_plans = 1;
+    items[twice].planning.review_rounds = 5;
+    mark(&mut items, |i| {
+        let answer = match i.id.as_str() {
+            "task/plain-orchard-job-1" => "easy",
+            "task/plain-orchard-job-2" => "trivial,easy,hard",
+            "task/plain-orchard-job-9" => "hard",
+            _ => "moderate",
+        };
+        (answer, "-")
+    });
+    let files = Files::study(&items);
+    let ratings = files.rated("ratings.jsonl", None, &Rater::new(), "3");
+    let path = files.path("tails.json");
+    let args = ["--tails", s(&path)];
+    let entry = |i: usize, ratings: [&str; 3], burden: u32| {
+        value!({
+            "project": "orchard",
+            "id": items[i].id,
+            "title": items[i].title,
+            "ratings": ratings,
+            "burden": burden,
+            "outcome": items[i].planning,
+        })
+    };
+    let mut printed = ok(&files.score(&ratings, &args));
+    let tails = json(&std::fs::read_to_string(&path).expect("tails"));
+    assert_eq!(
+        tails["planning"],
+        value!({
+            "underrated": [entry(twice, ["easy"; 3], 2), entry(once, ["trivial", "easy", "hard"], 1)],
+            "overrated": [entry(clean, ["hard"; 3], 0)],
+        })
+    );
+    // The superseded plan is no rework of the implementation.
+    let burdens = tails["implementation"]["underrated"]
+        .as_array()
+        .expect("a tail");
+    assert_eq!(
+        burdens.iter().map(|t| &t["burden"]).collect::<Vec<_>>(),
+        [1, 1]
+    );
+
+    printed += &ok(&files.score(&ratings, &["--format", "markdown"]));
+    for private in ["orchard", "harbour", "quarry", "task/", "plain-", "Title"] {
+        assert!(
+            !printed.contains(private),
+            "{private} is printed: {printed}"
+        );
+    }
+}
+
+#[test]
+fn a_comparison_of_different_models_is_marked() {
+    let mut items = larger_study_items();
+    mark(&mut items, |_| ("easy", "hard"));
+    let files = Files::study(&items);
+    let rater = Rater::new();
+    let baseline = files.rated("baseline.jsonl", None, &rater, "1");
+    let module = files.module("other.mjs", OTHER);
+    // The fake rater's model is named after the answers it gives.
+    let candidate = files.rated("candidate.jsonl", Some(&module), &rater, "1");
+    let against = |ratings: &Path, format: &str| {
+        ok(&files.score(ratings, &["--baseline", s(&baseline), "--format", format]))
+    };
+    let report = json(&against(&candidate, "json"));
+    assert_eq!(report["ratings"]["models"], value!(["model-of-other"]));
+    assert_eq!(report["baseline"]["models"], value!(["model-of-base"]));
+    let warning = report["warning"].as_str().expect("a warning");
+    assert!(warning.contains("different models"), "{warning}");
+    assert!(against(&candidate, "markdown").contains("Warning: "));
+    let same = json(&against(&baseline, "json"));
+    assert_eq!(same.get("warning"), None);
+}
+
+#[test]
+fn score_refuses_ratings_that_do_not_belong_together() {
+    let mut items = larger_study_items();
+    mark(&mut items, |_| ("easy", "hard"));
+    for i in &mut items {
+        i.plan.as_mut().expect("a plan").body = i.pre_dispatch_body.clone();
+    }
+    let files = Files::study(&items);
+    let rater = Rater::new();
+    let module = files.module("other.mjs", OTHER_BY_PLAN);
+    let good = files.rated("good.jsonl", Some(&module), &rater, "1");
+    let lines = ratings(&good);
+    ok(&files.score(&good, &[]));
+
+    let refusal = |lines: &[Value], extra: &[&str]| {
+        let path = files.write("bad.jsonl", &to_jsonl(lines).expect("jsonl"));
+        refused(&files.score(&path, extra))
+    };
+    let with = |field: &str, to: &str| {
+        let mut lines = lines.clone();
+        lines.last_mut().expect("a line")[field] = value!(to);
+        lines
+    };
+    for (lines, why) in [
+        (
+            with("id", "task/no-such-item"),
+            "task/no-such-item, which is not in the corpora",
+        ),
+        (with("project", "harbour"), "not in the corpora"),
+        (
+            with("estimatorLibSha256", "another"),
+            "two estimator modules",
+        ),
+        (with("rater", "another"), "two rater commands"),
+        (Vec::new(), "holds no rating"),
+    ] {
+        let e = refusal(&lines, &[]);
+        assert!(e.contains(why), "{why}: {e}");
+    }
+    // Two prompts for the same estimate: the item's text changed in between.
+    let mut twice = lines.clone();
+    twice.push(value!(lines[0]));
+    twice.last_mut().unwrap()["promptSha256"] = value!("another");
+    let e = refusal(&twice, &[]);
+    assert!(e.contains("two prompts for one item"), "{e}");
+
+    // A target that one of the sides was not rated for.
+    let of = |l: &&Value| l["targets"] == value!(["planning"]);
+    let planning: Vec<Value> = lines.iter().filter(of).cloned().collect();
+    assert_eq!(planning.len(), 28);
+    let e = refusal(&planning, &["--target", "implementation"]);
+    assert!(e.contains("no rating for the implementation target"), "{e}");
+    let half = files.write("half.jsonl", &to_jsonl(&planning).expect("jsonl"));
+    let e = refused(&files.score(&good, &["--baseline", s(&half)]));
+    assert!(
+        e.contains("half.jsonl has no rating for the implementation"),
+        "{e}"
+    );
+    ok(&files.score(&good, &["--baseline", s(&half), "--target", "planning"]));
+}
+
+#[test]
+fn an_item_of_a_held_out_project_is_refused_on_dev() {
+    let files = Files::study(&larger_study_items());
+    let rating = |project: &str, n: usize| {
+        value!({
+            "project": project,
+            "id": format!("task/plain-{project}-job-{n}"),
+            "targets": ["planning"],
+            "promptSha256": "sha",
+            "estimatorLibSha256": "lib",
+            "rater": "rater",
+            "repeat": 1,
+            "difficulty": "easy",
+            "models": [],
+            "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0},
+            "costUsd": null,
+            "seconds": 1.0,
+        })
+    };
+    let score = |project: &str, n: usize| {
+        let lines = [rating("rdm", 1), rating(project, n)];
+        let path = files.write("ratings.jsonl", &to_jsonl(&lines).expect("jsonl"));
+        files.score(&path, &[])
+    };
+    ok(&score("orchard", 1));
+    for (project, n, why) in [
+        ("orchard", 4, "is held out"),
+        ("harbour", 1, "is held out"),
+        ("quarry", 1, "left out of the study"),
+    ] {
+        let e = refused(&score(project, n));
+        assert!(e.contains(why) && e.contains(project), "{e}");
+    }
+    // As a baseline they are refused too.
+    let ours = files.write("ours.jsonl", &to_jsonl(&[rating("rdm", 1)]).expect("jsonl"));
+    let theirs = files.write(
+        "theirs.jsonl",
+        &to_jsonl(&[rating("harbour", 1)]).expect("jsonl"),
+    );
+    let e = refused(&files.score(&ours, &["--baseline", s(&theirs)]));
+    assert!(e.contains("is held out"), "{e}");
+}

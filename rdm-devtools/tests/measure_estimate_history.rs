@@ -1,5 +1,4 @@
-//! Integration tests for `rdm-measure mine-estimate-corpus` and
-//! `rdm-measure estimate-eval score`.
+//! Integration tests for `rdm-measure mine-estimate-corpus`.
 
 mod measure_support;
 mod synthetic_history;
@@ -568,23 +567,8 @@ fn mine_the_synthetic_history() -> (String, Value) {
     (corpus, json(measure_support::stderr(&o).trim()))
 }
 
-fn score_the_synthetic_ratings() -> String {
-    ok(&run(&[
-        "estimate-eval",
-        "score",
-        "--corpus",
-        s(&synthetic_corpus()),
-        "--ratings",
-        s(&fixture("estimate-history/ratings.jsonl")),
-    ]))
-}
-
 fn synthetic_corpus() -> PathBuf {
     fixture("estimate-history/corpus.jsonl")
-}
-
-fn synthetic_score() -> PathBuf {
-    fixture("estimate-history/expected/score.json")
 }
 
 #[test]
@@ -624,27 +608,20 @@ fn mining_the_synthetic_history_gives_the_checked_in_corpus() {
     assert_eq!(corpus, want);
 }
 
+/// Writes the corpus the test above compares with. Run it after changing the
+/// synthetic history, the index or the exclusions, or what the miner writes,
+/// and read the diff.
 #[test]
-fn scoring_the_synthetic_ratings_gives_the_checked_in_score() {
-    assert_eq!(score_the_synthetic_ratings(), golden(&synthetic_score()));
-}
-
-/// Writes the corpus and the score the two tests above compare with. Run it
-/// after changing the synthetic history, the index, the exclusions or the
-/// ratings, or what the miner or the scorer writes, and read the diff.
-#[test]
-#[ignore = "generator: rewrites the checked-in synthetic corpus and score; run deliberately with `cargo test -p rdm-devtools --test measure_estimate_history regenerate_the_synthetic_corpus_and_score -- --ignored`"]
-fn regenerate_the_synthetic_corpus_and_score() {
+#[ignore = "generator: rewrites the checked-in synthetic corpus; run deliberately with `cargo test -p rdm-devtools --test measure_estimate_history regenerate_the_synthetic_corpus -- --ignored`"]
+fn regenerate_the_synthetic_corpus() {
     let (corpus, _) = mine_the_synthetic_history();
     std::fs::write(synthetic_corpus(), corpus).expect("write the corpus");
-    std::fs::write(synthetic_score(), score_the_synthetic_ratings()).expect("write the score");
 }
 
 #[test]
 fn score_refuses_to_run_without_a_corpus() {
-    let ratings = fixture("estimate-history/ratings.jsonl");
-    let o = run(&["estimate-eval", "score", "--ratings", s(&ratings)]);
+    let o = run(&["estimate-eval", "score", "--ratings", "ratings.jsonl"]);
     let e = fails(&o);
-    assert!(e.contains("--corpus"), "{e}");
+    assert!(e.contains("--corpus") && e.contains("--projects"), "{e}");
     assert_eq!(measure_support::stdout(&o), "");
 }

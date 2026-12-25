@@ -21,10 +21,10 @@
 //!   the caller names, blind to the plan repo, and resumes a run that was cut
 //!   short ([`rate`]). COST: this is the only step that can spend, and only
 //!   with an explicit `--rater-cmd`.
-//! - `estimate-eval score` is pure: per-era Spearman correlation of the
-//!   ratings with the burden of rework and escalation, and the misrated
-//!   tails ([`score`], [`report`]). [`stats`] has the statistics for scoring
-//!   each target apart, with intervals.
+//! - `estimate-eval score` is pure: how well the ratings of the dev split tell
+//!   reworked items from clean ones, each target apart, with intervals and the
+//!   paired difference to a baseline ([`score`], [`stats`], [`report`]), and
+//!   the misrated items for a local file.
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.

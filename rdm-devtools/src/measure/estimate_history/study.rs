@@ -69,12 +69,39 @@ pub enum StudyError {
         /// The stem or title found.
         name: String,
     },
+    /// A ratings file cannot be read, or holds nothing to score.
+    Ratings(String),
+    /// A rating is of an item the corpora do not have.
+    UnknownItem(String),
+    /// A rating is of an item outside the dev split.
+    NotDev {
+        /// The item.
+        item: String,
+        /// Where it stands.
+        place: Place,
+    },
+    /// The ratings of one file cannot be scored as one.
+    MixedRatings {
+        /// The file.
+        path: PathBuf,
+        /// What it has more than one of.
+        what: &'static str,
+    },
+    /// A ratings file has no rating for a target that is scored.
+    NoTarget {
+        /// The file.
+        path: PathBuf,
+        /// The target.
+        target: Target,
+    },
 }
 
 impl std::fmt::Display for StudyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Corpus(message) | Self::Estimator(message) => f.write_str(message),
+            Self::Corpus(message) | Self::Estimator(message) | Self::Ratings(message) => {
+                f.write_str(message)
+            }
             Self::File {
                 what,
                 path,
@@ -106,6 +133,31 @@ impl std::fmt::Display for StudyError {
             Self::NamesHeldOutItem { item, name } => write!(
                 f,
                 "the estimator's prompt contains {name:?}, the name of the held-out item {item}; take the example out, or its ratings of the held-out items prove nothing"
+            ),
+            Self::UnknownItem(item) => write!(
+                f,
+                "there is a rating of {item}, which is not in the corpora; give every --corpus the prompts were built from"
+            ),
+            Self::NotDev {
+                item,
+                place: Place::LeftOut,
+            } => write!(
+                f,
+                "there is a rating of {item}, whose project is left out of the study"
+            ),
+            Self::NotDev { item, .. } => write!(
+                f,
+                "there is a rating of {item}, which is held out; only ratings of the prompts of --split dev are scored"
+            ),
+            Self::MixedRatings { path, what } => write!(
+                f,
+                "{} has ratings of two {what}; rate each into a file of its own",
+                path.display()
+            ),
+            Self::NoTarget { path, target } => write!(
+                f,
+                "{} has no rating for the {target} target; score the targets it has with --target",
+                path.display()
             ),
         }
     }

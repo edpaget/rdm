@@ -76,7 +76,7 @@ the finish were committed together: every `needs-review` → `in-progress`
 bounce and every `blocked` park in between was never committed, and the
 dispatch time is the completion time. Such an item's bounces and parks are
 structurally zero, so ranking it beside items whose transitions were visible
-would bias every per-era rho; it is excluded as `collapsed-dispatch`.
+would bias every score; it is excluded as `collapsed-dispatch`.
 
 Stderr gets a JSON summary of counts: per project and era the items mined,
 those with any rework or park (a burden above zero) and those with tokens; per
@@ -223,8 +223,8 @@ shows that it still reads.
 | `tokens` | Input + output tokens of the item's units: see [Tokens](#tokens) |
 
 **burden = planChangesRequested + codeChangesRequested + reviewBounces +
-2 × (parks + escalations).** The components stay in the corpus and in every
-report, so a different weighting is a pure recomputation.
+2 × (parks + escalations).** The components stay in the corpus, so a
+different weighting is a pure recomputation.
 
 ### Planning and implementation outcomes
 
@@ -245,8 +245,6 @@ same as clean.
 - A park or an escalation goes to planning when it came before the
   implementation start, and to implementation otherwise. When the start is
   unknown it is in neither.
-
-`score` still reads `outcome` and its burden.
 
 ### Tokens
 
@@ -352,8 +350,7 @@ project without one is refused. `rdm` needs none.
 
 ## Statistics
 
-Everything here is computed for one target at a time. `estimate-eval score`
-does not use it yet.
+Everything here is computed for one target at a time.
 
 ### The rating of an item
 
@@ -361,6 +358,17 @@ The ratings count 0 (`trivial`) to 3 (`hard`). An item's rating is the median
 of its k repeats, for an even number of ratings the mean of the middle two; k
 is the largest repeat in the ratings file. A repeat can be ungraded: an item
 counts when more than half of its k repeats have a rating.
+
+### Agreement
+
+How well the repeats of an item agree says how much of a rating is chance. Over
+the items with at least two rated repeats, for each stratum and for all:
+
+- **Equal pairs**: the share of an item's pairs of repeats that are equal, on
+  average over the items.
+- **All equal**: the share of the items whose repeats are all equal.
+- **Levels apart**: the distance between the repeats of a pair, on average over
+  an item's pairs and then over the items.
 
 ### AUC and rho
 
@@ -416,6 +424,27 @@ For one rating alone the SE of its own combined AUC is used. It equals the SE
 of a difference when the two ratings correlate at 0.5 and vary alike. The
 effect is `n/a` when there is no SE or it is zero.
 
+### Comparing with a baseline
+
+With a baseline, both ratings are scored on the same items: those that both
+have a rating for. Those that only one side has are counted as `uncompared`.
+`ungraded` counts the eligible items without a rating of the side scored,
+whether they were never rated or too many of their repeats failed.
+
+### Effort and size
+
+Both only describe, and decide nothing.
+
+**Effort.** The combined AUC over the items whose agent was given each effort
+level (`low` to `max`, or `unknown`), with the strata kept apart as above. An
+agent given more effort may need less rework, which would hide a good rating.
+The counts are of all items of the level, also of strata without an AUC.
+
+**Size.** Rho of the median size rating with the largest context
+(`peakContextTokens`) any implementer of the item's earliest indexed unit
+worked in, for each stratum. It is there only when the ratings have sizes and a
+[dispatch index](#the-dispatch-index) is given.
+
 ## Stated gaps
 
 - **Collapsed dispatches are excluded, not measured.** When the exclusion was
@@ -450,9 +479,6 @@ effect is `n/a` when there is no SE or it is zero.
 - **The search for held-out items in a prompt finds names only**, and not
   those that are ordinary words. See [A prompt that names a held-out
   item](#a-prompt-that-names-a-held-out-item).
-- **Difficulty is often recorded after dispatch.** Many historical phases
-  were estimated late or in bulk, so the reference rho (recorded difficulty
-  vs burden) covers only the rated items that had a difficulty at dispatch.
 
 ## Scoring a candidate
 
@@ -481,10 +507,14 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval rate \
   --prompts prompts.jsonl --out ratings.jsonl \
   --rater-cmd 'claude -p --model opus --effort low --output-format json --tools ""'
 
-# 3. Score (pure, free, repeatable).
-cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval score \
+# 3. Score (pure, free, repeatable), and compare with the ratings of the
+#    estimator in place.
+cargo run -q --release -p rdm-devtools --bin rdm-measure -- estimate-eval score \
   --corpus ~/rdm-bench/estimator/corpus.jsonl \
-  --ratings ratings.jsonl --format markdown
+  --corpus ~/rdm-bench/estimator/corpus-other-projects.jsonl \
+  --projects ~/rdm-bench/estimator/study/projects.json \
+  --ratings ratings.jsonl --baseline baseline-ratings.jsonl \
+  --tails ~/rdm-bench/estimator/study/tails.json --format markdown
 ```
 
 `--corpus` has no default, so that nobody scores the
@@ -513,14 +543,29 @@ have a `size`, a whole number from 1 to 5; another value is left out with the
 reason in `sizeError`, and the difficulty still counts. The models, tokens and
 cost are those the envelope names.
 
-`score` reports, per era: the rated and ungraded counts; Spearman's rho
-(average ranks for ties) of the rating against the burden, and against tokens
-where they exist; the **reference** rho of the recorded difficulty against
-the burden over the same rated items; and the misrated tails —
-**underrated** (rated `trivial`/`easy`, burden at or above the era's
-nearest-rank 75th percentile and above zero) and **overrated** (rated `hard`,
-burden zero, no parks or escalations). The tails are the anchor material for
-the planned new prompt.
+`score` gives, for each target, the [statistics](#statistics) of each stratum
+and of all combined, and those of `--baseline` with the difference. `--target`
+limits it to one target; the default is every one the ratings are for. It also
+gives the [effort and size](#effort-and-size) figures, the models that answered
+each side, with a warning when they differ, and for planning the number of
+items that were parked or escalated without rework, which count as clean. The
+output has labels, eras, model names and numbers only, so all of it may be
+copied into this document.
+
+`--tails` writes the misrated items of each target to a JSON file: `underrated`
+(median `easy` or below, with rework, the highest burden first) and `overrated`
+(median `hard`, without rework). They show where a prompt goes wrong. The file
+names items, so it stays outside the repo.
+
+It refuses, with nothing printed:
+
+- a rating of an item that the corpora do not have;
+- a rating of an item outside the dev split. The held-out items are for judging
+  a finished candidate, and looking at their score while tuning would use them
+  up;
+- a file with ratings of two estimator modules, two raters, or two prompts for
+  one item and target;
+- a target that the ratings or the baseline have no rating for.
 
 ### Resuming a rating run
 
@@ -557,9 +602,9 @@ item's:
 - title.
 
 A stem that has no hyphen without its `phase-N-`, and a title of one word, are
-ordinary words, so they are not searched for. `leakSearch` in the summary says how many there were of each.
-An example that names no item, or tells of one in other words, is not found
-either: take examples from the dev split only.
+ordinary words, so they are not searched for. `leakSearch` in the summary says
+how many there were of each. An example that names no item, or tells of one in
+other words, is not found either: take examples from the dev split only.
 
 ## Where the real data is
 
@@ -571,11 +616,11 @@ Real corpora, indexes, ratings and exclusions are kept in
 | `corpus.jsonl` | rdm's corpus |
 | `dispatch-index.jsonl` | rdm's dispatch index |
 | `exclusions.json` | rdm's exclusion window and excluded items |
-| `baseline-ratings-for-corpus.jsonl` | the ratings of the current prompt, for the items of `corpus.jsonl` |
-| `score.json` | their score, as `estimate-eval score` prints it |
+| `baseline-ratings-for-corpus.jsonl` | the ratings behind [Baseline](#baseline), one per item, in the format before the repeats |
+| `score.json` | their score by the old report; held-out tails, not for anchors |
 | `corpus-other-projects.jsonl`, `dispatch-index-other-projects.jsonl` | the corpus and the index of four other projects |
 | `mine-rdm.log`, `mine-other-projects.log` | the counts each mine printed |
-| `baseline-374-items/` | the first corpus, with its ratings, exclusions and score |
+| `baseline-374-items/` | the first corpus, with its ratings, exclusions and score; held-out tails, not for anchors |
 | `archive-clone/` | the copy of the transcript archive the indexes were made from |
 
 - It is outside git, and must stay there: the files quote private plan repos.
@@ -589,25 +634,25 @@ Real corpora, indexes, ratings and exclusions are kept in
 
 `tests/fixtures/estimate-history/` holds a small invented history of a project
 that does not exist: 14 corpus items over the three eras, and one item for each
-common reason to leave one out. It lets the tests run the real commands. Its
-ratings and scores mean nothing.
+common reason to leave one out. It lets the tests run the real miner.
 
-`dispatch-index.jsonl`, `exclusions.json` and `ratings.jsonl` are written by
-hand, and the tests build the plan repo itself. `corpus.jsonl` is what the
-miner makes of it, with each commit id replaced by a label, and
-`expected/score.json` is what the scorer makes of that. After a change to any
-of these, or to what the two commands write, make the last two again and read
-the diff:
+`dispatch-index.jsonl` and `exclusions.json` are written by hand, and the tests
+build the plan repo itself. `corpus.jsonl` is what the miner makes of it, with
+each commit id replaced by a label. After a change to any of these, or to what
+the miner writes, make it again and read the diff:
 
 ```sh
 cargo test -p rdm-devtools --test measure_estimate_history \
-  regenerate_the_synthetic_corpus_and_score -- --ignored
+  regenerate_the_synthetic_corpus -- --ignored
 ```
 
 ## Baseline
 
-The current prompt was rated once, over the held-out split of the first
-corpus. The rater was `claude -p --model opus --effort low
+The current prompt was rated once per item, over the held-out split of the
+first corpus, and scored by the report `score` gave then: rho of the rating
+with the burden of the whole item, planning and implementation together, for
+each era of rdm. These figures are history. They cannot be compared with those
+`score` gives now. The rater was `claude -p --model opus --effort low
 --output-format json --tools ""` (concurrency 4). The profile was named directly,
 because `rdm model resolve` had no `estimate` step then. It is what
 `rdm model resolve estimate` returns for Claude by default today.
@@ -621,28 +666,21 @@ tasks). Excluded were 306 `wont-fix`, 143 `collapsed-dispatch`, 127
 144 held-out items 110 are rated: 1 trivial, 19 easy, 53 moderate, 37 hard and
 none ungraded. The other 34 were finished later.
 
-| Era | n rated | n ungraded | rho(rating, burden) | reference rho(recorded, burden) (n) | rho(rating, tokens) (n) | P75 burden |
-|---|---|---|---|---|---|---|
-| pre-tier | 18 | 0 | -0.0248 | n/a (0) | n/a (0) | 0 |
-| tier | 69 | 0 | 0.1054 | 0.1547 (51) | n/a (0) | 0 |
-| effort | 23 | 0 | -0.0408 | -0.3520 (23) | 0.8660 (8) | 0 |
-
-The first corpus had 374 items and 111 ratings. It gave the same rho against
-the burden for pre-tier and tier, and -0.0563 for effort.
+The rho was -0.02 over 18 items of the `pre-tier` era, 0.11 over 69 of `tier`
+and -0.04 over 23 of `effort`. The difficulty recorded at dispatch had 0.15
+over 51 items of `tier` and -0.35 over the 23 of `effort`. The first corpus had
+374 items and 111 ratings, and gave the same rho for the current prompt but for
+-0.06 in `effort`.
 
 ### Reading it
 
-- The burden is zero for 401 of 505 items, so every P75 is 0 and the
-  correlations rest on a small number of reworked items. Treat the rho values
-  as weak evidence, not a ranking of prompts that differ slightly.
-- Within each era the current prompt's rho against the burden is near zero
-  (pre-tier -0.02, tier 0.11, effort -0.04). In the `effort` era the
-  historical recorded difficulty ranks *inversely* with burden (-0.35 over
-  23 items); the current prompt does not repeat that.
-- The token signal exists for 8 rated items only (all `effort` era); its
-  0.87 is not evidence of anything at that n.
-- The **overrated** tail is large: 30 of the 37 `hard` ratings fell on items
-  with no burden. It is the main anchor material for the planned new prompt.
+- The burden is zero for 401 of 505 items, so the correlations rest on a small
+  number of reworked items, and none had an interval. They are weak evidence.
+- Within each era the current prompt's rho with the burden was near zero. In
+  the `effort` era the recorded difficulty ranked *inversely* with burden; the
+  current prompt did not repeat that.
+- 30 of the 37 `hard` ratings fell on items with no burden. These items are
+  held out, so none of them may serve as an example in a prompt.
 
 ### Coverage
 
@@ -699,14 +737,6 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- mine-estimate-corpus \
   --project rdm --dispatch-index ~/rdm-bench/estimator/dispatch-index.jsonl \
   --with-tokens --exclusions ~/rdm-bench/estimator/exclusions.json \
   --out ~/rdm-bench/estimator/corpus.jsonl
-
-# 4. Score the ratings.
-cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval score \
-  --corpus ~/rdm-bench/estimator/corpus.jsonl \
-  --ratings ~/rdm-bench/estimator/baseline-ratings-for-corpus.jsonl \
-  --format markdown
 ```
 
-Below its first table the output of `score` names items, so only that table may
-be copied into this document. A plan repo grows: mining it again gives the items
-finished since as well.
+A plan repo grows: mining it again gives the items finished since as well.

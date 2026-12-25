@@ -35,6 +35,54 @@ pub fn median_rating(graded: &[f64], repeats: usize) -> Option<f64> {
     (graded.len() * 2 > repeats).then(|| percentile(graded, 0.5))
 }
 
+/// How well the repeated ratings of the same items agree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Agreement {
+    /// The items with at least two ratings.
+    pub items: usize,
+    /// The share of an item's pairs of repeats that are equal, on average over
+    /// the items.
+    pub equal_pairs: f64,
+    /// The share of the items whose repeats are all equal.
+    pub all_equal: f64,
+    /// How many levels a pair of an item's repeats is apart, on average over
+    /// the items.
+    pub mean_difference: f64,
+}
+
+/// The agreement of `items`, each given as the ratings its repeats gave.
+/// `None` when none has two.
+// docs/estimator-history-eval.md#agreement
+#[allow(clippy::cast_precision_loss)]
+#[must_use]
+pub fn agreement(items: &[Vec<f64>]) -> Option<Agreement> {
+    let mut sum = Agreement {
+        items: 0,
+        equal_pairs: 0.0,
+        all_equal: 0.0,
+        mean_difference: 0.0,
+    };
+    for ratings in items.iter().filter(|r| r.len() >= 2) {
+        let apart: Vec<f64> = ratings
+            .iter()
+            .enumerate()
+            .flat_map(|(i, a)| ratings[i + 1..].iter().map(move |b| (a - b).abs()))
+            .collect();
+        let equal = apart.iter().filter(|d| **d == 0.0).count();
+        sum.items += 1;
+        sum.equal_pairs += equal as f64 / apart.len() as f64;
+        sum.all_equal += f64::from(u8::from(equal == apart.len()));
+        sum.mean_difference += apart.iter().sum::<f64>() / apart.len() as f64;
+    }
+    let n = sum.items as f64;
+    (sum.items > 0).then(|| Agreement {
+        items: sum.items,
+        equal_pairs: sum.equal_pairs / n,
+        all_equal: sum.all_equal / n,
+        mean_difference: sum.mean_difference / n,
+    })
+}
+
 /// One rated item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -370,6 +418,16 @@ mod tests {
         assert_eq!(median_rating(&[2.0], 1), Some(2.0));
         assert_eq!(median_rating(&[], 1), None);
         assert_eq!(median_rating(&[], 0), None);
+    }
+
+    #[test]
+    fn agreement_is_over_the_items_rated_twice() {
+        assert_eq!(agreement(&[vec![], vec![2.0]]), None);
+        // Of the pairs of 0, 0, 3 one is equal and the two others are 3 apart.
+        let items = [vec![0.0, 0.0, 3.0], vec![1.0, 1.0], vec![2.0]];
+        let a = agreement(&items).expect("two items");
+        assert_eq!((a.items, a.all_equal, a.mean_difference), (2, 0.5, 1.0));
+        assert!((a.equal_pairs - 2.0 / 3.0).abs() < 1e-12, "{a:?}");
     }
 
     #[test]
