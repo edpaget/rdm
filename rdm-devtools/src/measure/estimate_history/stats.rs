@@ -606,6 +606,27 @@ mod tests {
     }
 
     #[test]
+    fn an_interval_needs_95_percent_of_the_draws_to_be_defined() {
+        // Two of n roadmaps have rework, five items each. A draw that holds
+        // neither has no figure, which happens to (1 - 2/n)^n of the draws: at
+        // n = 4 to 6.25% and at n = 3 to 3.70%, with standard errors of 0.24
+        // and 0.19 over 10,000 draws. So 93.75% and 96.30% are defined.
+        let with = |n: usize| {
+            let rows = (0..n).flat_map(|i| {
+                let unit = format!("r{i}");
+                let reworked = vec![row(&unit, 1, 3.0); if i < 2 { 5 } else { 0 }];
+                [reworked, vec![row(&unit, 0, 0.0); 5]].concat()
+            });
+            let s = score_strata("t", &[stratum("s", rows.collect())]);
+            let one = &s.strata[0];
+            assert_eq!((one.aucs.rework, one.aucs.items), (10, 10 + 5 * n));
+            [one.aucs.auc, one.rho, s.combined.auc].map(|e| e.interval)
+        };
+        assert_eq!(with(4), [None; 3]);
+        assert_eq!(with(3), [Some((1.0, 1.0)); 3]);
+    }
+
+    #[test]
     fn rho_is_spearmans_of_the_rating_against_the_burden() {
         // The ranks are 1.5, 1.5, 3, 4 and 1, 2, 3, 4: 4.5 / sqrt(4.5 * 5).
         let rows = [(1.0, 0), (1.0, 1), (2.0, 2), (3.0, 3)];

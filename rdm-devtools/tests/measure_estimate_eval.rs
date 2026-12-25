@@ -864,6 +864,33 @@ fn a_rating_made_for_one_target_serves_the_other_with_the_same_prompt() {
 }
 
 #[test]
+fn ratings_of_prompts_that_are_not_rated_now_are_kept_after_the_others() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prompts = prompts_for(tmp.path(), &["hard", "easy", "moderate"]);
+    let all = std::fs::read_to_string(&prompts).expect("prompts");
+    let (rater, out) = (Rater::new(), tmp.path().join("ratings.jsonl"));
+    ok(&rater.rate(&prompts, &out, &["--repeats", "2"]));
+    let before = ratings(&out);
+    assert_eq!(before.len(), 6);
+
+    let second = all.lines().nth(1).expect("the prompt of t1");
+    std::fs::write(&prompts, format!("{second}\n")).expect("write");
+    ok(&rater.rate(&prompts, &out, &["--repeats", "3"]));
+    assert_eq!(rater.calls().len(), 7, "the third rating of t1 only");
+    let after = ratings(&out);
+    assert_eq!(
+        summary(&after[..3]),
+        ["t1 1 easy", "t1 2 easy", "t1 3 easy"]
+    );
+    assert_eq!(after[3..], [&before[..2], &before[4..]].concat());
+
+    // So the whole file needs no call again.
+    std::fs::write(&prompts, all).expect("write");
+    ok(&rater.rate(&prompts, &out, &["--repeats", "2"]));
+    assert_eq!(rater.calls().len(), 7);
+}
+
+#[test]
 fn a_dry_run_says_what_is_left_and_calls_nobody() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let prompts = prompts_for(tmp.path(), &["hard", "easy", "NONSENSE"]);
@@ -1187,6 +1214,40 @@ fn each_target_counts_only_the_items_observed_for_it() {
 
     let only = json(&ok(&files.score(&ratings, &["--target", "planning"])));
     assert_eq!(only["targets"], value!([of_target(&before, "planning")]));
+}
+
+#[test]
+fn the_phases_of_a_roadmap_are_resampled_as_one() {
+    // Five roadmaps, each with a phase that was reworked and one that was not.
+    // Both are rated right in the first three and wrong in the last two.
+    let mut items = Vec::new();
+    for roadmap in 0..5 {
+        for (phase, changes) in [(1, 1), (2, 0)] {
+            let id = format!("phase/road-{roadmap}/phase-{phase}-job");
+            items.push(item("rdm", &id, "dev", Some(changes), Some(changes)));
+        }
+    }
+    let rated_right = |i: &CorpusItem| !["road-3", "road-4"].iter().any(|r| i.id.contains(r));
+    mark(&mut items, |i| {
+        let hard = reworked(i) == rated_right(i);
+        (if hard { "hard" } else { "easy" }, "-")
+    });
+    let files = Files::study(&items);
+    let ratings = files.rated("ratings.jsonl", None, &Rater::new(), "1");
+    let report = json(&ok(&files.score(&ratings, &[])));
+    for target in ["planning", "implementation"] {
+        let t = of_target(&report, target);
+        let rdm = named(&t["strata"], "stratum", "rdm/effort");
+        assert_eq!((&rdm["items"], &rdm["rework"]), (&value!(10), &value!(5)));
+        // A draw of five roadmaps of which g are rated right has an AUC of
+        // g/5. At least one is in 99.0% of the draws and at least two in
+        // 91.3%, and all five are in 7.8%: the interval is from 1/5 to 5/5.
+        // Drawn one by one, all ten phases would be rated right in 0.6% of the
+        // draws only, and the interval would end below 1.
+        let whole_roadmaps = value!({"value": 0.6, "low": 0.2, "high": 1.0});
+        assert_eq!(rdm["auc"], whole_roadmaps, "{target}");
+        assert_eq!(t["combined"]["auc"], whole_roadmaps, "{target}");
+    }
 }
 
 #[test]
@@ -1829,10 +1890,12 @@ fn a_held_out_run_is_entered_in_the_ledger() {
         assert!(!ledger.contains(private), "{private}: {ledger}");
         assert!(!text.contains(private), "{private}: {text}");
     }
-    assert!(
-        text.contains("- Could not be tested: the interval of rdm/tier does not lie below 0. Difference: 0.5000 [n/a]."),
-        "{text}"
-    );
+    for line in [
+        "Without an AUC, and not in the combined figures: B/tier.",
+        "- Could not be tested: the interval of rdm/tier does not lie below 0. Difference: 0.5000 [n/a].",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
 }
 
 #[test]
