@@ -35,7 +35,7 @@ $ grep min_rdm_version plans/rdm.toml
 min_rdm_version = "0.24.2"
 ```
 
-If `rdm.toml` is not valid TOML, a command that writes a roadmap is refused, and writes nothing. Creating or removing a phase, reordering, splitting, promoting and changing dependencies write one too. Other commands go on with a [warning](configuration.md#refusals).
+If `rdm.toml` is not valid TOML, a command that writes a roadmap is refused, and writes nothing. Creating or removing a phase, reordering, splitting, promoting and changing dependencies write one too, and so does archiving or deleting a roadmap that another one depends on. Other commands go on with a [warning](configuration.md#refusals).
 
 ## Required extensions
 

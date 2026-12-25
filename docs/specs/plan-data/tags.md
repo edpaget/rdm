@@ -26,7 +26,7 @@ $ rdm task show fix-login
 Tags: bug, auth
 ```
 
-A document without tags has no `tags` field. [Promoting a task](undeclared-keys.md#promoting-a-task) gives its tags to the new phase.
+A document without tags has no `tags` field, unless `tags: []` was written by hand. [Promoting a task](undeclared-keys.md#promoting-a-task) gives its tags to the new phase.
 
 ## Matching
 
@@ -40,6 +40,7 @@ There is no list of allowed tags, no hierarchy, and no command that renames a ta
 |---|---|
 | `rdm search "" --tag <tag>` | Roadmaps, phases and tasks, in any status |
 | `rdm task list --tag <tag>` | Tasks that are not finished. `--status all` adds the others |
+| `rdm roadmap list --tag <tag>` | Roadmaps that are not archived, or with `--archived` those that are |
 
 Give `--tag` more than once to ask for several tags. A comma is not a separator here. With a query in place of `""`, `rdm search` looks for it only among what has the tags.
 
@@ -57,9 +58,9 @@ $ rdm search "" --tag bug --tag ui
 1  task  Fix login  fix-login   Fix login
 ```
 
-`rdm roadmap list` and `rdm phase list` cannot filter by tag. The [HTTP server](../../rest-api.md#endpoints) can.
+`rdm phase list` cannot filter by tag. The [HTTP server](../../rest-api.md#endpoints) can filter phases too.
 
-JSON output has the tags of a document as an array `tags`, and leaves it out when there are none.
+JSON output has the tags of a document as an array `tags`, and leaves it out when the document has no such field.
 
 ## Counting
 

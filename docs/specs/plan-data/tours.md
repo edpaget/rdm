@@ -35,7 +35,7 @@ A tour compares two commits of the project's source repository, never uncommitte
 
 As for [citations](citations.md#which-files-are-read), a named revision has to be in the history of `HEAD`, a branch or a tag.
 
-A base that the head does not contain has changes of its own, and the tour shows them reversed. A note says so, and names the last commit the two share. With that one as `--base` the reversed changes are gone.
+A base that the head does not contain has changes of its own, and the tour shows them reversed. A note says so, and names the last commit the two share, if there is one. With that one as `--base` the reversed changes are gone.
 
 ## Which changes it shows
 

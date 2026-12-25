@@ -25,7 +25,7 @@ Every read sees all files, whoever wrote them. Only commits, status and discards
 |---|---|
 | `rdm commit` | What this session wrote |
 | `rdm commit --changeset <id>` | What the named session wrote, for example one that ended |
-| `rdm commit --all` | Every changed file, of all sessions and of other programs |
+| `rdm commit --all` | Every changed file, of all sessions and of other programs, even one that git ignores |
 
 `-m <message>` sets the message. Without it, the message names the files.
 
@@ -52,7 +52,7 @@ Nothing in this session's changeset to commit.
 …
 ```
 
-A changed file that belongs to no changeset was written by another program, or its record was discarded. Only `--all` commits it. `--changeset` with an id that does not exist is taken as an empty changeset.
+A changed file that belongs to no changeset was written by another program, or its record was discarded. `--all` commits it. When a command then writes the same file, the changeset of that command has all of it, the other program's change included. `--changeset` with an id that does not exist is taken as an empty changeset.
 
 A file of the changeset that has since vanished from the disk is left out and named. It stays in the changeset.
 
@@ -76,9 +76,9 @@ In JSON, `changes` has the lists `user`, `others` and `unattributed`.
 
 `rdm discard --force` puts the files of the changeset back to the last commit, removes those that were new, and empties the changeset.
 
-A file that another session changed afterwards is left as it is, and named on a `skipped:` line. The command still exits with 0.
+A file that something else changed afterwards is left as it is, and named on a `skipped:` line. The command still exits with 0.
 
-`rdm discard --all --force` does this for every changed file. It first lists the other changesets whose work it destroys. Discarded work cannot be brought back.
+`rdm discard --all --force` puts back every changed file. It first lists the other changesets whose work it destroys. It empties no changeset, so `rdm commit` there skips a file that is gone, and refuses one that is back at the last commit. `rdm session discard <id> --force` ends that. Discarded work cannot be brought back.
 
 ## The server's session
 

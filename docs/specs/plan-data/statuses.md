@@ -1,6 +1,6 @@
 # Statuses
 
-A status says how far a piece of work is. The order below is the usual one. rdm does not enforce it: a phase or task can go from any status to any other. The one status that can be refused is `reviewed`, when the project [requires a review for it](../../core-enforced-gates.md).
+A status says how far a piece of work is. The order below is the usual one. rdm does not enforce it: a phase or task can go from any status to any other. The one status that a project can have refused is `reviewed`, by [requiring a review for it](../../core-enforced-gates.md).
 
 ## Phases
 
@@ -66,7 +66,7 @@ A change of status also changes other fields of the file:
 
 - Every status but `needs-review` removes `review_sha` and `review_branch`.
 - Every status but `reviewed` removes `gate_override`.
-- Setting `done` or `wont-fix` again keeps the date, and the commit unless a new one is given.
+- Setting `done` on what is `done`, or `wont-fix` on what is `wont-fix`, keeps the date, and the commit unless a new one is given.
 - `--commit` without `--status done` or `--status wont-fix` is refused for a phase, and does nothing for a task. Its value is not checked.
 - `--reason` sets the `blocked_reason` of a phase or the `close_reason` of a task, with any status or none. It stays through later changes, until `--clear-reason`.
 
@@ -108,4 +108,5 @@ A review is a `draft` until `rdm review submit` gives it a verdict. A `submitted
 | `commit can only be used with status done or wont-fix` | `--commit` is given for a phase with another status, or with none | 1 |
 | `refusing to mark <item> reviewed: …` | The project requires a review, and something is missing | 1 |
 | `… can only be used with status reviewed …` | `--override-gate` is given with another status, or with none | 1 |
+| `… has nothing to bypass …` | `--override-gate` is given, and the project requires no review | 1 |
 | `review '<id>' cannot move from <state> to <state>` | The review has ended | 1 |

@@ -1,6 +1,6 @@
 # Configuration
 
-A setting has a key, such as `default_branch`. It can come from an option, an environment variable, the plan repo or the user's own configuration, and [one order](#which-value-wins) decides which value counts. A key that rdm does not know, or a value it cannot use, is refused when it is set with `rdm config set`.
+A setting has a key, such as `default_branch`. It can come from an option, an environment variable, the plan repo or the user's own configuration, and [one order](#which-value-wins) decides which value counts. `rdm config set` refuses a key that rdm does not know, and most values that a key cannot have. It does not check that a project, a branch or a remote of that name exists, or that a glob closes its brackets.
 
 ## Files
 
@@ -102,11 +102,13 @@ error: invalid boolean value: maybe — use 'true' or 'false'
 # exit 1
 ```
 
-A key that is nowhere set is shown as `(not set)`, without its default. No command removes a key. Delete its line in the file.
+A key that is nowhere set is shown as `(not set)`, without its default. To remove a key, delete its line in the file. Only `server.quick_filters` can be removed by setting it to `""`.
+
+`rdm config set` writes the whole file anew. Comments, and keys that rdm does not know, are lost.
 
 `rdm config get` and `rdm config list` read `RDM_DEFAULT_PROJECT`, `RDM_DEFAULT_FORMAT`, `RDM_REMOTE_DEFAULT` and `RDM_MIN_RDM_VERSION`, which no other command does. They do not read `RDM_PROJECT` and `RDM_FORMAT`. `rdm info` reports the project and format that apply.
 
-The path and query of `server.access.hook` can hold a secret, and are shown as `(hidden)`.
+The address in `server.access.hook` can hold a secret, and is shown as `(hidden)`.
 
 ## Tables that are not keys
 
@@ -127,14 +129,16 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 | `unknown config key '<key>': it is retired …` | The key has no effect any longer | 1 |
 | `'<key>' can only be set in repo config …`, `… global config …` | It is set in a file that its scope does not name | 1 |
 | `'<key>' cannot be set per project …` | Its scope does not name `project` | 1 |
-| `invalid value '<value>' for '<key>' …` | The key cannot have this value | 1 |
+| `invalid value '<value>' for '<key>' …`, `invalid boolean value: <value> …`, `invalid <key>: …`, `'<key>' requires a non-empty command …` | The key cannot have this value | 1 |
 | `invalid value '<value>' for '<variable>' — valid values: true or false` | The variable of a key that is true or false holds something else. Every command that needs the key is refused | 1 |
 | `no plan repo found at <dir> …` | There is no `rdm.toml` | 1 |
 | `<path> was left as it is, because it could not be read …` | A command would change the global file, and that has an error in it | 1 |
 
-A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Two commands differ:
+A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Four cases differ:
 
 - `rdm serve` does not start when the global file is malformed, because access to the server may depend on it.
 - `rdm config set` replaces a malformed `rdm.toml` by one that holds the new key alone.
+- A command that writes a roadmap [is refused](repo-requirements.md#when-rdm-raises-it) when `rdm.toml` is not valid TOML.
+- A wrong `min_rdm_version` or `[extensions]` in `rdm.toml` [refuses every command](repo-requirements.md#refusals).
 
-A key that rdm does not know is ignored in a file. Only under `[server]` of the global file it makes the file malformed.
+A key that rdm does not know is ignored in a file. Only under `[server]` and `[extensions]` of the global file it makes the file malformed.

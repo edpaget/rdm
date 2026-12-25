@@ -8,13 +8,13 @@ A section is a stop when changed code cites it, or when its own text changed. It
 
 A stop shows:
 
-- the title, and the state of the text: `unchanged`, `changed`, `added`, `removed` or `unknown`;
+- the title, and the state of the text: `unchanged`, `changed`, `added`, `removed` or `unknown`, which is printed as `text not compared`;
 - the text at the head, or at the base for a removed section, and the names of the sections directly beneath it;
 - the changed lines of the text, unless the whole section was added or removed;
 - each item that cites the section, with the text of its citations and its changed lines;
 - the plan documents that [link to the section](links.md#headings).
 
-The state is `unknown` when the document changed and the tour cannot say in which sections, such as one that became binary. In a document that was moved, every section is `removed` at the old path and `added` at the new one.
+The state is `unknown` when the document changed and the tour cannot say in which sections, such as one that became binary. In a document that was moved and edited, every section is `removed` at the old path and `added` at the new one. One that was only moved has no stops of its own, and the citations of its old path are broken.
 
 **An item that cites two sections** has its changed lines at the first of the two stops. The other one says where they are.
 

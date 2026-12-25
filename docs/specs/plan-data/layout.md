@@ -27,7 +27,7 @@ A directory of `projects/` without a `project.md` is not a project.
 
 ## Names
 
-The name of a file or directory, without `.md`, is the name of the document. Commands and [links](links.md) use it, and it never changes, also when the title does. The names of projects, roadmaps, phases, tasks and plans are chosen by whoever creates them, and are called slugs. rdm makes the ids of reviews and runs from the time in UTC and four random characters, such as `2026-03-14-0930-a1b2`.
+The name of a file or directory, without `.md`, is the name of the document. Commands and [links](links.md) use it, and rdm never changes it, not even when the title changes. The names of projects, roadmaps, phases, tasks and plans are chosen by whoever creates them, and are called slugs. rdm makes the ids of reviews and runs from the time in UTC and four random characters, such as `2026-03-14-0930-a1b2`.
 
 Write a slug in lower case with hyphens: `fix-login`. rdm refuses only what it cannot tell apart:
 
@@ -35,7 +35,7 @@ Write a slug in lower case with hyphens: `fix-login`. rdm refuses only what it c
 - `task`, `plan`, `src` and `change` as the slug of a roadmap, because references begin with these words;
 - some [slugs of phases](phase-identity.md#refused-slugs).
 
-It does not check that a slug fits in one file name. A roadmap or a task whose slug holds a `/` is written, and is then in no list and cannot be linked.
+It does not check that a slug fits in one file name. A project, roadmap, task or plan whose slug holds a `/` is written, and is then in no list and cannot be linked.
 
 ```console
 $ rdm roadmap create src --title "Source" --no-edit

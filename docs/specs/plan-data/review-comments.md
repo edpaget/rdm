@@ -75,7 +75,7 @@ The target, the text and the anchor of a comment do not change once the review i
 
 [Change reviews](../../change-reviews.md) says which code can be quoted, and how rdm tells that a place has changed since.
 
-`rdm review show` says of a comment on a document whether its place is still there. It is `resolved` while the quote is found in the document, and lines while the same numbers have the same text. Otherwise it is `drifted`. So a line added above a `line-range` makes it `drifted`. The stored text is shown either way.
+`rdm review show` says of a comment on a document whether its place is still there. It is `resolved` while the quote is found in the document, and lines while the same numbers have the same text. It is `drifted` when that was so at the `created_commit` and is not any longer. So a line added above a `line-range` makes it `drifted`. It is `unresolved` when it was not so there either, or when there is no anchor that rdm can read. A stored text is shown in each case.
 
 ## Why an anchor is missing
 

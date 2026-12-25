@@ -19,9 +19,14 @@ The `target` of a review and the `roadmap`, `task` and `unit` of a run hold plai
 
 ## What is checked
 
-A field is checked when a command sets it, and not when a file is read. A document that names something deleted or renamed still loads, so removing one document never makes another unreadable. In a roadmap, an entry that names no phase of it, or no roadmap, is kept as it is written and has no effect.
+Whether the named document exists is checked when a command sets the field, and not when a file is read. A document that names something deleted or renamed still loads, so removing one document never makes another unreadable. In a roadmap, an entry that names nothing is kept, and still has an effect:
 
-[`rdm link check`](link-resolution.md) checks the links in bodies only, not these fields.
+- A dependency on a roadmap that does not exist blocks `rdm next`.
+- An entry of `phases` without a file stops [`rdm roadmap split`](phase-identity.md#splitting-a-roadmap).
+
+A value of `implements`, `supersedes` or `document` that is no reference at all, such as `nonsense`, makes the file unreadable.
+
+[`rdm link check`](link-resolution.md#checking) does not check these fields.
 
 ## Migrating
 

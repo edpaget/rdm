@@ -115,4 +115,4 @@ The commands print the message and exit with 1. An extension that calls the oper
 | `citations.not-a-document` | `` `<path>` is not a document code can cite … `` | `to` was given something else than a document |
 | `citations.file-missing` | `` `<path>` is not in revision <sha> … `` | `from` was given a path the commit does not have |
 | `citations.not-a-file` | `` `<path>` is a directory … `` | `from` was given a directory, a symbolic link or a submodule |
-| `citations.invalid-path` | `… write a path from the source repository's root` | The path is absolute or has a `..` in it, or no heading follows the `#` |
+| `citations.invalid-path` | `… write a path from the source repository's root` | The path is absolute, has an empty, `.` or `..` part, or no heading follows the `#` |

@@ -1,6 +1,6 @@
 # Links
 
-An `rdm:` link names a plan document, or a place in the project's source code. It is written as a markdown link, `[the design](rdm:phase/auth/design)`, in the body of any document and in the summary and comments of a review. Every command and page of rdm reads the same forms.
+An `rdm:` link names a plan document, or a place in the project's source code. It is written as a markdown link, `[the design](rdm:phase/auth/design)`, in the body of any document but `project.md`, and in the summary and comments of a review. Every command and page of rdm reads the same forms.
 
 ## Forms
 

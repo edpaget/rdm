@@ -1,10 +1,10 @@
 # Undeclared keys
 
-A frontmatter key that rdm does not know, such as the note of another tool, is kept through every write, in any kind of document. rdm does not interpret its value.
+A frontmatter key that rdm does not know, such as the note of another tool, is kept through every write, in any kind of document. rdm does not interpret its value, except that an `rdm:` link there counts as a [backlink](backlinks.md#documents).
 
 ## What is kept
 
-The text of the entry is written back as it was found, with its spelling, quotes, style and the comments inside it. `1.10` stays `1.10`, and `0123456` stays `0123456`.
+The text of the entry is written back as it was found, with its spelling, quotes, style and the comments inside it. `1.10` stays `1.10`, and `0123456` stays `0123456`. A comment after the last value of the entry is lost: `a: 1  # why` becomes `a: 1`.
 
 ```markdown projects/demo/tasks/fix-parser.md
 ---

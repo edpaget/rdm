@@ -36,7 +36,7 @@ The list has:
 
 A document with several of these is listed once for each. Other fields that name a document do not count: the phases and dependencies of a roadmap, `supersedes`, the target of a review and what a run worked on. Links in `project.md` do not count either.
 
-A key can hold several links in a list or a mapping. A value that has more text than the link is not one, and neither is a reference without `rdm:`.
+An undeclared key can hold several links in a list or a mapping. A value that has more text than the link is not one, and neither is a reference without `rdm:`. A key inside one of rdm's own fields does not count.
 
 A phase is found by every way of [naming it](phase-identity.md#resolving-an-identifier). A document that does not exist has no error: the list shows what still references it. Only a phase asked for by a number that no phase has is refused.
 

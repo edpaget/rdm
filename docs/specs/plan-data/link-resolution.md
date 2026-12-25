@@ -53,7 +53,7 @@ rdm:src/src/login.rs@fix-limit#L6-L8  code          src/login.rs@fix-limit#L6-L8
 
 ## Checking
 
-`rdm link check` checks the bodies of a project's roadmaps, phases, tasks and plans, and the summaries and comments of its reviews. Archived roadmaps are left out. `--on <document>` checks a single body, and for a roadmap not those of its phases.
+`rdm link check` checks the bodies of a project's roadmaps, phases, tasks, plans and runs, and the summaries and comments of its reviews. Archived roadmaps are left out. `--on <document>` checks a single body, and for a roadmap not those of its phases.
 
 Links into the source repository are looked up only when the command runs in a checkout of the project's `source.repo`. Anywhere else the output says that it did not:
 
@@ -104,7 +104,7 @@ Each entry names the `document`, and its place in the body as the bytes `range_s
 | Key | Holds |
 |---|---|
 | `broken` | Whether the check failed |
-| `links_checked` | The number of well-formed links |
+| `links_checked` | The number of well-formed links, with the commits that reviews record |
 | `code_links_checked`, `commit_links_checked` | How many of them go to files, and to commits |
 | `path_verification_skipped` | Why the source repository was not read. Absent when it was |
 

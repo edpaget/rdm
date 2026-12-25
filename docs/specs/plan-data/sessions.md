@@ -9,7 +9,7 @@ The session has an id. The first of these that gives one decides:
 | Order | Source | Id | `rung` |
 |---|---|---|---|
 | 1 | `RDM_SESSION` | Its value | `1` |
-| 2 | The first of `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID` and `RDM_HARNESS_SESSION_ID` that is set | `h-` and a hash of the variable and its value | `3` |
+| 2 | The first of `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID` and `RDM_HARNESS_SESSION_ID` that is set and not blank | `h-` and a hash of the variable and its value | `3` |
 | 3 | A lease of a process above the command, up to eight levels, the nearest first | That of the lease | `2` |
 | 4 | A new lease for the process directly above | `s-` and a random part | `2` |
 | 5 | Nothing: no process or no place for a lease can be found | `p-` and a random part, for this command alone | `4` |
@@ -66,16 +66,17 @@ example  1 path(s) (unleased)
 
 `rdm session adopt <id>` ties the shell it is typed in to another changeset, for example that of a session that ended before it committed. Later commands of that shell belong to it. It works by changing the lease, so it has no effect:
 
-- where a variable decides the session. With one of the three harness variables set, the command is refused. With `RDM_SESSION` set it reports success, and nothing changes;
+- where a variable decides the session. With one of the three harness variables set, the command is refused. With `RDM_SESSION` set it reports success, and has an effect only once that variable is gone;
 - in a harness that starts a new shell for each command.
 
 There, name the changeset instead, with `rdm commit --changeset <id>` or `RDM_SESSION=<id>`.
 
-The id is not checked. Adopting one that no session has used starts a changeset of that name.
+rdm does not check that a session has used the id. Adopting a new one starts a changeset of that name. Characters that an id cannot have are dropped.
 
 ## Refusals
 
 | Message | Cause | Exit |
 |---|---|---|
 | `failed to adopt changeset <id>: … <variable> is set …` | A harness variable decides the session | 1 |
+| `'<id>' is not a usable changeset id …` | Nothing is left of the id to adopt, or only dots | 1 |
 | `refusing to discard changeset <id> without --force …` | `--force` is missing | 1 |

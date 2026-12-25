@@ -25,7 +25,7 @@ The body starts here.
 
 - **A required field needs a value.** `title:`, `title: null` and `title: ~` are errors. An empty title is `title: ""`.
 - **An optional field may be empty.** It then counts as absent.
-- **A text field takes any scalar.** `title: 0755` is the text `0755`, and `yes` is the text `yes`.
+- **A text field takes any scalar without a YAML tag.** `title: 0755` is the text `0755`, and `yes` is the text `yes`. `title: !!int 5` is an error.
 - **YAML tags are best left out.** One on an empty optional field is an error, such as `completed: !later`. One that is a value of the field is read as that value: `priority: !high` is `high`.
 - **A byte order mark** at the start of the file is an error.
 - **Fields may come in any order.**
@@ -48,7 +48,7 @@ The body is kept as it is. rdm puts one empty line between the closing `---` and
 | That can be read as nothing else, such as `Fix the parser` | Bare |
 | That YAML would read as something else, such as `fix: it`, `true`, `null`, `0755`, `1_000`, an empty one or one that ends in a space | In double quotes, with `"` and `\` escaped by `\` |
 | That is a date, a time, `yes`, `no`, `on` or `off` | Bare. Another YAML tool may read it as something else than text |
-| That is a single `-` | In single quotes, which are used for nothing else |
+| That is a single `-`, `#` or `.` | In single quotes, which are used for nothing else |
 | With a tab, U+2028 or U+2029, on one line | In double quotes, with `\t`, `\L` or `\P` |
 | Of several lines | As a block: `\|` when it ends in one line feed, `\|-` when in none, `\|+` when in several |
 | Of several lines, with a character a block cannot hold, such as a carriage return | On one line in double quotes, with escapes such as `\n` |
@@ -63,7 +63,7 @@ A file in another style keeps its meaning. rdm changes the style the next time i
 
 ## Refusals
 
-Each stops the command, with exit status 1.
+Each stops the command, with exit status 1, except `rdm search`. That exits with 0 and says nothing, but finds no tasks when one task cannot be read, no roadmaps or phases when one roadmap cannot, and none of a roadmap's phases when one of them cannot.
 
 | Message | Cause |
 |---|---|

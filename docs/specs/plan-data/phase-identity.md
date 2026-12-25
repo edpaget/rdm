@@ -14,7 +14,7 @@ A new phase gets the next number after the highest.
 
 A command, a link or a review target can name a phase in several ways. The first that fits counts:
 
-1. A number is the phase that has it in its `phase` field.
+1. A number is the phase that has it in its `phase` field, and never a stem. Of two files with the same number, it is the first by name.
 2. A stem is the file of that name.
 3. `phase-<n>-<slug>` is also the file `<slug>.md`, whatever `<n>` is.
 
