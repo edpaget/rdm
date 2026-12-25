@@ -31,7 +31,7 @@ What is reviewed is everything from the `base` to the `head`. The `base` is:
 
 1. `--base <rev>`, when given;
 2. in a [follow-up](follow-ups.md), the `head` of the review it follows;
-3. else the commit where the `head` left the [default branch](../plan-data/configuration.md#keys) of the project.
+3. else the merge base of the `head` and the [default branch](../plan-data/configuration.md#keys) of the project: the commit where the `head` left that branch, or the last one merged from it since.
 
 A `head` that is already in the default branch would give an empty range, and is refused without `--base`. With `--base` an empty range is allowed, for work that has no commit.
 
@@ -80,7 +80,7 @@ review  review/<id>  implements via rdm:plan/lock
 | `'<rev>' does not name a commit in the source repository …` | It does not have the revision | 1 |
 | `` `base` '<rev>' does not name a commit in the source repository `` | The same for `--base` | 1 |
 | `an empty reviewed range is never a reviewable change …` | The `head` is in the default branch, and there is no `--base` | 1 |
-| `no merge base between <sha> and '<branch>' …` | The two have no commit in common, and there is no `--base` | 1 |
+| `no merge base between <sha> and '<branch>' …` | There is no `--base`, and the source repository has no commit that both share, or no local branch of that name | 1 |
 | `plan '<plan>' not found …`, `'<text>' is not an implementation plan …` | `--implements` names no plan | 1 |
 | `no approved plan for <item> …` | The item of the worktree has none | 1 |
 | `<item> has <n> approved plans …` | It has more than one. The message lists them | 1 |

@@ -40,7 +40,7 @@ The range is from the base to the `HEAD` of the worktree. The base is the first 
 
 1. `--base <rev>`;
 2. the recorded `started_head`, if it is still in the history of `HEAD`;
-3. the commit where the branch left the [default branch](../plan-data/configuration.md#keys) of the project.
+3. the merge base of `HEAD` and the [default branch](../plan-data/configuration.md#keys) of the project: the commit where `HEAD` left that branch, or the last one merged from it since.
 
 After a rebase, `started_head` is no longer in the history, and what came in from the default branch would be shown as work of the item. So the third is used. It may take in commits of earlier phases. `baseNote` says that the third was used, and why.
 
@@ -74,7 +74,7 @@ rdm looks at the worktree and then writes to the plan repo. A commit made betwee
 | `base`, `head` | The range, as full commits |
 | `changedFiles`, `diffText` | The files that differ, and the diff |
 | `noCode` | Whether `--no-code` was given |
-| `baseNote` | Why the base is where the branch left the default branch |
+| `baseNote` | Why the base is the merge base with the default branch |
 | `headMovedFrom` | The expected commit, when it was another |
 
 The last two are there when they say something.
@@ -95,7 +95,7 @@ Those of `rdm review source` begin with `git error: review source: `, if nothing
 | `empty committed range …` | There is no commit in the range, and no `--no-code` | 1 |
 | `registered branch differs from observed branch` | Another branch is checked out in the worktree | 1 |
 | `error: the registered checkout <dir> is in detached-HEAD state …` | No branch is | 1 |
-| `error: git error: fatal: Needed a single revision` | `--base` names no commit | 1 |
+| `error: git error: fatal: Needed a single revision` | `--base` names no commit, or it is not given and there is no local branch with the name of the default branch | 1 |
 
 `rdm phase update` and `rdm task update` refuse more:
 

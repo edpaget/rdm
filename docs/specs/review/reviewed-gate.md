@@ -67,7 +67,7 @@ rdm does not check whether the full review covered all commits of the item.
 
 It is the worktree of the task, or of the phase's roadmap, that [`rdm worktree`](worktrees.md) made in the repository the command runs in. With [`--source`](review-source.md#binding-a-status-change) it is the one that is named, wherever the command runs.
 
-- **Clean** means that `git status` shows nothing: no changed, staged or untracked file. Ignored files do not matter.
+- **Clean** means that `git status` shows nothing. By default it shows changed, staged and untracked files. If git is configured to hide untracked ones, they do not refuse the item. Ignored files do not either.
 - **The phases of a roadmap share a worktree.** A file changed for another phase refuses this one too. The refusal names the files, up to 20.
 - **A worktree that cannot be read is not clean.** When git still lists it, but no branch or another one is checked out, or git cannot say what changed, the item is refused.
 

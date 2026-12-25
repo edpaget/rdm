@@ -18,7 +18,7 @@ A review of a change, [guidance](guidance-selection.md), and a [status change th
 A checkout belongs to `source.repo`:
 
 - when that is a local directory, if both are the same repository. A worktree of it belongs to it, and a clone does not;
-- when it is an address, if the remote `origin` has the same address. A `/` or `.git` at the end makes no difference, but `git@…` and `https://…` are different.
+- when it is an address, if `git remote get-url origin` prints the same one. A `/` or `.git` at the end makes no difference, but `git@…` and `https://…` are different. Where `url.<base>.insteadOf` is configured, git prints the address that it uses instead, and that one is compared.
 
 The server and its web pages read `source.repo` as a local directory, and nothing else.
 
@@ -37,7 +37,7 @@ $ [ "$(rdm guidance list --at HEAD --format json | jq -r .revision)" = "$(git -C
 
 ## What is never written
 
-Finding and reading the source repository changes no file, commit, branch or index in it. rdm reads commits, so edits that are not committed do not show in a review or in guidance. [`rdm worktree`](worktrees.md) is what adds and removes worktrees and branches there, when it is told to.
+Finding and reading the source repository changes no file, commit or branch in it, and nothing that is staged. git may refresh its index file meanwhile, as `git status` does. rdm reads commits, so edits that are not committed do not show in a review or in guidance. [`rdm worktree`](worktrees.md) is what adds and removes worktrees and branches there, when it is told to.
 
 ## Refusals
 
