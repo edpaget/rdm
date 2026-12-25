@@ -41,7 +41,7 @@ $ curl -s http://127.0.0.1:8400/projects/demo/tasks/fix-login -H 'Accept: applic
 | Was never committed | Not there | `true` |
 | Is not known | Not there | Not there |
 
-The last row is for a plan repo without git, for the moments in which the server reads the history, which are after its start and after a [rewritten history](../extensions/document-requests.md#last-changes), and for a history that cannot be read. No request fails because of that.
+The last row is for a plan repo without git, for a server that was built without git, for the moments in which the server reads the history, which are after its start and after a [rewritten history](../extensions/document-requests.md#last-changes), and for a history that cannot be read. No request fails because of that.
 
 - The date is a day in UTC, such as `2026-03-15`.
 - A roadmap has the newest date of itself and its phases, and is `uncommitted` when one of them is. A filter by tag does not change that.
@@ -91,6 +91,6 @@ Some answers need the project's source repository, such as [annotations](annotat
 | 400 | `` `override_gate` requires a non-empty reason … `` | Its text is blank |
 | 409 | `` `override_gate` has nothing to bypass … `` | The gate is not turned on |
 | 409 | `refusing to overwrite non-empty body with an empty value …` | `body` is `""` |
-| 404 | `revision '<rev>' is not known to the store`, `the store has no history available …` | `at` names no revision, or the plan repo has no git |
+| 404 | `revision '<rev>' is not known to the store`, `the store has no history available …` | `at` names no revision. Or the plan repo has no git, or the server was built without git |
 
 [The gate for `reviewed`](errors.md#the-gate-for-reviewed) has a refusal of its own.

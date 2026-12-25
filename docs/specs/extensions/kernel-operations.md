@@ -94,6 +94,6 @@ Counts [tags](../plan-data/tags.md): a list of `tag`, `count`, and `kinds`, an o
 | `<kind>/<id> is not a document reference …` | `invalid-input` | No such kind, or an id of another form |
 | `revision <rev> is not known to the store` | `not-found` | `at` names nothing |
 | `<commit> is no commit of the history of <document> …` | `invalid-input` | `before` takes only what `next` had |
-| `the store has no history available …` | `not-found` | `doc.history` or `at`, in a plan repo without git or without a commit |
+| `the store has no history available …` | `not-found` | `doc.history` or `at`, in a plan repo without git or with an rdm that was built without git. Also `doc.history`, in a plan repo without a commit |
 
 `doc.list`, `edge.list` and `doc.tags` give an empty list for an unknown project, and for an unknown kind in `kinds`, `source_kind` or `target_kind`. A wrong name in `from` or `to` is refused.

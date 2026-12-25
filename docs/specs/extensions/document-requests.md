@@ -71,7 +71,7 @@ There is a second set for files of the plan repo that are no documents: see [Pat
 |---|---|
 | `known` | `docs` has the answers, in the order asked |
 | `reading` | rdm is reading the history: when it is asked first, and again after a commit was amended or the branch was reset. Ask again later |
-| `not-indexed` | Nobody keeps the history. That is so for every command, and for a server whose plan repo is no git repository |
+| `not-indexed` | Nobody keeps the history. That is so for every command, and for a server that was built without git or whose plan repo is no git repository |
 
 An answer has `uncommitted`: whether the document is now different from what is committed. It has `commit`, with `sha`, `committed_at` and `summary`, if there is one.
 

@@ -29,7 +29,7 @@ An operation has the command of the same name, `rdm session list` for `session.l
 
 - `changes` has three lists: `user` for this session, `others` for other sessions, and `unattributed`.
 - `sync` has `branch`, `ahead` and `behind`, or is `null` if that is not known.
-- `repo.status` looks only at the remote in `remote.default` of the plan repo's `rdm.toml`. If just the user's own configuration names one, `sync` is `null`, and `fetch` does nothing.
+- `repo.status` looks at [the remote that the plan repo names](../plan-data/commit-and-discard.md#status). If it names none, `sync` is `null`, and `fetch` does nothing.
 - An entry of `conflicted` and of `unmerged` has the `path` of a file, and `kind`, `id` and `project` if it is a document.
 - `merge_started` says whether a merge with conflicts was left open in the files. `rdm remote pull` can leave one, and a server never does.
 - Without `name`, the remote is the default one, [`repo.default-remote`](call-context.md#entries) in the call context.
@@ -51,6 +51,8 @@ To learn what waits for a commit, a page reads [`adapter.uncommitted`](call-cont
 | `remote not found: <name> …` | `not-found` |
 | `discarding changes is irreversible …`, `refusing to discard changeset <id> without --force …` | `refused` |
 | `all and changeset cannot be given together …` | `invalid-input` |
-| `operation <operation> acts on the plan repo's version control …`, in a build without git | `refused` |
+| `operation <operation> acts on the plan repo's version control …`, from a server whose plan repo is no git repository | `refused` |
+
+An rdm that was [built without git](../architecture/components.md#optional-features) does not have these operations, and answers as for any [unknown one](operations.md#refusals).
 
 A fetch, pull or push that fails because of the remote has the class `upstream`. [Commit, status and discard](../plan-data/commit-and-discard.md#refusals) has the messages when two sessions changed the same file.

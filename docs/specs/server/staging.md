@@ -52,7 +52,7 @@ Whoever has the level [`commit`](access-levels.md#the-levels) has two buttons, w
 - What was left out is named: a file that is gone for a commit, and for a discard one that another session has changed since.
 - A refusal is shown in the banner.
 
-[Pages of extensions](../extensions/pages.md#a-page-of-ones-own) with a title have the banner too. [Operations](operations.md), [documents](documents.md) and errors do not. There is none in a plan repo without git.
+[Pages of extensions](../extensions/pages.md#a-page-of-ones-own) with a title have the banner too. [Operations](operations.md), [documents](documents.md) and errors do not. There is none in a plan repo without git, or from a server that was built without git.
 
 ## `--autocommit`
 

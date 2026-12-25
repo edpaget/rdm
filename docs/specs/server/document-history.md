@@ -49,6 +49,6 @@ An answer has [at most 20 commits](../extensions/kernel-operations.md#dochistory
 | 400 | `` `before` goes with `view=history` only ``, `` `at` does not go with `view=history` … `` | These do not belong together |
 | 400 | `` `<sha>` is no commit of the history of <document> … `` | `before` is another commit, or is not its full id |
 | 404 | ``no <kind> `<id>` in project `<project>`, and no commit ever had one`` | There never was such a document |
-| 404 | `the store has no history available …` | The plan repo has no commits, or no git |
+| 404 | `the store has no history available …` | The plan repo has no commits or no git, or the server was built without git |
 
 Without commits, no page links to a history.

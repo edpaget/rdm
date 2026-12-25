@@ -6,27 +6,27 @@ The rule for what may be added is in [Layering](../../standards/layering.md#what
 
 ## What is shared
 
-"All" means nearly every built-in extension. "The adapters" are the CLI and the server.
+"The adapters" are the CLI and the server. The table names who uses a part directly. [The toolkit](#the-extension-toolkit) uses many of them too, for the extensions that call it, and is not listed. Neither is `rdm-devtools`, which is not shipped.
 
 | Part of `rdm-core` | Who uses it | What they have to agree on |
 |---|---|---|
-| The names of kinds, layouts and relations, and which slugs are reserved | All, the adapters | One spelling. A link that one extension writes is read by another |
-| The names of items: how `task/fix-login` or `phase/auth/1` is read and written | Links, plans, reviews, roadmaps, tasks, gates, worktrees, guidance, search, web, the adapters | The same text names the same item for all of them |
-| What a review can be about | Reviews, plans, links, gates, guidance | Which target a text such as `change/<sha>` stands for |
-| Fields that several kinds have: priority, difficulty, tier, the reason of an override | Roadmaps, tasks, plans, models, gates | Which values there are, how each is written and how it is printed |
-| Documents as they are read and written with typed fields | The owners of the kinds | A document that one rdm wrote loads in another, and [keys that nobody declares](../plan-data/undeclared-keys.md) stay |
-| Projects, and creating a plan repo | `rdm init`, projects, and all that list projects | What a project is. `rdm init` creates one before any extension runs |
-| Configuration: the two files, their [keys](../plan-data/configuration.md#keys) and which value wins | The adapters, projects, gates, models, roadmaps, worktrees, citations, guidance, web | One set of keys, checked in one place. A command and the server come to the same value |
-| Where the plan repo and the user's configuration are | The adapters, models, projects | It has to be known before there is a host |
+| The names of kinds, layouts and relations, and which slugs are reserved | Gates, links, plans, reviews, roadmaps, runs, search, tasks, worktrees, the adapters | One spelling. A link that one extension writes is read by another |
+| The names of items: how `task/fix-login` or `phase/auth/1` is read and written | Links, plans, reviews, roadmaps, tasks, gates, worktrees, guidance, search, web, the CLI | The same text names the same item for all of them |
+| What a review can be about | Reviews, plans, links, gates, guidance, roadmaps, tasks, web, worktrees | Which target a text such as `change/<sha>` stands for |
+| Fields and their values: priority, difficulty, tier, effort, the override of a gate | Roadmaps, tasks, runs, models, gates | Which values there are, how each is written and how it is printed |
+| Documents as they are read and written with typed fields | The owners of the kinds, projects | A document that one rdm wrote loads in another, and [keys that nobody declares](../plan-data/undeclared-keys.md) stay |
+| Projects, and creating a plan repo | The adapters, projects, and all that list projects or check that one exists | What a project is. `rdm init` creates one before any extension runs |
+| Configuration: the two files, their [keys](../plan-data/configuration.md#keys) and which value wins | The adapters, projects, gates, models, roadmaps, links, worktrees, citations, guidance, agent-config, web | One set of keys, checked in one place. A command and the server come to the same value |
+| Where the plan repo and the user's configuration are | The CLI, models, projects | It has to be known before there is a host |
 | Which source repository is read | Links, the adapters | [The same choice](../review/source-repository.md#where-rdm-looks) wherever a change is reviewed. `rdm link check` is stricter, on purpose |
-| Changes of a status | Roadmaps, tasks, worktrees | What a [change of status](../plan-data/statuses.md) sets and clears, for a phase and for a task |
+| Changes of a status | Roadmaps, tasks, worktrees, gates, reviews | What a [change of status](../plan-data/statuses.md) sets and clears, for a phase and for a task. Also the names of the flags `--reason` and `--applied-commit`, which go with some statuses |
 | The history of a document over its revisions | Roadmaps, tasks | `rdm phase history` and `rdm task history` list the same commits in the same form |
 | New ids made from the time | Reviews, runs | One form, which sorts by time |
-| What a review comment or a link points to in code | Links, reviews | Backlinks and reviews describe a place and its state alike |
+| What a review comment or a link points to in code | Links, reviews, web | Backlinks and reviews describe a place and its state alike |
 | What is seen in a worktree: which commit, and whether it is clean | Worktrees, gates | One extension looks, and the other decides by it |
-| JSON that several commands print, such as the plans of an item | Plans, roadmaps, tasks, links, reviews | A script reads one form |
+| JSON that several commands print, such as the plans of an item | Roadmaps, tasks, links, reviews | A script reads one form |
 | The numbers of the lines of a body | Reviews, the CLI | A line that is quoted by its number is the same line for a review |
-| Errors | All, the adapters | What went wrong has the same message and the same class for each of them |
+| Errors | Nearly all built-in extensions, the adapters | What went wrong has the same message and the same class for each of them |
 
 `rdm-core` declares no kind of document and has no operation.
 
