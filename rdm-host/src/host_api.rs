@@ -307,7 +307,9 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    /// As [`repo_rev_parse`](Self::repo_rev_parse); also a
+    /// [`crate::Error::Kernel`] when the repository has reads by ID and holds
+    /// no file with the ID `id`. `None` only says that it has no such reads.
     fn repo_read_object(&self, role: RepoRole, id: &str) -> Result<Option<Vec<u8>>>;
 
     /// A zero-context unified diff of `path` between `base` and `head` in
