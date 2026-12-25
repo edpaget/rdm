@@ -41,9 +41,10 @@ return {...reply, updates};
 const TOOL_PARAMS: [&str; 5] = ["createWorkflowTool", "options", "name", "args", "signal"];
 
 /// Calls the `Agent` tool as pi does, in a session that trusts its project
-/// unless `options.trusted` is false. Returns its reply with the texts it
-/// showed while it ran, as `updates`, and the milliseconds of every timer the
-/// extension set meanwhile, as `timers`.
+/// unless `options.trusted` is false. Aborts `options.cancelsRefresh` while pi
+/// refreshes its model lists, which then does not end. Returns its reply with
+/// the texts it showed while it ran, as `updates`, and the milliseconds of every
+/// timer the extension set meanwhile, as `timers`.
 const CALL_ROLE: &str = r#"
 const updates = [], timers = [];
 const originals = {setTimeout, setInterval};
@@ -60,7 +61,9 @@ const reply = await createAgentTool(options).execute('call', role, signal, updat
   sessionManager: {getSessionId: () => 'the-session'},
   modelRegistry: {
     find: (provider, id) => `${provider}/${id}` === 'acp/claude/opus' ? {provider, id} : undefined,
-    refresh: async () => {},
+    refresh: async () => {
+      if (options.cancelsRefresh) await new Promise(() => {setImmediate(() => options.cancelsRefresh.abort());});
+    },
   },
 });
 Object.assign(globalThis, originals);
@@ -816,6 +819,23 @@ fn cancelling_a_role_ends_what_it_started() {
     assert_eq!(reply["isError"], true, "{reply}");
     assert!(text(&reply).contains("planner"), "{reply}");
     assert!(text(&reply).contains("cancelled"), "{reply}");
+}
+
+#[test]
+fn a_role_can_be_cancelled_while_pi_looks_for_its_model() {
+    let mut project = Project::new(json!([]));
+    let controller = project.host.construct("AbortController", vec![]).unwrap();
+    let signal = project.host.get_ref(&controller, "signal").unwrap();
+    let options = json!({"cancelsRefresh": controller});
+    let started = Instant::now();
+    let call = project.start_role(json!({"model": LATE_MODEL}), options, signal);
+    let reply = js_ok(project.host.await_call(call), "a cancelled role");
+    // Without the signal, it would end when the refresh has had its 30 seconds.
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert!(text(&reply).contains("planner"), "{reply}");
+    assert!(text(&reply).contains("cancelled"), "{reply}");
+    assert!(project.started().is_empty());
 }
 
 #[test]

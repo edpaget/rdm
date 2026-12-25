@@ -1017,6 +1017,22 @@ fn a_role_has_pis_full_tool_set() {
 }
 
 #[test]
+fn a_time_limit_too_long_for_a_timer_is_refused() {
+    // Node would run such a timer at once, and it would end the role.
+    let (tool, mut params) = role("look", ".");
+    params["timeout_minutes"] = json!(40_000);
+    let project = Project::new(vec![
+        conversation("go", [Reply::Tool(tool, params), Reply::Text("done")]),
+        conversation("look", [Reply::Text("Seen.")]),
+    ]);
+    let mut pi = project.pi();
+    pi.prompt("go");
+    let (failed, message) = pi.tool_end("Agent");
+    assert!(failed && message.contains("timeout_minutes"), "{message}");
+    assert!(project.models.requests("look").is_empty());
+}
+
+#[test]
 fn roles_of_one_message_run_one_after_another() {
     let work = "echo start >> log; sleep 1; echo end >> log";
     let project = Project::new(vec![
