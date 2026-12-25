@@ -15,15 +15,15 @@ use crate::agent::{Agent, LaunchOption, LaunchRequest};
 use crate::config::EditorSettings;
 use crate::program::{self, Invocation};
 use crate::reports::Listings;
+use crate::sessions::LOCK_WAIT;
 use crate::{Environment, Error, Result};
 
 /// How long to wait for the user's commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Waits {
     /// For the one that opens a session. A launch holds the lock of the
-    /// records meanwhile, so it is shorter than
-    /// [`LOCK_WAIT`](crate::sessions::LOCK_WAIT): another command then still
-    /// gets its turn.
+    /// records meanwhile, so the default is a part of [`LOCK_WAIT`]: another
+    /// command then still gets its turn.
     pub open: Duration,
     /// For the one that shows a session.
     pub focus: Duration,
@@ -32,7 +32,8 @@ pub struct Waits {
 impl Default for Waits {
     fn default() -> Waits {
         Waits {
-            open: Duration::from_secs(20),
+            // docs/agent-sessions.md#opening-a-session: 20 seconds.
+            open: LOCK_WAIT * 2 / 3,
             focus: Duration::from_secs(10),
         }
     }
@@ -125,6 +126,17 @@ impl Place for Editor {
     /// The handle keeps the focus command of now, with `id` as its last
     /// argument: a later change of the configuration does not reach a session
     /// that was opened before it.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::EditorCommandInPlanRepo`] when the plan repo sets an editor
+    ///   command;
+    /// - [`Error::UnreadableConfig`] when the user's configuration file cannot
+    ///   be read or parsed, or its `agents` is no table;
+    /// - [`Error::EditorCommandNotSet`] when it does not say how to open a
+    ///   session;
+    /// - [`Error::UnusableEditorCommand`] when a command in it cannot be run
+    ///   as it stands.
     fn check(&self, _agent: &dyn Agent, id: &str) -> Result<Handle> {
         let focus = self.settings.commands()?.focus.map(|mut words| {
             words.push(id.to_string());
@@ -138,6 +150,7 @@ impl Place for Editor {
         start: &Start<'_>,
         _listings: &Listings<'_>,
     ) -> std::result::Result<Started, StartError> {
+        own(&start.session).map_err(StartError::NotStarted)?;
         let program = start.program.display().to_string();
         let undecided = |reason: String| StartError::Undecided {
             handle: start.session.handle.clone(),
@@ -189,15 +202,18 @@ impl Place for Editor {
 
     /// Runs the recorded command as it stands. The editor is then asked to
     /// show the session; rdm cannot see whether it did.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::SessionUnknown`] when the session's handle is another
+    ///   place's;
+    /// - [`Error::NoFocusCommand`] when none was recorded for the session;
+    /// - [`Error::FocusFailed`] when the command's program is not on `PATH`, or
+    ///   its absolute path names no executable file, or when the command cannot
+    ///   be run, fails or does not end in time.
     fn focus(&self, session: Located<'_>) -> Result<Focused> {
         let id = session.id.to_string();
-        let Handle::Editor { focus } = session.handle else {
-            return Err(Error::SessionUnknown {
-                id,
-                reason: foreign_handle(Editor::NAME),
-            });
-        };
-        let Some((name, arguments)) = focus.as_ref().and_then(|words| words.split_first()) else {
+        let Some((name, arguments)) = own(&session)?.and_then(|words| words.split_first()) else {
             return Err(Error::NoFocusCommand { id });
         };
         let failed = |reason: String| Error::FocusFailed {
@@ -230,12 +246,25 @@ impl Place for Editor {
     }
 
     fn stop(&self, session: Located<'_>, _listings: &Listings<'_>) -> Result<Stopped> {
+        own(&session)?;
         // docs/agent-sessions.md#sessions-in-an-editor: rdm neither knows the
         // process nor may close what the user has open, so it only says whose
         // the session is.
         Err(Error::EditorOwned {
             id: session.id.to_string(),
         })
+    }
+}
+
+/// The focus command in the handle of `session`, unless the handle is another
+/// place's.
+fn own<'a>(session: &Located<'a>) -> Result<Option<&'a [String]>> {
+    match session.handle {
+        Handle::Editor { focus } => Ok(focus.as_deref()),
+        _ => Err(Error::SessionUnknown {
+            id: session.id.to_string(),
+            reason: foreign_handle(Editor::NAME),
+        }),
     }
 }
 
@@ -291,10 +320,18 @@ mod tests {
         }
 
         fn start(&self, arguments: &[OsString]) -> std::result::Result<Started, StartError> {
+            self.start_with(&Handle::Editor { focus: None }, arguments)
+        }
+
+        fn start_with(
+            &self,
+            handle: &Handle,
+            arguments: &[OsString],
+        ) -> std::result::Result<Started, StartError> {
             let environment = Environment::default();
             self.editor.start(
                 &Start {
-                    session: located(&Handle::Editor { focus: None }),
+                    session: located(handle),
                     directory: self.dir.path().to_str().unwrap(),
                     program: &self.program(),
                     arguments,
@@ -434,5 +471,25 @@ mod tests {
             fx.editor.stop(located(&own), &listings),
             Err(Error::EditorOwned { .. })
         ));
+        assert!(matches!(
+            fx.editor.stop(located(&foreign), &listings),
+            Err(Error::SessionUnknown { .. })
+        ));
+    }
+
+    #[test]
+    fn a_session_of_another_place_is_not_opened() {
+        let fx = Fixture::new("touch opened");
+        let start = |handle: &Handle| fx.start_with(handle, &[]);
+        let foreign = Handle::Tmux {
+            socket: "/s".to_string(),
+        };
+        assert!(matches!(
+            start(&foreign),
+            Err(StartError::NotStarted(Error::SessionUnknown { .. }))
+        ));
+        assert!(!fx.dir.path().join("opened").exists());
+        start(&Handle::Editor { focus: None }).unwrap();
+        assert!(fx.dir.path().join("opened").exists());
     }
 }
