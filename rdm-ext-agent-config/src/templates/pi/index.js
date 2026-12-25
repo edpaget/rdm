@@ -34,9 +34,7 @@ export default function rdm(pi) {
   delete process.env.CLAUDE_SESSION_ID;
   if (shared.registered || (shared.agent && shared.agent.extension !== SELF)) return;
   shared.registered = true;
-  // For those that have the tool `Skill`: this has to match where
-  // `registerSkills` is called, here and in `registerAgent`.
-  if (!shared.agent || shared.agent.role) restoreSkills(pi);
+  restoreSkills(pi);
   if (shared.agent) {
     registerAgent(pi, shared.agent);
     return;

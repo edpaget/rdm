@@ -66,8 +66,9 @@ first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
 ## What to do
 
 {{pi}}**When this skill was loaded again after a compaction,** choose no target again. If rdm's extension names
-`rdm-dispatch-phase` too, load that skill with the arguments named there, and go on with item 4 when it ends.
-Otherwise begin at item 1.
+`rdm-dispatch-phase` for the item that you are working on, load that skill with the arguments named there, and go on
+with item 4 when it ends. Do not load a dispatch whose work has ended again: if it was the one of this start, go on
+with item 4. One for another item, or of an earlier start, does not count. Without one, begin at item 1.
 
 {{/}}1. **Parse `$ARGUMENTS`** and pick the flow (phase, task, or discovery — see above). In discovery, ask
    the user which item to work on before going any further.

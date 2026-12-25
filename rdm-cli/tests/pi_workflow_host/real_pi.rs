@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -82,10 +83,12 @@ fn runs(when: &'static str, command: &str, last: Reply) -> Conversation {
 }
 
 /// A server for pi's `openai-completions` API that plays conversations, and
-/// keeps every request.
+/// keeps every request. While `failing` is set, it keeps none and answers with
+/// an error that pi tries again after.
 struct Models {
     port: u16,
     requests: Arc<Mutex<Vec<Value>>>,
+    failing: Arc<AtomicBool>,
 }
 
 impl Models {
@@ -95,14 +98,34 @@ impl Models {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let conversations = Arc::new(conversations);
         let kept = Arc::clone(&requests);
+        let failing = Arc::new(AtomicBool::new(false));
+        let fails = Arc::clone(&failing);
         // Ends with the test's process.
         std::thread::spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
                 let (conversations, kept) = (Arc::clone(&conversations), Arc::clone(&kept));
-                std::thread::spawn(move || serve(stream, &conversations, &kept));
+                let fails = Arc::clone(&fails);
+                std::thread::spawn(move || {
+                    let Some(request) = read_request(&stream) else {
+                        return;
+                    };
+                    if fails.load(Ordering::SeqCst) {
+                        refuse(stream);
+                    } else {
+                        serve(stream, request, &conversations, &kept);
+                    }
+                });
             }
         });
-        Self { port, requests }
+        Self {
+            port,
+            requests,
+            failing,
+        }
+    }
+
+    fn set_failing(&self, failing: bool) {
+        self.failing.store(failing, Ordering::SeqCst);
     }
 
     /// The requests of the conversations whose first prompt contains `when`.
@@ -132,13 +155,14 @@ fn content(message: &Value) -> String {
     }
 }
 
-fn serve(mut stream: TcpStream, conversations: &[Conversation], kept: &Mutex<Vec<Value>>) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
+/// The body of a request, or nothing when pi went away before it sent one.
+fn read_request(stream: &TcpStream) -> Option<Value> {
+    let mut reader = BufReader::new(stream);
     let mut length = 0;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
-            return;
+            return None;
         }
         if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
             length = value.trim().parse().unwrap();
@@ -149,7 +173,23 @@ fn serve(mut stream: TcpStream, conversations: &[Conversation], kept: &Mutex<Vec
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
+    Some(serde_json::from_slice(&body).unwrap())
+}
+
+fn refuse(mut stream: TcpStream) {
+    // pi may have gone away.
+    let _ = write!(
+        stream,
+        "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+    );
+}
+
+fn serve(
+    mut stream: TcpStream,
+    body: Value,
+    conversations: &[Conversation],
+    kept: &Mutex<Vec<Value>>,
+) {
     let prompt = first_prompt(&body);
     let messages = body["messages"].as_array().unwrap();
     let turn = messages.iter().filter(|m| m["role"] == "assistant").count();
@@ -374,10 +414,23 @@ impl Pi {
 
     /// The data of a command's response.
     fn request(&mut self, kind: &str) -> Value {
-        self.send(json!({"id": kind, "type": kind}));
+        self.request_with(kind, json!({}))
+    }
+
+    /// The same for a command with the parameters `more`.
+    fn request_with(&mut self, kind: &str, more: Value) -> Value {
+        let mut command = json!({"id": kind, "type": kind});
+        let more = more.as_object().unwrap().clone();
+        command.as_object_mut().unwrap().extend(more);
+        self.send(command);
         let reply = self.next(kind, |r| r["type"] == "response" && r["id"] == kind);
         assert_eq!(reply["success"], true, "{reply}");
         reply["data"].clone()
+    }
+
+    /// Queues a message for the running work, or for the next when none runs.
+    fn steer(&mut self, message: &str) {
+        self.request_with("steer", json!({"message": message}));
     }
 
     fn prompt(&mut self, message: &str) {
@@ -399,9 +452,7 @@ impl Pi {
         let prompts = self.request("get_fork_messages");
         let mut prompts = prompts["messages"].as_array().unwrap().iter();
         let prompt = prompts.find(|prompt| prompt["text"] == message).unwrap();
-        self.send(json!({"id": "fork", "type": "fork", "entryId": prompt["entryId"]}));
-        let reply = self.next("fork", |r| r["type"] == "response" && r["id"] == "fork");
-        assert_eq!(reply["success"], true, "{reply}");
+        self.request_with("fork", json!({"entryId": prompt["entryId"]}));
     }
 
     /// How the next call of a tool ends: whether it failed, and its texts.
@@ -1497,10 +1548,15 @@ fn after_a_compaction_a_typed_skill_is_named() {
     }
 }
 
-/// The skill `long` alone fills the room that pi leaves, so that pi compacts
-/// as soon as its first part was loaded.
+/// Adds the skill `long`, which comes in more than one part.
 fn add_long_skill(project: &Project) {
     project.add_skill("long", &"Go on in the way described here.\n".repeat(3000));
+}
+
+/// Adds `long`, which alone fills the room that pi leaves, so that pi compacts
+/// as soon as its first part was loaded.
+fn add_filling_skill(project: &Project) {
+    add_long_skill(project);
     project.compact_beyond(118_000);
 }
 
@@ -1520,10 +1576,31 @@ fn a_compaction_within_a_turn_names_the_nested_skills() {
     let start = conversation("the-roadmap", [skill("long", nested)]);
     let project = compacting(vec![start], vec![Reply::Text("done")]);
     project.add_skill("outer", "Load the skill `long`.");
-    add_long_skill(&project);
+    add_filling_skill(&project);
     project.pi().work_on("/skill:outer the-roadmap");
     let long = json!({"skill": "long", "args": "the-phase"});
     assert_names_within_a_turn(&project, &[outer(), long]);
+}
+
+#[test]
+fn a_later_part_keeps_the_arguments_of_the_first() {
+    let start = [
+        skill("long", json!({"args": "the-phase"})),
+        // The model may leave out the arguments.
+        skill("long", json!({"part": 2})),
+        Reply::Text("done"),
+    ];
+    let project = compacting(vec![conversation("go", start)], vec![Reply::Text("done")]);
+    add_long_skill(&project);
+    let mut pi = project.pi();
+    pi.prompt("go");
+    for _ in 0..2 {
+        let (failed, text) = pi.tool_end("Skill");
+        assert!(!failed, "{text}");
+    }
+    pi.settled();
+    let long = json!({"skill": "long", "args": "the-phase"});
+    assert_compaction_names(&project, &mut pi, &[long]);
 }
 
 #[test]
@@ -1536,14 +1613,14 @@ fn a_role_names_its_skills_after_a_compaction() {
         ],
         vec![Reply::Text("It is done.")],
     );
-    add_long_skill(&project);
+    add_filling_skill(&project);
     assert_eq!(project.pi().role_result(), "It is done.");
     let long = json!({"skill": "long", "args": "the-item"});
     assert_names_within_a_turn(&project, &[long]);
 }
 
-/// A pi with the skill `outer`, whose command runs until there is a file
-/// `go-on`, or until the project is gone.
+/// A pi with the skill `outer`, whose command runs until [`go_on`], or until
+/// the project is gone.
 fn at_work() -> (Project, Pi) {
     let command = "while [ -e .pi ] && [ ! -e go-on ]; do sleep 0.1; done";
     let start = runs("the-roadmap", command, Reply::Text("done"));
@@ -1558,13 +1635,42 @@ fn at_work() -> (Project, Pi) {
     (project, pi)
 }
 
+/// Ends the command of [`at_work`].
+fn go_on(project: &Project) {
+    fs::write(project.root.join("project/go-on"), "").unwrap();
+}
+
 #[test]
 fn a_steered_skill_joins_the_running_ones() {
     let (project, mut pi) = at_work();
-    pi.send(json!({"id": "steer", "type": "steer", "message": "/skill:other x"}));
-    pi.next("steer", |r| r["type"] == "response" && r["id"] == "steer");
-    fs::write(project.root.join("project/go-on"), "").unwrap();
+    pi.steer("/skill:other x");
+    go_on(&project);
     pi.settled();
+    assert_compaction_names(&project, &mut pi, &[outer(), other()]);
+}
+
+#[test]
+fn a_skill_steered_during_a_retry_joins_the_running_ones() {
+    let (project, mut pi) = at_work();
+    project.models.set_failing(true);
+    go_on(&project);
+    pi.next("the wait for a retry", |r| r["type"] == "auto_retry_start");
+    pi.steer("/skill:other x");
+    // Only now, so that no retry can succeed without the skill.
+    project.models.set_failing(false);
+    pi.settled();
+    assert_compaction_names(&project, &mut pi, &[outer(), other()]);
+}
+
+#[test]
+fn a_skill_typed_after_a_failure_joins_the_running_ones() {
+    let (project, mut pi) = at_work();
+    pi.request_with("set_auto_retry", json!({"enabled": false}));
+    project.models.set_failing(true);
+    go_on(&project);
+    pi.settled();
+    project.models.set_failing(false);
+    pi.work_on("/skill:other x");
     assert_compaction_names(&project, &mut pi, &[outer(), other()]);
 }
 
@@ -1575,6 +1681,17 @@ fn an_aborted_skill_is_not_named() {
     pi.settled();
     pi.work_on("/skill:other x");
     assert_compaction_names(&project, &mut pi, &[other()]);
+}
+
+#[test]
+fn work_that_goes_on_after_an_abort_is_named() {
+    let (project, mut pi) = at_work();
+    pi.send(json!({"type": "abort"}));
+    pi.settled();
+    // pi stores the prompt first, and this behind it.
+    pi.steer("/skill:other x");
+    pi.work_on("go on");
+    assert_compaction_names(&project, &mut pi, &[outer(), other()]);
 }
 
 #[test]
@@ -1603,19 +1720,33 @@ fn only_the_skills_in_use_are_named() {
             Reply::Text("done"),
         ],
     );
-    let after = vec![load("outer", "the-roadmap"), Reply::Text("done")];
+    let after = vec![
+        load("outer", "the-roadmap"),
+        Reply::Text("done"),
+        // For `/skill:other x`.
+        load("inner", "C"),
+        Reply::Text("done"),
+    ];
     let project = compacting(vec![start], after);
     for name in ["outer", "inner", "other"] {
         project.add_skill(name, "Do it.");
     }
     let mut pi = project.pi();
     pi.work_on("/skill:outer the-roadmap");
-    let inner = json!({"skill": "inner", "args": "B"});
-    assert_compaction_names(&project, &mut pi, &[outer(), inner.clone()]);
+    let inner = |args| json!({"skill": "inner", "args": args});
+    assert_compaction_names(&project, &mut pi, &[outer(), inner("B")]);
     // By now only `outer` was loaded again.
-    assert_compaction_names(&project, &mut pi, &[outer(), inner]);
+    assert_compaction_names(&project, &mut pi, &[outer(), inner("B")]);
+
+    // What is entered after a compaction counts from the next one on.
+    let before = project.models.requests(COMPACTED).len();
     pi.work_on("/skill:other x");
-    assert_compaction_names(&project, &mut pi, &[other()]);
+    let request = &project.models.requests(COMPACTED)[before];
+    assert_eq!(named(&behind_summary(request)[1]), [outer(), inner("B")]);
+
+    // `inner B` ends, but not `other`, which `inner` did not load.
+    let skills = [outer(), other(), inner("C")];
+    assert_compaction_names(&project, &mut pi, &skills);
 }
 
 #[test]

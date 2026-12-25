@@ -40,14 +40,16 @@ Sessions of a person have this, and so do the agents that `Agent` starts.
 
 | What happened before the compaction | Effect on the skills in use |
 |---|---|
-| A person typed `/skill:<name>` | It is the only one |
-| A person typed it while the model was at work | It is added |
+| A person typed `/skill:<name>`, also while the model was at work | It is added |
+| A person stopped the model and typed `/skill:<name>` next | It is the only one |
 | `Skill` gave the first part of a skill | It is added |
 | A skill in use was entered again with the same arguments | None |
-| A skill in use was entered again with other arguments | It and those entered after it are dropped, and it is added |
+| A skill in use was entered again with other arguments | It is dropped, with those that `Skill` loaded after it, up to the next one that a person typed. Then it is added |
 | `Skill` failed | None |
 
-Nothing tells when a skill has ended. The message therefore says to leave out one whose work has ended, and one whose instructions are still there in full.
+Nothing tells when a skill has ended, so one that has can be named too. The message therefore says to leave out one whose work has ended or was given up, and one whose instructions are still there in full.
+
+Two skills whose work could go on are not named: one that a person stopped before they typed another, and one whose work had not ended, such as one waiting for an answer, when the same skill was started for something else. A person takes up such work again by giving its command again.
 
 The message does not say where the work stood. That is read from rdm, which has the plan, the reviews, the status and [the record of the run](../plan-data/run-file.md).
 

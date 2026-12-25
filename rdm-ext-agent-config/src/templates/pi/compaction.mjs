@@ -26,47 +26,54 @@ function loaded({toolName, isError, details}) {
  *
  * https://github.com/edpaget/rdm/blob/main/docs/specs/lane/pi.md#after-a-compaction
  * This decides which skills are named. No entry says that a skill has ended, so
- * one that is entered again with other arguments ends itself and what it had
- * entered, and a skill that the user types ends all.
+ * in doubt it stays: the model is told to leave out one that has ended, but it
+ * cannot know of one that is missing. Only two things drop a skill whose work
+ * may go on. One is an abort with another skill typed next. The other is the
+ * same skill for something else, although the first may be waiting for an answer
+ * of the user: in most cases the first has ended, as each dispatch of a run has
+ * when the next begins.
  */
 function inUse(entries) {
   let skills = [];
-  let working = false;
+  let aborted = false;
   const enter = entered => {
     const before = skills.findIndex(({skill}) => skill === entered.skill);
-    if (before >= 0 && skills[before].args === entered.args) return;
-    if (before >= 0) skills = skills.slice(0, before);
+    if (before >= 0) {
+      if (skills[before].args === entered.args) return;
+      // The skills that its work loaded end with it. One that the user typed does not.
+      const next = skills.findIndex(({typed}, index) => index > before && typed);
+      skills.splice(before, (next < 0 ? skills.length : next) - before);
+    }
     skills.push(entered);
   };
   for (const {type, message} of entries) {
     if (type !== 'message') continue;
     if (message.role === 'user') {
       const skill = typed(message);
-      // Behind the result of a tool, the user steered it into running work.
-      // After an abort it is not: pi stores a reply for that, `aborted`. When pi
-      // was killed as it waited for a reply, there is none, and the skills of
-      // the killed work are named too. That costs little, because the model is
-      // told to leave out a skill whose work has ended.
-      if (skill && !working) skills = [];
-      if (skill) enter(skill);
+      // The model cannot see that the user stopped the work: pi leaves the
+      // aborted reply out of its requests, and does not mark it in the text for
+      // the summary.
+      if (skill && aborted) skills = [];
+      if (skill) enter({...skill, typed: true});
+      aborted = false;
     } else if (message.role === 'toolResult') {
-      working = true;
       const skill = loaded(message);
       if (skill) enter(skill);
     } else if (message.role === 'assistant') {
-      working = false;
+      aborted = message.stopReason === 'aborted';
     }
   }
   return skills;
 }
 
 function reminder(skills) {
-  const list = skills.map((skill, index) => `${index + 1}. ${JSON.stringify(skill)}`).join('\n');
+  const list = skills.map(({skill, args}, index) => `${index + 1}. ${JSON.stringify({skill, args})}`).join('\n');
   return 'From rdm\'s pi extension: this conversation was compacted, and the instructions of skills got lost in that. '
     + `These were in use, in the order in which they were entered:\n\n${list}\n\n`
     + 'Before anything else, load them again in this order, with the tool `Skill` (its name can have a prefix, as in '
-    + '`mcp__pi__Skill`), exactly these parameters, and every part. Leave one out only if its work has ended, or if its '
-    + 'instructions are still in this conversation in full. This is no new start: go on with the work from where it stands.';
+    + '`mcp__pi__Skill`), exactly these parameters, and every part. Leave one out only if its work has ended or '
+    + 'was given up, or if its instructions are still in this conversation in full. This is no new start: go on with the '
+    + 'work from where it stands.';
 }
 
 /**
