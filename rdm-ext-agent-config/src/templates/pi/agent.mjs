@@ -28,9 +28,33 @@ export const MINUTE_MS = 60_000;
 export const LONGEST_LIMIT = 35_791;
 /** How much of an agent's stderr is kept: its end, in characters. */
 const STDERR_LIMIT = 8192;
+/** How much of it the message about an ended process shows. */
+const SHOWN_STDERR = 500;
 
 /** An agent asked for something this pi, or this extension, cannot give. */
 export class ConfigurationError extends Error {}
+
+/**
+ * An agent that ran to its end and gave nothing usable. Any other failure of an
+ * agent is one of the tools, and says nothing about its work.
+ */
+export class AnswerError extends Error {}
+
+/**
+ * The result of a call of `Workflow` or `Agent` that failed. pi would lose the
+ * `details` of an error that is thrown.
+ *
+ * docs/pi-support.md#when-a-call-fails: with `toolFailure`, the text and the
+ * details say that nothing was decided about the work. Whether that is so
+ * follows from where the error arose, which the caller knows, and never from
+ * its wording.
+ */
+export function failedCall(error, toolFailure, details) {
+  const message = String(error?.message ?? error);
+  const text = toolFailure
+    ? `Tool failure, not a result: ${message.trim().replace(/\.$/, '')}. It says nothing about the work.` : message;
+  return {content: [{type: 'text', text}], details: {...details, ...toolFailure && {toolFailure}}, isError: true};
+}
 
 /**
  * Checks that pi offers exactly the model `name`, `<provider>/<id>`. An unlisted
@@ -102,7 +126,12 @@ class Connection {
     this.lost = new Promise((_, reject) => {
       child.on('error', error => reject(new Error(`pi could not be started: ${error.message}`)));
       child.on('exit', (code, signal) => {
-        const ended = () => reject(new Error(`pi ended before the agent had finished (${signal ?? `exit code ${code}`})`));
+        const ended = () => {
+          // When pi ends at its start, the cause is only there.
+          const said = this.stderr.trim().slice(-SHOWN_STDERR).toWellFormed();
+          reject(new Error(`pi ended before the agent had finished (${signal ?? `exit code ${code}`})`
+            + (said && `. The end of its stderr:\n${said}`)));
+        };
         // What it wrote before it ended may still be on its way. A process it
         // left behind can hold the pipe open, so this does not wait for long.
         child.on('close', ended);
@@ -210,7 +239,8 @@ export function described(ms) {
  * then says how a user changes it. The limit runs from the start of the process
  * to the accepted answer.
  *
- * Rejects with the label and the cause when the agent fails, and with a
+ * Rejects with the label and the cause when the agent fails: with an
+ * `AnswerError` when it ran to its end and gave nothing usable, and with a
  * `ConfigurationError` when it could not run as asked. Either way, and on
  * success, the process and everything it started have ended by then.
  *
@@ -266,7 +296,8 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
     });
     return await Promise.race([stopped, connection.lost, converse()]);
   } catch (error) {
-    throw error instanceof ConfigurationError ? error : failed(error.message);
+    throw error instanceof ConfigurationError ? error
+      : failed(error.message, error instanceof AnswerError ? AnswerError : Error);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
@@ -287,9 +318,9 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
     }
     if (!schema) {
       const last = await connection.prompt(prompt);
-      if (last.stopReason === 'length') throw new Error('its final message was cut off at the model\'s output limit');
+      if (last.stopReason === 'length') throw new AnswerError('its final message was cut off at the model\'s output limit');
       const text = textOf(last);
-      if (!text.trim()) throw new Error('it ended without a final message');
+      if (!text.trim()) throw new AnswerError('it ended without a final message');
       return text;
     }
     const follow = followAnswers();
@@ -299,7 +330,7 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
       await connection.prompt(message, turn => (end = follow(turn)).over);
       if (!end.over) end = follow();
       if (!end.problem) return end.answer;
-      if (end.over) throw new Error(`it gave no valid answer in ${ATTEMPTS} attempts. The last problem: ${end.problem}`);
+      if (end.over) throw new AnswerError(`it gave no valid answer in ${ATTEMPTS} attempts. The last problem: ${end.problem}`);
       message = `You did not call ${ANSWER_TOOL}. Call it now, with your complete answer.`;
     }
   }

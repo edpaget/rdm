@@ -1,7 +1,7 @@
 // The `Agent` tool: starts one role, such as a planner or an implementer, in pi.
 import {realpath, stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {described, LONGEST_LIMIT, MINUTE_MS, requireModel, runAgent} from './agent.mjs';
+import {AnswerError, described, failedCall, LONGEST_LIMIT, MINUTE_MS, requireModel, runAgent} from './agent.mjs';
 import {INLINE_BYTES, saveOutput} from './output.mjs';
 
 /** How often a running call shows that time passes. */
@@ -43,8 +43,8 @@ async function trustIn(directory, ctx) {
  * The definition of pi's `Agent` tool.
  *
  * A call runs one role to its final message. One that fails is a failed call,
- * whose text names the role and the cause; what the role's pi wrote to stderr is
- * only in the details, since the text may be copied into a plan.
+ * whose text names the role and the cause. The details have the end of what the
+ * role's pi wrote to stderr.
  *
  * docs/pi-support.md#time-limits: a role has a limit only when the call gives
  * one. The user's setting for the agents of a workflow does not reach it.
@@ -110,7 +110,7 @@ export function createAgentTool({signal: sessionSignal, command} = {}) {
 
       show();
       const ticks = setInterval(show, TICK_MS);
-      let text, isError = false;
+      let text, failure;
       try {
         text = await run();
         if (Buffer.byteLength(text) > INLINE_BYTES) {
@@ -119,13 +119,13 @@ export function createAgentTool({signal: sessionSignal, command} = {}) {
             + beginning(text);
         }
       } catch (error) {
-        text = error.message;
-        isError = true; // pi would lose the details of an error that is thrown.
+        failure = {error};
       } finally {
         clearInterval(ticks);
       }
       details.seconds = Math.round((Date.now() - started) / 1000);
-      return {content: [{type: 'text', text}], details, isError};
+      if (failure) return failedCall(failure.error, !(failure.error instanceof AnswerError), details);
+      return {content: [{type: 'text', text}], details};
     },
   };
 }

@@ -182,12 +182,16 @@ pi -p --approve "/skill:rdm-do <roadmap> <phase> --auto"
   known,
 - a reviewer's claim could not be checked, or a serious defect is still there
   after four rounds of fixes,
-- pi does not offer the model, or an agent failed for a reason that another
-  attempt does not remove,
+- an agent worked to its end twice and gave nothing usable,
 - the plan repo requires approved reviews for `reviewed`, and one is missing.
 
 `rdm review blocked` lists what is parked, with the reasons. When you have dealt
 with one, start the item again with the same command.
+
+**When the tools fail, nothing is parked.** A usage limit, a missing login or a lost
+connection says nothing about the work (see [When a call fails](#when-a-call-fails)).
+pi stops, says why, and leaves the item's status as it was. Remove the cause and give
+the same command again.
 
 In both modes, pi asks nothing before it runs a command (see
 [No sandbox](#no-sandbox)).
@@ -231,6 +235,7 @@ rdm, not in the session.
 | `budget` | The limit of `--max-phases`, or of 50, is reached. | Start again for more. |
 | `blocked-on-dependencies` | A roadmap that this one depends on is not done. | Finish that one first. |
 | `plan-only-exhausted` | With `--plan-only`, the next phase has its plan already. | Start again without `--plan-only` to have it implemented. |
+| `tool-failure (<phase>)` | The tools failed, not the work, for example at a usage limit. The phase stays `in-progress`. | Remove the cause and start again. |
 | `unparseable` | pi could not read rdm's answer about the next phase. | Run `rdm next --roadmap <roadmap>` and look at what it says. |
 
 Each run is recorded. `rdm run list --roadmap <roadmap>` lists the runs, and
@@ -291,27 +296,36 @@ stand-in for the model. Nothing longer has been measured.
 
 ## When a call fails
 
-A failure is never reported as a result.
+A failure is never reported as a result, and a failure of the tools is told apart
+from a problem with the work.
 
-- **The whole call fails** when it is cancelled, or when an agent could not run
-  as asked: pi does not offer its model, the model does not have its effort, or
-  the script uses an option that the extension does not know. A setting for the
-  time limit that is not a number of minutes fails it too. The message names
-  what is wrong. Nothing has been reviewed.
-- **One agent of a workflow fails** when its process ends early, its model reports an error,
-  it reaches its time limit, or it gives no valid answer in three attempts. The
-  script goes on and reports it: a review with a failed reviewer does not
-  approve.
+- **A tool failure** fails the whole call of `Workflow` or `Agent`. Its text begins
+  with `Tool failure`, names the agent and the cause, and passes on what the model's
+  provider said. Nothing has been decided about the work. These are tool failures:
+  - an agent's process ends early or reaches its time limit,
+  - its model reports an error, such as a lost connection, a usage limit or a missing
+    login,
+  - pi does not offer the model or the effort,
+  - the directory for an agent, or the workflow, does not exist,
+  - a script uses an option that the extension does not know, or the setting for the
+    time limit is not a number of minutes,
+  - the call is cancelled.
+- **An agent that gave nothing usable** worked to its end: it gave no valid answer in
+  three attempts, or its last message is empty or was cut off. In a workflow, the
+  script goes on and reports it: a review with such a reviewer does not approve. A
+  call of `Agent` fails, without the words `Tool failure`.
+- **A script that cannot go on** fails the call of `Workflow`, also without those
+  words, for example when it was called with the wrong arguments.
 
-- **A call of `Agent` fails** when it is cancelled, when the directory does not
-  exist, when pi does not offer the model or the effort, when the process ends
-  early, when the model reports an error, when the limit of the call is reached,
-  or when the last message is empty or was cut off. The message names the agent
-  and the cause.
+pi itself repeats a request three times when its provider had a passing problem, so
+such an error has outlasted that. One failed agent ends the others of its workflow,
+and a second call starts them all again.
+
+rdm's skills react to a tool failure by trying once more when the cause may have
+passed, and then stopping. They do not park the item, whose status stays as it was.
 
 The details of the tool call hold the end of what each agent's process wrote to
-stderr, for `Workflow` only when the script finishes. pi keeps them in its
-session file.
+stderr, also when the call failed. pi keeps them in its session file.
 
 ## No sandbox
 

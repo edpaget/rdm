@@ -3,7 +3,7 @@ import {readdirSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {ConfigurationError, LONGEST_LIMIT, MINUTE_MS, requireModel, runAgent} from './agent.mjs';
+import {AnswerError, ConfigurationError, failedCall, LONGEST_LIMIT, MINUTE_MS, requireModel, runAgent} from './agent.mjs';
 import {INLINE_BYTES, saveOutput} from './output.mjs';
 
 const WORKFLOWS = fileURLToPath(new URL('workflows/', import.meta.url));
@@ -79,9 +79,9 @@ async function report(name, value) {
  * The definition of pi's `Workflow` tool.
  *
  * A call runs a script with the functions Claude Code gives it. An `agent()`
- * that fails rejects, and the script decides what follows. When an agent could
- * not run as asked, or the call is cancelled, the whole call fails whatever the
- * script returns.
+ * that gave no usable answer rejects, and the script decides what follows. When
+ * the tools failed, the whole call fails whatever the script returns: a review
+ * would otherwise report a lost connection as a problem of the work.
  *
  * @param {object} [options]
  * @param {AbortSignal} [options.signal] cancels every call, besides the signal pi passes for each
@@ -105,9 +105,15 @@ export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENT
       required: ['name'],
     },
     async execute(_id, {name, args}, callSignal, onUpdate, ctx) {
-      const timeoutMs = agentTimeoutMs ?? agentLimit();
-      const script = await compile(name);
       const agents = [];
+      const failed = (error, toolFailure = true) => failedCall(error, toolFailure, {agents});
+      let timeoutMs, script;
+      try {
+        timeoutMs = agentTimeoutMs ?? agentLimit();
+        script = await compile(name);
+      } catch (error) {
+        return failed(error);
+      }
       const lines = [];
       const progress = line => {
         lines.push(line);
@@ -177,8 +183,13 @@ export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENT
       };
       const calls = new Set();
       const agent = (prompt, options = {}) => {
+        // docs/pi-support.md#when-a-call-fails: only an agent without a usable
+        // answer is left to the script.
         const call = start(prompt, options).catch(error => {
-          throw error instanceof ConfigurationError ? fail(error) : error;
+          if (error instanceof ConfigurationError) throw fail(error);
+          // An agent that was stopped with the run is no failure of its own.
+          if (error instanceof AnswerError || run.signal.aborted) throw error;
+          throw fail(error);
         });
         calls.add(call);
         call.then(() => progress(`${options.label ?? 'agent'}: answered`), error => {
@@ -202,10 +213,14 @@ export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENT
       run.abort();
       await Promise.allSettled(calls);
       for (const signal of signals) signal.removeEventListener('abort', cancel);
-      if (fault) throw fault;
-      if (thrown) throw thrown.error;
-      const {file, content} = await report(name, value);
-      return {content, details: {file, agents}};
+      if (fault) return failed(fault);
+      if (thrown) return failed(thrown.error, false);
+      try {
+        const {file, content} = await report(name, value);
+        return {content, details: {file, agents}};
+      } catch (error) {
+        return failed(error);
+      }
     },
   };
 }

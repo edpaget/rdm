@@ -96,7 +96,8 @@ first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
    `reviewIds`. Do not paraphrase it, re-derive a status from it, or add a `Done:` line: the
    orchestrator already performed the gated status write; `writesCompletion: true` means `rdm-land`
    will mark the item `done` directly at land time.{{pi}} A reply in which the orchestrator only waits for the
-   user is not its end, and has no OUTCOME.{{/}}
+   user is not its end, and has no OUTCOME. An outcome `stopped` means that the tools failed, not the
+   work: say so, and that the same command goes on later.{{/}}
 
 **No completion trailer is written in this flow.** The reviewed work is left on the
 `roadmap/<slug>` branch for `rdm-land`, which marks the item `done` directly, with the landed

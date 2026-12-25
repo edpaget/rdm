@@ -4,11 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rdm_devtools::workflow::{Host, PendingCall, WorkflowError, resolve_node};
+use rdm_devtools::workflow::{Host, PendingCall, resolve_node};
 use serde_json::{Value, json};
 
 use crate::node_process::{
-    Reaper, Root, gone_within, group_alive, host_config, js_err, js_ok, read_pid, signal, until,
+    Reaper, Root, gone_within, group_alive, host_config, js_ok, read_pid, signal, until,
 };
 
 /// Overrides the time limit of each agent.
@@ -109,22 +109,28 @@ impl Project {
         Self::with_env(agents, &[])
     }
 
-    fn with_env(agents: Value, env: &[(&str, &str)]) -> Self {
+    pub fn with_env(agents: Value, env: &[(&str, &str)]) -> Self {
         let root = Root::new();
         root.mkdir("project");
         root.mkdir("calls");
-        fs::write(root.join("agents.json"), agents.to_string()).unwrap();
         fs::write(root.join("pi.mjs"), include_str!("pi.mjs")).unwrap();
         emit(&root, "pi", "project");
         let env: Vec<_> = env.iter().map(|(k, v)| (*k, v.into())).collect();
         let config = host_config(&root, &env).timeout(Duration::from_secs(90));
         let host = Host::start(&config).unwrap_or_else(|e| panic!("{e}"));
         let _reaper = Reaper::new(&[&root.path]);
-        Self {
+        let project = Self {
             _reaper,
             root,
             host,
-        }
+        };
+        project.play(agents);
+        project
+    }
+
+    /// Agents that start from here on play `agents`.
+    pub fn play(&self, agents: Value) {
+        fs::write(self.root.join("agents.json"), agents.to_string()).unwrap();
     }
 
     fn extension(&self, file: &str) -> PathBuf {
@@ -146,7 +152,7 @@ impl Project {
     }
 
     /// Calls `Workflow`, with `options` for `createWorkflowTool`.
-    fn start(&mut self, name: &str, args: Value, options: Value, signal: Value) -> PendingCall {
+    pub fn start(&mut self, name: &str, args: Value, options: Value, signal: Value) -> PendingCall {
         let options = self.in_project(options);
         let module = self.host.import(&self.extension("workflow.mjs")).unwrap();
         let create = self.host.export(&module, "createWorkflowTool").unwrap();
@@ -181,32 +187,22 @@ impl Project {
     }
 
     /// The reply of `Agent`, which never throws.
-    fn role(&mut self, params: Value, options: Value) -> Value {
+    pub fn role(&mut self, params: Value, options: Value) -> Value {
         let call = self.start_role(params, options, Host::undefined());
         js_ok(self.host.await_call(call), "Agent")
     }
 
-    /// The message of a call of `Agent` that fails.
-    fn role_failure(&mut self, params: Value) -> String {
-        let reply = self.role(params, json!({}));
-        assert_eq!(reply["isError"], true, "{reply}");
-        text(&reply).to_owned()
-    }
-
-    fn call(&mut self, name: &str, args: Value, options: Value) -> Result<Value, WorkflowError> {
+    /// The reply of `Workflow`, which never throws.
+    pub fn call(&mut self, name: &str, args: Value, options: Value) -> Value {
         let call = self.start(name, args, options, Host::undefined());
-        self.host.await_call(call)
+        js_ok(self.host.await_call(call), name)
     }
 
     /// The value a workflow returned, read from the tool's first text.
     pub fn result(&mut self, name: &str, args: Value) -> Value {
-        let reply = js_ok(self.call(name, args, json!({})), name);
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
-    }
-
-    /// The message a failed call gives.
-    fn failure(&mut self, name: &str, options: Value) -> String {
-        js_err(self.call(name, json!({}), options), name).message
+        let reply = self.call(name, args, json!({}));
+        assert_ne!(reply["isError"], true, "{reply}");
+        serde_json::from_str(text(&reply)).unwrap()
     }
 
     fn started(&self) -> Vec<Started> {
@@ -238,8 +234,67 @@ impl Project {
 }
 
 /// The first text of a tool's reply.
-fn text(reply: &Value) -> &str {
+pub fn text(reply: &Value) -> &str {
     reply["content"][0]["text"].as_str().unwrap()
+}
+
+/// The text of a call that failed because of the tools, which says so.
+pub fn tool_failure(reply: &Value) -> &str {
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert_eq!(reply["details"]["toolFailure"], true, "{reply}");
+    let text = text(reply);
+    assert!(text.starts_with("Tool failure"), "{text}");
+    text
+}
+
+/// The text of a call that failed although the tools worked.
+fn other_failure(reply: &Value) -> &str {
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert!(reply["details"].get("toolFailure").is_none(), "{reply}");
+    let text = text(reply);
+    assert!(!text.contains("Tool failure"), "{text}");
+    text
+}
+
+/// A way in which an agent can fail without a word about its work.
+pub struct Cause {
+    /// What the agent does.
+    pub turn: Value,
+    /// The time limit it has, in milliseconds.
+    pub limit: Option<u32>,
+    /// What the failed call has to name.
+    pub named: Vec<&'static str>,
+}
+
+/// One of each kind. The messages are made up, in the form of real ones.
+pub fn causes() -> Vec<Cause> {
+    let cause = |turn, limit, named: &[&'static str]| Cause {
+        turn,
+        limit,
+        named: named.to_vec(),
+    };
+    let reported = |message| {
+        cause(
+            json!([{"text": "I look."}, {"error": message}]),
+            None,
+            &[message],
+        )
+    };
+    vec![
+        cause(
+            json!([{"hang": true}]),
+            Some(2000),
+            &["time limit of 2 seconds"],
+        ),
+        cause(
+            json!([{"stderr": "some-acp: command not found\n"}, {"exit": 3}]),
+            None,
+            &["exit code 3", "some-acp: command not found"],
+        ),
+        reported("Connection lost mid-response. Check the network"),
+        reported("You've reached your weekly limit · resets Dec 31, 9am"),
+        reported("some-acp requires authentication. Sign in with the agent's own CLI"),
+    ]
 }
 
 /// `rdm agent-config <platform> --skills` into `out`.
@@ -395,7 +450,8 @@ fn an_agent_fails_after_three_wrong_answers() {
         "count",
         &format!("return agent('count', {{label: 'counter', schema: {COUNT_SCHEMA}}})"),
     );
-    let message = project.failure("count", json!({}));
+    let reply = project.call("count", json!({}), json!({}));
+    let message = other_failure(&reply);
     assert!(message.contains("counter"), "{message}");
     assert!(message.contains("$.count"), "{message}");
     let started = project.started();
@@ -428,12 +484,12 @@ const BUSY_FILES: [&str; 5] = ["background", "late", "apart", "pis-own", "runnin
 
 /// Starts a call with an abort signal, aborts it when each of `files` names a
 /// process, and checks that those and the agents have ended by the time the
-/// call has. Returns how it ended.
+/// call has. Returns its reply.
 fn cancel(
     project: &mut Project,
     files: &[&str],
     start: impl FnOnce(&mut Project, Value) -> PendingCall,
-) -> Result<Value, WorkflowError> {
+) -> Value {
     let controller = project.host.construct("AbortController", vec![]).unwrap();
     let signal = project.host.get_ref(&controller, "signal").unwrap();
     let call = start(project, signal);
@@ -467,7 +523,7 @@ fn cancel(
         let gone = gone_within(pid, Duration::from_secs(2));
         assert!(gone, "{} is alive", process.display());
     }
-    end
+    js_ok(end, "a cancelled call")
 }
 
 #[test]
@@ -488,7 +544,7 @@ fn cancelling_fails_the_call_and_ends_the_agents() {
     let end = cancel(&mut project, &files, |project, signal| {
         project.start("both", json!({}), json!({}), signal)
     });
-    let message = js_err(end, "a cancelled call").message;
+    let message = tool_failure(&end);
     assert!(message.contains("cancelled"), "{message}");
 }
 
@@ -531,32 +587,20 @@ fn ended_commands_leave_only_what_they_started() {
 }
 
 #[test]
-fn an_agent_that_exits_or_times_out_has_failed() {
+fn a_script_that_leaves_an_agent_running_still_returns() {
     let mut project = Project::new(json!([
-        {"when": "exits", "turns": [[{"exit": 1}]]},
-        {"when": "breaks", "turns": [[{"error": "overloaded"}]]},
         {"when": "hangs", "turns": [[{"hang": true}]]},
+        {"when": "works", "turns": [[{"gather": 2}, {"text": "done"}]]},
     ]));
-    for name in ["exits", "breaks", "hangs"] {
-        project.workflow(
-            name,
-            &format!("return agent('{name}', {{label: '{name}'}})"),
-        );
-    }
-    for (name, options, cause) in [
-        ("exits", json!({}), "exit code 1"),
-        ("breaks", json!({}), "overloaded"),
-        ("hangs", json!({"agentTimeoutMs": 2000}), "2 seconds"),
-    ] {
-        let message = project.failure(name, options);
-        assert!(message.contains(name), "{message}");
-        assert!(message.contains(cause), "{message}");
-    }
+    project.workflow("leaves", "agent('hangs')\nreturn agent('works')");
+    assert_eq!(project.result("leaves", json!({})), "done");
+    assert_eq!(project.started().len(), 2);
 }
 
 #[test]
 fn a_review_with_a_failed_reviewer_does_not_approve() {
-    let mut agents = vec![json!({"when": "(correctness).", "turns": [[{"exit": 1}]]})];
+    let wrong = json!({"when": "(correctness).", "turns": [[{"answer": {"findings": "none"}}]]});
+    let mut agents = vec![wrong];
     agents.extend(clean_agents());
     let mut project = Project::new(json!(agents));
     let args = review_args(&project);
@@ -577,7 +621,8 @@ fn an_unknown_model_fails_the_call() {
         "await parallel([() => agent('x', {model: 'acp/claude/opsu'})])
          return {outcome: 'reviewed'}",
     );
-    let message = project.failure("unknown", json!({}));
+    let reply = project.call("unknown", json!({}), json!({}));
+    let message = tool_failure(&reply);
     assert!(message.contains("acp/claude/opsu"), "{message}");
     assert!(project.started().is_empty());
 }
@@ -590,7 +635,8 @@ fn an_unsupported_option_fails_the_call() {
         "await parallel([() => agent('x', {label: 'typist', agentType: 'reviewer'})])
          return {outcome: 'reviewed'}",
     );
-    let message = project.failure("typed", json!({}));
+    let reply = project.call("typed", json!({}), json!({}));
+    let message = tool_failure(&reply);
     assert!(message.contains("typist"), "{message}");
     assert!(message.contains("agentType"), "{message}");
     assert!(project.started().is_empty());
@@ -602,7 +648,7 @@ fn a_long_result_is_returned_as_a_file() {
     let long = "x".repeat(49 * 1024);
     let result = json!({"outcome": "rework", "summary": "Two defects", "findings": long});
     project.workflow("long", "return args");
-    let reply = js_ok(project.call("long", result.clone(), json!({})), "long");
+    let reply = project.call("long", result.clone(), json!({}));
     let text: Vec<&str> = reply["content"]
         .as_array()
         .unwrap()
@@ -635,7 +681,8 @@ fn the_agent_limit_can_be_set() {
 
     let started = Instant::now();
     let mut project = run("0.05");
-    let message = js_err(project.call("run", json!("silent"), json!({})), "0.05").message;
+    let reply = project.call("run", json!("silent"), json!({}));
+    let message = tool_failure(&reply);
     assert!(started.elapsed() >= Duration::from_secs(3));
     assert!(message.contains("3 seconds"), "{message}");
     assert!(message.contains(LIMIT_VARIABLE), "{message}");
@@ -643,7 +690,8 @@ fn the_agent_limit_can_be_set() {
     assert_eq!(run("0").result("run", json!("slow")), json!("done"));
 
     let mut project = run("ten");
-    let message = js_err(project.call("run", json!("slow"), json!({})), "ten").message;
+    let reply = project.call("run", json!("slow"), json!({}));
+    let message = tool_failure(&reply);
     assert!(message.contains(LIMIT_VARIABLE), "{message}");
     assert!(project.started().is_empty());
 }
@@ -659,9 +707,8 @@ fn waiting_for_a_slot_does_not_count() {
         "return Promise.all([agent('slow'), agent('slow'), agent('quick')])",
     );
     let options = json!({"maxAgents": 1, "agentTimeoutMs": 10_000});
-    let reply = js_ok(project.call("queue", json!({}), options), "queue");
-    let result: Value =
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    let reply = project.call("queue", json!({}), options);
+    let result: Value = serde_json::from_str(text(&reply)).unwrap();
     assert_eq!(result, json!(["done", "done", "done"]));
     assert_eq!(project.peak(), 1);
 }
@@ -684,7 +731,7 @@ fn eight_agents_run_at_once() {
 fn a_call_shows_its_progress_and_keeps_each_agents_stderr() {
     let mut project = Project::new(json!([
         {"when": "works", "turns": [[{"stderr": "a warning"}, {"text": "done"}]]},
-        {"when": "breaks", "turns": [[{"error": "overloaded"}]]},
+        {"when": "is silent", "turns": [[{"text": ""}]]},
     ]));
     project.workflow(
         "stages",
@@ -692,21 +739,20 @@ fn a_call_shows_its_progress_and_keeps_each_agents_stderr() {
          log('one by one')
          await agent('works', {label: 'worker'})
          return pipeline([1, 2],
-           item => item === 1 ? agent('breaks', {label: 'breaker'}) : item * 10,
+           item => item === 1 ? agent('is silent', {label: 'silent one'}) : item * 10,
            (value, item, index) => [value, item, index])",
     );
-    let reply = js_ok(project.call("stages", json!({}), json!({})), "stages");
-    let text = reply["content"][0]["text"].as_str().unwrap();
-    assert_eq!(text, "[null,[20,2,1]]");
+    let reply = project.call("stages", json!({}), json!({}));
+    assert_eq!(text(&reply), "[null,[20,2,1]]");
 
     let shown = reply["updates"].as_array().unwrap().last().unwrap();
     let (before, last) = shown.as_str().unwrap().rsplit_once('\n').unwrap();
     assert_eq!(
         before,
-        "phase: Find\none by one\nworker: started\nworker: answered\nbreaker: started"
+        "phase: Find\none by one\nworker: started\nworker: answered\nsilent one: started"
     );
     assert!(
-        last.contains("breaker") && last.contains("overloaded"),
+        last.contains("silent one") && last.contains("final message"),
         "{last}"
     );
 
@@ -784,41 +830,61 @@ fn a_role_runs_as_asked_and_returns_its_final_message() {
 }
 
 #[test]
-fn a_role_that_fails_names_the_cause() {
-    let mut project = Project::new(json!([
-        {"when": "exits", "turns": [[{"exit": 3}]]},
-        {"when": "hangs", "turns": [[{"hang": true}]]},
-        {"when": "is silent", "turns": [[{"text": "I start."}, {"bash": "true"}], [{"text": ""}]]},
-        {"when": "breaks", "turns": [[{"error": "overloaded"}]]},
-        {"when": "is cut off", "turns": [[{"cut": "The plan is"}]]},
-    ]));
-    for (prompt, limit, cause) in [
-        ("exits", None, "exit code 3"),
-        ("hangs", Some(0.02), "time limit of 1.2 seconds"),
-        ("is silent", None, "without a final message"),
-        ("breaks", None, "overloaded"),
-        ("is cut off", None, "cut off"),
-    ] {
-        let mut params = json!({"description": "planner", "prompt": prompt});
-        if let Some(minutes) = limit {
-            params["timeout_minutes"] = json!(minutes);
+fn a_role_reports_a_tool_failure() {
+    let mut project = Project::new(json!([]));
+    for Cause { turn, limit, named } in causes() {
+        project.play(json!([{"when": "", "turns": [turn]}]));
+        let mut params = json!({});
+        if let Some(ms) = limit {
+            params["timeout_minutes"] = json!(f64::from(ms) / 60_000.0);
         }
-        let message = project.role_failure(params);
-        assert!(message.contains("planner"), "{prompt}: {message}");
-        assert!(message.contains(cause), "{prompt}: {message}");
+        let reply = project.role(params, json!({}));
+        let message = tool_failure(&reply);
+        for part in [&["planner"], &named[..]].concat() {
+            assert!(message.contains(part), "no {part:?} in {message}");
+        }
     }
+
+    // An agent that worked to its end and said nothing is no failure of the
+    // tools.
+    for (turns, cause) in [
+        (
+            json!([[{"text": "I start."}, {"bash": "true"}], [{"text": ""}]]),
+            "without a final message",
+        ),
+        (json!([[{"cut": "The plan is"}]]), "cut off"),
+    ] {
+        project.play(json!([{"when": "", "turns": turns}]));
+        let reply = project.role(json!({}), json!({}));
+        let message = other_failure(&reply);
+        assert!(message.contains("planner"), "{message}");
+        assert!(message.contains(cause), "{message}");
+    }
+}
+
+#[test]
+fn a_failed_call_keeps_each_agents_stderr() {
+    let long = format!("{}the cause", "x".repeat(2000));
+    let mut project = Project::new(json!([
+        {"when": "", "turns": [[{"stderr": long}, {"exit": 1}]]},
+    ]));
+    project.workflow("run", "return agent('run')");
+    let reply = project.call("run", json!({}), json!({}));
+    let message = tool_failure(&reply);
+    assert!(message.contains("xthe cause"), "{message}");
+    assert!(message.len() < 1000, "{message}");
+    assert_eq!(reply["details"]["agents"][0]["stderr"], long);
 }
 
 #[test]
 fn cancelling_a_role_ends_what_it_started() {
     let mut project = Project::new(json!([{"when": "", "turns": [busy_turn()]}]));
-    let end = cancel(&mut project, &BUSY_FILES, |project, signal| {
+    let reply = cancel(&mut project, &BUSY_FILES, |project, signal| {
         project.start_role(json!({}), json!({}), signal)
     });
-    let reply = js_ok(end, "a cancelled role");
-    assert_eq!(reply["isError"], true, "{reply}");
-    assert!(text(&reply).contains("planner"), "{reply}");
-    assert!(text(&reply).contains("cancelled"), "{reply}");
+    let message = tool_failure(&reply);
+    assert!(message.contains("planner"), "{message}");
+    assert!(message.contains("cancelled"), "{message}");
 }
 
 #[test]
@@ -830,11 +896,11 @@ fn a_role_can_be_cancelled_while_pi_looks_for_its_model() {
     let started = Instant::now();
     let call = project.start_role(json!({"model": LATE_MODEL}), options, signal);
     let reply = js_ok(project.host.await_call(call), "a cancelled role");
+    let message = tool_failure(&reply);
     // Without the signal, it would end when the refresh has had its 30 seconds.
     assert!(started.elapsed() < Duration::from_secs(30));
-    assert_eq!(reply["isError"], true, "{reply}");
-    assert!(text(&reply).contains("planner"), "{reply}");
-    assert!(text(&reply).contains("cancelled"), "{reply}");
+    assert!(message.contains("planner"), "{message}");
+    assert!(message.contains("cancelled"), "{message}");
     assert!(project.started().is_empty());
 }
 
@@ -888,7 +954,8 @@ fn a_role_that_cannot_start_names_the_cause() {
         (json!({"cwd": file}), file),
         (json!({"model": "acp/claude/opsu"}), "acp/claude/opsu"),
     ] {
-        let message = project.role_failure(params);
+        let reply = project.role(params, json!({}));
+        let message = tool_failure(&reply);
         assert!(message.contains("planner"), "{message}");
         assert!(message.contains(cause), "{message}");
     }

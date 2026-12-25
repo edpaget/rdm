@@ -1303,8 +1303,12 @@ A script gets this from `Workflow`:
   `rdm model resolve --host pi` returns it.
 - **An agent has the shell, and `StructuredOutput` when it has a `schema`**, and
   no other tool. Each one is a `pi` process of its own. At most eight run at once.
-- **`agent()` rejects when the agent fails.** When it could not run as asked, or
-  the call is cancelled, the call fails whatever the script returns.
+- **`agent()` rejects when the agent gave no usable answer**: none that fits the
+  schema in three attempts, or a last message that is empty or cut off. Every other
+  failure is one of the tools, such as an ended process, a time limit, an error of
+  the model's provider, a model that pi does not offer, or a cancellation. The call
+  then fails whatever the script returns, and the other agents are stopped. So a
+  script's own second attempt is only reached after an unusable answer.
 - **`budget` has no total**, and there is no `workflow()`.
 
 `parallel`, `pipeline`, `phase`, `log` and `args` work as they do in Claude Code.

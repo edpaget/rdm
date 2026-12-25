@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::plan_fixture::{Pin, PlanRepo, Run, Shell, SourceRepo, pin, review_id};
 use crate::sandbox::rdm_bin;
-use crate::scripted::{Project, clean_agents};
+use crate::scripted::{Cause, Project, causes, clean_agents, text, tool_failure};
 use crate::workflow_support::{Failure, Outcome};
 
 const PROJECT: &str = "shop";
@@ -128,9 +128,10 @@ fn fixture() -> Result<(PlanRepo, [Item; 2]), Failure> {
     Ok((repo, [phase, task]))
 }
 
-/// Has `item` reviewed by `agents`, saves the review with the script the
-/// workflow returned, and returns the saved review.
-fn review(repo: &PlanRepo, item: &Item, agents: Vec<Value>) -> Result<Value, Failure> {
+const REVIEW: &str = "rdm-wf-review-refute-fix";
+
+/// The arguments for a review of `item`.
+fn review_args(item: &Item) -> Value {
     let mut args = json!({
         "mode": "code", "rdmBin": rdm_bin(), "project": PROJECT,
         "implements": item.plan, "gate": false, "persist": true,
@@ -139,7 +140,33 @@ fn review(repo: &PlanRepo, item: &Item, agents: Vec<Value>) -> Result<Value, Fai
         let more = more.as_object().expect("an object").clone();
         args.as_object_mut().expect("an object").extend(more);
     }
-    let result = Project::new(json!(agents)).result("rdm-wf-review-refute-fix", args);
+    args
+}
+
+/// Reviewers of `item` who find a defect that a refuter confirms.
+fn finding_agents(item: &Item) -> Vec<Value> {
+    let file = format!("{}.txt", item.name[0].trim_start_matches("phase-1-"));
+    let mut agents = vec![
+        json!({"when": "(architecture).", "turns": [[{"answer": {"findings": [{
+            "id": "twice", "kind": "structural", "concern": "architecture",
+            "location": format!("{file}:1"), "what_fails": "The text exists twice.",
+            "why": "One copy goes stale.", "recommendation": "Keep one.",
+            "problem": "duplicated-logic",
+            "places": [{"path": file, "quote": "shipped"}, {"path": file, "quote": "shipped"}],
+        }]}}]]}),
+        // `c0` is what the reviewer of the criteria remarks.
+        json!({"when": "the READ-ONLY refuter", "turns": [[{"answer": {"verdicts": [{
+            "finding": "c1", "verdict": "confirmed", "found": "Both are there.",
+        }]}}]]}),
+    ];
+    agents.extend(clean_agents());
+    agents
+}
+
+/// Has `item` reviewed by `agents`, saves the review with the script the
+/// workflow returned, and returns the saved review.
+fn review(repo: &PlanRepo, item: &Item, agents: Vec<Value>) -> Result<Value, Failure> {
+    let result = Project::new(json!(agents)).result(REVIEW, review_args(item));
     let script = result["persistScript"].as_str();
     let script = script.unwrap_or_else(|| panic!("no script: {result}"));
     // As the model runs it: in bash, in the plan repo's environment. No `rdm`
@@ -192,23 +219,9 @@ fn an_approving_review_lets_the_gate_accept() -> Outcome {
 fn a_requesting_review_makes_the_gate_refuse() -> Outcome {
     let (repo, items) = fixture()?;
     for item in &items {
-        let file = format!("{}.txt", item.name[0].trim_start_matches("phase-1-"));
-        let mut agents = vec![
-            json!({"when": "(architecture).", "turns": [[{"answer": {"findings": [{
-                "id": "twice", "kind": "structural", "concern": "architecture",
-                "location": format!("{file}:1"), "what_fails": "The text exists twice.",
-                "why": "One copy goes stale.", "recommendation": "Keep one.",
-                "problem": "duplicated-logic",
-                "places": [{"path": file, "quote": "shipped"}, {"path": file, "quote": "shipped"}],
-            }]}}]]}),
-            json!({"when": "the READ-ONLY refuter", "turns": [[{"answer": {"verdicts": [{
-                "finding": "c0", "verdict": "confirmed", "found": "Both are there.",
-            }]}}]]}),
-        ];
-        agents.extend(clean_agents());
         let before = item.status(&repo)?;
 
-        let review = review(&repo, item, agents)?;
+        let review = review(&repo, item, finding_agents(item))?;
         assert_eq!(review["verdict"], "request-changes", "{review}");
         assert_eq!(review["state"], "submitted", "{review}");
 
@@ -222,5 +235,53 @@ fn a_requesting_review_makes_the_gate_refuse() -> Outcome {
         );
         assert_eq!(item.status(&repo)?, before, "{}", item.kind);
     }
+    Ok(())
+}
+
+#[test]
+fn a_tool_failure_is_no_review() -> Outcome {
+    let (repo, [phase, _]) = fixture()?;
+    let before = repo.snapshot()?;
+    // An rdm command of the tools would find the plan repo.
+    let root = repo.root.to_str().expect("UTF-8");
+    let mut project = Project::with_env(json!([]), &[("RDM_ROOT", root)]);
+    for Cause { turn, limit, named } in causes() {
+        let mut agents = vec![json!({"when": "(correctness).", "turns": [turn]})];
+        agents.extend(clean_agents());
+        project.play(json!(agents));
+        let mut args = review_args(&phase);
+        let mut options = json!({});
+        let mut role = json!({"cwd": phase.change.source, "prompt": "You fail (correctness)."});
+        if let Some(ms) = limit {
+            options["agentTimeoutMs"] = json!(ms);
+            role["timeout_minutes"] = json!(f64::from(ms) / 60_000.0);
+            // Another reviewer could reach the limit first.
+            args["reviewers"] = json!(["correctness"]);
+        }
+
+        let reply = project.call(REVIEW, args, options);
+        let message = tool_failure(&reply);
+        for part in [&["correctness"], &named[..]].concat() {
+            assert!(message.contains(part), "no {part:?} in {message}");
+        }
+        for part in ["outcome", "persistScript"] {
+            assert!(!reply["content"].to_string().contains(part), "{reply}");
+        }
+        assert!(reply["details"].get("file").is_none(), "{reply}");
+
+        tool_failure(&project.role(role, json!({})));
+        assert!(
+            repo.snapshot()? == before,
+            "the plan repo changed: {named:?}"
+        );
+    }
+
+    // A review that found something is no failed call.
+    project.play(json!(finding_agents(&phase)));
+    let reply = project.call(REVIEW, review_args(&phase), json!({}));
+    assert_ne!(reply["isError"], true, "{reply}");
+    assert!(reply["details"].get("toolFailure").is_none(), "{reply}");
+    let result: Value = serde_json::from_str(text(&reply)).expect("JSON");
+    assert_eq!(result["outcome"], "rework", "{result}");
     Ok(())
 }

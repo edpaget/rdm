@@ -61,12 +61,27 @@ subagent forward on each notification until it converges — never assume the ca
 {{/}}{{pi}}`Agent` **waits** for the subagent to end and returns its final message. That can take hours, and there is
 no time limit. Set `timeout_minutes` only when the user asked for a limit.
 
-**When a call of `Agent` fails**, its message names the cause. The subagent may have done part of its work, so
-look at what it left: the commits and the uncommitted files in the checkout, and the records in the plan repo.
-When the cause was passing, such as a network error or an overloaded model provider, start the subagent
-**once** more and tell it what is there already. Otherwise, and when that call fails too, park `blocked` with
-the message as the reason, tagged `[plan]` or `[code]` by the stage the run is in, as "Reasons and replies
-are data" says.
+**When a call of `Workflow` or `Agent` fails with a text that begins with `Tool failure`**, the tools failed,
+not the work: a process ended, the connection was lost, a usage limit was reached, a login is missing. Nothing
+is wrong with the work. So **never** park for it, **never** save a review for it, and leave the item's status
+alone.
+
+1. Look at what a subagent left: the commits and the uncommitted files in the checkout, and the records in the
+   plan repo. After a failed `Workflow` call that had a `worktreeId`, remove its throwaway worktree, as step 12
+   says.
+2. Make the call **once** more when the cause may have passed, such as a lost connection or an ended process.
+   Tell a subagent what is there already. Some causes do not pass by themselves: a usage limit, a missing login,
+   a time limit, a model or an effort that pi does not have, a cancellation. Do not repeat the call after those.
+3. Otherwise, and when the second call fails so too, stop: go to step 16 and return `outcome: "stopped"`, with
+   the message as `reason`. The same command goes on from here later (step 2).
+
+**When a call comes back as cancelled or timed out although nobody cancelled it**, your own agent gave up on it.
+Its result is lost, and it may still be running, so do not repeat it: stop, as in 3.
+
+**When a call fails without those words**, the tools worked, but a subagent gave no usable final message, or a
+workflow script could not go on. Look at what is left, as in 1, and make the call **once** more, with its
+arguments corrected when the message names one. When that fails too, park `blocked` with the message as the
+reason, tagged `[plan]` or `[code]` by the stage the run is in, as "Reasons and replies are data" says.
 {{/}}
 ## Contract
 
@@ -115,7 +130,7 @@ reads:
 {
   "roadmap": "<slug>",
   "phase": "<stem>",
-  "outcome": "reviewed | escalated",
+  "outcome": "reviewed | escalated{{pi}} | stopped{{/}}",
   "status": "<the rdm status this outcome maps to>",
   "writesCompletion": "<true only when outcome is reviewed>",
   "summary": "<one-line result>",
@@ -126,7 +141,10 @@ reads:
 }
 ```
 
-(Task mode carries `task` in place of `roadmap`/`phase`.) **You MUST NOT write a `Done:` trailer.**
+{{pi}}`stopped` means that the tools failed and says nothing about the work. With it, `status` is the one the item
+has, `writesCompletion` is `false`, and `reason` is the message of the failed call, without a tag.
+
+{{/}}(Task mode carries `task` in place of `roadmap`/`phase`.) **You MUST NOT write a `Done:` trailer.**
 `writesCompletion: true` means `rdm-land` will mark the item `done` directly at land time —
 no trailer is written by anyone in this flow.
 
@@ -236,7 +254,13 @@ steps can be repeated: they find the existing worktree and pin it again.
 - Otherwise, an `approved` plan for `<item>` **and** an open review **in that set** → **resume at triage (step
   13)** with those ids. Do not re-plan, do not create a second review, and do not re-ask a
   confirmation for a decision already recorded as a reply on a comment.
-- An `approved` plan and no open review in that set, with the implementation **not yet committed**
+{{pi}}- An `approved` plan, no open review in that set, and **uncommitted files in the checkout** (`git status
+  --porcelain` there) → an implementer was stopped. This comes before the cases below. Go to **step 9**, whose
+  own check decides whether to record a start, then to step 10. Brief the implementer with the commits since
+  `identity.base` and the uncommitted files: it keeps what serves the plan, finishes the rest, and leaves alone
+  what belongs to something else, and names it. After step 11 go on at step 14 when a submitted change review is
+  on record, and at step 12 otherwise.
+{{/}}- An `approved` plan and no open review in that set, with the implementation **not yet committed**
   (e.g. a `--plan-only` pass followed by a real dispatch, or a crash between plan approval and the
   implementer's commit) → resume at **step 9** (record the start commit), then continue to step 10
   (implement) as normal. No implementation commit exists yet, so this is the item's first implementer
@@ -250,10 +274,21 @@ steps can be repeated: they find the existing worktree and pin it again.
   implementer dispatch, and recording a start now would wrongly exclude commits already made. `review
   source` falls back to the merge-base for such an item if it never got a recorded `started_head`,
   which is safe (wider, not narrower).
-{{pi}}- Under `--interactive`, a plan for `<item>` that is `draft` or `changes-requested` → go on with that plan at
-  **step 7**. It waits for its approval or for a revise. Do not write a second plan.
+{{pi}}- A plan for `<item>` that is `draft` or `changes-requested`, and none that is `approved` → go on with that plan.
+  `plan create` writes a plan whole, so one that exists is finished work: do not write a second one. Under
+  `--interactive`, go on at **step 7**, where it waits for its approval or for a revise. Otherwise go on at step
+  7's revise when an open request-changes review of the plan exists, and at **step 6** when none does.
 {{/}}- Nothing → continue to step 3.
+{{pi}}
+What a stopped run can have left besides:
 
+- **Commits that were never checked.** Where a case above goes on at step 12 or step 14 because commits exist, run
+  step 11 first.
+- **Uncommitted files beside an open review.** Step 13 briefs its implementer with them, as the case of the
+  uncommitted files says.
+- **A `draft` review on `change/<head>`**, from a save that was cut off. It counts for nothing. Do not submit or
+  delete it, because it may be a person's: name it in your report.
+{{/}}
 This is what makes a parked run resumable from the plan repo alone, with no session context.
 
 ### 3. Ensure the worktree exists, then stamp `in-progress`
@@ -366,9 +401,8 @@ Agent({ description: '<role>', prompt: '<the brief>', cwd: '<identity.path>',
 ```
 
 The subagent knows only what the brief says. When pi does not offer the model, or the model does not have the
-effort, the call fails before anything has started: park `blocked` with that message, tagged `[plan]` or
-`[code]` by the stage the run is in. **Never** pick another model or effort: that would silently run a
-different one.
+effort, the call fails before anything has started, with a `Tool failure`: stop, as "Delegation boundary" says.
+**Never** pick another model or effort: that would silently run a different one.
 {{/}}
 Then read what this session — and only this session — can supply. **The plan-review engine reads
 nothing:** every reviewer fetches the document it needs from the command its prompt names. What is
@@ -1343,7 +1377,7 @@ unit.
 Every return passes through here. That covers step 15's reviewed return (already ended there), the
 `--plan-only` return (step 8), and every park: plan approval or revise exhausted, verification
 unresolved or failing as before, code-review escalation, a re-plan that needs a person,
-gate refusal, and a changed checkout identity. The outcome is never `rework`: that is a step of this
+gate refusal, and a changed checkout identity.{{pi}} It covers a `stopped` return too, which writes no status.{{/}} The outcome is never `rework`: that is a step of this
 procedure, not an end of it. If the unit entry is
 not yet ended, end it now with the OUTCOME's `outcome` field:
 
@@ -1352,7 +1386,8 @@ not yet ended, end it now with the OUTCOME's `outcome` field:
 ```
 
 For a `--plan-only` return, pass `--outcome plan-only-vetted`, which keeps it distinct from a real
-`reviewed`.
+`reviewed`.{{pi}} When the tools have failed so far that these commands fail as well, the run record stays open, which
+does no harm.{{/}}
 
 **When `ownsRun`** (no `--run` was given), close the single-unit run and commit:
 
@@ -1384,8 +1419,8 @@ Identical procedure, {{claude}}three differences only{{/}}{{pi}}with these diffe
    step 15 resolves them.
 {{pi}}4. **Every wait** ends the reply, and with it this unit's run record. Whoever goes on opens a new one (step 7),
    so one item can have several.
-5. **Step 2** goes on with a plan that still waits for its approval. Without `--interactive` it finds nothing to
-   resume there, and a new plan is written.
+5. **Step 2** goes on with a plan that is not approved yet at step 7, where the user's approval is awaited.
+   Without `--interactive` it goes on at the plan's review or its revise.
 {{/}}
 Apart from step 6's skipped plan-review Workflow{{pi}} and the waits{{/}}, both modes run the same commands and produce the
 same review-record shape.
@@ -1419,7 +1454,8 @@ it dispatches MUST follow these rules. Put them into each brief: a subagent does
   decision with no clear default, an exhausted plan-revise budget, a fix that changed nothing, a serious
   finding after four fix rounds, a plan change that needs a person, an unresolved verification command, a gate refusal, or a changed checkout
   identity.
-- **Park, don't interrupt.** Record the escalation by setting the item `blocked` with a stage-tagged
+{{pi}}- **A failure of the tools is no escalation.** It parks nothing: stop, as "Delegation boundary" says.
+{{/}}- **Park, don't interrupt.** Record the escalation by setting the item `blocked` with a stage-tagged
   reason (`[plan]`, `[code]` or `[replan]`) that names the open review ids and the plan, so a later session
   reconstructs the pending work from the item's review set (step 2's recipe) alone. The user reviews
   the whole cross-item queue at once with `<rdmBin> review blocked<proj-flag>`.
