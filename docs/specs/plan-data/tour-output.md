@@ -157,11 +157,9 @@ Extensions can call the same as the operation `tour.show`.
 
 ## The page
 
-`GET /x/citations/projects/<project>/tour?base=<rev>&head=<rev>` shows the tour. The navigation of each project page links to it. Without a revision, the page is a form that asks for both. A field left empty stands for what the command takes without that option.
+The server shows a tour at [an address of its own](../server/tour.md#route), where the two revisions are entered in a form. Line numbers, citations and sections link to what [annotates them](code-annotations.md).
 
-Line numbers, citations and sections link to what [annotates them](code-annotations.md). With `Accept: application/json` the answer is the JSON above, also without a revision.
-
-The page does not take a phase or a task, because a server knows no worktrees. `rdm review source --on <item>` prints the two revisions to enter. Whoever [may read](../../rest-api.md#access-levels) from the server can see the source code shown.
+The page does not take a phase or a task, because a server knows no worktrees. `rdm review source --on <item>` prints the two revisions to enter.
 
 ## Errors
 
