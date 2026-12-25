@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rdm_devtools::workflow::{Host, HostConfig, PendingCall, resolve_node};
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::node_process::{
@@ -1221,11 +1222,13 @@ return {
 };
 "#;
 
-/// A tool, with the parameters of one call as JSON, in two orders of the keys.
+/// A tool, with the parameters of one call as JSON, in two orders of the keys,
+/// and those of another call, which differ in one value.
 struct Tool {
     module: &'static str,
     create: &'static str,
     same: [&'static str; 2],
+    other: &'static str,
 }
 
 const WORKFLOW: Tool = Tool {
@@ -1235,6 +1238,7 @@ const WORKFLOW: Tool = Tool {
         r#"{"name": "one", "args": {"a": 1, "b": [{"x": 1, "y": 2}]}}"#,
         r#"{"args": {"b": [{"y": 2, "x": 1}], "a": 1}, "name": "one"}"#,
     ],
+    other: r#"{"name": "one", "args": {"a": 1, "b": [{"x": 1, "y": 3}]}}"#,
 };
 const AGENT: Tool = Tool {
     module: "role.mjs",
@@ -1243,6 +1247,7 @@ const AGENT: Tool = Tool {
         r#"{"description": "worker", "prompt": "work", "cwd": ".", "model": "acp/claude/opus", "effort": "high"}"#,
         r#"{"effort": "high", "model": "acp/claude/opus", "cwd": ".", "prompt": "work", "description": "worker"}"#,
     ],
+    other: r#"{"description": "worker", "prompt": "rest", "cwd": ".", "model": "acp/claude/opus", "effort": "high"}"#,
 };
 
 /// Runs until the test lets it go on, or its project is gone.
@@ -1251,7 +1256,8 @@ const WAITS: &str = "echo $$ > begun; while test -e begun && ! test -e go-on; do
 /// One tool, wrapped, whose only agent plays `turns`.
 struct Caller {
     project: Project,
-    same: [&'static str; 2],
+    /// The parameters of the call it makes, in two orders of the keys.
+    parameters: [&'static str; 2],
     functions: Value,
 }
 
@@ -1271,7 +1277,7 @@ impl Caller {
         let functions = project.host.call(&make, vec![keep, create, options]);
         let caller = Self {
             project,
-            same: tool.same,
+            parameters: tool.same,
             functions: js_ok(functions, "the wrapped tool"),
         };
         caller.play(turns);
@@ -1288,7 +1294,7 @@ impl Caller {
     }
 
     fn reports(&mut self, report: &str) {
-        self.send("reports", vec![json!(report), json!(self.same[0])]);
+        self.send("reports", vec![json!(report), json!(self.parameters[0])]);
     }
 
     fn ends(&mut self, report: &str, status: &str) {
@@ -1316,7 +1322,7 @@ impl Caller {
 
     /// Starts the call, and returns when the tool has it.
     fn start(&mut self, id: &str, order: usize, signal: Value) -> PendingCall {
-        let args = vec![json!(id), json!(self.same[order]), signal];
+        let args = vec![json!(id), json!(self.parameters[order]), signal];
         let ask = &self.functions["ask"];
         let call = self.project.host.start_call(ask, args).unwrap();
         self.project.host.flush().unwrap();
@@ -1353,12 +1359,20 @@ fn texts(reply: &Value) -> Vec<&str> {
     parts.map(|part| part["text"].as_str().unwrap()).collect()
 }
 
+/// Checks that the text behind a result that was handed over says how long ago
+/// its call ended.
+pub fn assert_tells_its_age(note: &str) {
+    let age = Regex::new(r"\b\d+(\.\d+)? (second|minute|hour)").unwrap();
+    assert!(age.is_match(note), "{note}");
+}
+
 /// Checks that `reply` is the result `first`, handed over: everything in it,
 /// and behind that one text more.
 fn assert_handed_over(reply: &Value, first: &Value) {
     let (reply_texts, first_texts) = (texts(reply), texts(first));
-    let (_, before) = reply_texts.split_last().unwrap();
+    let (note, before) = reply_texts.split_last().unwrap();
     assert_eq!(before, first_texts, "{reply}");
+    assert_tells_its_age(note);
     assert_eq!(reply["details"], first["details"]);
     assert_ne!(reply["isError"], true, "{reply}");
 }
@@ -1408,6 +1422,32 @@ fn an_undelivered_result_is_handed_over_until_it_arrives() {
         caller.reports("four");
         let fourth = caller.ask("4");
         assert_eq!(texts(&fourth).len(), texts(&first).len(), "{fourth}");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+    }
+}
+
+#[test]
+fn another_call_does_not_get_a_kept_result() {
+    for tool in [WORKFLOW, AGENT] {
+        let mut caller = Caller::new(&tool, &json!([[{"text": "the first result"}]]));
+        caller.reports("one");
+        let first = caller.start("1", 0, Host::undefined());
+        caller.gives_up("one");
+        let first = caller.finish(first);
+        caller.request("acp");
+
+        caller.play(&json!([[{"text": "another result"}]]));
+        caller.parameters = [tool.other; 2];
+        caller.reports("two");
+        let other = caller.ask("2");
+        assert!(text(&other).contains("another result"), "{other}");
+        assert_eq!(texts(&other).len(), texts(&first).len(), "{other}");
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+        caller.receives("two");
+
+        caller.parameters = tool.same;
+        caller.reports("three");
+        assert_handed_over(&caller.ask("3"), &first);
         assert_eq!(caller.runs(), 2, "{}", tool.create);
     }
 }
@@ -1515,6 +1555,32 @@ fn equal_calls_made_at_once_both_run() {
 }
 
 #[test]
+fn the_end_of_a_call_leaves_the_result_of_an_equal_one() {
+    for tool in [WORKFLOW, AGENT] {
+        let mut caller = Caller::new(&tool, &json!([[{"text": "the first result"}]]));
+        caller.reports("one");
+        caller.reports("two");
+        caller.ask("1");
+        caller.request("acp");
+
+        caller.play(&json!([[{"bash": WAITS}], [{"text": "the second result"}]]));
+        let second = caller.start_waiting("2", Host::undefined());
+        // The agent says that it got the first result when the second call
+        // already runs.
+        caller.ends("one", "completed");
+        caller.gives_up("two");
+        caller.go_on();
+        let second = caller.finish(second);
+        assert!(text(&second).contains("the second result"), "{second}");
+        caller.request("acp");
+
+        caller.reports("three");
+        assert_handed_over(&caller.ask("3"), &second);
+        assert_eq!(caller.runs(), 2, "{}", tool.create);
+    }
+}
+
+#[test]
 fn a_failed_call_runs_again() {
     for tool in [WORKFLOW, AGENT] {
         let mut caller = Caller::new(&tool, &json!([[{"bash": WAITS}, {"exit": 3}]]));
@@ -1524,12 +1590,11 @@ fn a_failed_call_runs_again() {
         caller.reports("two");
         let second = caller.start("2", 0, Host::undefined());
         caller.go_on();
-        // Who waited for the run gets its failure.
-        for call in [first, second] {
-            let reply = caller.finish(call);
-            let message = tool_failure(&reply);
-            assert!(message.contains("exit code 3"), "{message}");
-        }
+        let first = caller.finish(first);
+        let message = tool_failure(&first);
+        assert!(message.contains("exit code 3"), "{message}");
+        // Who waited for the run gets its failure, and nothing else.
+        assert_eq!(caller.finish(second), first);
         caller.gives_up("two");
         caller.request("acp");
         assert_eq!(caller.runs(), 1, "{}", tool.create);

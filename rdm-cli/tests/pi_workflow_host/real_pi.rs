@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::node_process::{Reaper, Root, gone_within, read_pid, signal, until};
 use crate::sandbox::{Sandbox, rdm_bin};
-use crate::scripted::{COUNT_SCHEMA, CUT_OFF_WORK, START_LATE, emit};
+use crate::scripted::{COUNT_SCHEMA, CUT_OFF_WORK, START_LATE, assert_tells_its_age, emit};
 
 /// How long pi gets for one step, on a loaded machine.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -1839,8 +1839,9 @@ fn agent_runs(project: &Project) -> usize {
 fn assert_handed_over(pi: &mut Pi, tool: &str, first: &[String]) {
     let (failed, texts) = pi.tool_texts(tool);
     assert!(!failed, "{texts:?}");
-    let (_, before) = texts.split_last().unwrap();
+    let (note, before) = texts.split_last().unwrap();
     assert_eq!(before, first, "{texts:?}");
+    assert_tells_its_age(note);
 }
 
 #[test]
