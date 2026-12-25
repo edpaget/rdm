@@ -55,12 +55,66 @@ struct Looked {
     head: Kept,
 }
 
+/// Parses documents as long as there is room for their headings.
+struct Parsing {
+    /// What is left for the headings.
+    room: Room,
+    /// A document took more than there was room for, so what is judged of one
+    /// before it is parsed cannot be relied on.
+    ended: bool,
+}
+
+impl Parsing {
+    fn new(bytes: usize) -> Parsing {
+        Parsing {
+            room: Room::new(bytes),
+            ended: false,
+        }
+    }
+
+    /// The document whose base and head `sides` are, where it has them; `None`
+    /// when there is no room for its headings. `most` says from the bytes of a
+    /// side the most its [`size`](Document::size) can be.
+    // docs/tours.md#bounds
+    // "Headings": this is decided before the document is parsed, as the memory
+    // that takes may stay with the process, and is several times what is kept.
+    // Should `most` be too low all the same, that one document is dropped, and
+    // no other is parsed.
+    fn parse(
+        &mut self,
+        sides: [Option<&[u8]>; 2],
+        most: fn(&[u8]) -> usize,
+    ) -> Option<[Option<Rc<Document>>; 2]> {
+        let [base, head] = sides;
+        let same = base == head;
+        let most = |side: Option<&[u8]>| side.map_or(0, most);
+        let both = most(head) + if same { 0 } else { most(base) };
+        if self.ended || !self.room.has(both) {
+            return None;
+        }
+        let mut parse = |content: &[u8]| {
+            let document = Document::new(&String::from_utf8_lossy(content));
+            self.ended = !self.room.take(document.size());
+            (!self.ended).then(|| Rc::new(document))
+        };
+        let head = match head {
+            Some(content) => Some(parse(content)?),
+            None => None,
+        };
+        let base = match base {
+            Some(_) if same => head.clone(),
+            Some(content) => Some(parse(content)?),
+            None => None,
+        };
+        Some([base, head])
+    }
+}
+
 /// The documents looked up so far.
 pub(crate) struct Outlines<'s, 'a, S> {
     base: &'s Scan<'a, S>,
     head: &'s Scan<'a, S>,
-    /// What is left for their headings.
-    room: Room,
+    parsing: Parsing,
     looked: HashMap<&'s str, Looked>,
     /// How many there was no room for.
     pub(crate) left_out: u32,
@@ -71,7 +125,7 @@ impl<'s, 'a, S: SourceRepo> Outlines<'s, 'a, S> {
         Outlines {
             base,
             head,
-            room: Room::new(OUTLINES),
+            parsing: Parsing::new(OUTLINES),
             looked: HashMap::new(),
             left_out: 0,
         }
@@ -120,45 +174,63 @@ impl<'s, 'a, S: SourceRepo> Outlines<'s, 'a, S> {
         let base = self.base.document_content(path)?;
         let head = self.head.document_content(path)?;
         // docs/tours.md#bounds
-        // "Headings" and "Reading": what became of a section takes both sides,
-        // so both are read or neither. That is decided from their bytes: the
-        // memory it takes to parse a document may stay with the process, and
-        // is several times what is kept of it.
-        let same = base == head;
+        // "Reading" and "Headings": what became of a section takes both sides,
+        // so both are read or neither.
         let too_large = |content: &Option<Vec<u8>>| {
             content
                 .as_ref()
                 .is_some_and(|content| content.len() > LARGEST)
         };
-        let most = |content: &Option<Vec<u8>>| content.as_deref().map_or(0, Document::size_at_most);
-        let left_out = if too_large(&base) || too_large(&head) {
-            Some(Reason::TooLarge)
-        } else if !self
-            .room
-            .has(most(&head) + if same { 0 } else { most(&base) })
-        {
-            self.left_out += 1;
-            Some(Reason::TooManyHeadings)
+        let parsed = if too_large(&base) || too_large(&head) {
+            Err(Reason::TooLarge)
         } else {
-            None
+            let sides = [base.as_deref(), head.as_deref()];
+            let parsed = self.parsing.parse(sides, Document::size_at_most);
+            self.left_out += u32::from(parsed.is_none());
+            parsed.ok_or(Reason::TooManyHeadings)
         };
-        let mut keep = |content: Option<Vec<u8>>| match (content, left_out) {
-            (None, _) => Kept::Missing,
-            (Some(_), Some(reason)) => Kept::LeftOut(reason),
-            (Some(content), None) => {
-                let document = Document::new(&String::from_utf8_lossy(&content));
-                // Never more than the bound there was room for.
-                self.room.take(document.size());
-                Kept::Held(Rc::new(document))
-            }
-        };
-        let head = keep(head);
-        let base = match (&head, same) {
-            (Kept::Held(document), true) => Kept::Held(Rc::clone(document)),
-            _ => keep(base),
+        let [base, head] = match parsed {
+            Ok(sides) => sides.map(|side| side.map_or(Kept::Missing, Kept::Held)),
+            Err(reason) => [base, head].map(|side| match side {
+                Some(_) => Kept::LeftOut(reason),
+                None => Kept::Missing,
+            }),
         };
         let path = path.into();
         self.looked.insert(name, Looked { path, base, head });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LARGE: &[u8] = b"# a\n# b\n# c\n";
+
+    /// Room for one heading, and not for three.
+    fn small() -> Parsing {
+        Parsing::new(Document::size_at_most(b"# a\n"))
+    }
+
+    #[test]
+    fn a_document_without_room_is_left_out_and_a_smaller_one_is_not() {
+        let mut parsing = small();
+        let of = Document::size_at_most;
+        assert!(parsing.parse([None, Some(LARGE)], of).is_none());
+        let [base, head] = parsing.parse([Some(b"# a\n"), None], of).unwrap();
+        assert_eq!((base.unwrap().headings().len(), head), (1, None));
+    }
+
+    /// No document is known whose bytes say too little.
+    #[test]
+    fn after_a_document_larger_than_its_bytes_say_none_is_parsed() {
+        for sides in [[None, Some(LARGE)], [Some(LARGE), Some(b"# a\n")]] {
+            let mut parsing = small();
+            assert!(parsing.parse(sides, |_| 0).is_none());
+            for next in [&b"# a\n"[..], b"a\n"] {
+                assert!(parsing.parse([None, Some(next)], |_| 0).is_none());
+            }
+        }
     }
 }

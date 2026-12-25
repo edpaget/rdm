@@ -124,10 +124,11 @@ impl Document {
     }
 
     /// The most the [`size`](Self::size) of the document `content` can be,
-    /// without parsing it, for one of at most a mebibyte. It counts every line
-    /// that can end a heading: those with a `#`, and those that end in `=` or
-    /// `-` as an underline does. So it is more where such a line is none, as in
-    /// a block of code.
+    /// without parsing it, for one of at most a mebibyte. A heading has a line
+    /// of its own with a `#`, or with the `=` or `-` of its underline, so every
+    /// line with one of these counts as a heading, whatever it is. That is far
+    /// more than there are where many lines have a hyphen, and does not depend
+    /// on what else the parser asks of a heading.
     ///
     /// # Examples
     ///
@@ -141,36 +142,17 @@ impl Document {
     /// ```
     #[must_use]
     pub fn size_at_most(content: &[u8]) -> usize {
-        // The text of a heading and its two slugs, of `bytes` in the file. A
-        // byte that is not UTF-8 becomes three in the text and none in a slug,
-        // and no letter grows by more than half in lower case.
-        let heading = |bytes: usize| {
-            let title = 4 * TITLE_LENGTH + '…'.len_utf8();
-            HEADING + 2 * NUMBERED + title.min(3 * bytes) + 3 * bytes
-        };
-        // Every line ending there is: `\n`, `\r\n` and `\r`.
-        let lines = content.split(|byte| *byte == b'\n').flat_map(|line| {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            line.split(|byte| *byte == b'\r')
-        });
-        let mut size = 0;
-        // The bytes above the line that an underline there would make a
-        // heading of.
-        let mut paragraph = 0;
-        for line in lines {
-            if line.iter().all(|byte| matches!(byte, b' ' | b'\t')) {
-                paragraph = 0;
-                continue;
-            }
-            paragraph += line.len();
-            if matches!(line.trim_ascii_end().last(), Some(b'=' | b'-')) {
-                size += heading(paragraph);
-                paragraph = 0;
-            } else if line.contains(&b'#') {
-                size += heading(line.len());
-            }
+        let headings = content
+            .split(|byte| matches!(byte, b'\n' | b'\r'))
+            .filter(|line| line.iter().any(|byte| matches!(byte, b'#' | b'=' | b'-')))
+            .count();
+        if headings == 0 {
+            return 0;
         }
-        size
+        // No byte is in two headings. One that is not UTF-8 becomes three in
+        // the text, and no letter grows by more than half in lower case, in
+        // each of the two slugs.
+        headings * (HEADING + 2 * NUMBERED) + (3 + 3) * content.len()
     }
 
     /// The headings, in file order: the first is section 1's.
@@ -285,6 +267,8 @@ mod tests {
             ("a\n-", 1),
             ("a\nb\nc\n---  ", 1),
             ("a-\nb=\nc\n===\t", 1),
+            ("a\n=\x0b", 1),
+            ("a\n--\x0c\x0b \t", 1),
             ("a # b\n---", 1),
             ("> # a", 1),
             ("> a\n> ---", 1),
@@ -294,15 +278,18 @@ mod tests {
             ("# \u{130}\u{23a}\u{23a}\u{23a}", 1),
             ("# a\n# a\n# a\n# a", 4),
             ("a\n\n---", 0),
-            ("```\n# a\n```", 0),
         ] {
             // Each once and many times, with every line ending there is.
-            for (times, end) in [1, 300].into_iter().zip(["\n", "\r\n", "\r"].repeat(2)) {
-                let text = format!("{}\n\n", heading).repeat(times).replace('\n', end);
-                assert_eq!(most(text.as_bytes()), count * times, "{text:?}");
-                most(text.trim_end().as_bytes());
+            for end in ["\n", "\r\n", "\r"] {
+                for times in [1, 300] {
+                    let text = format!("{heading}\n\n").repeat(times).replace('\n', end);
+                    assert_eq!(most(text.as_bytes()), count * times, "{text:?}");
+                    most(text.trim_end().as_bytes());
+                }
             }
         }
+        // Not with every line ending: the parser ends a line of code at `\n` alone.
+        assert_eq!(most(b"```\n# a\n```\n"), 0);
         for long in [100, 199, 200, 201, 5_000] {
             for letter in ["a", "\u{10400}", "\u{130}", "a-"] {
                 let title = letter.repeat(long);
@@ -310,6 +297,30 @@ mod tests {
                 most(format!("{title}\n===\n{title}\n---").as_bytes());
             }
             most(&[&b"# "[..], &b"\xe9".repeat(long), b"\n"].concat());
+            // Each line end in a code span is a space in the text.
+            for end in ["\n", "\r\n", "\r"] {
+                let lines = format!("a{end}").repeat(long);
+                assert_eq!(most(format!("`{lines}`{end}=").as_bytes()), 1);
+            }
         }
+    }
+
+    /// Whatever the parser takes for a heading, a line end or a blank.
+    #[test]
+    fn no_short_document_is_larger_than_its_bytes_say() {
+        let bytes = b"#=-a >`\t\x0b\x0c\r\n";
+        let mut headings = 0;
+        let mut texts = vec![Vec::new()];
+        for _ in 0..5 {
+            let longer = |text: &Vec<u8>| bytes.map(|byte| [&text[..], &[byte]].concat());
+            texts = texts.iter().flat_map(longer).collect();
+            for text in &texts {
+                let document = Document::new(str::from_utf8(text).unwrap());
+                let (size, most) = (document.size(), Document::size_at_most(text));
+                assert!(size <= most, "{size} > {most}: {:?}", text.escape_ascii());
+                headings += document.headings().len();
+            }
+        }
+        assert!(headings > 100, "{headings}");
     }
 }

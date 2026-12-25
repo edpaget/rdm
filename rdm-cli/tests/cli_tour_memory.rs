@@ -228,9 +228,11 @@ fn a_tour_over_documents_of_headings_alone_takes_under_a_gigabyte() {
     // them so much that the machine may not have it.
     for count in [6, 40] {
         let repos = Repos::new("tour", &[("a.rs", "fn a() {}\n")]);
-        let headings = "# a\n".repeat(1024 * 1024 / 4 - 2);
+        // Of both kinds of heading. What may follow an underline is easily
+        // missed by whatever judges a document before it is parsed.
+        let headings = ["# a\n", "a\n=\x0b\n"].map(|one| one.repeat(1024 * 1024 / one.len() - 2));
         let documents = |to: &mut dyn Write, end: &str| {
-            for n in 0..count {
+            for (n, headings) in (0..count).zip(headings.iter().cycle()) {
                 file(to, &format!("docs/{n:02}.md"), &format!("{headings}{end}"));
             }
         };
