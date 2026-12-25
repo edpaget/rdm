@@ -8,7 +8,7 @@ Everything that you can. It has your files, your credentials and your environmen
 
 - **Whoever can replace the file can run code as you.** rdm remembers the path and not the content, so an update of the program needs no new trust.
 - **Under a server, "you" is the account that runs the server.** A request from anybody who may use the server can make the extension work.
-- **What it shows in a page is not checked.** Its markup and scripts are part of the page, with all that the page can do.
+- **What it shows in a page is not checked.** Its markup and scripts are part of the page, with all that the page can do. See [Markup and scripts](pages.md#markup-and-scripts).
 
 Those who call an extension are not trusted. Titles, texts and addresses can hold anything, so an extension has to check and escape what it did not write itself.
 

@@ -105,6 +105,6 @@ Its fields stay in the documents, and are neither checked nor shown. Links in th
 | Message | Cause |
 |---|---|
 | `cannot write <document>: its field <field> … is invalid …` | The value does not fit the schema, a text is no link, or the key is there twice. The error has the code `host.invalid-field` and the class `invalid-input` |
-| `refused to write <path> …` | The same, when the document was written [by its path](document-requests.md#documents) |
+| `refused to write <path> …` | The same, when the document was written [by its path](repository-requests.md#paths-of-the-plan-repo) |
 
 A field that cannot be declared makes rdm refuse the extension: see [registration](registration.md#refusals).

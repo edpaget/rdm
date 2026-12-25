@@ -86,8 +86,9 @@ mod tests {
         "tour.page",
     ];
 
-    /// The top-level verbs as `docs/extension-host.md` § "First-party
-    /// operations" lists them, as `(command, operation)`.
+    /// The top-level verbs as
+    /// `docs/specs/extensions/generated-commands.md#top-level-commands`
+    /// lists them, as `(command, operation)`.
     const DOCUMENTED_TOP_LEVEL: [(&str, &str); 15] = [
         ("list", "roadmap.overview"),
         ("next", "phase.next"),

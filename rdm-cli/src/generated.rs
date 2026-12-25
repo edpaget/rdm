@@ -38,7 +38,8 @@ use serde_json::Value;
 use crate::{Cli, OutputFormat};
 
 /// Command groups never generated, whatever the derived CLI holds: clap
-/// reserves `help`, and `docs/extension-host.md` reserves `ext` and `op`.
+/// reserves `help`, and rdm reserves `ext` and `op`. See
+/// `docs/specs/extensions/generated-commands.md#names-that-are-taken`.
 const RESERVED_GROUPS: &[&str] = &["help", "ext", "op"];
 
 /// The verb clap reserves inside every group.
@@ -4220,8 +4221,10 @@ mod tests {
     }
 
     /// The CLI's own commands, which no operation generates:
-    /// `docs/extension-host.md` § "The CLI's own commands" lists each with
-    /// why it stays.
+    /// `docs/specs/extensions/generated-commands.md#the-clis-own-commands`
+    /// lists them. Each runs before an extension host exists or outside
+    /// one, but for `op`, which is the entry point to the operations
+    /// themselves.
     #[cfg(all(feature = "git", feature = "server"))]
     #[test]
     fn the_cli_s_own_commands_are_exactly_the_documented_list() {

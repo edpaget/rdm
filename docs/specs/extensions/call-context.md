@@ -48,7 +48,7 @@ $ rdm op call acme.words --context acme.depth=2 --input '{"project": "demo", "ta
 
 ## Entries of a page
 
-The server sets these for a `GET` route that answers in HTML. A page can so say what waits for a commit, although an extension cannot call `repo.status`.
+The server sets these for a `GET` [route](routes.md) that answers in HTML. A page can so say what waits for a commit, although an extension cannot call `repo.status`.
 
 | Key | Value |
 |---|---|

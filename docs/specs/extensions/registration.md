@@ -46,7 +46,7 @@ A subscription can name a kind of any registered extension. Not requiring that e
 | `its <event> subscription names kind <kind>, which this rdm does not register …` | |
 | `operation <operation> has an invalid schema …` | It uses something outside of [the subset](schemas.md) |
 | `its <route> answers a path that …` | On the server: the address belongs to the server or to another extension |
-| `its manifest is invalid …` | A name is malformed, an operation, event or field is there twice, a [hint](command-hints.md#refusals) names no property, or a route, a file or a slot cannot be as declared |
+| `its manifest is invalid …` | A name is malformed, an operation, event or field is there twice, a [hint](command-hints.md#refusals) names no property, or a [route, a file](routes.md#refusals) or a slot cannot be as declared |
 | `it failed to describe itself …` | The program is not there, did not start, ended, took more than [ten seconds](deadlines.md#the-limits), or answered with something that is no manifest |
 
 What the user sees of it depends on the command:

@@ -1,6 +1,7 @@
 //! The executable extension protocol: newline-delimited JSON-RPC 2.0 over
 //! a child process's stdin and stdout, carrying the same API as the
-//! built-in transport. `docs/extension-protocol.md` is its contract.
+//! built-in transport. The form of a message is in
+//! `docs/specs/extensions/protocol.md#lines`, which links each message.
 //!
 //! This module is I/O-free: the messages ([`Message`], [`RpcError`]),
 //! their one-line encoding ([`encode_line`], [`decode_line`]), the method

@@ -44,6 +44,13 @@ To write one, start with the [example](#the-example-extension) below, and read [
 | [Required extensions](required-extensions.md) | Plan repos that rely on one, and which commands ask extensions at all |
 | [Shared processes](shared-processes.md) | One program for many requests of a server |
 
+## Web
+
+| Page | Covers |
+|---|---|
+| [Routes](routes.md) | Answering HTTP requests, and sending files |
+| [Pages](pages.md) | Pages of an extension, and places on the pages of rdm that it fills |
+
 ## The example extension
 
 The examples of these pages run in the plan repo and with the extension `acme` that this script makes. Each page starts from a fresh copy.

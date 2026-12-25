@@ -95,7 +95,7 @@ $ rdm acme close fix-login --format json
 
 - **The caller at the top gets all warnings,** also those of operations that were called on the way. An extension that calls an operation is not told of its warnings.
 - **The warnings of an operation that fails are dropped,** even when its caller goes on.
-- **While an [event](events.md) is handled or a part of a page is filled,** warnings are dropped too.
+- **While an [event](events.md) is handled or a [part of a page](pages.md) is filled,** warnings are dropped too.
 
 ## `rdm op`
 

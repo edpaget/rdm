@@ -85,7 +85,7 @@ An answer has `uncommitted`: whether the document is now different from what is 
 
 ## Fragments of a page
 
-`host/fragments` is for an extension that shows a page with slots that others fill. It takes `query`:
+`host/fragments` is for an extension that shows a page with [slots](pages.md#slots) that others fill. It takes `query`:
 
 | In `query` | Value |
 |---|---|

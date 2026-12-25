@@ -5,7 +5,7 @@ These are the five requests that rdm sends to an extension. A program has to ans
 | Method | When | It may ask rdm |
 |---|---|---|
 | `initialize` | Once, when the program has started | No |
-| `op/call` | To run an operation, also one behind a route or a slot | Yes |
+| `op/call` | To run an operation, also one behind a [route](routes.md) or a [slot](pages.md#slots) | Yes |
 | `event` | To check or report a change that it [subscribes](events.md) to | Yes, but not write |
 | `op/render` | To print an output, if the operation declares `renders` | No |
 | `op/view` | To describe an output, if the operation declares `view` | No |

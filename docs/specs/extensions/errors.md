@@ -63,7 +63,7 @@ A request that is malformed has no `data`: the number is `-32601` for a method t
 |---|---|---|
 | `host.unknown-operation` | `not-found` | [No extension offers the operation](operations.md#refusals) |
 | `host.invalid-input` | `invalid-input` | The input does not fit the [schema](schemas.md) of the operation |
-| `host.invalid-output` | `internal` | The output does not fit it, or is no answer of a route |
+| `host.invalid-output` | `internal` | The output does not fit it, or is no [answer of a route](routes.md#the-response) |
 | `host.extension` | That of the error inside | An operation that was called failed |
 | `host.reentrant` | `refused` | An operation was called whose extension [waits for an answer](document-requests.md#calling-an-operation) |
 | `host.top-level-only` | `refused` | A [host operation](host-operations.md#only-at-top-level) was called from an extension |
@@ -84,7 +84,7 @@ These come from a write:
 | `host.write-refused` | `refused` | An extension refused the document at `pre-write` |
 | `host.refused` | `refused` | An extension [refused the change](events.md#the-answer) |
 | `host.write-in-event` | `refused` | A write while an [event](events.md) is handled |
-| `host.write-in-fragment` | `refused` | A write while a part of a page is made |
+| `host.write-in-fragment` | `refused` | A write while a [part of a page](pages.md) is made |
 | `host.read-only-operation-wrote` | `internal` | The operation does not declare `mutates` |
 | `host.nested-call-failed` | That of the nested error | [A nested call failed after it had written](changesets.md#nested-calls) |
 

@@ -13,9 +13,9 @@ The manifest is what an extension says of itself: its name, its versions, and wh
 | `operations` | No | A list of [operations](#an-operation) |
 | `subscriptions` | No | A list of [subscriptions](#a-subscription) to events |
 | `fields` | No | Fields that it adds to documents. See [contributed fields](contributed-fields.md#declaring-a-field) |
-| `routes` | No | Addresses that it answers on the server. |
-| `assets` | No | Files that the server sends. |
-| `slots` | No | Parts of pages that it fills. |
+| `routes` | No | Addresses that it answers on the server. See [routes](routes.md#declaring-a-route) |
+| `assets` | No | Files that the server sends. See [files](routes.md#files) |
+| `slots` | No | Parts of pages that it fills. See [slots](pages.md#slots) |
 
 A field with another name is ignored, so a misspelled one has no effect and gives no message. The same holds inside the parts.
 

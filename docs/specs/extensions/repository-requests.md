@@ -31,7 +31,7 @@ Reading at a revision, which can be anything that git understands:
 | `host/repo-diff` | `base`, `head`, `path` | The diff of one file without context lines, or `null` if there is none |
 | `host/repo-merge-base` | `a`, `b` | The common ancestor, or `null` |
 | `host/repo-current-branch` | | The branch, or `null` |
-| `host/repo-reachable` | `commit`: a full id | Whether a branch, a tag or `HEAD` contains it |
+| `host/repo-reachable` | `commit`: a full id | Whether a branch, one of a remote too, a tag or `HEAD` contains it |
 
 A revision that does not exist is no error: the result is `null`, or says so.
 

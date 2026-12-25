@@ -74,7 +74,7 @@ The files below a directory:
 | `files` | `files` has a list of `path`, `kind` and `id` |
 | `not-a-directory`, `path-missing`, `rev-missing` | Why there is none |
 
-`path` begins at the root of the repository, also when a directory was asked for. `kind` is `file`, `symlink` or `gitlink`. Two files with the same `id` have the same content.
+`path` begins at the root of the repository, also when a directory was asked for. `kind` is `file`, `symlink` or `gitlink`. Two files with the same `id` have the same content. The `id` can be missing.
 
 A commit has `sha`, `committed_at`, a date with a time, and `summary`, the first line of its message.
 
