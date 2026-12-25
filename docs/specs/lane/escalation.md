@@ -71,7 +71,7 @@ rdm takes any text, and a `blocked` without a reason too. The tags are an agreem
 
 ## Resuming
 
-A person decides, and writes the answer where the next run finds it: in the item, in the plan, or as a reply to the comment that asks. Then the dispatch is started again, or autopilot. That passes over a `blocked` phase, and on pi [stops at it](autopilot.md#on-pi), so the phase is set to `in-progress` first:
+A person decides, and writes the answer where the next run finds it: in the item, in the plan, or as a reply to the comment that asks. Then the dispatch is started again, or autopilot. Autopilot [stops at a `blocked` phase](autopilot.md#the-next-phase), so the phase is set to `in-progress` first, or to `wont-fix` if it is not to be done:
 
 ```console
 $ rdm phase update design --roadmap auth --status in-progress --no-edit

@@ -1,0 +1,12 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm next --roadmap delta --format human --project test
+status: 0
+--- stdout
+Stopped at a parked phase.
+
+Parked: 1 one
+Blocked reason: [code] two tests fail
+--- stderr
+--- end

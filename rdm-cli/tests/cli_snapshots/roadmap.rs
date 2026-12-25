@@ -552,6 +552,41 @@ One phase in each status.
     ),
 ];
 
+/// The roadmap `delta`, whose first phase is parked.
+const PARKED: &[(&str, &str)] = &[
+    (
+        "test/roadmaps/delta/roadmap.md",
+        "---
+project: test
+roadmap: delta
+title: Delta
+phases:
+- rdm:phase/delta/one
+- rdm:phase/delta/two
+---
+",
+    ),
+    (
+        "test/roadmaps/delta/one.md",
+        "---
+phase: 1
+title: One
+status: blocked
+blocked_reason: '[code] two tests fail'
+---
+",
+    ),
+    (
+        "test/roadmaps/delta/two.md",
+        "---
+phase: 2
+title: Two
+status: not-started
+---
+",
+    ),
+];
+
 /// A critical roadmap last by slug, with tags `core` and `cleanup`, and an
 /// archived one tagged `core`, relative to `projects/`; only the cases that
 /// sort or filter by them write them.
@@ -2591,6 +2626,17 @@ fn next() {
             &["human", "json", "markdown"],
         ));
     }
+    SUITE.check(&cases);
+}
+
+#[test]
+fn next_parked() {
+    let cases = formats(
+        "next-parked",
+        &["next", "--roadmap", "delta"],
+        &["human", "json", "markdown"],
+    );
+    let cases: Vec<Case> = cases.into_iter().map(|case| case.files(PARKED)).collect();
     SUITE.check(&cases);
 }
 

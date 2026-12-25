@@ -105,6 +105,11 @@
          ("blocked"
           (list :result "blocked-on-dependencies" :roadmap "blocked"
                 :unmet (vector "r0" (list :roadmap "r9"))))
+         ("parked"
+          (list :result "stopped-at-parked-phase"
+                :parked (vector (list :number 1 :stem "one"
+                                      :blocked_reason "[code] two tests fail")
+                                (list :number 3 :stem "three"))))
          ("empty" (list :result "nothing" :roadmap "empty"))
          (_ (list :result "phase" :roadmap "r1" :number 2 :stem "phase-2-two"
                   :status "in-progress"))))
@@ -306,6 +311,15 @@ dependency, non-string entries included."
       (should (equal (cadr err)
                      "rdm: blocked is blocked on r0, (:roadmap \"r9\")")))
     (should (equal calls (list (rdm-ui-test--show "next" "--roadmap=blocked"))))))
+
+(ert-deftest rdm-pick/next-parked ()
+  "A roadmap stopped at parked phases is a `user-error' naming each of
+them, with its reason if it has one, and opens nothing."
+  (rdm-ui-test--mocked
+    (let ((err (should-error (rdm-next "parked") :type 'user-error)))
+      (should (equal (cadr err)
+                     "rdm: parked is stopped at one ([code] two tests fail), three")))
+    (should (equal calls (list (rdm-ui-test--show "next" "--roadmap=parked"))))))
 
 (ert-deftest rdm-pick/next-nothing ()
   "A roadmap with nothing actionable returns nil and opens nothing."

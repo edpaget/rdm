@@ -11,7 +11,7 @@ flowchart TD
   d -->|"on pi, the tools failed"| s
   d -->|"anything else"| p["Park the phase as blocked"]
   p --> s["Close the run and print the summary"]
-  n -->|"no phase, the limit is reached, or on pi a parked phase"| s
+  n -->|"no phase, the limit is reached, or a parked phase"| s
 ```
 
 ## The loop
@@ -28,18 +28,18 @@ The work stays on the branch of the roadmap. Autopilot does not touch the defaul
 
 ## The next phase
 
-`rdm next --roadmap <roadmap>` gives the first phase, by number, that is `not-started` or `in-progress`. It passes over the others, and names those that are parked, which are the ones with the status `blocked`:
+`rdm next --roadmap <roadmap>` gives the first phase, by number, that is `not-started` or `in-progress`. A parked phase before it, which is one with the status `blocked`, stops the roadmap: `rdm next` then names it and gives no phase, [so that nothing is built on it](../../decisions/a-parked-phase-stops-every-run.md). Phases with another status are passed over.
 
 ```console
 $ rdm phase update design --roadmap auth --status blocked --reason "[plan] Which crate owns the parser?" --no-edit
 Updated 'design' → blocked
 $ rdm next --roadmap auth
-Phase: 2 build
-Status: not-started
-Parked before it: 1 design
+Stopped at a parked phase.
+
+Parked: 1 design
+Blocked reason: [plan] Which crate owns the parser?
 $ rdm next --roadmap auth --format json
 {
-  "number": 2,
   "parked": [
     {
       "blocked_reason": "[plan] Which crate owns the parser?",
@@ -47,22 +47,25 @@ $ rdm next --roadmap auth --format json
       "stem": "design"
     }
   ],
-  "result": "phase",
-  "roadmap": "auth",
-  "status": "not-started",
-  "stem": "build"
+  "result": "stopped-at-parked-phase"
 }
 ```
 
 | `result` | Meaning | Other keys |
 |---|---|---|
-| `phase` | This phase is next | `roadmap`, `number`, `stem` and `status`. `difficulty` and `model`, its tier, if the phase has them. `parked`, with the parked phases that stand before it |
-| `nothing` | No phase is `not-started` or `in-progress` | `parked`, with every parked phase of the roadmap |
+| `phase` | This phase is next | `roadmap`, `number`, `stem` and `status`. `difficulty` and `model`, its tier, if the phase has them |
+| `stopped-at-parked-phase` | A parked phase stands before the next one, or is all that is left | `parked`, with the parked phases before the next one, or with all of them if there is no next one |
+| `nothing` | No phase is `not-started`, `in-progress` or parked | |
 | `blocked-on-dependencies` | A roadmap that this one depends on is not finished | `unmet`, with the slugs of those roadmaps |
 
-Each is an answer, with exit status 0. `parked` is there only if it has an entry, and an entry has `blocked_reason` only if a reason was recorded. A phase that was set back to `in-progress` keeps its reason and is not parked.
+Each is an answer, with exit status 0. An entry of `parked` has `number` and `stem`, and `blocked_reason` only if a reason was recorded. When a phase is parked and a dependency is not finished either, the parked phase is the answer.
 
-In Claude Code autopilot does nothing about `parked`. The next run goes on behind a phase that an earlier one parked, and its summary does not say so.
+The roadmap goes on when each phase in `parked` is set to one of these:
+
+- `in-progress`: the phase itself is next. It keeps its reason and is not parked.
+- `wont-fix`: the phase is closed, and the one behind it is next.
+
+A phase can still be [dispatched](dispatch.md) by its name, because then a person chose it.
 
 ## Flags
 
@@ -104,7 +107,6 @@ On pi a script that ended early starts anew.
 
 ## On pi
 
-- **A phase that an earlier run parked stops this one too,** [so that nothing is built on it](../../decisions/pi-stops-at-a-parked-phase.md). When `rdm next` names a parked phase, nothing is dispatched, also with `--plan-only`. The summary lists each one that it names, with its reason. Someone has to finish the phase with `rdm-do`, or [set it to `in-progress`](escalation.md#resuming) and start autopilot again.
 - **When the tools fail, no phase is parked.** The dispatch ends as [`stopped`](dispatch.md#when-the-tools-fail), and the run stops with `tool-failure`. The phase keeps its status, and the same command goes on later.
 - **pi summarizes a long session,** and the text of the skill is lost from it then. The skill has the driver load it again and read from [the record of the run](../plan-data/run-file.md) with which arguments it was started, how many phases were dispatched and how each ended. So `--max-phases` still holds, and no second run is opened.
 
@@ -128,11 +130,11 @@ The plan and the reviews of each phase are named when it is done, and not in the
 
 | Stop reason | Cause |
 |---|---|
-| `nothing` | `rdm next` has no phase left |
+| `nothing` | `rdm next` has no phase left, and none is parked |
 | `blocked-on-dependencies` | A roadmap that this one depends on is not finished. For that, each of its phases has to be `done` or `wont-fix`: `reviewed` is not enough, since that work has not landed |
 | `budget` | 50 phases were dispatched, or as many as `--max-phases` says |
 | `plan-only-exhausted` | With `--plan-only`, `rdm next` gave the same phase again |
-| `escalated (<phase>)` | A phase was parked, on pi also by an earlier run |
+| `escalated (<phase>)` | A phase was parked, by this run or an earlier one. For an earlier one nothing is dispatched, also with `--plan-only`, and the summary lists each phase in `parked` with its reason |
 | `tool-failure (<phase>)` | On pi alone: the tools failed, and not the work |
 
 With `tool-failure`, and with any other reason, such as `unparseable` for an answer of `rdm next` that makes no sense, the line reads `*** ABNORMAL TERMINATION (stop reason: <reason>)`. The roadmap was not worked through then. After `tool-failure` another line says what failed. An answer that makes no sense is listed as an escalation of the stage `fetch`. It belongs to no phase, so `rdm review blocked` does not have it.

@@ -618,21 +618,13 @@ pub mod view {
         Ok(phase_hint(view, &phase))
     }
 
-    /// A parked phase that `phase.next` passed over, as far as its view reads
-    /// it: a reason can have many lines, so it is left to `review blocked`.
+    /// A parked phase that `phase.next` stopped at.
     #[derive(Deserialize)]
     struct Parked {
         number: u32,
         stem: String,
-    }
-
-    /// The parked phases as one line, `1 one, 3 three`.
-    fn parked_line(parked: &[Parked]) -> String {
-        let named: Vec<String> = parked
-            .iter()
-            .map(|phase| format!("{} {}", phase.number, phase.stem))
-            .collect();
-        named.join(", ")
+        #[serde(default)]
+        blocked_reason: Option<String>,
     }
 
     /// What `phase.next` returns, by its `result`.
@@ -647,21 +639,19 @@ pub mod view {
             difficulty: Option<String>,
             #[serde(default)]
             model: Option<String>,
-            #[serde(default)]
+        },
+        StoppedAtParkedPhase {
             parked: Vec<Parked>,
         },
         BlockedOnDependencies {
             unmet: Vec<String>,
         },
-        Nothing {
-            #[serde(default)]
-            parked: Vec<Parked>,
-        },
+        Nothing,
     }
 
     /// `phase.next`: the phase to work on next, with its estimate when it
-    /// has one; else what blocks the roadmap, or that nothing is left. The
-    /// parked phases it passed over are named after either.
+    /// has one; else the parked phases that stop the roadmap, with their
+    /// reasons, what it is blocked on, or that nothing is left.
     ///
     /// # Errors
     ///
@@ -674,7 +664,6 @@ pub mod view {
                 status,
                 difficulty,
                 model,
-                parked,
             } => {
                 let mut fields = vec![("Phase", format!("{number} {stem}")), ("Status", status)];
                 if let Some(difficulty) = difficulty {
@@ -683,22 +672,22 @@ pub mod view {
                 if let Some(model) = model {
                     fields.push(("Model", model));
                 }
-                if !parked.is_empty() {
-                    fields.push(("Parked before it", parked_line(&parked)));
-                }
                 View::new().fields(fields)
             }
+            Next::StoppedAtParkedPhase { parked } => parked.into_iter().fold(
+                View::new().paragraph("Stopped at a parked phase."),
+                |view, phase| {
+                    let mut fields = vec![("Parked", format!("{} {}", phase.number, phase.stem))];
+                    if let Some(reason) = phase.blocked_reason {
+                        fields.push(("Blocked reason", reason));
+                    }
+                    view.fields(fields)
+                },
+            ),
             Next::BlockedOnDependencies { unmet } => {
                 View::new().paragraph(format!("Blocked on dependencies: {}", unmet.join(", ")))
             }
-            Next::Nothing { parked } => {
-                let view = View::new().paragraph("Nothing actionable.");
-                if parked.is_empty() {
-                    view
-                } else {
-                    view.fields([("Parked", parked_line(&parked))])
-                }
-            }
+            Next::Nothing => View::new().paragraph("Nothing actionable."),
         })
     }
 
@@ -1243,25 +1232,19 @@ pub mod view {
                     .text(&NoSpell),
                 "Nothing actionable.\n"
             );
-            let parked = json!([
-                { "number": 1, "stem": "one", "blocked_reason": "[code] two\nlines" },
-                { "number": 3, "stem": "three" }
-            ]);
-            let after_parked = next(&json!({
-                "result": "phase", "roadmap": "r", "number": 4, "stem": "four",
-                "status": "not-started", "model": "large", "parked": parked
+            let stopped = next(&json!({
+                "result": "stopped-at-parked-phase",
+                "parked": [
+                    { "number": 1, "stem": "one", "blocked_reason": "[code] two\nlines" },
+                    { "number": 3, "stem": "three" }
+                ]
             }))
             .unwrap();
             assert_eq!(
-                after_parked.text(&NoSpell),
-                "Phase: 4 four\nStatus: not-started\nModel: large\n\
-                 Parked before it: 1 one, 3 three\n"
-            );
-            assert_eq!(
-                next(&json!({ "result": "nothing", "parked": parked }))
-                    .unwrap()
-                    .text(&NoSpell),
-                "Nothing actionable.\n\nParked: 1 one, 3 three\n"
+                stopped.text(&NoSpell),
+                "Stopped at a parked phase.\n\n\
+                 Parked: 1 one\nBlocked reason: [code] two\nlines\n\n\
+                 Parked: 3 three\n"
             );
             assert!(next(&json!({ "result": "bogus" })).is_err());
         }

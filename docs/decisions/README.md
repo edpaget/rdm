@@ -87,7 +87,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [The driver runs in the main session](the-driver-runs-in-the-main-session.md) | The driver of an item is started with `Skill`. An agent could not start the reviews |
 | [A run drives one roadmap](a-run-drives-one-roadmap.md) | An unattended run works on the roadmap it was given and on no other |
 | [A parked phase ends the run](a-parked-phase-ends-the-run.md) | A run stops at the first phase that needs a person |
-| [pi stops at a parked phase](pi-stops-at-a-parked-phase.md) | In pi, a phase that an earlier run parked stops the next run too |
+| [A parked phase stops every run](a-parked-phase-stops-every-run.md) | rdm offers no phase behind a parked one, so the next run stops there too, on every host |
 | [Park instead of asking](park-instead-of-asking.md) | An unattended run records what it cannot decide and stops. It does not wait for an answer |
 | [Rework is bounded by progress](rework-is-bounded-by-progress.md) | Fixing goes on while each round brings something new, and not for a set number of rounds |
 | [Late rounds hold back less](late-rounds-hold-back-less.md) | After two rounds of fixes only serious findings hold the work back |

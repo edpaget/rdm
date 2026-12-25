@@ -234,6 +234,13 @@ a prefix argument always picks."
       ("phase"
        (rdm-open-item (list :kind 'phase :roadmap (plist-get next :roadmap)
                             :stem (plist-get next :stem))))
+      ("stopped-at-parked-phase"
+       (user-error "rdm: %s is stopped at %s" roadmap
+                   (mapconcat (lambda (phase)
+                                (let ((stem (plist-get phase :stem))
+                                      (reason (plist-get phase :blocked_reason)))
+                                  (if reason (format "%s (%s)" stem reason) stem)))
+                              (plist-get next :parked) ", ")))
       ("blocked-on-dependencies"
        (user-error "rdm: %s is blocked on %s" roadmap
                    (mapconcat (lambda (u) (if (stringp u) u (format "%S" u)))
