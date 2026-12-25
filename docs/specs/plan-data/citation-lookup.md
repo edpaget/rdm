@@ -42,36 +42,38 @@ All three also list the files that [could not be searched](citations.md#which-fi
 
 ## JSON
 
-`rdm citation to docs/login.md#refuse-a-locked-account --format json` prints:
-
-```json
+```console
+$ rdm citation to docs/login.md#refuse-a-locked-account --format json
 {
-  "revision": "0123456789abcdef0123456789abcdef01234567",
-  "documents": "docs/**/*.md",
-  "target": {
-    "document": "docs/login.md",
-    "heading": "refuse-a-locked-account",
-    "title": "Refuse a locked account",
-    "broken": null
-  },
   "citations": [
     {
-      "path": "src/login.rs",
-      "line": 4,
-      "document": "docs/login.md",
-      "heading": "refuse-a-locked-account",
-      "title": "Refuse a locked account",
-      "text": "Checked before the password, so the answer does not depend on it.",
+      "broken": null,
       "covers": {
         "kind": "function",
-        "name": "Login::refuse",
-        "lines": { "start": 4, "end": 8 }
+        "lines": {
+          "end": 8,
+          "start": 4
+        },
+        "name": "Login::refuse"
       },
-      "broken": null
+      "document": "docs/login.md",
+      "heading": "refuse-a-locked-account",
+      "line": 4,
+      "path": "src/login.rs",
+      "text": "Checked before the password, so the answer does not depend on it.",
+      "title": "Refuse a locked account"
     }
   ],
-  "not_analysed": [{ "reason": "no-language", "extension": "py", "count": 12 }],
-  "partly_parsed": [{ "path": "src/part.rs", "line": 40 }]
+  "documents": "docs/**/*.md",
+  "not_analysed": [],
+  "partly_parsed": [],
+  "revision": "<sha>",
+  "target": {
+    "broken": null,
+    "document": "docs/login.md",
+    "heading": "refuse-a-locked-account",
+    "title": "Refuse a locked account"
+  }
 }
 ```
 
@@ -87,8 +89,8 @@ Every key is always there.
 | `title` | The heading as it is read, or `null` when `broken` is not. After 200 characters it is cut and ends with `…` |
 | `covers` | The code. Its `kind` is that of the item, or `file` for a whole file, whose `name` is its path. The last line, `end`, belongs to it |
 | `broken` | `null`, `document-missing` or `heading-missing` |
-| `not_analysed` | How many files were not searched, by reason and extension. The extension is in lower case, or `null` when there is none |
-| `partly_parsed` | The files with a syntax error, and the first line that was not understood |
+| `not_analysed` | How many files were not searched, by reason and extension. An entry is `{ "reason": "no-language", "extension": "py", "count": 12 }`. The extension is in lower case, or `null` when there is none |
+| `partly_parsed` | The files with a syntax error, and the first line that was not understood. An entry is `{ "path": "src/part.rs", "line": 40 }` |
 
 The other two commands differ in this:
 
