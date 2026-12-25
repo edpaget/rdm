@@ -7,7 +7,7 @@
 
 ## Decision
 
-The refuter, the agent that checks what reviewers found, gets at least the tier at which the item was implemented. The option can raise its tier and never lower it. [The refuter's floor](../specs/lane/model-profiles.md#the-refuters-floor) describes it.
+The refuter, the agent that checks what reviewers found, gets at least the tier at which the item was implemented. The option for this, `--item-tier`, can raise its tier and never lower it. [The refuter's floor](../specs/lane/model-profiles.md#the-refuters-floor) describes it.
 
 ## Why
 
@@ -19,7 +19,7 @@ By default the refuter is already strong enough for most items. The rule matters
 
 ## Rejected
 
-**Using the option for the tier of a step.** That sets a tier and could also lower it, against the settings.
+**Using `--tier`, the option for the tier of a step.** That sets a tier and could also lower it, against the settings.
 
 ## What would reopen this
 
