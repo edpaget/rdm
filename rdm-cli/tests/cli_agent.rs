@@ -281,9 +281,9 @@ exec /bin/sleep 1000
 "#;
 
 /// The arguments rdm is to start `agent` with in a window, as
-/// `docs/agent-sessions.md` has it: what each agent can be told of its
-/// session's id and name, and the prompt after `--`. Codex can be told
-/// neither, and is kept in the window's own process.
+/// `docs/specs/agents/places.md#what-each-agent-takes` has it: what each agent
+/// can be told of its session's id and name, and the prompt after `--`. Codex
+/// can be told neither, and is kept in the window's own process.
 fn arguments_of(
     agent: &str,
     id: &str,

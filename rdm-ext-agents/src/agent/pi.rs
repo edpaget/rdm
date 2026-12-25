@@ -27,9 +27,10 @@ impl Agent for Pi {
         "pi"
     }
 
-    /// `docs/agent-sessions.md#agents` refuses `--permission-mode` for Pi, and
-    /// leaving it out here does that: Pi never asks before it uses a tool, so
-    /// it has no modes. Its `--approve` is about trust in a project's files.
+    /// `docs/specs/agents/places.md#what-each-agent-takes` refuses
+    /// `--permission-mode` for Pi, and leaving it out here does that: Pi never
+    /// asks before it uses a tool, so it has no modes. Its `--approve` is about
+    /// trust in a project's files.
     fn options(&self) -> &[LaunchOption] {
         &[LaunchOption::Model]
     }
@@ -40,7 +41,7 @@ impl Agent for Pi {
 
     /// The `--` before the prompt does not keep Pi from reading one that
     /// begins with `@` as the name of a file, and it ends if there is none.
-    /// That is the limit `docs/agent-sessions.md#limits` names.
+    /// That is the refusal `docs/specs/agents/prompts.md#refusals` names.
     fn misreads(&self, prompt: &str) -> Option<Misreading> {
         prompt.starts_with('@').then_some(Misreading {
             form: "begins with `@`",

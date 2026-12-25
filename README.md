@@ -283,7 +283,7 @@ rdm agent focus task/fix-parser
 rdm agent stop task/fix-parser
 ```
 
-See [Agent sessions](docs/agent-sessions.md) for the options each agent takes, the states, where rdm keeps them, and what an editor has to do.
+See [Agent sessions](docs/specs/agents/README.md) for the options each agent takes, the states, where rdm keeps them, and what an editor has to do. [Starting agents](docs/guides/agent-sessions.md) shows how to set it up, with an example for Emacs.
 
 ## REST API
 
@@ -303,7 +303,7 @@ rdm serve --port 8400
 - [Running the server](docs/guides/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/specs/plan-data/citations.md) — how a code comment names the document section it implements, and how to look the citations up
 - [Tours of a change](docs/specs/plan-data/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
-- [Agent sessions](docs/agent-sessions.md) — starting an interactive coding agent in tmux or in the background, and finding it again
+- [Agent sessions](docs/specs/agents/README.md) — starting an interactive coding agent in tmux or in the background, and finding it again
 - [Extensions](docs/specs/extensions/README.md) — how a program of your own adds operations, commands, checks, fields and pages
 - [The server](docs/specs/server/README.md) — the REST API and web pages of `rdm serve`: routes, content negotiation, errors and access
 - [Bootstrap & Init](docs/guides/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo

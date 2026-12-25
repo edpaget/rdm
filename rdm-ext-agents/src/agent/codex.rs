@@ -14,7 +14,8 @@ use crate::place::{editor::Editor, tmux::Tmux};
 /// hands to the window. Codex does not attach when any setting is overridden
 /// on its command line, and this one changes none: `desktop` is a table that
 /// Codex itself does not interpret, and an empty one is merged into the user's.
-/// Codex does not document this; `docs/agent-sessions.md#limits` names the
+/// Codex does not document this;
+/// `docs/decisions/codex-sessions-stay-in-their-window.md#why` names the
 /// versions whose source was read.
 ///
 /// The option that says so, `--no-daemon`, exists from 0.156.0 on. An older
@@ -26,9 +27,9 @@ const OWN_PROCESS: [&str; 2] = ["-c", "desktop={}"];
 /// It runs in a window only, tmux's or an editor's. Nothing it has starts an interactive session
 /// without a terminal and finds and ends it again, so there is no
 /// [`BackgroundMode`](super::BackgroundMode) here, as
-/// `docs/agent-sessions.md#why-codex-has-no-background-place` explains. What
-/// a session is doing can be asked only over an experimental protocol, so
-/// there are no [`Reports`](super::Reports) either.
+/// `docs/decisions/codex-has-no-background-place.md#why` explains. What a
+/// session is doing can be asked only over an experimental protocol, so there
+/// are no [`Reports`](super::Reports) either.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Codex;
 
@@ -46,9 +47,10 @@ impl Agent for Codex {
         "codex"
     }
 
-    /// `docs/agent-sessions.md#agents` refuses `--permission-mode` for Codex,
-    /// and leaving it out here does that: Codex has a sandbox and an approval
-    /// policy, two settings of which no pair is known to equal a mode.
+    /// `docs/specs/agents/places.md#what-each-agent-takes` refuses
+    /// `--permission-mode` for Codex, and leaving it out here does that: Codex
+    /// has a sandbox and an approval policy, two settings of which no pair is
+    /// known to equal a mode.
     fn options(&self) -> &[LaunchOption] {
         &[LaunchOption::Model]
     }
@@ -59,10 +61,10 @@ impl Agent for Codex {
 
     /// The `--` before the prompt only ends Codex's options. Codex submits the
     /// prompt by the same function as typed text, which runs one that begins
-    /// with `!` in the user's shell. That is the limit
-    /// `docs/agent-sessions.md#limits` names. Only the first character counts,
-    /// so the prompt is not trimmed here: after a blank, `!` is text for the
-    /// model.
+    /// with `!` in the user's shell. That is the refusal
+    /// `docs/specs/agents/prompts.md#refusals` names. Only the first character
+    /// counts, so the prompt is not trimmed here: after a blank, `!` is text
+    /// for the model.
     fn misreads(&self, prompt: &str) -> Option<Misreading> {
         prompt.starts_with('!').then_some(Misreading {
             form: "begins with `!`",

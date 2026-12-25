@@ -168,11 +168,11 @@ impl EditorSettings {
     ///   whatever the user's file holds;
     /// - those of [`EditorCommands::read`].
     pub fn commands(&self) -> Result<EditorCommands> {
-        // docs/agent-sessions.md#your-defaults: a plan repo is shared, and
-        // these keys name programs that rdm runs. A plan repo's is therefore
-        // refused before the user's commands are looked at, so the outcome
-        // does not depend on them. (The same file may have been read before
-        // this for `default_place`.)
+        // docs/specs/agents/editors.md#the-commands: a plan repo is shared,
+        // and these keys name programs that rdm runs. A plan repo's is
+        // therefore refused before the user's commands are looked at, so the
+        // outcome does not depend on them. (The same file may have been read
+        // before this for `default_place`.)
         let keys = self
             .plan_repo
             .as_deref()

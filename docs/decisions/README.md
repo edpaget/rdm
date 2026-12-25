@@ -116,6 +116,16 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Runs join spend by time](runs-join-spend-by-time.md) | Spend is joined to a phase by when it was worked on |
 | [Unplaced spend is shown](unplaced-spend-is-shown.md) | Spend that belongs nowhere is listed. It is not spread, and not left out |
 
+## Agent sessions
+
+| Record | Decision |
+|---|---|
+| [Codex has no background place](codex-has-no-background-place.md) | rdm starts Codex in tmux or in an editor, and not in the background |
+| [An option without an equivalent is refused](an-option-without-an-equivalent-is-refused.md) | rdm refuses what an agent has nothing for, and never picks another place |
+| [Codex sessions stay in their window](codex-sessions-stay-in-their-window.md) | rdm keeps a Codex session off Codex's shared server, so that `stop` ends it |
+| [Editor commands belong to the user](editor-commands-belong-to-the-user.md) | A plan repo cannot set the commands that open and show a session in an editor |
+| [Agent sessions are not plan data](agent-sessions-are-not-plan-data.md) | Sessions are recorded in the user's state directory, and are no kind of document |
+
 ## Hosts and installing
 
 | Record | Decision |

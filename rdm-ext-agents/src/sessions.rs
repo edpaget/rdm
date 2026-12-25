@@ -256,8 +256,8 @@ impl<'a> Sessions<'a> {
             model: launch.model.as_deref(),
             permission_mode: launch.permission_mode.as_deref(),
         };
-        // docs/agent-sessions.md#when-nothing-is-started: a prompt or a mode
-        // the agent cannot take is refused here, for every place, before the
+        // docs/specs/agents/launching.md#refusals: a prompt or a mode the
+        // agent cannot take is refused here, for every place, before the
         // arguments are written and anything is recorded or opened. That holds
         // in an editor too: rdm cannot know that the editor does not pass the
         // prompt on the agent's command line.
@@ -561,9 +561,9 @@ impl<'a> Sessions<'a> {
         let _lock = self.state.lock(self.lock_wait)?;
         let ended = match &register.label {
             Some(label) => match self.holders(label, &listings)? {
-                // docs/agent-sessions.md#labels: a launch is answered with
-                // this one, but the editor's session exists beside it, and
-                // the label can mean only one of them.
+                // docs/specs/agents/labels.md#when-a-label-is-free: a launch
+                // is answered with this one, but the editor's session exists
+                // beside it, and the label can mean only one of them.
                 Holders::Running(session) => {
                     return Err(Error::LabelTaken {
                         label: label.clone(),
@@ -650,8 +650,9 @@ impl<'a> Sessions<'a> {
                 State::Unknown(reason) | State::Unconfirmed(reason) => {
                     return Err(Error::LabelUndecided { label, id, reason });
                 }
-                // docs/agent-sessions.md#labels: such a session may run or
-                // not, so it is neither the answer nor replaced.
+                // docs/specs/agents/labels.md#when-a-label-is-free: such a
+                // session may run or not, so it is neither the answer nor
+                // replaced.
                 State::Hosted => return Err(Error::LabelHeldInEditor { label, id }),
             }
         }

@@ -30,7 +30,7 @@ An operation that is declared to change something needs the level `write`, and a
 These act on the machine itself, and are refused to everybody:
 
 - `agent-config.emit`, `config.set` and `verify.run`;
-- `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`, `agent.register` and `agent.unregister`;
+- `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`, `agent.register` and `agent.unregister`, which start and find [sessions of coding agents](../agents/README.md);
 - `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway` and `worktree.throwaway-remove`.
 
 An extension can declare [an operation of its own](../extensions/command-hints.md#hints) as `local`, and it is then refused as well.

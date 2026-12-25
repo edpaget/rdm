@@ -117,7 +117,7 @@ pub fn focus(output: &Value) -> Result<View, serde_json::Error> {
             "Session {} runs without a window. Attach to it with: {command}",
             session.id
         ),
-        // docs/agent-sessions.md#sessions-in-an-editor: the command of the
+        // docs/specs/agents/editors.md#showing-a-session: the command of the
         // user's that ran only asks, and nothing says what the editor did.
         None if session.place == Editor::NAME => {
             format!("The editor was asked to show session {}.", session.id)

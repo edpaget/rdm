@@ -32,7 +32,7 @@ pub struct Waits {
 impl Default for Waits {
     fn default() -> Waits {
         Waits {
-            // docs/agent-sessions.md#opening-a-session: 20 seconds.
+            // docs/specs/agents/editors.md#opening-a-session: 20 seconds.
             open: LOCK_WAIT * 2 / 3,
             focus: Duration::from_secs(10),
         }
@@ -41,7 +41,7 @@ impl Default for Waits {
 
 /// The user's editor, for one caller.
 ///
-/// docs/agent-sessions.md#sessions-in-an-editor is the contract between rdm
+/// docs/specs/agents/editors.md#opening-a-session is the contract between rdm
 /// and the editor. This place is rdm's side of it: it builds the command's
 /// arguments, runs it without a shell, and reads its exit status.
 pub struct Editor {
@@ -104,8 +104,8 @@ impl Place for Editor {
     ) -> Result<CommandLine> {
         let mut words = self.settings.commands()?.open.into_iter();
         let program = words.next().unwrap_or_default();
-        // docs/agent-sessions.md#sessions-in-an-editor: always five more, in
-        // this order. They are told apart by position, so a missing name is
+        // docs/specs/agents/editors.md#opening-a-session: always five more,
+        // in this order. They are told apart by position, so a missing name is
         // passed as an empty argument, not left out.
         let values = [
             directory,
@@ -172,9 +172,9 @@ impl Place for Editor {
                 "{program} was started, but how it ended could not be found out: {err}"
             )),
         })?;
-        // docs/agent-sessions.md#sessions-in-an-editor: a success means that
-        // the editor has opened the session, a failure that it has not, and
-        // no end within the limit means neither.
+        // docs/specs/agents/editors.md#opening-a-session: a success means
+        // that the editor has opened the session, a failure that it has not,
+        // and no end within the limit means neither.
         match run.end {
             End::Exited(status) if status.success() => Ok(Started {
                 handle: start.session.handle.clone(),
@@ -247,7 +247,7 @@ impl Place for Editor {
 
     fn stop(&self, session: Located<'_>, _listings: &Listings<'_>) -> Result<Stopped> {
         own(&session)?;
-        // docs/agent-sessions.md#sessions-in-an-editor: rdm neither knows the
+        // docs/specs/agents/focus-and-stop.md#ending-it: rdm neither knows the
         // process nor may close what the user has open, so it only says whose
         // the session is.
         Err(Error::EditorOwned {

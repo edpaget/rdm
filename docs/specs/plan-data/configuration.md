@@ -106,7 +106,7 @@ error: invalid boolean value: maybe — use 'true' or 'false'
 
 A key that is nowhere set is shown as `(not set)`, without its default. To remove a key, delete its line in the file. Setting `server.quick_filters` to `""` has the same effect, but the key then has an empty value and is not `(not set)`.
 
-`rdm config set` writes the whole file anew. Comments, and keys that rdm does not know, are lost.
+`rdm config set` writes the whole file anew. Comments, and keys that rdm does not know, are lost. The table `[models]`, and `[agents]` in the global file, are kept as they are, with keys in them that rdm does not know.
 
 `rdm config get` and `rdm config list` read `RDM_DEFAULT_PROJECT`, `RDM_DEFAULT_FORMAT`, `RDM_REMOTE_DEFAULT` and `RDM_MIN_RDM_VERSION`, which no other command does. They do not read `RDM_PROJECT` and `RDM_FORMAT`. `rdm info` reports the project and format that apply.
 
@@ -121,6 +121,7 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 | `[projects.<project>]` | `rdm.toml` | The values [for one project](#per-project) |
 | `[extensions.required]` | `rdm.toml` | The extensions the plan repo [needs](repo-requirements.md#required-extensions) |
 | `[extensions.trusted.<extension>]` | Global | The extensions the user [trusts](repo-requirements.md#trusted-extensions) |
+| `[agents]` | Global | The [default agent and place](../agents/places.md#defaults) of `rdm agent launch`, and the [editor commands](../agents/editors.md#the-commands) |
 | `[models]` | Both | Which model does which [step of a dispatch](../lane/model-settings.md) |
 
 ## Refusals
@@ -136,12 +137,13 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 | `no plan repo found at <dir> …` | There is no `rdm.toml` | 1 |
 | `<path> was left as it is, because it could not be read …`, `invalid config at <path>: …` | A command would change the global file, and that has an error in it | 1 |
 
-A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Five cases differ:
+A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Six cases differ:
 
 - `rdm serve` does not start when the global file is malformed, because access to the server may depend on it.
 - `rdm model` is refused when either file is malformed, or a value under `[models]` is [wrong](../lane/model-settings.md#refusals). So is `rdm agent-config claude` where it writes definitions for models.
+- `rdm agent launch` is refused when the global file is malformed and the launch needs a [default](../agents/places.md#defaults) or an [editor command](../agents/editors.md#the-commands) from it.
 - `rdm config set` replaces a malformed `rdm.toml` by one that holds the new key alone.
 - A command that writes a roadmap [is refused](repo-requirements.md#when-rdm-raises-it) when `rdm.toml` is not valid TOML.
 - A wrong `min_rdm_version` or `[extensions]` in `rdm.toml` [refuses every command](repo-requirements.md#refusals).
 
-Any other key that rdm does not know is ignored in a file. For one under `[models]`, `rdm model` prints a warning. Only under `[server]` and `[extensions]` of the global file it makes the file malformed.
+Any other key that rdm does not know is ignored in a file. For one under `[models]`, `rdm model` prints a warning, and for one under `[agents]`, `rdm agent launch` does when it reads the [defaults](../agents/places.md#defaults). Only under `[server]` and `[extensions]` of the global file it makes the file malformed.

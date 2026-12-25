@@ -9,6 +9,7 @@ How to do a task, step by step. What a command accepts and what always holds is 
 | [Bootstrap and init](bootstrap-init.md) | Setting up a plan repo and its configuration |
 | [Running the server](running-the-server.md) | Running `rdm serve` for yourself or for others |
 | [Claude Code web sandbox](claude-code-web.md) | Using a plan repo from a Claude Code web session |
+| [Starting agents](agent-sessions.md) | Starting coding agents from tmux, a script or an editor, and going back to them |
 | [Codex setup](codex-support.md) | Installing the Codex skills, and what they can do |
 | [Using rdm with pi](pi-support.md) | Installing rdm for pi, connecting Claude, and doing a phase or a task |
 | [Running pi in a container](pi-in-a-container.md) | Limiting what pi's commands can reach when nobody watches |
