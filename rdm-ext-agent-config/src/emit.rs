@@ -333,7 +333,7 @@ pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
         skill_document(&proj_flag),
         skill_estimate(SkillHost::Claude, &proj_flag),
         skill_dispatch_phase(SkillHost::Claude, &proj_flag),
-        skill_autopilot(&proj_flag),
+        skill_autopilot(SkillHost::Claude, &proj_flag),
         skill_land(SkillHost::Claude, &proj_flag),
         skill_revise(SkillHost::Claude, &proj_flag),
         skill_plan_review(SkillHost::Claude, &proj_flag),
@@ -344,7 +344,9 @@ pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
 /// The skills of [`generate_skills`] that [`generate_pi_skills`] leaves out,
 /// because they are not written for pi, or work with workflow scripts that it
 /// does not get.
-pub const PI_WITHHELD_SKILLS: [&str; 3] = ["rdm-autopilot", "rdm-backlog", "rdm-document"];
+// docs/pi-support.md#installing: these are the withheld skills. An emission
+// names them and leaves an older copy of one alone.
+pub const PI_WITHHELD_SKILLS: [&str; 2] = ["rdm-backlog", "rdm-document"];
 
 /// Generates the skills that the pi coding agent can run.
 ///
@@ -365,7 +367,7 @@ pub const PI_WITHHELD_SKILLS: [&str; 3] = ["rdm-autopilot", "rdm-backlog", "rdm-
 /// use rdm_ext_agent_config::{SkillOptions, generate_pi_skills};
 ///
 /// let skills = generate_pi_skills(&SkillOptions { project: None });
-/// assert_eq!(skills.len(), 8);
+/// assert_eq!(skills.len(), 9);
 /// assert_eq!(skills[0].relative_path, "rdm-roadmap/SKILL.md");
 /// ```
 pub fn generate_pi_skills(opts: &SkillOptions) -> Vec<SkillFile> {
@@ -374,6 +376,7 @@ pub fn generate_pi_skills(opts: &SkillOptions) -> Vec<SkillFile> {
         skill_roadmap(SkillHost::Pi, &proj_flag),
         skill_do(SkillHost::Pi, &proj_flag),
         skill_dispatch_phase(SkillHost::Pi, &proj_flag),
+        skill_autopilot(SkillHost::Pi, &proj_flag),
         skill_plan_review(SkillHost::Pi, &proj_flag),
         skill_review(SkillHost::Pi, &proj_flag),
         skill_estimate(SkillHost::Pi, &proj_flag),
@@ -1761,12 +1764,12 @@ fn skill_dispatch_phase(host: SkillHost, proj_flag: &str) -> SkillFile {
     }
 }
 
-fn skill_autopilot(proj_flag: &str) -> SkillFile {
+fn skill_autopilot(host: SkillHost, proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-autopilot/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-autopilot-cli.md"),
-            SkillHost::Claude,
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -2128,7 +2131,7 @@ mod tests {
                 .collect()
         };
         let pi = generate_pi_skills(&opts);
-        assert_eq!(pi.len(), 8);
+        assert_eq!(pi.len(), 9);
         let mut all = names(&pi);
         for withheld in PI_WITHHELD_SKILLS {
             assert!(all.insert(withheld.to_string()), "{withheld} is emitted");

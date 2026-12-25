@@ -24,9 +24,9 @@ generated skills:
 rdm agent-config claude --skills --project <proj> --out .
 ```
 
-pi gets `rdm-dispatch-phase`, for one phase or task at a time, but not
-`rdm-autopilot`, which is not written for it yet (see
-[pi support](./pi-support.md)).
+pi gets the skill too, from `rdm agent-config pi --skills`.
+[pi support](./pi-support.md#working-through-a-roadmap) says how to use it there
+and where it differs from what this document describes.
 
 It is invoked with a **required roadmap slug** (from `$ARGUMENTS`), optionally
 followed by flags. The loop never roams to another roadmap — choosing *which*
@@ -325,7 +325,9 @@ over, and a *parked* (`blocked`) phase is stepped over too by the next run.
 `parked`, the blocked phases that stand before that phase, and a `nothing` answer
 carries it with every blocked phase of the roadmap. Each entry has `number`,
 `stem` and, when one was recorded, `blocked_reason`. The key is absent when no
-phase is parked. This loop does not act on it.
+phase is parked. Claude's loop does not act on it: the next run steps over those
+phases. pi's loop stops at them, so nothing is built on top of a parked phase
+there until somebody has dealt with it.
 
 ### Interpreting a dispatch outcome
 

@@ -86,7 +86,7 @@ are data" says.
   `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show{{pi}} --host pi{{/}}` for the
   selectable names). The name is passed through verbatim and never interpreted here; an unknown name
   fails at the first resolve with rdm's own error.
-- `--run <id>` — optional. The id of an open run record, {{claude}}passed by the autopilot driver{{/}}{{pi}}given by a driver{{/}}. With it, this
+- `--run <id>` — optional. The id of an open run record, passed by the autopilot driver. With it, this
   unit writes its `unit-start`/`unit-end` entries into that record and never opens or closes a run of
   its own. Without it (standalone, or entered through the do shim), this unit opens a single-unit run in
   step 1 and closes it in its final step.
@@ -108,8 +108,8 @@ Resolve once, in step 1, and use everywhere after:
 - `<item>` — `phase/<roadmap>/<stem>` or `task/<slug>`. Every `--on`/`--implements` ref uses this
   exact string.
 
-**Output** — your final message is this object{{claude}}, the shape `rdm-autopilot`'s advance/park handling
-reads{{/}}:
+**Output** — your final message is this object, the shape `rdm-autopilot`'s advance/park handling
+reads:
 
 ```json
 {
@@ -1363,7 +1363,7 @@ For a `--plan-only` return, pass `--outcome plan-only-vetted`, which keeps it di
 
 That commit also lands any park status this procedure staged. **Under `--run`**, do not close or
 commit here. The entry stays staged and lands in the caller's next commit: the next dispatch's start
-commit, or {{claude}}autopilot's `chore(plan): close run <id>` commit, which always follows a park or stop{{/}}{{pi}}the one in which the driver closes the run{{/}}.
+commit, or autopilot's `chore(plan): close run <id>` commit, which always follows a park or stop.
 
 Produce the object from the Contract above as your final message, `planId` and `reviewIds` included.
 

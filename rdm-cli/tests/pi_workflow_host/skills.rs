@@ -17,8 +17,8 @@ use crate::real_pi::declared_tools;
 use crate::scripted::emit;
 use crate::skill_commands::{bash_lines, words};
 
-/// The skills that take a phase or a task from its plan to `reviewed`.
-const DISPATCH_SKILLS: [&str; 2] = ["rdm-do", "rdm-dispatch-phase"];
+/// The skills that take a phase, a task or a whole roadmap to `reviewed`.
+const LANE_SKILLS: [&str; 3] = ["rdm-autopilot", "rdm-do", "rdm-dispatch-phase"];
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
@@ -173,7 +173,7 @@ fn every_command_in_the_pi_skills_parses() {
     let mut refused = String::new();
     for (name, text) in pi_skills(&root) {
         let commands = commands(&text);
-        if DISPATCH_SKILLS.contains(&name.as_str()) {
+        if LANE_SKILLS.contains(&name.as_str()) {
             assert!(!commands.is_empty(), "no command found in {name}");
         }
         for command in &commands {
@@ -190,19 +190,29 @@ fn every_tool_the_pi_skills_name_exists() {
     let tool = regex(r"\b([A-Za-z]\w*)\(\{|\bthe\s+`(\w+)`\s+tool\b");
     let root = Root::new();
     let declared = declared_tools();
-    let mut found = 0;
     for (name, text) in pi_skills(&root) {
+        let mut found = 0;
         for call in tool.captures_iter(&text) {
             let tool = call.get(1).or(call.get(2)).unwrap().as_str();
             assert!(declared.iter().any(|t| t == tool), "{name} names {tool}");
             found += 1;
         }
+        if LANE_SKILLS.contains(&name.as_str()) {
+            assert!(found > 0, "no tool found in {name}");
+        }
     }
-    assert!(found > 0, "no tool found in any skill");
+}
+
+/// Whether a file under `dir` has a path that ends with `path`.
+fn holds(dir: &Path, path: &Path) -> bool {
+    fs::read_dir(dir).unwrap().any(|entry| {
+        let entry = entry.unwrap().path();
+        entry.ends_with(path) || (entry.is_dir() && holds(&entry, path))
+    })
 }
 
 #[test]
-fn the_dispatch_skills_come_with_every_file_they_name() {
+fn the_lane_skills_come_with_every_file_they_name() {
     let root = Root::new();
     emit(&root, "claude", "claude");
     let shipped = |dir: &str| names(&root.join("claude/.claude").join(dir));
@@ -212,11 +222,26 @@ fn the_dispatch_skills_come_with_every_file_they_name() {
     let scripts = root.join("project/.pi/extensions/rdm/workflows");
     let mut installed = names(&scripts);
     installed.extend(skills.iter().map(|(name, _)| name.clone()));
-    for skill in DISPATCH_SKILLS {
+    for skill in LANE_SKILLS {
         let (_, text) = skills.iter().find(|(name, _)| name == skill).unwrap();
         for word in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
             let missing = shipped.contains(word) && !installed.contains(word);
             assert!(!missing, "{skill} names {word}, which pi does not get");
         }
+    }
+
+    // Any other file. `rdm-dispatch-phase` also names files of the user's
+    // project, which nothing here can tell apart.
+    let (_, autopilot) = skills
+        .iter()
+        .find(|(name, _)| name == "rdm-autopilot")
+        .unwrap();
+    let without_urls = regex(r"https?://\S+").replace_all(autopilot, "");
+    for path in regex(r"[\w./-]+\.(?:md|js|mjs|json)\b").find_iter(&without_urls) {
+        let path = path.as_str().trim_start_matches("./");
+        assert!(
+            holds(&root.join("project/.pi"), Path::new(path)),
+            "rdm-autopilot names {path}, which pi does not get"
+        );
     }
 }

@@ -103,7 +103,7 @@ first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
 tip's commit, after fast-forwarding onto `main`.
 
 **Single-item scope.** This entry point runs one item and returns its OUTCOME — it does not loop over a
-roadmap. {{claude}}Use `rdm-autopilot` for that, or re-run{{/}}{{pi}}Re-run{{/}} this skill by hand to take another pass on a
+roadmap. Use `rdm-autopilot` for that, or re-run this skill by hand to take another pass on a
 `rework`/`escalated` outcome.
 
 ## Side-work

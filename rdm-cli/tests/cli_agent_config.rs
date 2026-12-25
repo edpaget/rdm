@@ -815,7 +815,8 @@ fn agent_config_pi_user_writes_to_dot_pi_agent() {
 }
 
 /// The skills pi gets, in alphabetical order.
-const PI_SKILLS: [&str; 8] = [
+const PI_SKILLS: [&str; 9] = [
+    "rdm-autopilot",
     "rdm-dispatch-phase",
     "rdm-do",
     "rdm-estimate",
@@ -845,7 +846,7 @@ fn files_under(dir: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
-fn pi_skills_writes_eight_skills_the_scripts_and_the_extension() {
+fn pi_skills_writes_nine_skills_the_scripts_and_the_extension() {
     let mut expected: Vec<String> = [
         "agent.mjs",
         "child.mjs",
@@ -899,7 +900,7 @@ fn pi_skills_names_withheld_and_leftover_skills() {
     let leftover = dir.path().join(".pi/skills/rdm-backlog/SKILL.md");
 
     let fresh = emit();
-    for name in ["rdm-autopilot", "rdm-backlog", "rdm-document"] {
+    for name in ["rdm-backlog", "rdm-document"] {
         assert!(
             fresh.contains(&format!("Withheld {name} ")),
             "{name}: {fresh}"

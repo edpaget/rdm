@@ -2,12 +2,10 @@
 
 With `rdm agent-config pi --skills`, the
 [pi coding agent](https://github.com/earendil-works/pi) can write roadmaps,
-take a phase or a task from its plan to `reviewed`, review plans and code,
-estimate phases, act on document reviews and land reviewed work, with any model
-that pi offers. The model can also be another agent, such as Claude Code,
-connected over the Agent Client Protocol (ACP).
-
-pi cannot drive a whole roadmap by itself yet, one phase after another.
+take a phase or a task from its plan to `reviewed`, work through a whole roadmap,
+review plans and code, estimate phases, act on document reviews and land reviewed
+work, with any model that pi offers. The model can also be another agent, such as
+Claude Code, connected over the Agent Client Protocol (ACP).
 
 ## Installing
 
@@ -20,9 +18,10 @@ rdm agent-config pi --skills --user                            # all projects, i
 
 Each writes:
 
-- **Eight skills:** `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`,
-  `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`.
-  Start one with `/skill:rdm-do`, for example, or ask for what it does.
+- **Nine skills:** `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`,
+  `rdm-autopilot`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise`
+  and `rdm-land`. Start one with `/skill:rdm-do`, for example, or ask for what it
+  does.
 - **An extension**, in `extensions/rdm/`, with three tools:
   - `Workflow` runs rdm's workflow scripts, the same files that Claude Code runs,
     and starts each of their agents as a `pi` process of its own.
@@ -40,10 +39,10 @@ warns that each skill exists twice. If another extension of yours has a tool
 called `Workflow`, `Agent` or `Skill`, pi does not start and names the two
 extensions: remove one of them.
 
-**Three skills are withheld** because pi cannot run them: `rdm-autopilot`,
-`rdm-backlog` and `rdm-document`. Older versions of rdm did install them. The
-command names those it finds but leaves them alone, because you may have edited
-them. pi still offers them until you delete them.
+**Two skills are withheld** because pi cannot run them: `rdm-backlog` and
+`rdm-document`. Older versions of rdm did install them. The command names those it
+finds but leaves them alone, because you may have edited them. pi still offers
+them until you delete them.
 
 ### Skills for Codex
 
@@ -192,6 +191,62 @@ with one, start the item again with the same command.
 
 In both modes, pi asks nothing before it runs a command (see
 [No sandbox](#no-sandbox)).
+
+## Working through a roadmap
+
+```
+/skill:rdm-autopilot <roadmap> [--max-phases <n>]
+```
+
+pi rates the phases that have no difficulty yet. Then it takes the phases in
+order, each as `/skill:rdm-do … --auto` would, until none is left or it has to
+stop. At the end it prints which phases are done, which are parked, and why it
+stopped. The same without a session of your own:
+
+```bash
+pi -p --approve "/skill:rdm-autopilot <roadmap>"
+```
+
+- **Nobody is asked.** Agents review the plans.
+- **It stays on the roadmap you name**, and does not touch `main`. The reviewed
+  phases are on the branch `roadmap/<roadmap>` until you ask for
+  `/skill:rdm-land`.
+- **`--max-phases <n>` limits how many phases one run takes.** Without it, a run
+  ends after 50.
+- **A parked phase stops the run, and the next run too.** Later phases would build
+  on work that is known to be unfinished. Look at the reason with
+  `rdm review blocked`, deal with it, then either have the phase finished with
+  `/skill:rdm-do <roadmap> <phase> --auto`, or set it back to `in-progress` and
+  start the roadmap again.
+
+To go on after any stop, give the same command again. What is done is recorded in
+rdm, not in the session.
+
+### Why a run stopped
+
+| Reason | What it means | What to do |
+| --- | --- | --- |
+| `nothing` | No phase is left to work on. | Land the reviewed work. |
+| `escalated (<phase>)` | This phase is parked, now or since an earlier run. | Deal with it, as above. |
+| `budget` | The limit of `--max-phases`, or of 50, is reached. | Start again for more. |
+| `blocked-on-dependencies` | A roadmap that this one depends on is not done. | Finish that one first. |
+| `plan-only-exhausted` | With `--plan-only`, the next phase has its plan already. | Start again without `--plan-only` to have it implemented. |
+| `unparseable` | pi could not read rdm's answer about the next phase. | Run `rdm next --roadmap <roadmap>` and look at what it says. |
+
+Each run is recorded. `rdm run list --roadmap <roadmap>` lists the runs, and
+`rdm run show <id>` prints the phases of one, how each ended and why the run
+stopped. A run that stays `open` ended before pi could close it, for example
+because its session was ended. When recording fails, the phases go on all the
+same. `rdm cost` cannot count what a run of pi used.
+
+### One session for the whole run
+
+All phases of a run are led from one session. pi summarizes it when it gets long,
+and then reads from the record of the run where it was. That works as long as the
+model follows the skill. To avoid it, keep the sessions short: give
+`--max-phases 1` and start a new session for each phase.
+
+No run over several phases has been measured yet.
 
 ## Time limits
 
