@@ -53,7 +53,8 @@ apply. `.claude/` workflows are not executable Codex tools.
 
 Local Codex skills and runtime templates are generated: change their source, as
 [`GEN-1`](docs/standards/generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand)
-says.
+says. One of the modules, `scripts/lib/json-schema.mjs`, is also part of the pi
+extension, which ships the generated copy: a change to it changes both.
 After generation changes run `cargo nextest run -p rdm-core -E 'test(codex)'`
 and `cargo nextest run -p rdm-cli --test cli_agent_config --test codex_distribution --test distribution`.
 Codex acceptance uses Rust-owned tests, not standalone `verify-*.sh` harnesses.
