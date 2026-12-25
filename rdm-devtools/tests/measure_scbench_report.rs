@@ -2070,10 +2070,10 @@ fn rdm_arm_cost_is_split_by_lane_stage_with_the_rest_unattributed() {
     assert!(ok(&report(&run, &[])).contains("No model file is recorded"));
 }
 
-/// The checkpoint's trace: one main-thread turn of `input` input tokens
-/// (`input * 4 / 1e6` dollars at the test model's price) that opens
-/// `planning` (`plan` true) or `code_review`.
-fn one_stage_trace(out: &Path, checkpoint: &str, input: u64, plan: bool) {
+/// The checkpoint's trace: one main-thread turn of `input` input tokens on
+/// `model` (`input * 4 / 1e6` dollars at the price of `claude-test-1`) that
+/// opens `planning` (`plan` true) or `code_review`.
+fn one_stage_trace(out: &Path, checkpoint: &str, model: &str, input: u64, plan: bool) {
     let call = if plan {
         (
             "toolu-plan",
@@ -2089,7 +2089,7 @@ fn one_stage_trace(out: &Path, checkpoint: &str, input: u64, plan: bool) {
     };
     let line = scbench_support::assistant_line(
         &format!("msg-{checkpoint}"),
-        "claude-test-1",
+        model,
         TraceUsage {
             input,
             ..TraceUsage::default()
@@ -2161,9 +2161,9 @@ fn stage_seeds_run(f: &Fixture) -> PathBuf {
     );
     for (seed, plan, review) in [(1, 1_000_000, 500_000), (2, 3_000_000, 1_000_000)] {
         let out = run.join(format!("full-lane/seed-{seed}/output"));
-        one_stage_trace(&out, "checkpoint_1", plan, true);
-        one_stage_trace(&out, "checkpoint_2", review, false);
-        one_stage_trace(&out, "checkpoint_3", 2_000_000, true);
+        one_stage_trace(&out, "checkpoint_1", "claude-test-1", plan, true);
+        one_stage_trace(&out, "checkpoint_2", "claude-test-1", review, false);
+        one_stage_trace(&out, "checkpoint_3", "claude-test-1", 2_000_000, true);
     }
     let model_file = f.root.join("models/test.yaml");
     scbench_support::write_model_file(&model_file);
@@ -2275,6 +2275,21 @@ fn mixed_usage() -> Value {
     })
 }
 
+/// An agent stream of one turn per `(total cost, modelUsage)`, each with its
+/// `result`.
+fn turns(results: &[(f64, &Value)]) -> String {
+    results
+        .iter()
+        .flat_map(|(cost, usage)| {
+            [
+                json!({ "type": "system", "subtype": "init" }),
+                json!({ "type": "result", "total_cost_usd": cost, "modelUsage": usage }),
+            ]
+        })
+        .map(|v| v.to_string() + "\n")
+        .collect()
+}
+
 /// A run of full-lane (rdm) and just-solve (control), seed 1, one mvvault
 /// checkpoint each, recorded at `cost` dollars with the final result's
 /// `modelUsage` at `usage` and the record's `models` at [`mixed_models`].
@@ -2298,14 +2313,7 @@ fn mixed_run(f: &Fixture, name: &str, cost: f64, usage: &Value) -> PathBuf {
         cache_read: 1,
         cache_write: 1,
     });
-    cp.stream = Some(
-        [
-            json!({ "type": "system", "subtype": "init" }),
-            json!({ "type": "result", "total_cost_usd": cost, "modelUsage": usage }),
-        ]
-        .map(|v| v.to_string() + "\n")
-        .concat(),
-    );
+    cp.stream = Some(turns(&[(cost, usage)]));
     let unit = |arm, group, image| UnitSpec {
         arm,
         group: Some(group),
@@ -2525,6 +2533,54 @@ fn each_request_of_a_mixed_arm_is_priced_at_its_own_models_rates() {
     assert!(!md.contains("## Corrected cost"), "{md}");
 }
 
+/// The run of [`stage_seeds_run`] with seed 2's code review on a second
+/// model, which no request of seed 1 uses.
+#[test]
+fn stage_models_are_per_checkpoint_means_and_count_0_in_a_seed_without_the_model() {
+    let f = Fixture::new();
+    let run = stage_seeds_run(&f);
+    one_stage_trace(
+        &run.join("full-lane/seed-2/output"),
+        "checkpoint_2",
+        "claude-test-2",
+        1_000_000,
+        false,
+    );
+    set_models(
+        &run,
+        json!({ "lane": {}, "prices": [
+            price("claude-test-1", [4.0, 20.0, 0.2, 5.0]),
+            price("claude-test-2", [8.0, 40.0, 0.4, 10.0]),
+        ] }),
+    );
+    let r = report_json(&run, &[]);
+    let rows = arm(&r, "full-lane")["stage_models"]
+        .as_array()
+        .expect("stage_models");
+    // Per seed, over its two checkpoints with a record: planning 1M ($4) and
+    // 3M ($12); code review 500k ($2) in seed 1, 1M ($8) in seed 2.
+    let want = [
+        (
+            "planning",
+            "claude-test-1",
+            [500_000.0, 1_500_000.0],
+            [2.0, 6.0],
+        ),
+        ("code_review", "claude-test-1", [250_000.0, 0.0], [1.0, 0.0]),
+        ("code_review", "claude-test-2", [0.0, 500_000.0], [0.0, 4.0]),
+    ];
+    assert_eq!(rows.len(), want.len(), "{rows:?}");
+    for (row, (stage, model, tokens, cost)) in rows.iter().zip(want) {
+        let ctx = format!("{stage} {model}");
+        assert_eq!(
+            (&row["stage"], &row["model"]),
+            (&json!(stage), &json!(model))
+        );
+        assert_stat(&row["tokens_per_checkpoint"], &tokens, &ctx);
+        assert_stat(&row["cost_usd_per_checkpoint"], &cost, &ctx);
+    }
+}
+
 #[test]
 fn a_model_recorded_off_its_list_price_is_corrected_and_named() {
     let f = Fixture::new();
@@ -2548,6 +2604,100 @@ fn a_model_recorded_off_its_list_price_is_corrected_and_named() {
     assert!(
         md.contains("| just-solve | m-build | 1 | 24 | 12 |"),
         "{md}"
+    );
+}
+
+/// A run of just-solve over mvvault at the prices of [`mixed_models`]. Each
+/// of `seeds`, from seed 1 on, lists its checkpoints; a checkpoint is its
+/// turns' results so far, `(m-build output tokens, recorded dollars)`, the
+/// last of them its recorded cost.
+fn build_only_run(f: &Fixture, name: &str, seeds: &[&[&[(u64, f64)]]]) -> PathBuf {
+    let checkpoint = |order: u32, results: &[(u64, f64)]| {
+        let usages: Vec<(f64, Value)> = results
+            .iter()
+            .map(|&(output, cost)| {
+                let usage = TraceUsage {
+                    output,
+                    ..TraceUsage::default()
+                };
+                (cost, json!({ "m-build": model_usage(usage, 0, cost) }))
+            })
+            .collect();
+        let results: Vec<(f64, &Value)> = usages.iter().map(|(c, u)| (*c, u)).collect();
+        let mut cp = scbench_support::simple("mvvault", &format!("checkpoint_{order}"), order);
+        cp.inference = Some(Inference {
+            elapsed: 60.0,
+            cost: results.last().expect("a result").0,
+            steps: 3,
+            input: 1,
+            output: 1,
+            cache_read: 1,
+            cache_write: 1,
+        });
+        cp.stream = Some(turns(&results));
+        cp
+    };
+    let units: Vec<UnitSpec> = (1..)
+        .zip(seeds)
+        .map(|(seed, checkpoints)| UnitSpec {
+            arm: "just-solve",
+            group: Some("control"),
+            image: "stock",
+            seed: Some(seed),
+            finished: true,
+            checkpoints: (1..)
+                .zip(*checkpoints)
+                .map(|(order, results)| checkpoint(order, results))
+                .collect(),
+            lane: None,
+            interrupted: None,
+        })
+        .collect();
+    let run = f.write_run(name, true, &RecordPins::default(), &units);
+    set_models(&run, mixed_models());
+    run
+}
+
+#[test]
+fn corrections_are_summed_over_an_arms_checkpoints_and_seeds() {
+    let f = Fixture::new();
+    // At $10 per million output, the list costs are $10, $5, $2 and $1; the
+    // last checkpoint is recorded at its list price.
+    let run = build_only_run(
+        &f,
+        "corrected-seeds",
+        &[
+            &[&[(1_000_000, 20.0)], &[(500_000, 8.0)]],
+            &[&[(200_000, 3.0)], &[(100_000, 1.0)]],
+        ],
+    );
+    let r = report_json(&run, &[]);
+    assert_eq!(
+        arm(&r, "just-solve")["cost_corrections"],
+        json!([{ "model": "m-build", "checkpoints": 3,
+                 "recorded_usd": 31.0, "list_usd": 17.0 }])
+    );
+    // Per seed, the arm's cost is the sum over its checkpoints.
+    assert_eq!(arm_cost(&r, "just-solve"), [15.0, 3.0]);
+}
+
+/// `modelUsage` covers the whole session so far, so the last result's
+/// shares belong to the recorded cost.
+#[test]
+fn a_resumed_checkpoint_is_corrected_by_its_last_result() {
+    let f = Fixture::new();
+    // The list costs are $4 after the first turn and $10 after the second.
+    let run = build_only_run(
+        &f,
+        "corrected-resume",
+        &[&[&[(400_000, 8.0), (1_000_000, 20.0)]]],
+    );
+    let r = report_json(&run, &[]);
+    assert_eq!(arm_cost(&r, "just-solve"), [10.0]);
+    assert_eq!(
+        arm(&r, "just-solve")["cost_corrections"],
+        json!([{ "model": "m-build", "checkpoints": 1,
+                 "recorded_usd": 20.0, "list_usd": 10.0 }])
     );
 }
 
@@ -2930,7 +3080,7 @@ fn paired_stage_run(f: &Fixture) -> PathBuf {
     for (arm, traces) in arms {
         let out = run.join(arm).join("seed-1/output");
         for (name, (input, plan)) in CHECKPOINTS[..2].iter().zip(traces) {
-            one_stage_trace(&out, name, input, plan);
+            one_stage_trace(&out, name, "claude-test-1", input, plan);
         }
     }
     let model_file = f.root.join("models/test.yaml");
