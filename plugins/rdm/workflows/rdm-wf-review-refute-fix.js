@@ -3440,8 +3440,11 @@ function persistEvidence(finding) {
   return lines;
 }
 
-// FILING_LABEL — the beginning of a line that only `persistFiling` may write.
-const FILING_LABEL = /^(?=(?:File with|Not filed|Fingerprint):)/gm;
+// FILING_LABEL — the beginning of a line that only `persistFiling` may write, up to the
+// label. Programs do not agree on which characters end a line: a form feed, a vertical tab
+// or a U+0085 does for some and not for others. So every control character counts as one
+// that does, and a character that shows nothing does not hide a label behind it.
+const FILING_LABEL = /((?:^|[\p{Cc}\p{Zl}\p{Zp}])\p{Default_Ignorable_Code_Point}*)(?=(?:File with|Not filed|Fingerprint):)/gu;
 
 // persistFiling(text, finding) — the text of a comment with what became of an old
 // violation as its last lines (see withFiling). Triage runs whatever follows
@@ -3450,7 +3453,7 @@ const FILING_LABEL = /^(?=(?:File with|Not filed|Fingerprint):)/gm;
 // space in front, in every comment. Pure.
 // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/comment-format.md#lines-that-follow
 function persistFiling(text, finding) {
-  const lines = [text.replace(FILING_LABEL, ' ')];
+  const lines = [text.replace(FILING_LABEL, '$1 ')];
   if (finding.fingerprint) lines.push('Fingerprint: ' + finding.fingerprint);
   if (finding.notFiled) lines.push('Not filed: ' + persistHeaderValue(finding.notFiled));
   if (finding.fileCommand) lines.push('File with:', finding.fileCommand);

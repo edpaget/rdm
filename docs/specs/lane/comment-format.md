@@ -64,7 +64,7 @@ After the text of the finding there can be, among others:
 | `Not filed:` | Why there is no command for it |
 | `File with:` | That the rest of the comment is [the command](old-violations.md#the-command) that files it |
 
-The last three stand at the end. A line in the text of an agent that begins like one of them gets a space in front, so only the script can write one.
+The last three stand at the end, `File with:` directly after `Fingerprint:`, and begin in the first column. Text that an agent wrote or copied can have a line that begins like one of them. Such a line gets a space in front, whichever control character ends the line before it, so only the script can write a genuine one.
 
 ## Anchors
 

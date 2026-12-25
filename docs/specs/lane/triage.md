@@ -46,6 +46,8 @@ A comment on [an old violation](old-violations.md) leads to no change of the cod
 - **With `File with:`** the driver runs the command that follows, if it is an `rdm task create` of the binary in use. The comment is closed with a reply that names the task, whether it was created now or was there.
 - **With `Not filed:`** it is closed with the known task, or the reason in the line, as the reply.
 
+Only a line that [the script wrote](comment-format.md#lines-that-follow) counts. One in quoted text is indented, and what follows it is never run.
+
 When a finished task has the name already, the driver adds `-2` to it. Any other failure of the command goes into the reply, and does not park the item.
 
 ## Replies
