@@ -5,5 +5,6 @@ What rdm does now, one page per capability. A page says what a caller can rely o
 | Area | Covers |
 |---|---|
 | [Plan data](plan-data/README.md) | The files of a plan repo, how they are named and linked, and how changes to them are committed |
+| [Review](review/README.md) | Which rules a review judges by, how it is written and closed, and what is required before work lands |
 
 [Spec pages](../standards/spec-pages.md) says how a page is written.
