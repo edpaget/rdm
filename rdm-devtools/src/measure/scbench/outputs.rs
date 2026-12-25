@@ -25,9 +25,15 @@
 //! `modelUsage`, the session's running totals over every turn, subagent and
 //! `--continue` resume. SCBench's own `net_tokens` is the last turn's
 //! main-thread `usage` alone, so it is the fallback only for a checkpoint
-//! without a stream. Cost and steps stay SCBench's: its `usage.cost` is the
-//! final result's cumulative `total_cost_usd`, and its `usage.steps` counts
-//! every assistant message of every `claude` process in the invocation.
+//! without a stream. Steps stay SCBench's: its `usage.steps` counts every
+//! assistant message of every `claude` process in the invocation.
+//!
+//! The cost is SCBench's `usage.cost`, which is the final result's cumulative
+//! `total_cost_usd`: Claude Code's own sum over models, each at the price in
+//! its built-in table, not at a model file's. For a run that recorded its
+//! prices, the share of a priced model that is not at its list price is
+//! replaced by the one that is ([`CostCorrection`]). Every other share, and
+//! every cost of a run that recorded none, stays as Claude Code gave it.
 //!
 //! The same stream shows a session that was cut off, by SCBench's timeout
 //! for one: a turn that started has no `result` event. Such a checkpoint's
@@ -49,6 +55,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+
+use rdm_transcript::usage::TokenUsage;
 
 use super::cognitive::{self, SnapshotScore};
 use super::lane;
@@ -79,6 +87,13 @@ pub const CHECKPOINT_RESULTS_FILE: &str = "checkpoint_results.jsonl";
 /// SCBench's `SNAPSHOT_DIR_NAME`: the checkpoint's code as the agent left
 /// it, scored for Cognitive Complexity ([`cognitive`]).
 pub const SNAPSHOT_DIR: &str = "snapshot";
+/// What Claude Code adds to a model's `costUSD` for each web search, in
+/// dollars, on top of its tokens.
+pub const WEB_SEARCH_USD: f64 = 0.01;
+/// How far a model's recorded dollars may lie from its list price and still
+/// be at it: enough for floating-point noise, so a right figure stays exactly
+/// as recorded.
+pub const LIST_PRICE_TOLERANCE_USD: f64 = 1e-6;
 
 /// The erosion metrics, in report order.
 pub const EROSION: [&str; 10] = [
@@ -394,7 +409,8 @@ pub struct Inference {
     /// whole agent-binary invocation.
     pub elapsed: Option<f64>,
     /// `usage.cost`, in dollars: the final result's `total_cost_usd`, which
-    /// covers every resume of the session.
+    /// covers every resume of the session, with the checkpoint's
+    /// [`CheckpointOutput::cost_corrections`] applied.
     pub cost: Option<f64>,
     /// `usage.steps`: assistant messages with usage, subagents included,
     /// over every `claude` process of the invocation.
@@ -405,6 +421,18 @@ pub struct Inference {
     /// class leaves out all four, so a total is always the sum of its
     /// classes.
     pub tokens: Option<stages::Tokens>,
+}
+
+/// A model whose share of a checkpoint's recorded cost was not at the list
+/// price its run recorded, and was replaced by the share that is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostCorrection {
+    /// The model, as Claude Code names it.
+    pub model: String,
+    /// The dollars Claude Code gave it.
+    pub recorded_usd: f64,
+    /// Its dollars at list price, web searches included.
+    pub list_usd: f64,
 }
 
 /// One checkpoint's scb-check composites from [`CHECKPOINT_RESULTS_FILE`]:
@@ -500,6 +528,9 @@ pub struct CheckpointOutput {
     /// result, so its cost, tokens and steps are incomplete. `false` without
     /// a [`STREAM_FILE`] or an inference record.
     pub usage_incomplete: bool,
+    /// The corrections in its [`Inference::cost`], by model; empty when the
+    /// cost is as recorded.
+    pub cost_corrections: Vec<CostCorrection>,
     /// Its scb-check composites, when [`CHECKPOINT_RESULTS_FILE`] has a line
     /// for it.
     pub scb_check: Option<ScbCheck>,
@@ -688,6 +719,65 @@ struct ResultTotals {
     cache_write: f64,
 }
 
+/// One model's share of a result's `modelUsage`.
+#[derive(Debug, Clone, PartialEq)]
+struct ModelShare {
+    usage: TokenUsage,
+    web_searches: u64,
+    cost: f64,
+}
+
+impl ModelShare {
+    /// Reads one `modelUsage` entry; `None` when a field its list price needs
+    /// is missing, or its cache writes are not all of a known duration, since
+    /// the two durations differ in price.
+    fn read(m: &serde_json::Value) -> Option<Self> {
+        let count = |key: &str| m.get(key).and_then(serde_json::Value::as_u64);
+        let usage = TokenUsage {
+            input: count("inputTokens")?,
+            output: count("outputTokens")?,
+            cache_read: count("cacheReadInputTokens")?,
+            cache_write_5m: count("cacheCreationEphemeral5mInputTokens")?,
+            cache_write_1h: count("cacheCreationEphemeral1hInputTokens")?,
+        };
+        if usage.cache_write() != count("cacheCreationInputTokens")? {
+            return None;
+        }
+        Some(Self {
+            usage,
+            web_searches: count("webSearchRequests")?,
+            cost: m.get("costUSD").and_then(serde_json::Value::as_f64)?,
+        })
+    }
+}
+
+/// The models of `shares` whose recorded dollars are not at the list price
+/// of `pricing`. None unless the run recorded its prices: a model file read
+/// today says nothing about what an older run should have cost.
+fn cost_corrections(
+    shares: &BTreeMap<String, ModelShare>,
+    pricing: Option<&Pricing>,
+) -> Vec<CostCorrection> {
+    // The recorded cost rests on a price table inside the Claude Code binary,
+    // so each share is checked against the price the run recorded.
+    let Some(pricing) = pricing.filter(|p| p.is_recorded()) else {
+        return Vec::new();
+    };
+    shares
+        .iter()
+        .filter_map(|(model, share)| {
+            #[allow(clippy::cast_precision_loss, reason = "a session makes few searches")]
+            let searches = share.web_searches as f64 * WEB_SEARCH_USD;
+            let list_usd = pricing.cost(model, &share.usage)? + searches;
+            ((list_usd - share.cost).abs() > LIST_PRICE_TOLERANCE_USD).then(|| CostCorrection {
+                model: model.clone(),
+                recorded_usd: share.cost,
+                list_usd,
+            })
+        })
+        .collect()
+}
+
 /// `v[key]` as a number, `0` when absent or not a number.
 fn number(v: &serde_json::Value, key: &str) -> f64 {
     v.get(key)
@@ -722,14 +812,25 @@ impl StreamEvent {
             cache_write: number(u, "cache_creation_input_tokens"),
         })
     }
+
+    /// Each model of the event's `modelUsage` that can be priced from it.
+    fn shares(&self) -> BTreeMap<String, ModelShare> {
+        self.model_usage
+            .iter()
+            .flatten()
+            .filter_map(|(model, m)| Some((model.clone(), ModelShare::read(m)?)))
+            .collect()
+    }
 }
 
 /// What a checkpoint's agent stream says about its usage.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct StreamUsage {
     /// The token totals of the last `result` event; `None` without one, or
     /// when it has no usage.
     totals: Option<ResultTotals>,
+    /// The models of the last `result` event ([`StreamEvent::shares`]).
+    shares: BTreeMap<String, ModelShare>,
     /// Whether a turn has no `result` event: its session was cut off.
     cut_off: bool,
 }
@@ -750,6 +851,7 @@ fn read_stream(path: &Path) -> Result<StreamUsage, String> {
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
     let mut totals = None;
+    let mut shares = BTreeMap::new();
     let mut open_turns = 0u64;
     let events = text.lines().flat_map(|l| {
         serde_json::Deserializer::from_str(l)
@@ -762,12 +864,14 @@ fn read_stream(path: &Path) -> Result<StreamUsage, String> {
             (Some("result"), _) => {
                 open_turns = open_turns.saturating_sub(1);
                 totals = event.totals();
+                shares = event.shares();
             }
             _ => {}
         }
     }
     Ok(StreamUsage {
         totals,
+        shares,
         cut_off: open_turns > 0,
     })
 }
@@ -896,8 +1000,8 @@ impl From<QualityJson> for Quality {
 }
 
 /// Reads every checkpoint of `problems` under the unit's `run_dir`, deciding
-/// each pass with `policy` and pricing its lane stages with `pricing` (no
-/// stage dollars without one).
+/// each pass with `policy`, pricing its lane stages with `pricing` (no stage
+/// dollars without one) and correcting its cost to it ([`CostCorrection`]).
 ///
 /// # Errors
 ///
@@ -956,6 +1060,7 @@ pub fn read_unit(
                     left_out.push(format!("{prefix}{key}"));
                 }
             }
+            let mut corrections = Vec::new();
             let inference = inference.map(|i| {
                 let net = &i.usage.net_tokens;
                 let t = stream.totals.unwrap_or(ResultTotals {
@@ -972,7 +1077,12 @@ pub fn read_unit(
                 };
                 Inference {
                     elapsed: finite("wall_clock_seconds", i.elapsed, &mut left_out),
-                    cost: finite("cost_usd", i.usage.cost, &mut left_out),
+                    cost: finite("cost_usd", i.usage.cost, &mut left_out).map(|cost| {
+                        corrections = cost_corrections(&stream.shares, pricing);
+                        corrections
+                            .iter()
+                            .fold(cost, |sum, c| sum + (c.list_usd - c.recorded_usd))
+                    }),
                     steps: finite("steps", i.usage.steps, &mut left_out),
                     tokens: finite("tokens", tokens.total(), &mut left_out).map(|_| tokens),
                 }
@@ -1005,6 +1115,7 @@ pub fn read_unit(
                 regression_tests,
                 inference,
                 usage_incomplete: stream.cut_off,
+                cost_corrections: corrections,
                 stages: by_stage,
                 cognitive,
                 left_out,
@@ -1870,6 +1981,7 @@ mod tests {
                 .collect(),
             inference: None,
             usage_incomplete: false,
+            cost_corrections: Vec::new(),
             scb_check: None,
             stages: None,
             cognitive: None,

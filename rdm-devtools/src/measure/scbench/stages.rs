@@ -56,16 +56,17 @@
 //! # Dollars and the remainder
 //!
 //! No trace records a per-request cost, so a request's dollars are its
-//! tokens times the run's model-file prices ([`Pricing`]); a request whose
-//! model the file does not name gets tokens but no dollars. Against the
+//! tokens times its own model's prices ([`Pricing`]); a request whose model
+//! has no price gets tokens but no dollars, and
+//! [`Breakdown::models`] shows it by name. Against the
 //! checkpoint's recorded totals ([`Breakdown::reconcile`]) every named
 //! stage keeps what it was attributed and `unattributed` takes the rest:
 //! recorded cost minus the named stages' dollars, recorded tokens minus
 //! their tokens. That picks up models no trace shows (Claude Code's own
 //! haiku side calls), unpriced models, unplaceable requests and any trace
 //! the export missed. It is signed and never clamped: a negative remainder
-//! means the traces hold usage the final result does not. Without a model
-//! file every stage's dollars are `None`; without a trace directory the
+//! means the traces hold usage the final result does not. Without any
+//! price every stage's dollars are `None`; without a trace directory the
 //! whole checkpoint is unattributed.
 
 use std::collections::{BTreeMap, HashMap};
@@ -417,10 +418,12 @@ impl Pricing {
     }
 }
 
-/// One stage's share of a checkpoint.
+/// The share of a checkpoint one stage has, or one model within a stage.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct StageUsage {
-    /// Its dollars; `None` without a model file.
+    /// Its dollars. For a stage, the sum of its priced requests, and `None`
+    /// when the run has no price at all; for a model, `None` when that model
+    /// has no price.
     pub cost_usd: Option<f64>,
     /// Its tokens.
     pub tokens: Tokens,
@@ -430,6 +433,7 @@ pub struct StageUsage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Breakdown {
     stages: BTreeMap<Stage, StageUsage>,
+    models: BTreeMap<(Stage, String), StageUsage>,
 }
 
 impl Breakdown {
@@ -438,18 +442,35 @@ impl Breakdown {
         self.stages.get(&stage).copied().unwrap_or_default()
     }
 
+    /// The traced usage of each model in each stage that has any. Its
+    /// [`Stage::Unattributed`] entries are the requests no rule places, not
+    /// the remainder [`Breakdown::reconcile`] puts there.
+    pub fn models(&self) -> &BTreeMap<(Stage, String), StageUsage> {
+        &self.models
+    }
+
     /// The attributed sums of the sessions `reports` ([`attribute`]), priced
     /// with `pricing`.
     pub fn attributed(reports: &[SessionReport], pricing: Option<&Pricing>) -> Self {
         let mut sums: BTreeMap<Stage, (f64, Tokens)> = BTreeMap::new();
+        let mut models: BTreeMap<(Stage, String), StageUsage> = BTreeMap::new();
         for (stage, r) in reports.iter().flat_map(attribute) {
+            let tokens = Tokens::from(&r.usage);
+            let cost = pricing.and_then(|p| p.cost(&r.model, &r.usage));
             let e = sums.entry(stage).or_default();
-            e.1.add(&Tokens::from(&r.usage));
-            if let Some(c) = pricing.and_then(|p| p.cost(&r.model, &r.usage)) {
-                e.0 += c;
+            e.1.add(&tokens);
+            e.0 += cost.unwrap_or(0.0);
+            // Claude Code's own messages (model `<synthetic>`) have no usage.
+            if tokens.total() > 0.0 {
+                let m = models.entry((stage, r.model.clone())).or_default();
+                m.tokens.add(&tokens);
+                if let Some(c) = cost {
+                    *m.cost_usd.get_or_insert(0.0) += c;
+                }
             }
         }
         Self {
+            models,
             stages: Stage::ALL
                 .iter()
                 .map(|&s| {
@@ -497,7 +518,10 @@ impl Breakdown {
                 tokens: recorded.minus(&tokens),
             },
         );
-        Self { stages }
+        Self {
+            stages,
+            models: attributed.map(|b| b.models.clone()).unwrap_or_default(),
+        }
     }
 }
 
@@ -846,6 +870,26 @@ mod tests {
         assert_eq!(other.tokens.input, 2_000_000.0);
         assert_eq!(other.cost_usd, Some(4.0));
         assert_eq!(b.get(Stage::Planning).cost_usd, Some(0.0));
+        let models: Vec<_> = b
+            .models()
+            .iter()
+            .map(|((s, m), u)| (*s, m.as_str(), u.tokens.input, u.cost_usd))
+            .collect();
+        assert_eq!(
+            models,
+            [
+                (Stage::Other, "claude-other", 1_000_000.0, None),
+                (Stage::Other, MODEL, 1_000_000.0, Some(4.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_without_usage_is_no_model_of_its_stage() {
+        let report = Tree::new(&[line("a", 5, &[]), model_line("s", "<synthetic>", 0, &[])]).reap();
+        let b = Breakdown::attributed(&[report], None);
+        let models: Vec<_> = b.models().keys().map(|(_, m)| m.as_str()).collect();
+        assert_eq!(models, [MODEL]);
     }
 
     #[test]

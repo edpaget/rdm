@@ -580,6 +580,9 @@ schema 7; see [`docs/guides/scbench-benchmark.md`](../../docs/guides/scbench-ben
 A checkpoint whose agent session was cut off is named per arm
 (`usage_incomplete`, report schema 9; see "Session timeout" above): its cost,
 tokens and steps are incomplete.
+A model whose recorded cost was not at list price is corrected and named per
+arm (`cost_corrections`, report schema 10; see "Cost figures under a
+subscription").
 It also gives every `rdm` arm's difference from every `control` arm, with an
 interval. A unit whose eval never finished is listed under `skipped_runs`
 rather than counted. A phase 1 to 4 run record (one seed, no `schema`) is
@@ -593,9 +596,10 @@ or the per-checkpoint rows. The markdown header lists the problems, marked
 `(--problems)` when filtered.
 
 `--save-baseline <name>` also writes `baselines/<name>.json` beside the
-run's manifest, keyed by six pins: the rdm, SCBench and `scb-problems` SHAs,
-the model, the Claude Code version and the environment. It is refused when a
-pin is missing or the name already exists. `--baseline <name>` renders the run
+run's manifest, keyed by seven pins: the rdm, SCBench and `scb-problems` SHAs,
+the model, the Claude Code version, the environment and the lane's models. It
+is refused when a pin other than the last is missing or the name already
+exists. `--baseline <name>` renders the run
 beside that baseline and flags any non-rdm pin that differs, and a differing
 problem set (a `--problems` run against a full one, say) as `problems`.
 Neither changes the exit code.
@@ -607,6 +611,12 @@ different versions of one file are flagged. An upstream name stands alone,
 since the SCBench SHA pins that file. A baseline saved before schema 8 has no
 environment pin and is flagged as `unknown`: the file does not say which
 environment it ran on.
+
+The `lane_models` pin (report schema 10) is the id of each lane alias
+(`opus=claude-opus-5-5, sonnet=...`), so a baseline on one Sonnet version is
+flagged against a run on another. A run that pinned no alias has none. Two
+such runs compare as before, and one of them against a run with pins is
+flagged as `unknown`.
 
 ### The dependency trap in the report
 
@@ -749,8 +759,8 @@ code", not a marginal price per checkpoint. Its limits:
 - **Per-problem variance.** Each figure is a mean over problems, which pools
   easy and hard problems; one problem can drive a delta. Check the
   per-checkpoint tables before trusting a price.
-- **List-price cost.** The cost is SCBench's, the model file's list prices,
-  not what a subscription bills (see "Cost figures under a subscription").
+- **List-price cost.** The cost is at list prices, not what a subscription
+  bills (see "Cost figures under a subscription").
 
 **Cost by lane stage** (`arms[].stage_costs`, `checkpoints[].stages`,
 `## Cost by lane stage`) splits each rdm arm's checkpoints into `planning`,
@@ -786,9 +796,19 @@ defined once in `rdm-devtools/src/measure/scbench/stages.rs`:
   workflow. One that cannot be traced to a call or a run (no readable meta
   file, no run sidecar) is `unattributed`.
 
-Dollars are each message's tokens at the run's model-file prices (recorded
-as `model_file.source`), with a 1-hour cache write at 2x input; with no
-model file all stage dollars are `null` and only tokens split. Then
+Dollars are each request's tokens at its own model's price, with a 1-hour
+cache write at 2x input. The prices are the ones in the run record (`models`),
+so a model file edited later changes no report of the run. An older record
+holds none: its only price is the one now in the file `model_file.source`
+names, and without that file all stage dollars are `null` and only tokens
+split.
+
+`arms[].stage_models` (report schema 10) and a second table per arm show which
+models ran in each stage, with each one's tokens and cost per checkpoint. A
+model without a price has its tokens there and no cost: `null` in the JSON,
+`unpriced` in the markdown, never 0. Its dollars are missing from its stage
+and are part of `unattributed`.
+
 `unattributed` is the checkpoint's recorded cost and tokens minus every
 other stage, so a checkpoint's stages always sum to its recorded totals. A
 checkpoint whose recorded cost or tokens are non-finite has no totals to
@@ -797,7 +817,7 @@ counted as `stages` in the arm's `non_finite_left_out`. The shares of recorded
 cost then need not add up to 100%, since the arm's cost per checkpoint can
 cover a checkpoint the split does not. `unattributed` holds
 Claude Code's own haiku side calls (always: they are in the recorded totals
-but never traced), models the model file does not price, and any usage
+but never traced), models without a price, and any usage
 whose trace file the export did not copy into the checkpoint (only new
 trace files are exported); a checkpoint without a trace directory (a failed
 export) is wholly `unattributed`. A negative
@@ -1420,5 +1440,39 @@ run confirms the rest:
 
 ## Cost figures under a subscription
 
-Under `claude_code_oauth`, the cost SCBench reports is the token usage
-multiplied by the model file's pricing. It is not an invoice.
+Every cost is at list prices. Under `claude_code_oauth` it is not an invoice.
+
+**What is recorded.** The cost of a checkpoint is the final `result`'s
+`total_cost_usd`, which SCBench passes through unchanged. It is Claude Code's
+own sum over the models of the session (`modelUsage.<model>.costUSD`), each at
+the price in a table built into Claude Code. The model file's price is not
+part of it. So the recorded cost of a session that mixes models is right as
+long as Claude Code knows each model's price. It gives a model it does not
+know the price of its default model.
+
+**What is reported.** The report does not rely on that table for a model the
+run recorded a price for. When such a model's `costUSD` differs from its list
+price, the report uses the list price for it, in every cost figure and for
+control arms too, and names it under "Corrected cost" (`cost_corrections` per
+arm) with the dollars recorded and at list price. The list price is the
+model's tokens at its recorded price plus 0.01 dollars for each web search.
+These costs stay as recorded:
+
+- a model without a price;
+- a result that lacks a field the list price needs, such as the duration of
+  its cache writes;
+- every cost of a run whose record holds no prices.
+
+The cost of a checkpoint whose session was cut off is incomplete, corrected or
+not (see "Session timeout").
+
+**When the list price is the wrong one.** Claude Code prices these models on
+its own, so a wrong price in a model file shows as a correction. Compare the
+file with Anthropic's price page. If the file is wrong, correct it: that
+counts from the next run on, because a run keeps the prices it recorded. For a
+run already made, the dollars recorded under "Corrected cost" are the right
+ones, and the costs and lane stages in its report are not. To report that run
+at the right price, copy its `rdm-scbench-run.json` into an empty directory,
+correct the price under `models.prices` in the copy, and run `scbench report`
+on that directory. The record names the run's output by absolute path, so the
+run itself is only read.

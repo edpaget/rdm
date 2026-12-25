@@ -896,7 +896,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 9);
+    assert_eq!(report["schema"], 10);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1720,7 +1720,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 9);
+    assert_eq!(r["schema"], 10);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2218,6 +2218,473 @@ fn stage_cost_is_a_per_checkpoint_mean_over_checkpoints_with_a_record_across_see
         assert_eq!(cp3[stage]["cost_usd"], Value::Null, "cp3 {stage}");
         assert_eq!(cp3[stage]["tokens"], Value::Null, "cp3 {stage}");
     }
+}
+
+// --- A lane on several models -----------------------------------------------
+
+/// Sets the run record's `models`, as `scbench run` records them.
+fn set_models(run: &Path, models: Value) {
+    let path = run.join("rdm-scbench-run.json");
+    let mut record = json(&std::fs::read_to_string(&path).expect("record"));
+    record["models"] = models;
+    std::fs::write(&path, serde_json::to_string_pretty(&record).expect("json")).expect("record");
+}
+
+/// One recorded model price: input, output, cache read, 5-minute cache write.
+fn price(name: &str, rates: [f64; 4]) -> Value {
+    let [input, output, cache_read, cache_write] = rates;
+    json!({ "internal_name": name, "aliases": [], "input": input, "output": output,
+            "cache_read": cache_read, "cache_write": cache_write })
+}
+
+/// The three models of [`mixed_run`], each at its own rates.
+fn mixed_models() -> Value {
+    json!({
+        "lane": { "opus": "m-review", "sonnet": "m-build", "fable": "m-plan" },
+        "prices": [
+            price("m-review", [4.0, 20.0, 0.5, 5.0]),
+            price("m-build", [2.0, 10.0, 0.25, 2.5]),
+            price("m-plan", [8.0, 40.0, 0.2, 10.0]),
+        ],
+    })
+}
+
+/// A model's `modelUsage` entry: tokens, web searches and `costUSD`.
+fn model_usage(u: TraceUsage, searches: u64, cost: f64) -> Value {
+    json!({
+        "inputTokens": u.input, "outputTokens": u.output,
+        "cacheReadInputTokens": u.cache_read,
+        "cacheCreationInputTokens": u.write_5m + u.write_1h,
+        "cacheCreationEphemeral5mInputTokens": u.write_5m,
+        "cacheCreationEphemeral1hInputTokens": u.write_1h,
+        "webSearchRequests": searches, "costUSD": cost,
+        "contextWindow": 200_000, "costBasis": "known",
+    })
+}
+
+/// The `modelUsage` of [`mixed_run`]'s checkpoint, every share at the list
+/// price of [`mixed_models`]: $9, $12 and $2.
+fn mixed_usage() -> Value {
+    json!({
+        "m-review": model_usage(
+            TraceUsage { input: 1_750_000, output: 100_000, ..TraceUsage::default() }, 0, 9.0),
+        "m-build": model_usage(
+            TraceUsage { output: 1_000_000, write_1h: 500_000, ..TraceUsage::default() }, 0, 12.0),
+        "m-plan": model_usage(
+            TraceUsage { cache_read: 5_000_000, write_5m: 100_000, ..TraceUsage::default() }, 0, 2.0),
+    })
+}
+
+/// A run of full-lane (rdm) and just-solve (control), seed 1, one mvvault
+/// checkpoint each, recorded at `cost` dollars with the final result's
+/// `modelUsage` at `usage` and the record's `models` at [`mixed_models`].
+/// Both have the same trace:
+///
+/// - the main thread, on m-review, opens planning (1,000,000 input: $4),
+///   implementation (100,000 output: $2) and code review (500,000 input: $2);
+/// - the planner, on m-plan, reads 5,000,000 from cache ($1) and writes
+///   100,000 to the 5-minute cache ($1);
+/// - the implementer, on m-build, writes 1,000,000 output ($10) and 500,000
+///   to the 1-hour cache ($2);
+/// - a reviewer, on m-review, reads 250,000 input ($1).
+fn mixed_run(f: &Fixture, name: &str, cost: f64, usage: &Value) -> PathBuf {
+    let mut cp = scbench_support::simple("mvvault", "checkpoint_1", 1);
+    cp.inference = Some(Inference {
+        elapsed: 60.0,
+        cost,
+        steps: 3,
+        input: 1,
+        output: 1,
+        cache_read: 1,
+        cache_write: 1,
+    });
+    cp.stream = Some(
+        [
+            json!({ "type": "system", "subtype": "init" }),
+            json!({ "type": "result", "total_cost_usd": cost, "modelUsage": usage }),
+        ]
+        .map(|v| v.to_string() + "\n")
+        .concat(),
+    );
+    let unit = |arm, group, image| UnitSpec {
+        arm,
+        group: Some(group),
+        image,
+        seed: Some(1),
+        finished: true,
+        checkpoints: vec![cp.clone()],
+        lane: None,
+        interrupted: None,
+    };
+    let run = f.write_run(
+        name,
+        true,
+        &RecordPins::default(),
+        &[
+            unit("full-lane", "rdm", "rdm"),
+            unit("just-solve", "control", "stock"),
+        ],
+    );
+    let agent = |id, prompt: &str| {
+        (
+            id,
+            "Agent",
+            json!({ "subagent_type": "rdm:rdm-effort-medium", "prompt": prompt }),
+        )
+    };
+    let line = |id: &str, model: &str, usage: TraceUsage, tools: &[(&str, &str, Value)]| {
+        scbench_support::assistant_line(id, model, usage, tools) + "\n"
+    };
+    let main = [
+        line(
+            "msg-1",
+            "m-review",
+            TraceUsage {
+                input: 1_000_000,
+                ..TraceUsage::default()
+            },
+            &[agent("t-plan", "Record it with rdm plan create.")],
+        ),
+        line(
+            "msg-2",
+            "m-review",
+            TraceUsage {
+                output: 100_000,
+                ..TraceUsage::default()
+            },
+            &[agent("t-build", "Implement the approved plan.")],
+        ),
+        line(
+            "msg-3",
+            "m-review",
+            TraceUsage {
+                input: 500_000,
+                ..TraceUsage::default()
+            },
+            &[(
+                "t-review",
+                "Workflow",
+                json!({ "name": "rdm:rdm-wf-review-refute-fix" }),
+            )],
+        ),
+    ]
+    .concat();
+    let file = |path, text| TraceFile { path, text };
+    let meta =
+        |id: &str| json!({ "agentType": "rdm:rdm-effort-medium", "toolUseId": id }).to_string();
+    for arm in ["full-lane", "just-solve"] {
+        scbench_support::write_trace(
+            &run.join(arm).join("seed-1/output"),
+            "mvvault",
+            "checkpoint_1",
+            "session-1",
+            &[
+                file(None, main.clone()),
+                file(Some("subagents/agent-a1.meta.json"), meta("t-plan")),
+                file(
+                    Some("subagents/agent-a1.jsonl"),
+                    line(
+                        "msg-4",
+                        "m-plan",
+                        TraceUsage {
+                            cache_read: 5_000_000,
+                            write_5m: 100_000,
+                            ..TraceUsage::default()
+                        },
+                        &[],
+                    ),
+                ),
+                file(Some("subagents/agent-a2.meta.json"), meta("t-build")),
+                file(
+                    Some("subagents/agent-a2.jsonl"),
+                    line(
+                        "msg-5",
+                        "m-build",
+                        TraceUsage {
+                            output: 1_000_000,
+                            write_1h: 500_000,
+                            ..TraceUsage::default()
+                        },
+                        &[],
+                    ),
+                ),
+                file(
+                    Some("workflows/wf_1.json"),
+                    json!({ "runId": "wf_1", "workflowName": "rdm-wf-review-refute-fix" })
+                        .to_string(),
+                ),
+                file(
+                    Some("subagents/workflows/wf_1/agent-b1.jsonl"),
+                    line(
+                        "msg-6",
+                        "m-review",
+                        TraceUsage {
+                            input: 250_000,
+                            ..TraceUsage::default()
+                        },
+                        &[],
+                    ),
+                ),
+            ],
+        );
+    }
+    set_models(&run, mixed_models());
+    run
+}
+
+/// `arm`'s recorded or corrected cost.
+fn arm_cost(r: &Value, name: &str) -> Vec<f64> {
+    values(&arm(r, name)["summary"]["cost_usd"])
+}
+
+/// Each stage of `arm` with dollars, in stage order.
+fn stage_dollars(r: &Value, name: &str) -> Vec<(&'static str, f64)> {
+    [
+        "planning",
+        "plan_review",
+        "implementation",
+        "verification",
+        "code_review",
+        "triage",
+        "other",
+        "unattributed",
+    ]
+    .into_iter()
+    .filter_map(|s| {
+        let x = one(&arm(r, name)["stage_costs"][s]["cost_usd_per_checkpoint"])?;
+        (x != 0.0).then_some((s, x))
+    })
+    .collect()
+}
+
+/// `arm`'s `stage_models` rows: stage, model, tokens and dollars.
+fn stage_models(r: &Value, name: &str) -> Vec<(String, String, Option<f64>, Option<f64>)> {
+    let text = |v: &Value| v.as_str().expect("text").to_owned();
+    arm(r, name)["stage_models"]
+        .as_array()
+        .expect("stage_models")
+        .iter()
+        .map(|m| {
+            (
+                text(&m["stage"]),
+                text(&m["model"]),
+                one(&m["tokens_per_checkpoint"]),
+                one(&m["cost_usd_per_checkpoint"]),
+            )
+        })
+        .collect()
+}
+
+/// The rows of [`mixed_run`] with every model priced.
+fn mixed_rows() -> Vec<(String, String, Option<f64>, Option<f64>)> {
+    [
+        ("planning", "m-plan", 5_100_000.0, 2.0),
+        ("planning", "m-review", 1_000_000.0, 4.0),
+        ("implementation", "m-build", 1_500_000.0, 12.0),
+        ("implementation", "m-review", 100_000.0, 2.0),
+        ("code_review", "m-review", 750_000.0, 3.0),
+    ]
+    .map(|(s, m, tokens, usd)| (s.to_owned(), m.to_owned(), Some(tokens), Some(usd)))
+    .to_vec()
+}
+
+#[test]
+fn each_request_of_a_mixed_arm_is_priced_at_its_own_models_rates() {
+    let f = Fixture::new();
+    // A web search's fee is Claude Code's, on top of the tokens.
+    let mut usage = mixed_usage();
+    usage["m-build"]["webSearchRequests"] = json!(3);
+    usage["m-build"]["costUSD"] = json!(12.03);
+    let run = mixed_run(&f, "mixed", 23.03, &usage);
+    let r = report_json(&run, &[]);
+    assert_eq!(stage_models(&r, "full-lane"), mixed_rows());
+    let mut stages = stage_dollars(&r, "full-lane");
+    let (rest, usd) = stages.pop().expect("a remainder");
+    assert_eq!(rest, "unattributed");
+    assert!((usd - 0.03).abs() < 1e-9, "{usd}");
+    assert_eq!(
+        stages,
+        [
+            ("planning", 6.0),
+            ("implementation", 14.0),
+            ("code_review", 3.0)
+        ]
+    );
+    // At list price, the recorded cost is reported to the bit.
+    for name in ["full-lane", "just-solve"] {
+        assert_eq!(arm_cost(&r, name), [23.03]);
+        assert_eq!(arm(&r, name)["cost_corrections"], json!([]));
+    }
+    assert_eq!(arm(&r, "just-solve")["stage_models"], Value::Null);
+
+    let md = ok(&report(&run, &[]));
+    assert!(
+        md.contains("| implementation | m-build | 1500000 | 12 |"),
+        "{md}"
+    );
+    assert!(!md.contains("## Corrected cost"), "{md}");
+}
+
+#[test]
+fn a_model_recorded_off_its_list_price_is_corrected_and_named() {
+    let f = Fixture::new();
+    let mut usage = mixed_usage();
+    usage["m-build"]["costUSD"] = json!(24.0);
+    let run = mixed_run(&f, "double", 35.0, &usage);
+    let r = report_json(&run, &[]);
+    for name in ["full-lane", "just-solve"] {
+        assert_eq!(arm_cost(&r, name), [23.0], "{name}");
+        assert_eq!(
+            arm(&r, name)["cost_corrections"],
+            json!([{ "model": "m-build", "checkpoints": 1,
+                     "recorded_usd": 24.0, "list_usd": 12.0 }]),
+            "{name}"
+        );
+    }
+    let total: f64 = stage_dollars(&r, "full-lane").iter().map(|(_, x)| x).sum();
+    assert_eq!(total, 23.0);
+    let md = ok(&report(&run, &[]));
+    assert!(md.contains("| full-lane | m-build | 1 | 24 | 12 |"), "{md}");
+    assert!(
+        md.contains("| just-solve | m-build | 1 | 24 | 12 |"),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_result_that_cannot_be_priced_keeps_its_recorded_cost() {
+    let f = Fixture::new();
+    let mut usage = mixed_usage();
+    usage["m-build"]["costUSD"] = json!(24.0);
+    let mut unknown_durations = usage.clone();
+    unknown_durations["m-build"]
+        .as_object_mut()
+        .expect("usage")
+        .remove("cacheCreationEphemeral1hInputTokens");
+    let mut partial_durations = usage.clone();
+    partial_durations["m-build"]["cacheCreationEphemeral1hInputTokens"] = json!(1);
+    let mut no_cost = usage.clone();
+    no_cost["m-build"]
+        .as_object_mut()
+        .expect("usage")
+        .remove("costUSD");
+    for (name, usage) in [
+        ("unknown", unknown_durations),
+        ("partial", partial_durations),
+        ("no-cost", no_cost),
+    ] {
+        let r = report_json(&mixed_run(&f, name, 35.0, &usage), &[]);
+        assert_eq!(arm_cost(&r, "full-lane"), [35.0], "{name}");
+        assert_eq!(
+            arm(&r, "full-lane")["cost_corrections"],
+            json!([]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_model_without_a_price_is_reported_as_unpriced() {
+    let f = Fixture::new();
+    // Far off any list price, but there is none to correct it to.
+    let mut usage = mixed_usage();
+    usage["m-build"]["costUSD"] = json!(24.0);
+    let run = mixed_run(&f, "unpriced", 35.0, &usage);
+    let mut models = mixed_models();
+    models["prices"].as_array_mut().expect("prices").remove(1);
+    set_models(&run, models);
+    let r = report_json(&run, &[]);
+    let mut want = mixed_rows();
+    want[2].3 = None;
+    assert_eq!(stage_models(&r, "full-lane"), want);
+    assert_eq!(arm_cost(&r, "full-lane"), [35.0]);
+    assert_eq!(
+        stage_dollars(&r, "full-lane"),
+        [
+            ("planning", 6.0),
+            ("implementation", 2.0),
+            ("code_review", 3.0),
+            ("unattributed", 24.0),
+        ]
+    );
+    let md = ok(&report(&run, &[]));
+    assert!(
+        md.contains("| implementation | m-build | 1500000 | unpriced |"),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_run_is_priced_from_its_record_and_only_an_older_one_from_the_model_file() {
+    let f = Fixture::new();
+    let mut usage = mixed_usage();
+    usage["m-review"]["costUSD"] = json!(18.0);
+    let run = mixed_run(&f, "priced", 32.0, &usage);
+    // The model file has changed since: m-review costs three times as much.
+    let model_file = f.root.join("models/review.yaml");
+    std::fs::create_dir_all(f.root.join("models")).expect("mkdir");
+    std::fs::write(
+        &model_file,
+        "internal_name: m-review\npricing:\n  input: 12\n  output: 60\n  cache_read: 1.5\n  \
+         cache_write: 15\n",
+    )
+    .expect("model file");
+    set_model_file(&run, Some(&model_file));
+    let r = report_json(&run, &[]);
+    assert_eq!(stage_models(&r, "full-lane"), mixed_rows());
+    assert_eq!(arm_cost(&r, "full-lane"), [23.0]);
+    assert_eq!(
+        arm(&r, "full-lane")["cost_corrections"],
+        json!([{ "model": "m-review", "checkpoints": 1,
+                 "recorded_usd": 18.0, "list_usd": 9.0 }])
+    );
+
+    // A record without prices keeps its cost, whatever the file says.
+    set_models(&run, Value::Null);
+    let r = report_json(&run, &[]);
+    assert_eq!(arm_cost(&r, "full-lane"), [32.0]);
+    assert_eq!(arm(&r, "full-lane")["cost_corrections"], json!([]));
+    assert_eq!(
+        stage_dollars(&r, "full-lane"),
+        [
+            ("planning", 12.0),
+            ("implementation", 6.0),
+            ("code_review", 9.0),
+            ("unattributed", 5.0),
+        ]
+    );
+}
+
+#[test]
+fn baseline_comparison_flags_differing_lane_models() {
+    let f = Fixture::new();
+    let a = mixed_run(&f, "a", 23.0, &mixed_usage());
+    ok(&report(&a, &["--save-baseline", "first"]));
+    let r = report_json(&a, &["--baseline", "first"]);
+    assert_eq!(r["baseline"]["comparable"], true, "{}", r["baseline"]);
+
+    let pins = |build: &str| format!("opus=m-review, sonnet={build}, fable=m-plan");
+    let b = mixed_run(&f, "b", 23.0, &mixed_usage());
+    let mut models = mixed_models();
+    models["lane"]["sonnet"] = json!("m-build-2");
+    set_models(&b, models);
+    let r = report_json(&b, &["--baseline", "first"]);
+    assert_eq!(
+        r["baseline"]["pin_differences"],
+        json!([{ "pin": "lane_models", "current": pins("m-build-2"),
+                 "baseline": pins("m-build") }])
+    );
+
+    // A run that pinned none still saves, and says nothing of the pin.
+    set_models(&b, Value::Null);
+    ok(&report(&b, &["--save-baseline", "unpinned"]));
+    let r = report_json(&b, &["--baseline", "unpinned"]);
+    assert_eq!(r["baseline"]["comparable"], true, "{}", r["baseline"]);
+    let r = report_json(&a, &["--baseline", "unpinned"]);
+    assert_eq!(
+        r["baseline"]["pin_differences"],
+        json!([{ "pin": "lane_models", "current": pins("m-build"), "baseline": null }])
+    );
 }
 
 // --- Paired comparison, solve rates and Cognitive Complexity ---------------
@@ -2882,7 +3349,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 9);
+    assert_eq!(r["schema"], 10);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()

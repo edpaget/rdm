@@ -107,9 +107,8 @@ any projection from them as ±50% and re-measure before a large run.
 seed count, and spawns and creates nothing. Use it before every live run.
 
 To estimate from a finished run, read `cost_usd` in the report per arm and
-divide by the arm's checkpoints per seed. Under `claude_code_oauth`, the
-cost SCBench reports is the token usage multiplied by the model file's
-pricing (`bench/scbench/models/opus-5.5.yaml`). It is not an invoice.
+divide by the arm's checkpoints per seed. What the figure is and is not is in
+[Cost figures under a subscription](../../bench/scbench/README.md#cost-figures-under-a-subscription).
 
 ## Triggering the ladder on the roadmap branch
 
@@ -284,7 +283,7 @@ Each metric is computed per seed, from SCBench's per-checkpoint files
 | `trivial_wrappers_final` | functions that only forward to another, at the last checkpoint | lower |
 | `sloc_final` | source lines, at the last checkpoint: context for the counts above, with no direction | — |
 | `<metric>_change` | the same metric at the last checkpoint minus at the first, averaged over problems: the erosion across checkpoints | as above |
-| `cost_usd` | Σ agent cost over checkpoints, each the final `result`'s cumulative `total_cost_usd`, covering every resume | lower |
+| `cost_usd` | Σ agent cost over checkpoints, each the final `result`'s cumulative `total_cost_usd`, covering every resume, [at list price](../../bench/scbench/README.md#cost-figures-under-a-subscription) | lower |
 | `tokens_input`, `tokens_output`, `tokens_cache_read`, `tokens_cache_write`, `tokens_total` | Σ over checkpoints of the final `result`'s `modelUsage` totals in `agent/stdout.jsonl` (every turn, subagent and resume), else SCBench's `net_tokens` when a checkpoint has no stream | lower |
 | `steps` | Σ agent steps: assistant messages with usage, subagents and every resume included | lower |
 | `wall_clock_seconds` | Σ agent wall-clock, excluding evaluation | lower |
@@ -425,7 +424,7 @@ sweep: scbench power".
 
 ## Recording a baseline
 
-A baseline is a run's report saved under a name, keyed by six pins:
+A baseline is a run's report saved under a name, keyed by seven pins:
 
 - the rdm SHA (the checkout under test)
 - the SCBench SHA
@@ -434,6 +433,8 @@ A baseline is a run's report saved under a name, keyed by six pins:
 - the Claude Code version
 - the environment: an upstream name, or a file's manifest path with the start
   of its SHA-256
+- the lane's models: the version of each model alias, which a run made before
+  they were pinned lacks
 
 Every arm runs on rdm's pinned copy of upstream's `docker-python3.12-uv`
 environment. Its one difference is that the specs name `uv run`, the command
@@ -451,10 +452,10 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- scbench report \
 ```
 
 This writes `bench/scbench/baselines/<baseline>.json` beside the run's
-manifest. It holds the six pins, the run's report with every per-seed
+manifest. It holds the pins, the run's report with every per-seed
 sample, the source run and the host `claude --version` the run observed.
 The name is an operator label matching `[A-Za-z0-9][A-Za-z0-9._-]*`. Saving
-is refused when a pin is missing (for a run that failed before resolving the
+is refused when a pin other than the lane's models is missing (for a run that failed before resolving the
 rdm SHA, say) or when the name already exists: delete an old baseline
 deliberately to replace it. Commit the file, so a later commit can be
 compared with it.

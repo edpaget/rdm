@@ -59,6 +59,14 @@
 //! Schema 9 names, per arm, the checkpoints whose agent session was cut off
 //! before reporting its result ([`ArmReport::usage_incomplete`]). Their
 //! recorded cost, tokens and steps are incomplete, and stay in every figure.
+//!
+//! Schema 10 prices each request at its own model's list price as the run
+//! recorded it, so a lane that mixes models is priced whole. It names the
+//! models of each lane stage ([`ArmReport::stage_models`]) and the models
+//! whose recorded cost was not at list price and was corrected
+//! ([`ArmReport::cost_corrections`]), and adds the pinned lane models to the
+//! pins ([`Pins::lane_models`]). A run recorded without prices is priced from
+//! its model file, and keeps every recorded cost.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -70,13 +78,14 @@ use super::baseline::{self, BaselineComparison};
 use super::exec::write_file;
 use super::lane::{Outcome, Reason};
 use super::manifest::{self, ArmGroup, ArmImage};
+use super::models::RunModels;
 use super::outputs::{self, EROSION, PassPolicy, ProblemOutput};
 use super::plan::RECORD_FILE;
 use super::rescore::{self, Trapped};
 use super::slopes::{
     self, ArmVariance, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
 };
-use super::stages::{Pricing, Stage, Tokens};
+use super::stages::{Pricing, Stage, StageUsage, Tokens};
 use super::stats;
 
 /// The report JSON's file name, beside the run record.
@@ -84,7 +93,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 9;
+pub const REPORT_SCHEMA: u32 = 10;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -124,7 +133,7 @@ pub struct ReportOptions {
     pub format: Format,
 }
 
-/// The six pins a run and a baseline are keyed by.
+/// The pins a run and a baseline are keyed by.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pins {
     /// The rdm checkout under test (the treatment).
@@ -144,11 +153,19 @@ pub struct Pins {
     /// report schema 8.
     #[serde(default)]
     pub environment: Option<String>,
+    /// The version of each model alias the lane may name
+    /// (`opus=<id>, sonnet=<id>`). `None`, and left out, for a run that did
+    /// not pin them, as every run before report schema 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_models: Option<String>,
 }
+
+/// [`Pins::lane_models`] by name: the one pin a run may lack.
+pub(super) const LANE_MODELS: &str = "lane_models";
 
 impl Pins {
     /// Every pin by name, in report order.
-    pub fn named(&self) -> [(&'static str, Option<&str>); 6] {
+    pub fn named(&self) -> [(&'static str, Option<&str>); 7] {
         [
             ("rdm_sha", self.rdm_sha.as_deref()),
             ("scbench_sha", self.scbench_sha.as_deref()),
@@ -156,6 +173,7 @@ impl Pins {
             ("model", self.model.as_deref()),
             ("claude_code_version", self.claude_code_version.as_deref()),
             ("environment", self.environment.as_deref()),
+            (LANE_MODELS, self.lane_models.as_deref()),
         ]
     }
 }
@@ -300,7 +318,8 @@ pub struct CheckpointReport {
 /// One lane stage at one checkpoint, over an arm's seeds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageCheckpoint {
-    /// Its dollars; `null` without a model file.
+    /// Its dollars, less those of a model without a price; `null` when the
+    /// run has no price at all.
     pub cost_usd: Option<Stat>,
     /// Its tokens, every class summed.
     pub tokens: Option<Stat>,
@@ -311,10 +330,40 @@ pub struct StageCheckpoint {
 /// divided by their number.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageFigures {
-    /// Dollars per checkpoint; `null` without a model file.
+    /// Dollars per checkpoint, less those of a model without a price; `null`
+    /// when the run has no price at all.
     pub cost_usd_per_checkpoint: Option<Stat>,
     /// Tokens per checkpoint, every class summed.
     pub tokens_per_checkpoint: Option<Stat>,
+}
+
+/// One model's usage in one lane stage over an arm's seeds, averaged over
+/// the same checkpoints as [`StageFigures`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StageModel {
+    /// The stage ([`Stage`] key). `unattributed` holds only the traced
+    /// requests no stage could be given.
+    pub stage: String,
+    /// The model that ran the requests.
+    pub model: String,
+    /// Tokens per checkpoint, every class summed.
+    pub tokens_per_checkpoint: Option<Stat>,
+    /// Dollars per checkpoint; `null` when the model has no price.
+    pub cost_usd_per_checkpoint: Option<Stat>,
+}
+
+/// One model whose recorded cost was not at list price, summed over an arm's
+/// corrected checkpoints ([`outputs::CostCorrection`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CorrectedModel {
+    /// The model.
+    pub model: String,
+    /// How many checkpoints were corrected.
+    pub checkpoints: u64,
+    /// The dollars Claude Code recorded for it.
+    pub recorded_usd: f64,
+    /// Its dollars at list price, which the arm's figures use.
+    pub list_usd: f64,
 }
 
 /// Why a lift is or is not priced.
@@ -476,6 +525,16 @@ pub struct ArmReport {
     /// Empty when there is none, `null` in a report saved before schema 9.
     #[serde(default)]
     pub usage_incomplete: Option<Vec<IncompleteUsage>>,
+    /// Which models ran in each lane stage, in stage and model order; `null`
+    /// exactly when [`ArmReport::stage_costs`] is, and in a report saved
+    /// before schema 10.
+    #[serde(default)]
+    pub stage_models: Option<Vec<StageModel>>,
+    /// The models whose recorded cost the arm's figures replace with their
+    /// list price. Empty when there is none, `null` in a report saved before
+    /// schema 10.
+    #[serde(default)]
+    pub cost_corrections: Option<Vec<CorrectedModel>>,
 }
 
 /// One checkpoint whose recorded usage is incomplete.
@@ -667,10 +726,34 @@ pub(super) struct RecordView {
     problems_filter: Option<Vec<String>>,
     model_file: Option<CopiedFileView>,
     environment_file: Option<CopiedFileView>,
+    models: Option<RunModels>,
     arms: Vec<ArmView>,
 }
 
 impl RecordView {
+    /// [`Pins::lane_models`]; `None` when the run pinned none.
+    fn lane_models_pin(&self) -> Option<String> {
+        let lane = &self.models.as_ref()?.lane;
+        let pins: Vec<String> = lane
+            .iter()
+            .map(|(alias, id)| format!("{}={id}", alias.as_str()))
+            .collect();
+        (!pins.is_empty()).then(|| pins.join(", "))
+    }
+
+    /// The prices the run is reported at: its own when it recorded them, so
+    /// that no later edit of a model file changes its report; else the one in
+    /// its model file, `None` when that is not recorded or is gone.
+    fn pricing(&self) -> Result<Option<Pricing>, String> {
+        if let Some(models) = &self.models {
+            return Ok(Some(Pricing::recorded(models.prices.clone())));
+        }
+        match self.model_file.as_ref().and_then(|f| f.source.as_ref()) {
+            Some(source) => Pricing::from_file(source),
+            None => Ok(None),
+        }
+    }
+
     /// [`Pins::environment`]: the manifest's value, with the start of the
     /// copied file's SHA-256 when the run copied one.
     fn environment_pin(&self) -> Option<String> {
@@ -1541,6 +1624,96 @@ fn arm_stage_costs(arm: &ArmUnits) -> Option<BTreeMap<String, StageFigures>> {
     )
 }
 
+/// An rdm arm's [`ArmReport::stage_models`]; `None` when no unit has a
+/// checkpoint with a breakdown. A unit in which a model did not run counts 0
+/// for it.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a unit has far fewer than 2^53 checkpoints"
+)]
+fn arm_stage_models(arm: &ArmUnits) -> Option<Vec<StageModel>> {
+    let units: Vec<_> = arm
+        .units
+        .iter()
+        .map(|u| {
+            let breakdowns: Vec<_> = u
+                .problems
+                .iter()
+                .flat_map(|p| &p.checkpoints)
+                .filter_map(|c| c.stages.as_ref())
+                .collect();
+            (u.seed, breakdowns)
+        })
+        .filter(|(_, breakdowns)| !breakdowns.is_empty())
+        .collect();
+    if units.is_empty() {
+        return None;
+    }
+    // Whether each model has a price, which is the same everywhere in a run.
+    let mut rows: BTreeMap<&(Stage, String), bool> = BTreeMap::new();
+    for (key, usage) in units.iter().flat_map(|(_, b)| b).flat_map(|b| b.models()) {
+        *rows.entry(key).or_default() |= usage.cost_usd.is_some();
+    }
+    Some(
+        rows.into_iter()
+            .map(|(key, priced)| {
+                let (stage, model) = (key.0.as_str(), &key.1);
+                let per_checkpoint = |what: &str, pick: &dyn Fn(&StageUsage) -> f64| {
+                    let samples = units
+                        .iter()
+                        .map(|(seed, breakdowns)| Sample {
+                            seed: *seed,
+                            value: breakdowns
+                                .iter()
+                                .filter_map(|b| b.models().get(key))
+                                .map(pick)
+                                .sum::<f64>()
+                                / breakdowns.len() as f64,
+                        })
+                        .collect();
+                    stat(
+                        &format!("stage-model/{}/{stage}/{model}/{what}", arm.name),
+                        samples,
+                    )
+                };
+                StageModel {
+                    stage: stage.to_owned(),
+                    model: model.clone(),
+                    tokens_per_checkpoint: per_checkpoint("tokens", &|u| u.tokens.total()),
+                    cost_usd_per_checkpoint: if priced {
+                        per_checkpoint("cost_usd", &|u| u.cost_usd.unwrap_or(0.0))
+                    } else {
+                        None
+                    },
+                }
+            })
+            .collect(),
+    )
+}
+
+/// `arm`'s [`ArmReport::cost_corrections`], by model.
+fn cost_corrections(arm: &ArmUnits) -> Vec<CorrectedModel> {
+    let mut out: BTreeMap<&str, CorrectedModel> = BTreeMap::new();
+    for c in arm
+        .units
+        .iter()
+        .flat_map(|u| &u.problems)
+        .flat_map(|p| &p.checkpoints)
+        .flat_map(|c| &c.cost_corrections)
+    {
+        let e = out.entry(&c.model).or_insert_with(|| CorrectedModel {
+            model: c.model.clone(),
+            checkpoints: 0,
+            recorded_usd: 0.0,
+            list_usd: 0.0,
+        });
+        e.checkpoints += 1;
+        e.recorded_usd += c.recorded_usd;
+        e.list_usd += c.list_usd;
+    }
+    out.into_values().collect()
+}
+
 /// `d` turned so a positive estimate is better: negated when `better` is
 /// `lower`.
 fn oriented(d: Delta, better: Option<&str>) -> Delta {
@@ -1907,10 +2080,7 @@ pub(super) fn build(
         PassPolicy::parse(&policy_name).map_err(|e| format!("manifest.agent.pass_policy: {e}"))?;
     let schema2 = record.schema.is_some_and(|s| s >= 2);
     let expected = m.problems.checkpoints.as_ref();
-    let pricing = match record.model_file.as_ref().and_then(|f| f.source.as_ref()) {
-        Some(source) => Pricing::from_file(source)?,
-        None => None,
-    };
+    let pricing = record.pricing()?;
     let mut arms: Vec<ArmUnits> = Vec::new();
     let mut skipped = Vec::new();
     for a in &record.arms {
@@ -2019,6 +2189,12 @@ pub(super) fn build(
             dependency_trap: Some(dependency_trap(arm, expected)),
             non_finite_left_out: Some(non_finite_left_out(arm)),
             usage_incomplete: Some(usage_incomplete(arm)),
+            stage_models: if arm.group == ArmGroup::Rdm {
+                arm_stage_models(arm)
+            } else {
+                None
+            },
+            cost_corrections: Some(cost_corrections(arm)),
         });
     }
 
@@ -2077,6 +2253,7 @@ pub(super) fn build(
             model: m.agent.model.clone(),
             claude_code_version: m.agent.claude_code_version.clone(),
             environment: record.environment_pin(),
+            lane_models: record.lane_models_pin(),
         },
         problems: m.problems.subset.clone(),
         problems_filter: record.problems_filter.clone(),
@@ -2585,7 +2762,49 @@ fn render_arm_variance(out: &mut String, report: &Report) {
     }
 }
 
-/// The `## Cost by lane stage` section: one table per rdm arm.
+/// The `## Corrected cost` section: per arm, the models whose recorded cost
+/// was not at list price. Left out when there is none.
+fn render_cost_corrections(out: &mut String, report: &Report) {
+    let rows: Vec<Vec<String>> = report
+        .arms
+        .iter()
+        .flat_map(|a| {
+            a.cost_corrections.iter().flatten().map(|c| {
+                vec![
+                    a.name.clone(),
+                    c.model.clone(),
+                    c.checkpoints.to_string(),
+                    num(c.recorded_usd),
+                    num(c.list_usd),
+                ]
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    out.push_str("## Corrected cost\n\n");
+    table(
+        out,
+        &strings(&[
+            "arm",
+            "model",
+            "checkpoints",
+            "recorded (USD)",
+            "at list price (USD)",
+        ]),
+        &rows,
+    );
+    out.push_str(
+        "Claude Code did not count these models at the list price the run recorded. Every cost \
+         in this report uses the list price for them. The sums are over all seeds. If the list \
+         price is the wrong one, see `bench/scbench/README.md` § \"Cost figures under a \
+         subscription\".\n\n",
+    );
+}
+
+/// The `## Cost by lane stage` section: per rdm arm, a table of the stages
+/// and one of the models that ran in each.
 fn render_stage_costs(out: &mut String, report: &Report) {
     let arms: Vec<(&ArmReport, &BTreeMap<String, StageFigures>)> = report
         .arms
@@ -2636,10 +2855,38 @@ fn render_stage_costs(out: &mut String, report: &Report) {
             ]),
             &rows,
         );
+        let rows: Vec<Vec<String>> = a
+            .stage_models
+            .iter()
+            .flatten()
+            .map(|m| {
+                vec![
+                    m.stage.clone(),
+                    m.model.clone(),
+                    cell(m.tokens_per_checkpoint.as_ref()),
+                    m.cost_usd_per_checkpoint
+                        .as_ref()
+                        .map_or_else(|| "unpriced".to_owned(), |s| cell(Some(s))),
+                ]
+            })
+            .collect();
+        if !rows.is_empty() {
+            table(
+                out,
+                &strings(&[
+                    "stage",
+                    "model",
+                    "tokens / checkpoint [CI]",
+                    "cost / checkpoint (USD) [CI]",
+                ]),
+                &rows,
+            );
+        }
     }
     out.push_str(
         "Stages come from the checkpoints' Claude traces (see `bench/scbench/README.md`); \
-         `unattributed` is the recorded total less every named stage.\n\n",
+         `unattributed` is the recorded total less every named stage. The cost of a model that \
+         reads `unpriced` is in `unattributed`, not in its stage.\n\n",
     );
 }
 
@@ -3035,6 +3282,7 @@ pub fn render_markdown(report: &Report) -> String {
     render_paired(&mut out, report);
     render_arm_variance(&mut out, report);
     render_stage_costs(&mut out, report);
+    render_cost_corrections(&mut out, report);
 
     if let Some(b) = &report.baseline {
         baseline::render_markdown(&mut out, b, &report.metrics);
@@ -3233,6 +3481,7 @@ mod tests {
             regression_tests: std::collections::BTreeSet::new(),
             inference: None,
             usage_incomplete: false,
+            cost_corrections: Vec::new(),
             scb_check: None,
             stages: tokens.map(|input| {
                 let recorded = Tokens {

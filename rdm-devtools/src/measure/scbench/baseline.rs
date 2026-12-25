@@ -1,14 +1,16 @@
-//! Baselines: a run's report saved under a name with its six pins, and the
+//! Baselines: a run's report saved under a name with its pins, and the
 //! comparison of a later run against it.
 //!
 //! A baseline lives at `<manifest dir>/baselines/<name>.json`, beside the
 //! manifest the run loaded (the checkout under test's `bench/scbench/`), so a
 //! committed baseline is a checked-in record. The name is an operator label;
 //! the pins (rdm, SCBench and `scb-problems` SHAs, the model, the Claude Code
-//! version and the environment) are the key. A comparison flags every non-rdm
+//! version, the environment and the lane's models) are the key. A comparison flags every non-rdm
 //! pin that differs, since the rdm SHA is the treatment, and never gates. A
 //! baseline saved before the environment was a pin has none, and is flagged:
-//! which environment it ran on cannot be read from it.
+//! which environment it ran on cannot be read from it. The same holds for the
+//! lane's models, which a run that did not pin them may still be saved
+//! without.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +33,8 @@ pub struct Baseline {
     pub name: String,
     /// RFC 3339 time it was saved.
     pub saved: String,
-    /// The six pins, all present in a baseline this version saves.
+    /// The pins, all present in a baseline this version saves but
+    /// [`Pins::lane_models`].
     pub pins: Pins,
     /// The host `claude --version` the run observed (information only; the
     /// pinned version is `pins.claude_code_version`).
@@ -165,7 +168,7 @@ fn path(dir: &Path, name: &str) -> PathBuf {
 ///
 /// # Errors
 ///
-/// When a pin is missing (naming it) or `<name>.json` already exists (naming
+/// When a pin other than [`Pins::lane_models`] is missing (naming it) or `<name>.json` already exists (naming
 /// the path).
 pub fn prepare(
     dir: &Path,
@@ -174,10 +177,10 @@ pub fn prepare(
     observed_claude: Option<String>,
 ) -> Result<(PathBuf, Baseline), String> {
     for (pin, value) in report.pins.named() {
-        if value.is_none_or(str::is_empty) {
+        if pin != report::LANE_MODELS && value.is_none_or(str::is_empty) {
             return Err(format!(
-                "--save-baseline: the run records no {pin}; a baseline needs all six pins \
-                 (rdm_sha, scbench_sha, problems_sha, model, claude_code_version, environment)"
+                "--save-baseline: the run records no {pin}; a baseline needs \
+                 rdm_sha, scbench_sha, problems_sha, model, claude_code_version and environment"
             ));
         }
     }
@@ -377,6 +380,7 @@ mod tests {
                 model: some("m"),
                 claude_code_version: some("v"),
                 environment: some("e"),
+                lane_models: None,
             },
             problems: problems.iter().map(|&p| p.to_owned()).collect(),
             problems_filter: None,
