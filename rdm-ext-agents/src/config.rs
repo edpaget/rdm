@@ -19,13 +19,13 @@ const KEYS: [&str; 4] = [
     EDITOR_FOCUS_COMMAND,
 ];
 
-/// The file `text` is of, and its `[agents]` value, unless there is no such
-/// file or value. `flags_suffice` says whether a launch that names its agent
-/// and its place gets by without it.
-fn agents_value(
+/// The file `text` is of, and its `[agents]` table, unless there is no such
+/// file or table. `flags_suffice` says whether the launch gets by without it
+/// when it names its agent and its place.
+fn agents_table(
     text: &GlobalConfigText,
     flags_suffice: bool,
-) -> Result<Option<(&Path, toml::Value)>> {
+) -> Result<Option<(&Path, toml::Table)>> {
     let unreadable = |path: &Path, reason: String| Error::UnreadableConfig {
         path: path.to_path_buf(),
         reason,
@@ -37,7 +37,11 @@ fn agents_value(
         GlobalConfigText::Read { path, text } => {
             let config =
                 GlobalConfig::from_toml(text).map_err(|err| unreadable(path, err.to_string()))?;
-            Ok(config.agents.map(|value| (path.as_path(), value)))
+            match config.agents {
+                None => Ok(None),
+                Some(toml::Value::Table(table)) => Ok(Some((path, table))),
+                Some(_) => Err(unreadable(path, format!("`{TABLE}` is not a table"))),
+            }
         }
     }
 }
@@ -58,11 +62,12 @@ impl EditorCommands {
     ///
     /// # Errors
     ///
-    /// - [`Error::UnreadableConfig`] when the file cannot be read or parsed;
+    /// - [`Error::UnreadableConfig`] when the file cannot be read or parsed, or
+    ///   its `agents` is no table;
     /// - [`Error::EditorCommandNotSet`] when it has no `editor_command`;
-    /// - [`Error::UnusableEditorCommand`] when its table is no table, or
-    ///   either value is no array of strings or names no program that can be
-    ///   looked up.
+    /// - [`Error::UnusableEditorCommand`] when either value is no array of
+    ///   strings, names no program that can be looked up, or holds a NUL
+    ///   character in any of its words.
     pub fn read(text: &GlobalConfigText, path: &Path) -> Result<EditorCommands> {
         let not_set = |path: &Path| Error::EditorCommandNotSet {
             path: path.to_path_buf(),
@@ -72,22 +77,18 @@ impl EditorCommands {
             GlobalConfigText::Read { path, .. } => path,
             _ => path,
         };
-        let Some((path, value)) = agents_value(text, false)? else {
+        let Some((path, table)) = agents_table(text, false)? else {
             return Err(not_set(path));
         };
-        let unusable = |key: String, reason: String| Error::UnusableEditorCommand {
-            path: path.to_path_buf(),
-            key,
-            reason,
-        };
-        let table = value
-            .as_table()
-            .ok_or_else(|| unusable(TABLE.to_string(), "it is not a table".to_string()))?;
         let command = |key: &str| {
             let Some(value) = table.get(key) else {
                 return Ok(None);
             };
-            let refuse = |reason| unusable(full(key), reason);
+            let refuse = |reason: String| Error::UnusableEditorCommand {
+                path: path.to_path_buf(),
+                key: full(key),
+                reason,
+            };
             let words = value
                 .as_array()
                 .and_then(|words| {
@@ -201,29 +202,33 @@ pub struct Defaults {
 impl Defaults {
     /// Reads them from `text`. A file that is missing, or has no such table,
     /// chooses nothing. `agents` and `places` are the names there are.
+    /// `flags_suffice` says whether the launch needs nothing more from the
+    /// file once it names its agent and its place; one in an editor does.
     ///
     /// # Errors
     ///
-    /// - [`Error::UnreadableConfig`] when the file cannot be read or parsed;
-    /// - [`Error::UnusableDefault`] when the table is no table, or a value is
-    ///   no string or none of the names.
-    pub fn read(text: &GlobalConfigText, agents: &[&str], places: &[&str]) -> Result<Defaults> {
-        let Some((path, table)) = agents_value(text, true)? else {
+    /// - [`Error::UnreadableConfig`] when the file cannot be read or parsed, or
+    ///   its `agents` is no table;
+    /// - [`Error::UnusableDefault`] when a value is no string or none of the
+    ///   names.
+    pub fn read(
+        text: &GlobalConfigText,
+        flags_suffice: bool,
+        agents: &[&str],
+        places: &[&str],
+    ) -> Result<Defaults> {
+        let Some((path, table)) = agents_table(text, flags_suffice)? else {
             return Ok(Defaults::default());
         };
-        let unusable = |key: String, reason: String| Error::UnusableDefault {
-            path: path.to_path_buf(),
-            key,
-            reason,
-        };
-        let table = table
-            .as_table()
-            .ok_or_else(|| unusable(TABLE.to_string(), "it is not a table".to_string()))?;
         let name = |key: &str, names: &[&str]| {
             let Some(value) = table.get(key) else {
                 return Ok(None);
             };
-            let refuse = |reason| unusable(full(key), reason);
+            let refuse = |reason: String| Error::UnusableDefault {
+                path: path.to_path_buf(),
+                key: full(key),
+                reason,
+            };
             let value = value
                 .as_str()
                 .ok_or_else(|| refuse("it is not a string".to_string()))?;
@@ -254,12 +259,12 @@ mod tests {
             path: "/c/config.toml".into(),
             text: text.to_string(),
         };
-        Defaults::read(&text, &["claude", "other"], &["tmux", "background"])
+        Defaults::read(&text, true, &["claude", "other"], &["tmux", "background"])
     }
 
     #[test]
     fn a_missing_file_table_or_key_chooses_nothing() {
-        let missing = Defaults::read(&GlobalConfigText::Missing, &[], &[]).unwrap();
+        let missing = Defaults::read(&GlobalConfigText::Missing, true, &[], &[]).unwrap();
         assert_eq!(missing, Defaults::default());
         assert_eq!(read("").unwrap(), Defaults::default());
         assert_eq!(read("[agents]\n").unwrap(), Defaults::default());
@@ -285,14 +290,14 @@ mod tests {
             error: std::io::Error::other("denied"),
         };
         for err in [
-            Defaults::read(&unreadable, &[], &[]).unwrap_err(),
+            Defaults::read(&unreadable, true, &[], &[]).unwrap_err(),
             read("[agents\n").unwrap_err(),
+            read("agents = 3\n").unwrap_err(),
         ] {
             assert!(matches!(&err, Error::UnreadableConfig { .. }));
             assert!(err.to_string().contains("/c/config.toml"), "{err}");
         }
         for (text, key) in [
-            ("agents = 3\n", "agents"),
             ("[agents]\ndefault_agent = 3\n", "agents.default_agent"),
             ("[agents]\ndefault_agent = \"x\"\n", "agents.default_agent"),
             ("[agents]\ndefault_place = \"x\"\n", "agents.default_place"),
@@ -365,8 +370,6 @@ mod tests {
                 assert!(message.contains("/c/config.toml") && message.contains(key));
             }
         }
-        let err = commands("agents = 3\n", None).unwrap_err();
-        assert!(matches!(err, Error::UnusableEditorCommand { .. }), "{err}");
     }
 
     #[test]
@@ -384,9 +387,11 @@ mod tests {
             );
         }
         // Naming both does not help here: the command would still be missing.
-        let message = commands("[agents\n", None).unwrap_err().to_string();
-        assert!(message.contains("/c/config.toml"), "{message}");
-        assert!(!message.contains("--place"), "{message}");
+        for broken in ["[agents\n", "agents = 3\n"] {
+            let message = commands(broken, None).unwrap_err().to_string();
+            assert!(message.contains("/c/config.toml"), "{message}");
+            assert!(!message.contains("--place"), "{message}");
+        }
     }
 
     #[test]

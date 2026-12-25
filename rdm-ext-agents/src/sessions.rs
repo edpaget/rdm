@@ -187,7 +187,7 @@ impl<'a> Sessions<'a> {
     /// Of the defaults, when no agent or no place was given:
     ///
     /// - [`Error::UnreadableConfig`] when the user's configuration file exists
-    ///   but cannot be read or parsed;
+    ///   but cannot be read or parsed, or its `agents` is no table;
     /// - [`Error::UnusableDefault`] when it names no agent or place there is.
     ///
     /// Of the editor commands, when the place is
@@ -195,7 +195,7 @@ impl<'a> Sessions<'a> {
     ///
     /// - [`Error::EditorCommandInPlanRepo`] when the plan repo sets one;
     /// - [`Error::UnreadableConfig`] when the user's configuration file exists
-    ///   but cannot be read or parsed;
+    ///   but cannot be read or parsed, or its `agents` is no table;
     /// - [`Error::EditorCommandNotSet`] when it does not say how to open a
     ///   session;
     /// - [`Error::UnusableEditorCommand`] when a command in it cannot be run
@@ -334,8 +334,12 @@ impl<'a> Sessions<'a> {
         let defaults = if launch.agent.is_some() && launch.place.is_some() {
             Defaults::default()
         } else {
+            // A launch in the editor needs its command from the same file, so
+            // naming the agent as well does not get round a broken one.
+            let flags_suffice = launch.place.as_deref() != Some(Editor::NAME);
             Defaults::read(
                 &(self.config)(),
+                flags_suffice,
                 &self.registry.agent_names(),
                 &self.registry.place_names(),
             )?
@@ -1284,6 +1288,24 @@ mod tests {
         assert!(matches!(chosen(&fx), Err(Error::UnreadableConfig { .. })));
         assert!(fx.calls().is_empty() && fx.recorded().is_empty());
         fx.started(&plain());
+    }
+
+    #[test]
+    fn a_broken_configuration_is_not_got_round_by_an_agent_for_the_editor() {
+        let mut fx = Fixture::of(["near", "far"], [Editor::NAME, Tmux::NAME]);
+        fx.configure("[agents");
+        let launch = |agent: Option<&str>, place: &str| Launch {
+            agent: agent.map(str::to_string),
+            place: Some(place.to_string()),
+            ..plain()
+        };
+        let both = "give both `--agent` and `--place`";
+        let said = fx.launch(&launch(None, Editor::NAME)).unwrap_err();
+        assert!(!said.to_string().contains(both), "{said}");
+        let said = fx.launch(&launch(None, Tmux::NAME)).unwrap_err();
+        assert!(said.to_string().contains(both), "{said}");
+        assert!(fx.calls().is_empty() && fx.recorded().is_empty());
+        fx.started(&launch(Some("far"), Tmux::NAME));
     }
 
     #[test]

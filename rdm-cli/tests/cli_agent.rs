@@ -1452,6 +1452,29 @@ fn a_configuration_that_cannot_be_used_starts_nothing_unless_both_flags_are_give
 }
 
 #[test]
+fn a_broken_configuration_advises_both_flags_only_where_they_suffice() {
+    let both = "give both `--agent` and `--place`";
+    for text in ["[agents\n", "agents = 3\n"] {
+        let user = User::new();
+        let file = user.configure(text);
+        for given in [&[][..], &["--agent", "claude"], &["--place", "background"]] {
+            let said = refusal_of(user.launch_command(given));
+            assert!(said.contains(both), "{given:?}: {said}");
+        }
+        // The editor's command is in that file, whatever the flags say.
+        for given in [&[][..], &["--agent", "claude"]] {
+            let said = refusal_of(user.launch_in_editor("fix it", given));
+            assert!(!said.contains(both), "{given:?}: {said}");
+            assert!(said.contains("repair that file"), "{given:?}: {said}");
+            assert!(said.contains(file.to_str().unwrap()), "{given:?}: {said}");
+        }
+        assert_eq!(user.records(), Vec::<PathBuf>::new());
+
+        user.launch(&["--agent", "claude", "--place", "background"]);
+    }
+}
+
+#[test]
 fn a_configured_place_survives_a_command_that_writes_the_file() {
     let user = User::new();
     let file = user.configure("[agents]\ndefault_place = \"background\"\n");

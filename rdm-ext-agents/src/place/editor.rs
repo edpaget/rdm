@@ -90,7 +90,7 @@ impl Place for Editor {
     /// - [`Error::EditorCommandInPlanRepo`] when the plan repo sets an editor
     ///   command;
     /// - [`Error::UnreadableConfig`] when the user's configuration file cannot
-    ///   be read or parsed;
+    ///   be read or parsed, or its `agents` is no table;
     /// - [`Error::EditorCommandNotSet`] when it does not say how to open a
     ///   session;
     /// - [`Error::UnusableEditorCommand`] when a command in it cannot be run
