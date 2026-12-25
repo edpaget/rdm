@@ -30,7 +30,7 @@ def event(params):
 methods["event"] = event
 ```
 
-`params` has `event` and `deadline_ms`. The event holds:
+`params` has `event` and [`deadline_ms`](deadlines.md). The event holds:
 
 | Member | Value |
 |---|---|
@@ -69,14 +69,14 @@ error: operation `task.update` was refused on `validate`; every write was discar
 ## Who is not asked
 
 - **An extension is not sent `pre-write` for writes of its own operation,** nor for those of operations that it called. `validate` and `post-write` come after its operation has ended, and are sent to it too.
-- **Some changes raise no event,** among them edits by hand, a merge, and changes to `project.md` and `rdm.toml`.
-- **An extension that rdm had to leave out** is not asked. A command that writes then warns, and goes on. To have it refused instead, let the plan repo require the extension.
+- **Some changes raise no event,** among them edits by hand, a merge, and changes to `project.md` and `rdm.toml`. [What no extension sees](required-extensions.md#what-no-extension-sees) lists them.
+- **An extension that rdm had to leave out** is not asked. A command that writes then warns, and goes on. To have it refused instead, let the plan repo [require](required-extensions.md) the extension.
 
 A subscriber that runs an `rdm` command which writes is asked about that change as well, in a new process. Take care that this ends.
 
 ## When a subscriber fails
 
-An error, a wrong answer, a crash or ten seconds without an answer all count as a refusal at `pre-write` and `validate`. So a broken check stops writes, and does not let them through. At `post-write` and `post-commit` each is a warning.
+An error, a wrong answer, a crash or [ten seconds](deadlines.md#the-limits) without an answer all count as a refusal at `pre-write` and `validate`. So a broken check stops writes, and does not let them through. At `post-write` and `post-commit` each is a warning.
 
 | In the message | Cause |
 |---|---|

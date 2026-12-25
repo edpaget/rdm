@@ -2,7 +2,7 @@
 
 Before a command or a request runs, rdm reads the manifests of the extensions and takes those that fit. An extension that does not fit is left out as a whole, with a reason. The others work on without it.
 
-A trusted program is asked for its manifest only when a command needs it.
+A trusted program is asked for its manifest only when a command needs it. [Which commands do](required-extensions.md#which-commands-ask-an-extension) is on its own page.
 
 ## Order
 
@@ -47,7 +47,7 @@ A subscription can name a kind of any registered extension. Not requiring that e
 | `operation <operation> has an invalid schema …` | It uses something outside of [the subset](schemas.md) |
 | `its <route> answers a path that …` | On the server: the address belongs to the server or to another extension |
 | `its manifest is invalid …` | A name is malformed, an operation, event or field is there twice, a [hint](command-hints.md#refusals) names no property, or a route, a file or a slot cannot be as declared |
-| `it failed to describe itself …` | The program is not there, did not start, ended, took more than ten seconds, or answered with something that is no manifest |
+| `it failed to describe itself …` | The program is not there, did not start, ended, took more than [ten seconds](deadlines.md#the-limits), or answered with something that is no manifest |
 
 What the user sees of it depends on the command:
 

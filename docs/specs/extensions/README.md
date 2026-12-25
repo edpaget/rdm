@@ -23,6 +23,27 @@ To write one, start with the [example](#the-example-extension) below, and read [
 | [Call context](call-context.md) | What a call knows beside its input |
 | [Errors](errors.md) | How an extension fails, and which errors it meets |
 
+## What an extension asks for
+
+| Page | Covers |
+|---|---|
+| [Document requests](document-requests.md) | Reading and writing documents, their links and tags, and calling other operations |
+| [Repository requests](repository-requests.md) | Reading the source code, worktrees and other files of the plan repo |
+| [Kernel operations](kernel-operations.md) | `doc.list`, `doc.get`, `doc.history`, `doc.tags` and `edge.list`, which work with every kind of document |
+| [Host operations](host-operations.md) | Committing, discarding and syncing, which an extension cannot call |
+
+## Programs
+
+| Page | Covers |
+|---|---|
+| [Protocol](protocol.md) | The process, the form of a line, and which rules end it |
+| [Messages](messages.md) | The five requests that rdm sends |
+| [Values](values.md) | The forms of documents, links, kinds and files in messages |
+| [Deadlines](deadlines.md) | How long an extension has, and what happens then |
+| [Trust](trust.md) | Which programs rdm starts, and what they may do |
+| [Required extensions](required-extensions.md) | Plan repos that rely on one, and which commands ask extensions at all |
+| [Shared processes](shared-processes.md) | One program for many requests of a server |
+
 ## The example extension
 
 The examples of these pages run in the plan repo and with the extension `acme` that this script makes. Each page starts from a fresh copy.

@@ -59,7 +59,7 @@ The group does not have to be the name of the extension. An operation belongs to
 
 ## Warnings
 
-An operation that succeeds can report problems that it worked around. It puts them beside its result, as `warnings` in the answer.
+An operation that succeeds can report problems that it worked around. It puts them beside its result, as [`warnings`](messages.md#opcall) in the answer.
 
 ```python
 def close_quietly(input):

@@ -73,7 +73,7 @@ Lock the account after five wrong passwords.
 | `value` | The value, in the type that the schema asks for |
 | `problems` | What is wrong with it. Only there if something is |
 
-An extension that has read a document asks for the same list with `host/contributed`.
+An extension that has read a document asks for the same list with [`host/contributed`](document-requests.md#documents).
 
 ## Writing
 
@@ -92,7 +92,7 @@ error: cannot write `task/fix-login`: its field `acme_estimate`, which extension
 
 ## Links in a field
 
-With `reference`, every text in the value has to be a whole [`rdm:` link](../plan-data/links.md), such as `rdm:task/other`. Each one is an edge with the given relation, and `rdm backlinks` finds it. A bare `other` is refused.
+With `reference`, every text in the value has to be a whole [`rdm:` link](../plan-data/links.md), such as `rdm:task/other`. Each one is an [edge](values.md#an-edge) with the given relation, and `rdm backlinks` finds it. A bare `other` is refused.
 
 The relation is a word such as `blocks`: lowercase letters, digits and single hyphens. It can be one that rdm uses, such as `depends-on`, but not `links-to` or `refers-to`.
 
@@ -105,6 +105,6 @@ Its fields stay in the documents, and are neither checked nor shown. Links in th
 | Message | Cause |
 |---|---|
 | `cannot write <document>: its field <field> … is invalid …` | The value does not fit the schema, a text is no link, or the key is there twice. The error has the code `host.invalid-field` and the class `invalid-input` |
-| `refused to write <path> …` | The same, when the document was written by its path |
+| `refused to write <path> …` | The same, when the document was written [by its path](document-requests.md#documents) |
 
 A field that cannot be declared makes rdm refuse the extension: see [registration](registration.md#refusals).

@@ -50,5 +50,5 @@ What it does by calling operations, a program can do too.
 ## What is not shared
 
 - **What one feature decides or refuses** is in the extension of that feature, with its own error codes.
-- **A program that is an extension** links none of these libraries. It has the messages of the protocol, and what it has to agree on with others is in [the specs of plan data](../plan-data/README.md).
+- **A program that is an extension** links none of these libraries. It has the [messages of the protocol](../extensions/protocol.md), and what it has to agree on with others is in [the specs of plan data](../plan-data/README.md).
 - **Configuration has no part for extensions.** `rdm.toml` has fixed keys, and an extension cannot declare one.

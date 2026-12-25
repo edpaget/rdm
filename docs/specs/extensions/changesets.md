@@ -20,7 +20,7 @@ Everything that one operation writes, also through other operations, is one chan
 
 ## Nested calls
 
-An extension calls an operation of another one with `host/call`. The writes of both belong to one change.
+An extension calls an operation of another one with [`host/call`](document-requests.md#calling-an-operation). The writes of both belong to one change.
 
 A nested call that fails can be handled, for example to do without another extension. That works only if the call had written nothing:
 
@@ -39,7 +39,7 @@ Nothing is written when:
 - a nested call failed after it had written, whatever the caller made of it;
 - an operation that does not declare `mutates` has written;
 - an extension refuses the change at [`pre-write` or `validate`](events.md);
-- its extension crashes or takes too long;
+- its extension crashes or takes [too long](deadlines.md);
 - a file [has changed on disk](../plan-data/commit-and-discard.md#refusals) since the operation read it.
 
 | Message | Cause |

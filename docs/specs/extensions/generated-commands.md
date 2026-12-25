@@ -68,7 +68,19 @@ These commands of built-in extensions are one word, and not a group and a verb:
 
 ## The CLI's own commands
 
-These are not generated: `rdm init`, `rdm bootstrap`, `rdm op`, `rdm ext`, `rdm hook`, `rdm serve` and `rdm info`. `rdm help` belongs to the command line itself.
+These are not generated from an operation:
+
+| Command | Does |
+|---|---|
+| `rdm init` | Makes a new plan repo |
+| `rdm bootstrap` | Clones a plan repo, or brings a clone up to date |
+| `rdm op` | [Calls an operation by its name](operations.md#rdm-op) |
+| `rdm ext` | [Trusts and checks extensions](trust.md#rdm-ext) |
+| `rdm hook` | Removes git hooks that an older rdm installed |
+| `rdm serve` | Starts the server |
+| `rdm info` | Prints which plan repo, project and settings rdm uses |
+
+`rdm help` belongs to the command line itself.
 
 ## Names that are taken
 

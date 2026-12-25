@@ -65,16 +65,16 @@ A request that is malformed has no `data`: the number is `-32601` for a method t
 | `host.invalid-input` | `invalid-input` | The input does not fit the [schema](schemas.md) of the operation |
 | `host.invalid-output` | `internal` | The output does not fit it, or is no answer of a route |
 | `host.extension` | That of the error inside | An operation that was called failed |
-| `host.reentrant` | `refused` | An operation was called whose extension waits for an answer |
-| `host.top-level-only` | `refused` | A host operation was called from an extension |
-| `host.call-not-served` | `refused` | The server does not allow the call. Its status is 403 |
+| `host.reentrant` | `refused` | An operation was called whose extension [waits for an answer](document-requests.md#calling-an-operation) |
+| `host.top-level-only` | `refused` | A [host operation](host-operations.md#only-at-top-level) was called from an extension |
+| `host.call-not-served` | `refused` | The server [does not allow the call](document-requests.md#calls-that-are-refused). Its status is 403 |
 | `host.document-not-found` | `not-found` | A document to delete or move does not exist |
 | `host.invalid-doc-ref` | `invalid-input` | No kind of document has such a name |
 | `host.unknown-layout` | `invalid-input` | The kind has no such layout |
 | `host.invalid-field` | `invalid-input` | A [contributed field](contributed-fields.md#refusals) has a wrong value |
-| `host.no-repository` | `refused` | The call has no source repository or no worktrees |
+| `host.no-repository` | `refused` | The call has [no source repository or no worktrees](repository-requests.md#refusals) |
 | `host.no-plan-repo` | `refused` | A host operation needs git, and the plan repo has none |
-| `host.unknown-slot` | `invalid-input` | Fragments were asked for a slot that does not exist |
+| `host.unknown-slot` | `invalid-input` | [Fragments](document-requests.md#fragments-of-a-page) were asked for a slot that does not exist |
 | `host.kernel` | See [below](#errors-of-a-write) | A file could not be read or written |
 
 These come from a write:
@@ -92,11 +92,11 @@ And these say that a program did not work:
 
 | Code | Class | Cause |
 |---|---|---|
-| `host.extension-crashed` | `internal` | It ended, could not be started again, or broke a rule of the protocol |
-| `host.deadline-exceeded` | `internal` | It took too long |
+| `host.extension-crashed` | `internal` | It ended, could not be started again, or [broke a rule of the protocol](protocol.md#broken-rules) |
+| `host.deadline-exceeded` | `internal` | It [took too long](deadlines.md) |
 | `host.extension-unavailable` | `refused` | It crashed earlier in the same command |
 | `host.extension-protocol-error` | `internal` | It answered with an error other than `-32001`, or with a class that does not exist. It comes inside a `host.extension` |
-| `host.extension-busy` | `refused` | Its turn did not come in time. It comes inside a `host.extension` |
+| `host.extension-busy` | `refused` | [Its turn did not come](shared-processes.md#waiting) in time. It comes inside a `host.extension` |
 
 A program that cannot be started when a command begins is left out. Its operations are then `host.unknown-operation`.
 
@@ -108,7 +108,7 @@ The class of `host.kernel` depends on `data.kernel.error`:
 |---|---|
 | `not-found` | `revision-unknown`, `body-at-revision-missing`, `history-unavailable` |
 | `invalid-input` | `invalid-path`, `invalid-tag`, `invalid-revision-input` |
-| `refused` | `write-refused`: a write by its path was refused, for the reason in the message |
+| `refused` | `write-refused`: a write [by its path](document-requests.md#documents) was refused, for the reason in the message |
 | `conflict` | `stale-write`: the file [has changed on disk](../plan-data/commit-and-discard.md#refusals) since it was read. It ends the outermost operation, so an extension cannot catch it |
 | `internal` | The others |
 

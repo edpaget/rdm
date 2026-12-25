@@ -24,7 +24,7 @@ A nested list of plain values is joined with commas. Any other nested value is p
 
 ## Blocks
 
-An operation with `"view": true` is asked for a view of its output, with `op/view`. The view is a list of blocks, and rdm prints them in the format that the user chose. The extension does not have to care about widths or markdown.
+An operation with `"view": true` is asked for a view of its output, with [`op/view`](messages.md#opview). The view is a list of blocks, and rdm prints them in the format that the user chose. The extension does not have to care about widths or markdown.
 
 | `block` | Members | As text |
 |---|---|---|
@@ -70,7 +70,7 @@ $ rdm acme words fix-login --format markdown
 
 ## Its own text
 
-An operation names in `renders` the formats that it writes itself: `human`, `table` or `markdown`. rdm asks for the text with `op/render` and prints it as it comes, so it should end with a line break.
+An operation names in `renders` the formats that it writes itself: `human`, `table` or `markdown`. rdm asks for the text with [`op/render`](messages.md#oprender) and prints it as it comes, so it should end with a line break.
 
 Prefer blocks. Text of one's own is for output that no block fits, or for a table of a special form. With both, the blocks are used for `human` and `markdown`.
 

@@ -58,4 +58,4 @@ The kernel says what rdm can ask a project's source repository: to resolve a rev
 - commands and web pages, and what they show;
 - search, reports, and what follows from many links together.
 
-How extensions are registered and called is not in the kernel either. That is the work of the [host](requests.md).
+How extensions are registered and called is not in the kernel either. That is the work of the [host](requests.md), and [Extensions](../extensions/README.md) has the contract.

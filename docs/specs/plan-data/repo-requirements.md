@@ -44,7 +44,7 @@ If `rdm.toml` is not valid TOML, a command that writes a roadmap is refused, and
 acme = "^1.2"
 ```
 
-Each entry has the name of an extension and a range of semantic versions. The [extension host](../../extension-host.md#required-extensions) says when it is met, which few commands work while it is not, and what else the table may hold.
+Each entry has the name of an extension and a range of semantic versions. [Required extensions](../extensions/required-extensions.md#when-one-is-missing) says when it is met.
 
 A plan repo that turns on [`gates.reviewed`](configuration.md#keys) needs the extension `gates`, also without an entry.
 
@@ -61,11 +61,11 @@ path = "/opt/acme/bin/rdm-ext-acme"
 
 `path` is the only key, and is an absolute path. It is kept as given, also when it is a symbolic link, so a new version of the program at the same place needs no new trust. With a relative path, a wrong name or another key in the table, the whole file counts as malformed: rdm warns, and trusts nothing.
 
-`rdm ext untrust <extension>` removes the entry. [Trust](../../extension-host.md#trust) says what a trusted program may do.
+`rdm ext untrust <extension>` removes the entry. [Trust](../extensions/trust.md#what-a-trusted-program-can-do) says what a trusted program can do.
 
 ## Refusals
 
-Each refuses every command on the plan repo but `rdm --version` and `--help`, and exits with 1. Under the last three, `rdm ext` works too.
+Each refuses every command on the plan repo but `rdm --version`, `rdm help` and `--help`, and exits with 1. Under the last three, `rdm ext` works too.
 
 | Message | Cause |
 |---|---|

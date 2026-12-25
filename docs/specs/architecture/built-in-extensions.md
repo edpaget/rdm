@@ -1,6 +1,6 @@
 # Built-in extensions
 
-What rdm does with plan data is done by extensions, and 15 of them are built into it. They declare operations and ask the host for documents, as an extension that is a program of its own does. This page says what each one owns, and where a program can do less.
+What rdm does with plan data is done by extensions, and 15 of them are built into it. They declare operations and ask the host for documents, as an [extension that is a program of its own](../extensions/README.md) does. This page says what each one owns, and where a program can do less.
 
 ## The extensions
 
@@ -26,13 +26,13 @@ Each is a crate, `rdm-ext-` and the name. It owns the operations whose names sta
 
 ## The host's own two
 
-The host has two extensions more. `kernel` is in every build. Its `doc.*` and `edge.*` read documents and links of any kind. `repo` has `repo.*`, `session.*` and `remote.*`, for commits, sessions and remotes, and needs the feature `git`.
+The host has two extensions more. `kernel` is in every build. Its [`doc.*` and `edge.*`](../extensions/kernel-operations.md) read documents and links of any kind. `repo` has [`repo.*`, `session.*` and `remote.*`](../extensions/host-operations.md), for commits, sessions and remotes, and needs the feature `git`.
 
 ## What a program cannot do
 
 - **Take a name that is in use.** A built-in extension is registered first. A trusted program with its name, or with one of its operations, is refused as a whole.
-- **Declare a kind of document.** A program can read and write documents of the kinds that there are, and add fields to them.
-- **Load part of rdm.** A built-in extension can use the [shared layer](shared-layer.md). A program has only the messages of the protocol.
+- **Declare a kind of document.** A program can read and write documents of the kinds that there are, and [add fields](../extensions/contributed-fields.md) to them.
+- **Load part of rdm.** A built-in extension can use the [shared layer](shared-layer.md). A program has only the [messages of the protocol](../extensions/protocol.md).
 - **Change a source repository through rdm.** The host only reads one. `rdm worktree` changes it by itself, and a program can do that too, by running `git`.
 
 ## Leaving one out
