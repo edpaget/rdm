@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::corpus::{CorpusItem, DIFFICULTIES, ERAS, Outcome, item_label};
+use super::corpus::{CorpusItem, DIFFICULTIES, ERAS, Outcome, StageOutcome, item_label};
 use super::rate::Rating;
 
 /// The `instrument` value of a score report.
@@ -26,6 +26,17 @@ pub fn burden(o: &Outcome) -> u32 {
         + o.code_changes_requested
         + o.review_bounces
         + 2 * (o.parks + o.escalations)
+}
+
+/// The [`burden`] of one stage, by the same weights:
+/// `changesRequested + reviewBounces + 2 * (parks + escalations)`.
+///
+/// `None` for a stage that was not observed: nothing is known of it, which is
+/// not a burden of zero.
+#[must_use]
+pub fn stage_burden(s: &StageOutcome) -> Option<u32> {
+    s.observed
+        .then(|| s.changes_requested + s.review_bounces + 2 * (s.parks + s.escalations))
 }
 
 /// The ordinal of a difficulty: trivial=0, easy=1, moderate=2, hard=3;

@@ -1,8 +1,8 @@
 //! JSON and Markdown renderings of a [`ScoreReport`].
 //!
-//! The Markdown rendering is the one `docs/estimator-history-eval.md`'s
-//! baseline section is pasted from, so the doc and the golden JSON come from
-//! one scoring run.
+//! The per-era table of the Markdown rendering is the one
+//! `docs/estimator-history-eval.md` quotes. The tails below it name items, so
+//! the doc leaves them out.
 
 use std::fmt::Write as _;
 

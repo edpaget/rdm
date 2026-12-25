@@ -7,7 +7,8 @@
 //!
 //! Prompts and descriptions are read to tell a planner from an implementer
 //! and are never kept: a record holds identifiers, counts and timestamps
-//! only, because the index may be committed and a transcript may not.
+//! only, because the index outlives the transcripts and is meant to be read
+//! without them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

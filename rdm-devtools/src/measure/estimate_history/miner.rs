@@ -20,17 +20,20 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::ops;
 use rdm_ext_plans::io::PlansByItem;
 use rdm_ext_plans::model::Plan;
-use rdm_ext_reviews::model::Review;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
-use rdm_ext_runs::model::Run;
+use rdm_ext_runs::model::{Run, RunUnit};
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_kernel::Timestamp;
 use rdm_kernel::store::VersionedStore;
 use rdm_transcript::transcript::TranscriptSource;
 use serde::{Deserialize, Serialize};
 
-use super::corpus::{CorpusItem, Outcome, split_of};
-use super::outcome::{Snapshot, review_outcome, run_outcome, status_transitions};
+use super::corpus::{CorpusItem, ImplementationStart, Outcome, PlanAbsent, split_of};
+use super::dispatch_index::{DispatchRecord, UnitKey, round_profile, unit_key};
+use super::outcome::{
+    ItemReviews, PlanRevision, Snapshot, approved_plan, implementation_start, plan_rounds,
+    plan_snapshot, review_outcome, run_outcome, stage_outcomes, status_transitions, units_of,
+};
 use super::score::burden;
 use crate::measure::refuter_agreement::dispatch::run_pool;
 
@@ -46,8 +49,27 @@ pub const TIER_ERA_START: &str = "2026-06-22T20:36:22-05:00";
 /// ("feat(core): resolve model tiers to per-host model + effort profiles").
 pub const EFFORT_ERA_START: &str = "2026-09-23T23:23:28-05:00";
 
-/// The default checked-in exclusion windows, relative to the checkout.
-pub const DEFAULT_EXCLUSIONS: &str = "tests/fixtures/estimate-history/exclusions.json";
+/// What to leave out of the corpus, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Exclusion {
+    /// Every item dispatched in a window of time.
+    Window(ExclusionWindow),
+    /// One item.
+    Item(ExcludedItem),
+}
+
+/// One item to leave out of the corpus whole.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExcludedItem {
+    /// The item's project.
+    pub project: String,
+    /// The item id, as in a corpus record.
+    pub item: String,
+    /// Why its record is not wanted.
+    pub reason: String,
+}
 
 /// A window of known review-pipeline bugs: items dispatched inside it are
 /// excluded, because their outcomes measure the bug, not the item.
@@ -91,16 +113,20 @@ pub fn parse_window_flag(raw: &str) -> Result<ExclusionWindow, String> {
     })
 }
 
-/// Reads an exclusions JSON file (an array of [`ExclusionWindow`]).
+/// Reads an exclusions JSON file (an array of [`Exclusion`]).
 ///
 /// # Errors
 ///
 /// When the file cannot be read or parsed.
-pub fn load_exclusions(path: &std::path::Path) -> Result<Vec<ExclusionWindow>, String> {
+pub fn load_exclusions(path: &std::path::Path) -> Result<Vec<Exclusion>, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read exclusions {}: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("exclusions {} is not a window list: {e}", path.display()))
+    serde_json::from_str(&text).map_err(|e| {
+        format!(
+            "exclusions {} is not an exclusion list: {e}",
+            path.display()
+        )
+    })
 }
 
 /// Where one era ends and the next begins. The built-in boundaries
@@ -167,11 +193,15 @@ type PhaseList = Vec<(String, Document<rdm_ext_roadmaps::model::Phase>)>;
 pub struct MineOptions<'a> {
     /// The projects to mine. One named twice is mined once.
     pub projects: Vec<String>,
-    /// Windows whose dispatched items are excluded.
-    pub exclusions: Vec<ExclusionWindow>,
+    /// The items to leave out, by dispatch window or by name.
+    pub exclusions: Vec<Exclusion>,
     /// The era boundaries.
     pub eras: EraBounds,
-    /// When set, join run records to transcripts for token counts.
+    /// The dispatch index: what it says of a unit is preferred to the join
+    /// below. It may name other projects.
+    pub index: Vec<DispatchRecord>,
+    /// When set, join the units the index lacks to transcripts by time window
+    /// for their token counts. Units of task runs are not covered.
     pub tokens: Option<&'a dyn TranscriptSource>,
     /// How many histories are read at once. It changes no result.
     pub concurrency: usize,
@@ -218,8 +248,24 @@ pub struct ProjectSummary {
     pub eras: BTreeMap<String, EraSummary>,
     /// Mined items per split.
     pub by_split: BTreeMap<String, usize>,
+    /// Mined items per source of their implementation's start, `unknown`
+    /// included.
+    pub implementation_start: BTreeMap<String, usize>,
+    /// Mined items whose approved plan is `recorded`, and the others per
+    /// reason.
+    pub plans: BTreeMap<String, usize>,
+    /// Mined items whose `planning` and whose `implementation` was observed.
+    pub observed: BTreeMap<String, usize>,
     /// Excluded items per reason.
     pub excluded: BTreeMap<String, usize>,
+}
+
+/// The name a summary counts a corpus value under: the one it is stored by.
+fn stored_name(value: impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => "unknown".to_owned(),
+    }
 }
 
 /// The counts of one project's items in one era.
@@ -247,6 +293,19 @@ impl MineResult {
         for i in &self.items {
             let project = projects.entry(i.project.clone()).or_default();
             *project.by_split.entry(i.split.clone()).or_default() += 1;
+            let start = stored_name(i.implementation_start.map(|s| s.source));
+            *project.implementation_start.entry(start).or_default() += 1;
+            let plan = i
+                .plan_absent
+                .map_or_else(|| "recorded".to_owned(), stored_name);
+            *project.plans.entry(plan).or_default() += 1;
+            for (stage, outcome) in [
+                ("planning", i.planning),
+                ("implementation", i.implementation),
+            ] {
+                *project.observed.entry(stage.to_owned()).or_default() +=
+                    usize::from(outcome.observed);
+            }
             let era = project.eras.entry(i.era.clone()).or_default();
             era.mined += 1;
             era.reworked_or_parked += usize::from(i.burden > 0);
@@ -320,7 +379,8 @@ const TERMINAL_STATUSES: [&str; 2] = ["reviewed", "done"];
 fn place(
     c: &Candidate,
     snapshots: &[Snapshot],
-    exclusions: &[ExclusionWindow],
+    project: &str,
+    exclusions: &[Exclusion],
 ) -> Result<(usize, usize), &'static str> {
     let dispatch = snapshots
         .iter()
@@ -349,8 +409,16 @@ fn place(
         return Err("collapsed-dispatch");
     }
     let at = snapshots[dispatch].committed_at;
-    if exclusions.iter().any(|w| at >= w.from && at < w.to) {
-        return Err("exclusion-window");
+    // docs/estimator-history-eval.md#excluded-items: a named item is left out
+    // as a whole record, and only one that would have been mined counts.
+    for exclusion in exclusions {
+        match exclusion {
+            Exclusion::Window(w) if at >= w.from && at < w.to => return Err("exclusion-window"),
+            Exclusion::Item(x) if x.project == project && x.item == c.id => {
+                return Err("excluded-item");
+            }
+            _ => {}
+        }
     }
     Ok((pre, dispatch))
 }
@@ -359,28 +427,80 @@ fn place(
 struct Context<'a> {
     project: &'a str,
     eras: &'a EraBounds,
-    reviews: &'a [(String, Document<Review>)],
-    runs: &'a [Run],
+    index: &'a BTreeMap<UnitKey, &'a DispatchRecord>,
+    /// What the time-window join gives a unit entry.
+    joined: BTreeMap<UnitKey, u64>,
+    /// The committed texts of the plans the records quote, by slug.
+    plan_texts: BTreeMap<&'a str, Vec<PlanRevision>>,
 }
 
-fn build(
-    cx: &Context<'_>,
-    c: &Candidate,
-    snapshots: &[Snapshot],
-    (pre, dispatch): (usize, usize),
-    plans: &[(String, Document<Plan>)],
-    tokens: Option<u64>,
-) -> CorpusItem {
-    let d = &snapshots[dispatch];
-    let (review_bounces, parks) = status_transitions(snapshots, dispatch);
+impl Context<'_> {
+    fn key(&self, (run, unit): &(&Run, &RunUnit)) -> UnitKey {
+        unit_key(self.project, &run.id, &unit.unit, unit.attempt)
+    }
+
+    fn indexed(&self, unit: &(&Run, &RunUnit)) -> Option<&DispatchRecord> {
+        self.index.get(&self.key(unit)).copied()
+    }
+
+    /// The input and output tokens of a unit entry.
+    fn tokens(&self, unit: &(&Run, &RunUnit)) -> Option<u64> {
+        // docs/estimator-history-eval.md#tokens: the index first, then the
+        // time-window join, unit by unit.
+        self.indexed(unit)
+            .map(|r| r.tokens)
+            .or_else(|| self.joined.get(&self.key(unit)).copied())
+    }
+}
+
+/// One candidate placed in its history, with what the records of its project
+/// say of it.
+struct Placed<'a> {
+    candidate: &'a Candidate,
+    snapshots: &'a [Snapshot],
+    /// The position of the revision before the dispatch, and of the dispatch.
+    at: (usize, usize),
+    plans: &'a [(String, Document<Plan>)],
+    reviews: ItemReviews<'a>,
+    /// The item's unit entries, by start.
+    units: Vec<(&'a Run, &'a RunUnit)>,
+    start: Option<ImplementationStart>,
+    /// The plan approved last by then, and when.
+    approved: Option<(Timestamp, &'a str)>,
+}
+
+fn build(cx: &Context<'_>, p: &Placed<'_>) -> CorpusItem {
+    let c = p.candidate;
+    let (pre, dispatch) = p.at;
+    let d = &p.snapshots[dispatch];
+    let transitions = status_transitions(p.snapshots, dispatch);
+    let tokens: Vec<u64> = p.units.iter().filter_map(|u| cx.tokens(u)).collect();
     let mut outcome = Outcome {
-        review_bounces,
-        parks,
-        tokens,
+        review_bounces: transitions.review_bounces,
+        parks: len(&transitions.parks),
+        tokens: (!tokens.is_empty()).then(|| tokens.iter().sum()),
         ..Outcome::default()
     };
-    review_outcome(&c.item, plans, cx.reviews, &mut outcome);
-    run_outcome(&c.item, cx.runs, &mut outcome);
+    review_outcome(p.plans, &p.reviews, &mut outcome);
+    run_outcome(&p.units, &mut outcome);
+    let start = p.start.map(|s| s.at);
+    let (planning, implementation) =
+        stage_outcomes(&p.reviews, &transitions, &p.units, d.committed_at, start);
+    let plan = match (start, p.approved) {
+        (Some(at), Some((approved_at, slug))) => {
+            let texts = cx.plan_texts.get(slug).map_or(&[][..], Vec::as_slice);
+            plan_snapshot(slug, approved_at, texts, at)
+        }
+        _ if p.plans.is_empty() => Err(PlanAbsent::NoPlan),
+        _ => Err(PlanAbsent::NotApproved),
+    };
+    // A round names what was asked for, and holds for a unit the index lacks.
+    let profile =
+        |step: &str, of: fn(&DispatchRecord) -> Option<&super::dispatch_index::Profile>| {
+            p.units.iter().find_map(|u| {
+                round_profile(u.1, step).or_else(|| cx.indexed(u).and_then(of).cloned())
+            })
+        };
     CorpusItem {
         project: cx.project.to_owned(),
         id: c.id.clone(),
@@ -390,12 +510,73 @@ fn build(
         dispatched_at: format!("{:.0}", d.committed_at),
         era: era_of(d.committed_at, cx.eras).to_owned(),
         split: split_of(&c.id).to_owned(),
-        pre_dispatch_body: snapshots[pre].body.clone().unwrap_or_default(),
+        pre_dispatch_body: p.snapshots[pre].body.clone().unwrap_or_default(),
         recorded_difficulty: d.difficulty.clone(),
         final_status: c.final_status.clone(),
         burden: burden(&outcome),
         outcome,
+        dispatch_units: len(&p.units),
+        dispatch_units_with_tokens: len(&tokens),
+        planner: profile("plan", |r| r.planner.as_ref()),
+        implementer: profile("implement", |r| r.implementer.as_ref()),
+        implementation_start: p.start,
+        plan_absent: plan.as_ref().err().copied(),
+        plan: plan.ok(),
+        plan_rounds: start.map_or_else(Vec::new, |at| plan_rounds(&p.reviews, at)),
+        planning,
+        implementation,
     }
+}
+
+fn len<T>(items: &[T]) -> u32 {
+    u32::try_from(items.len()).unwrap_or(u32::MAX)
+}
+
+/// The input and output tokens the time-window join gives each unit entry of
+/// `roadmap`'s runs that spent any.
+fn joined_tokens(
+    project: &str,
+    roadmap: &str,
+    runs: &[Run],
+    src: &dyn TranscriptSource,
+) -> Vec<(UnitKey, u64)> {
+    let report = rdm_ext_runs::cost_report::cost_report(roadmap, runs, src);
+    let mut out = Vec::new();
+    for run in &report.runs {
+        // An incomplete entry, and one whose spend is not in the transcripts,
+        // has no usage at all: that is unknown, not zero.
+        for unit in run.units.iter().filter(|u| u.usage.requests > 0) {
+            out.push((
+                unit_key(project, &run.id, &unit.unit, unit.attempt),
+                unit.usage.usage.input + unit.usage.usage.output,
+            ));
+        }
+    }
+    out
+}
+
+/// The committed texts of plan `slug`, oldest first. A revision that does not
+/// parse has none.
+fn plan_texts(
+    store: &impl VersionedStore,
+    project: &str,
+    slug: &str,
+) -> Result<Vec<PlanRevision>, String> {
+    let plan = ItemRef::Plan {
+        slug: slug.to_owned(),
+    };
+    let history = ops::history::history::<Plan>(crate::kinds(), store, project, &plan.doc_ref())
+        .map_err(|err| format!("reading the history of plan/{slug}: {err}"))?;
+    Ok(history
+        .iter()
+        .filter_map(|e| {
+            Some(PlanRevision {
+                sha: e.revision().sha.clone(),
+                committed_at: e.revision().committed_at,
+                body: e.document()?.body.clone(),
+            })
+        })
+        .collect())
 }
 
 fn phase_view(p: &rdm_ext_roadmaps::model::Phase) -> (String, Option<String>, String) {
@@ -428,8 +609,10 @@ pub fn mine(
         items: Vec::new(),
         excluded: Vec::new(),
     };
+    let index: BTreeMap<UnitKey, &DispatchRecord> =
+        opts.index.iter().map(|r| (r.key(), r)).collect();
     for project in &result.projects {
-        let (items, excluded) = mine_project(store, project, opts)?;
+        let (items, excluded) = mine_project(store, project, &index, opts)?;
         result.items.extend(items);
         result.excluded.extend(excluded);
     }
@@ -440,6 +623,7 @@ pub fn mine(
 fn mine_project(
     store: &(impl VersionedStore + Sync),
     project: &str,
+    index: &BTreeMap<UnitKey, &DispatchRecord>,
     opts: &MineOptions<'_>,
 ) -> Result<(Vec<CorpusItem>, Vec<Excluded>), String> {
     let er = |what: &str| {
@@ -484,18 +668,22 @@ fn mine_project(
         reason: reason.to_owned(),
     };
     let mut candidates = Vec::new();
-    let mut phase_tokens: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    let mut joined = BTreeMap::new();
     for (slug, phases) in &roadmaps {
-        if let Some(src) = opts.tokens {
-            let report = rdm_ext_runs::cost_report::cost_report(slug, &runs, src);
-            phase_tokens.insert(
-                slug.clone(),
-                report
-                    .phases
-                    .iter()
-                    .map(|p| (p.stem.clone(), p.usage.usage.input + p.usage.usage.output))
-                    .collect(),
-            );
+        // A session is read again for each roadmap that ran in it, so only for
+        // one with a unit the index does not hold.
+        let lacking = runs
+            .iter()
+            .filter(|r| r.target.roadmap() == Some(slug) && r.session_uuid.is_some())
+            .flat_map(|r| r.units.iter().map(move |u| (r, u)))
+            .any(|(r, u)| {
+                u.is_complete()
+                    && !index.contains_key(&unit_key(project, &r.id, &u.unit, u.attempt))
+            });
+        if let Some(src) = opts.tokens
+            && lacking
+        {
+            joined.extend(joined_tokens(project, slug, &runs, src));
         }
         for (stem, doc) in phases {
             let id = format!("phase/{slug}/{stem}");
@@ -545,29 +733,58 @@ fn mine_project(
     let histories = run_pool(candidates.len(), opts.concurrency, &|i| {
         candidates[i].history(store, project)
     })?;
+    let mut placed = Vec::new();
+    for (c, snapshots) in candidates.iter().zip(&histories) {
+        let at = match place(c, snapshots, project, &opts.exclusions) {
+            Ok(at) => at,
+            Err(reason) => {
+                excluded.push(exclude(c.id.clone(), reason));
+                continue;
+            }
+        };
+        let plans = plans
+            .implementing(&c.item)
+            .map_err(|err| format!("listing plans for {}: {err}", c.id))?;
+        let reviews = ItemReviews::of(&c.item, plans, &reviews);
+        let mut units: Vec<_> = units_of(&c.item, &runs).collect();
+        units.sort_by_key(|(_, u)| u.started);
+        let first_unit = units
+            .first()
+            .and_then(|(r, u)| index.get(&unit_key(project, &r.id, &u.unit, u.attempt)))
+            .copied();
+        let start = implementation_start(
+            first_unit,
+            !plans.is_empty(),
+            &reviews,
+            snapshots[at.1].committed_at,
+        );
+        placed.push(Placed {
+            candidate: c,
+            snapshots,
+            at,
+            plans,
+            approved: start.and_then(|s| approved_plan(&reviews, s.at)),
+            reviews,
+            units,
+            start,
+        });
+    }
+    let quoted: BTreeSet<&str> = placed
+        .iter()
+        .filter_map(|p| p.approved.map(|(_, slug)| slug))
+        .collect();
+    let quoted: Vec<&str> = quoted.into_iter().collect();
+    let texts = run_pool(quoted.len(), opts.concurrency, &|i| {
+        plan_texts(store, project, quoted[i])
+    })?;
     let cx = Context {
         project,
         eras: &opts.eras,
-        reviews: &reviews,
-        runs: &runs,
+        index,
+        joined,
+        plan_texts: quoted.into_iter().zip(texts).collect(),
     };
-    for (c, snapshots) in candidates.iter().zip(&histories) {
-        match place(c, snapshots, &opts.exclusions) {
-            Ok(at) => {
-                let plans = plans
-                    .implementing(&c.item)
-                    .map_err(|err| format!("listing plans for {}: {err}", c.id))?;
-                let tokens = match &c.item {
-                    ItemRef::Phase { roadmap, stem } => {
-                        phase_tokens.get(roadmap).and_then(|m| m.get(stem)).copied()
-                    }
-                    _ => None,
-                };
-                items.push(build(&cx, c, snapshots, at, plans, tokens));
-            }
-            Err(reason) => excluded.push(exclude(c.id.clone(), reason)),
-        }
-    }
+    items.extend(placed.iter().map(|p| build(&cx, p)));
     items.sort_by(|a, b| a.id.cmp(&b.id));
     excluded.sort_by(|a, b| a.id.cmp(&b.id));
     Ok((items, excluded))
@@ -679,6 +896,7 @@ mod tests {
             projects: vec!["p".to_owned()],
             exclusions: Vec::new(),
             eras: EraBounds::default(),
+            index: Vec::new(),
             tokens: None,
             concurrency: 1,
         }
@@ -819,12 +1037,12 @@ mod tests {
         status(&mut s, &c, PhaseStatus::Done, BodyUpdate::Keep);
 
         let mut o = opts();
-        o.exclusions = vec![ExclusionWindow {
+        o.exclusions = vec![Exclusion::Window(ExclusionWindow {
             from: at + jiff::SignedDuration::from_secs(5),
             to: at + jiff::SignedDuration::from_hours(1),
             reason: "bug".to_owned(),
             citation: "task/bug".to_owned(),
-        }];
+        })];
         let r = mine(&s, &o).unwrap();
         assert!(r.items.is_empty(), "{:?}", r.items);
         let reasons: BTreeMap<_, _> = r
@@ -1058,8 +1276,13 @@ mod tests {
         let both = MineOptions {
             // The order given does not matter, nor does naming one twice.
             projects: ["p", "a", "p"].map(str::to_owned).to_vec(),
+            // An index record is of one project's unit, whatever the ids.
+            index: vec![indexed("a", &first, 1, 77, None)],
             ..opts()
         };
+        for project in ["p", "a"] {
+            write_units(&mut s, project, vec![unit(&first, 1, at)]);
+        }
         let r = mine(&s, &both).unwrap();
         let id = format!("phase/r/{first}");
         let got: Vec<_> = r
@@ -1071,14 +1294,15 @@ mod tests {
                     i.id.as_str(),
                     i.pre_dispatch_body.trim(),
                     i.outcome.parks,
+                    i.outcome.tokens,
                 )
             })
             .collect();
         assert_eq!(
             got,
             [
-                ("a", id.as_str(), "body in a", 1),
-                ("p", id.as_str(), "body in p", 0)
+                ("a", id.as_str(), "body in a", 1, Some(77)),
+                ("p", id.as_str(), "body in p", 0, None)
             ]
         );
         assert_eq!(
@@ -1175,18 +1399,30 @@ mod tests {
             json!({
                 "instrument": INSTRUMENT,
                 "projects": {
-                    "empty": {"eras": {}, "excluded": {}},
+                    "empty": {
+                        "eras": {},
+                        "implementationStart": {},
+                        "plans": {},
+                        "observed": {},
+                        "excluded": {},
+                    },
                     "p": {
                         "eras": {
                             "tier": {"mined": 2, "reworkedOrParked": 1, "withTokens": 0},
                             "effort": {"mined": 1, "reworkedOrParked": 1, "withTokens": 1},
                         },
+                        "implementationStart": {"dispatch": 3},
+                        "plans": {"no-plan": 3},
+                        "observed": {"planning": 0, "implementation": 0},
                         "excluded": {"collapsed-dispatch": 1},
                     },
                     "q": {
                         "eras": {
                             "effort": {"mined": 1, "reworkedOrParked": 0, "withTokens": 0},
                         },
+                        "implementationStart": {"dispatch": 1},
+                        "plans": {"no-plan": 1},
+                        "observed": {"planning": 0, "implementation": 0},
                         "excluded": {"wont-fix": 1},
                     },
                 },
@@ -1194,6 +1430,536 @@ mod tests {
         );
         let text = serde_json::to_string(&r.summary()).unwrap().to_lowercase();
         assert!(!text.contains("secret"), "{text}");
+    }
+
+    fn at(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    /// A reviewed unit entry of one hour from `started` on.
+    fn unit(name: &str, attempt: u32, started: &str) -> RunUnit {
+        RunUnit {
+            unit: name.to_owned(),
+            attempt,
+            started: at(started),
+            ended: Some(at(started) + jiff::SignedDuration::from_hours(1)),
+            outcome: Some("reviewed".to_owned()),
+            rounds: Vec::new(),
+        }
+    }
+
+    /// Writes run `<target>-run` of `project` in session `s1`, holding
+    /// `units`.
+    fn write_run(
+        s: &mut MemoryStore,
+        project: &str,
+        target: rdm_ext_runs::model::RunTarget,
+        units: Vec<RunUnit>,
+    ) {
+        let slug = target.roadmap().or(target.task()).unwrap().to_owned();
+        let id = format!("{slug}-run");
+        let doc = Document {
+            frontmatter: Run {
+                id: id.clone(),
+                project: project.to_owned(),
+                driver: rdm_ext_runs::model::RunDriver::Autopilot,
+                target,
+                session_uuid: Some("s1".to_owned()),
+                args: None,
+                status: rdm_ext_runs::model::RunStatus::Closed,
+                started: units[0].started,
+                ended: units.iter().filter_map(|u| u.ended).max(),
+                stop_reason: Some("done".to_owned()),
+                units,
+            },
+            body: String::new(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
+        };
+        rdm_ext_runs::ops::write_run(s, project, &id, &doc).unwrap();
+        s.commit().unwrap();
+    }
+
+    /// Writes the run of `project`'s roadmap `r`.
+    fn write_units(s: &mut MemoryStore, project: &str, units: Vec<RunUnit>) {
+        let target = rdm_ext_runs::model::RunTarget::Roadmap("r".to_owned());
+        write_run(s, project, target, units);
+    }
+
+    /// The index record of a unit entry [`write_units`] wrote.
+    fn indexed(
+        project: &str,
+        unit: &str,
+        attempt: u32,
+        tokens: u64,
+        implementation_started_at: Option<&str>,
+    ) -> DispatchRecord {
+        DispatchRecord {
+            project: project.to_owned(),
+            run: "r-run".to_owned(),
+            unit: unit.to_owned(),
+            item: format!("phase/r/{unit}"),
+            attempt,
+            outcome: Some("reviewed".to_owned()),
+            started_at: at("2026-11-02T10:00:00Z"),
+            ended_at: at("2026-11-02T11:00:00Z"),
+            tokens,
+            roles: BTreeMap::new(),
+            planner: None,
+            implementer: None,
+            implementation_started_at: implementation_started_at.map(at),
+            implementers: Vec::new(),
+        }
+    }
+
+    fn plan_ref(slug: &str) -> ItemRef {
+        ItemRef::Plan {
+            slug: slug.to_owned(),
+        }
+    }
+
+    /// Commits plan `slug` of phase `stem` with `body` at `when`.
+    fn commit_plan(s: &mut MemoryStore, slug: &str, stem: &str, body: &str, when: &str) {
+        let doc = Document {
+            frontmatter: Plan {
+                project: "p".to_owned(),
+                plan: slug.to_owned(),
+                title: slug.to_owned(),
+                implements: ItemRef::Phase {
+                    roadmap: "r".to_owned(),
+                    stem: stem.to_owned(),
+                },
+                supersedes: None,
+                status: rdm_ext_plans::model::PlanStatus::Draft,
+                created: "2026-11-01".parse().unwrap(),
+                updated: "2026-11-01".parse().unwrap(),
+            },
+            body: body.to_owned(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
+        };
+        s.set_next_commit_time(at(when));
+        rdm_ext_plans::io::write_plan(s, "p", slug, &doc).unwrap();
+        s.commit().unwrap();
+    }
+
+    /// Writes review `id`, submitted at `when`, of plan `plan`, or of a
+    /// change made from it when `code`. Its one comment and its summary name
+    /// the review.
+    fn write_review(
+        s: &mut MemoryStore,
+        (id, when): (&str, &str),
+        plan: &str,
+        code: bool,
+        verdict: rdm_ext_reviews::model::Verdict,
+    ) {
+        use rdm_core::model::ReviewTarget;
+        let (target, implements) = if code {
+            let change = ReviewTarget::Change {
+                head: "a".repeat(40),
+                base: None,
+            };
+            (change, Some(plan_ref(plan)))
+        } else {
+            (ReviewTarget::from(plan_ref(plan)), None)
+        };
+        let comment = json!({"id": 1, "status": "open", "body": format!("comment of {id}")});
+        let doc = Document {
+            frontmatter: rdm_ext_reviews::model::Review {
+                id: id.to_owned(),
+                author: "t".to_owned(),
+                target,
+                state: rdm_ext_reviews::model::ReviewState::Submitted,
+                verdict: Some(verdict),
+                created: at(when),
+                submitted: Some(at(when)),
+                created_commit: None,
+                implements,
+                change_branch: None,
+                follows: None,
+                rechecked: Vec::new(),
+                guidance: None,
+                comments: vec![serde_json::from_value(comment).unwrap()],
+            },
+            body: format!("summary of {id}"),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
+        };
+        rdm_ext_reviews::io::write_review(s, "p", id, &doc).unwrap();
+        s.commit().unwrap();
+    }
+
+    use rdm_ext_reviews::model::Verdict::{Approve, RequestChanges};
+
+    fn the_item(s: &MemoryStore, o: &MineOptions<'_>, stem: &str) -> CorpusItem {
+        let id = format!("phase/r/{stem}");
+        let r = mine(s, o).unwrap();
+        let item = r.items.into_iter().find(|i| i.id == id).unwrap();
+        crate::measure::estimate_history::corpus::validate_item(&item).unwrap();
+        item
+    }
+
+    #[test]
+    fn a_stage_nobody_reviewed_is_unobserved_and_not_clean() {
+        use super::super::corpus::StageOutcome;
+
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let when = "2026-11-02T00:00:00Z";
+        let planned = phase_through(&mut s, "p", ("planned", "b"), when, &CLEAN);
+        let coded = phase_through(&mut s, "p", ("coded", "b"), when, &CLEAN);
+        for stem in [&planned, &coded] {
+            let slug = format!("{stem}-plan");
+            commit_plan(&mut s, &slug, stem, "the plan", when);
+        }
+        let review = ("rev-1", "2026-11-02T01:00:00Z");
+        let plan = format!("{planned}-plan");
+        write_review(&mut s, review, &plan, false, RequestChanges);
+        let review = ("rev-2", "2026-11-02T02:00:00Z");
+        let plan = format!("{coded}-plan");
+        write_review(&mut s, review, &plan, true, RequestChanges);
+
+        let reworked_once = StageOutcome {
+            observed: true,
+            review_rounds: 1,
+            changes_requested: 1,
+            blocking_findings: 1,
+            burden: Some(1),
+            ..StageOutcome::default()
+        };
+        let unobserved = StageOutcome::default();
+        assert_eq!((unobserved.observed, unobserved.burden), (false, None));
+        let it = the_item(&s, &opts(), &planned);
+        assert_eq!(
+            (it.planning, it.implementation),
+            (reworked_once, unobserved)
+        );
+        let it = the_item(&s, &opts(), &coded);
+        assert_eq!(
+            (it.planning, it.implementation),
+            (unobserved, reworked_once)
+        );
+        // Both still count as before in the outcome of the whole.
+        assert_eq!(it.burden, 1);
+    }
+
+    #[test]
+    fn a_park_or_an_escalation_counts_for_the_stage_it_fell_in() {
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        // Parked at 00:00:02 and at 00:00:04.
+        let statuses = ["in-progress", "blocked", "in-progress", "blocked", "done"];
+        let start = "2026-11-02T00:00:00Z";
+        let stem = phase_through(&mut s, "p", ("core", "b"), start, &statuses);
+        let mut gave_up = unit(&stem, 1, "2026-11-01T22:00:00Z");
+        gave_up.outcome = Some("escalated".to_owned());
+        write_units(&mut s, "p", vec![gave_up]);
+        commit_plan(&mut s, "v1", &stem, "the plan", start);
+        // Nothing says when the implementation began, so nothing is placed.
+        let it = the_item(&s, &opts(), &stem);
+        assert_eq!(it.implementation_start, None);
+        assert_eq!((it.planning.parks, it.implementation.parks), (0, 0));
+        assert_eq!((it.outcome.parks, it.outcome.escalations), (2, 1));
+
+        let approval = ("rev-1", "2026-11-02T00:00:03Z");
+        write_review(&mut s, approval, "v1", false, Approve);
+        let it = the_item(&s, &opts(), &stem);
+        assert_eq!((it.planning.parks, it.implementation.parks), (1, 1));
+        let escalations = (it.planning.escalations, it.implementation.escalations);
+        assert_eq!(escalations, (1, 0));
+        assert_eq!(it.planning.burden, Some(4));
+        assert_eq!(it.implementation.burden, None);
+    }
+
+    #[test]
+    fn the_plan_and_its_rounds_are_as_they_stood_when_implementation_began() {
+        use super::super::corpus::StartSource;
+
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let start = "2026-11-02T08:00:00Z";
+        let stem = phase_through(&mut s, "p", ("core", "b"), start, &CLEAN);
+        commit_plan(&mut s, "v1", &stem, "as approved", "2026-11-02T08:30:00Z");
+        write_review(
+            &mut s,
+            ("rev-1", "2026-11-02T09:00:00Z"),
+            "v1",
+            false,
+            Approve,
+        );
+        // The implementer starts at 10:00; everything below is later.
+        commit_plan(&mut s, "v1", &stem, "as edited", "2026-11-02T11:00:00Z");
+        write_review(
+            &mut s,
+            ("rev-2", "2026-11-02T11:30:00Z"),
+            "v1",
+            false,
+            RequestChanges,
+        );
+        commit_plan(&mut s, "v2", &stem, "another", "2026-11-02T11:40:00Z");
+        write_review(
+            &mut s,
+            ("rev-3", "2026-11-02T12:00:00Z"),
+            "v2",
+            false,
+            Approve,
+        );
+        let units = ["2026-11-02T09:30:00Z", "2026-11-02T12:30:00Z"];
+        let units = [unit(&stem, 1, units[0]), unit(&stem, 2, units[1])];
+        write_units(&mut s, "p", units.to_vec());
+
+        let implementer = "2026-11-02T10:00:00Z";
+        let first = |started| indexed("p", &stem, 1, 5, started);
+        let rework = || indexed("p", &stem, 2, 5, Some("2026-11-02T12:40:00Z"));
+        let approved = "2026-11-02T09:00:00Z";
+        for (what, index, source, started) in [
+            (
+                "both attempts are indexed",
+                vec![rework(), first(Some(implementer))],
+                StartSource::DispatchIndex,
+                implementer,
+            ),
+            ("no index", vec![], StartSource::PlanApproval, approved),
+            // What the index knows is a rework's start, which is too late.
+            (
+                "only the rework is indexed",
+                vec![rework()],
+                StartSource::PlanApproval,
+                approved,
+            ),
+            (
+                "the first attempt launched no implementer",
+                vec![first(None), rework()],
+                StartSource::PlanApproval,
+                approved,
+            ),
+        ] {
+            let it = the_item(&s, &MineOptions { index, ..opts() }, &stem);
+            let got = it.implementation_start.unwrap();
+            assert_eq!((got.source, got.at), (source, at(started)), "{what}");
+            let plan = it.plan.unwrap();
+            assert_eq!(
+                (plan.slug.as_str(), plan.body.trim()),
+                ("v1", "as approved")
+            );
+            assert_eq!(plan.approved_at, at(approved), "{what}");
+            assert_eq!(it.plan_rounds.len(), 1, "{what}");
+            let round = &it.plan_rounds[0];
+            assert_eq!(
+                (round.review.as_str(), round.plan.as_str()),
+                ("rev-1", "v1")
+            );
+            assert_eq!(round.summary.trim(), "summary of rev-1");
+            assert_eq!(round.comments, ["comment of rev-1"]);
+            assert_eq!(it.planning.review_rounds, 1, "{what}");
+            assert_eq!(it.outcome.plan_review_rounds, 3, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_plan_that_cannot_be_quoted_says_why() {
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let start = "2026-11-02T08:00:00Z";
+        let [none, unapproved, late] = ["none", "unapproved", "late"]
+            .map(|slug| phase_through(&mut s, "p", (slug, "b"), start, &CLEAN));
+        commit_plan(&mut s, "draft", &unapproved, "x", "2026-11-02T09:00:00Z");
+        // Approved in the working tree, and committed only after that.
+        commit_plan(&mut s, "batched", &late, "x", "2026-11-02T10:00:01Z");
+        write_review(
+            &mut s,
+            ("rev-1", "2026-11-02T10:00:00Z"),
+            "batched",
+            false,
+            Approve,
+        );
+        for (stem, want) in [
+            (none, PlanAbsent::NoPlan),
+            (unapproved, PlanAbsent::NotApproved),
+            (late, PlanAbsent::NotCommitted),
+        ] {
+            let it = the_item(&s, &opts(), &stem);
+            assert_eq!((it.plan, it.plan_absent), (None, Some(want)), "{stem}");
+        }
+        let plans = mine(&s, &opts()).unwrap().summary().projects["p"]
+            .plans
+            .clone();
+        let want = ["no-plan", "not-approved", "not-committed"].map(|r| (r.to_owned(), 1));
+        assert_eq!(plans, BTreeMap::from(want));
+    }
+
+    #[test]
+    fn a_units_tokens_come_from_the_index_and_else_from_its_time_window() {
+        use rdm_ext_runs::model::RunTarget;
+        use rdm_transcript::transcript::MemoryTranscriptSource;
+
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let when = "2026-11-02T00:00:00Z";
+        let [both, joined, silent] = ["both", "joined", "silent"]
+            .map(|slug| phase_through(&mut s, "p", (slug, "b"), when, &CLEAN));
+        seed_task(&mut s, "chore");
+        s.commit().unwrap();
+        for st in [TaskStatus::InProgress, TaskStatus::Done] {
+            set_task_status(&mut s, "chore", st);
+            s.commit().unwrap();
+        }
+        let mut open = unit(&silent, 2, "2026-11-02T16:00:00Z");
+        open.ended = None;
+        let units = vec![
+            unit(&both, 1, "2026-11-02T10:00:00Z"),
+            unit(&both, 2, "2026-11-02T12:00:00Z"),
+            unit(&joined, 1, "2026-11-02T13:00:00Z"),
+            // Nothing was spent in this one, and the next never ended.
+            unit(&silent, 1, "2026-11-02T14:00:00Z"),
+            open,
+        ];
+        write_units(&mut s, "p", units);
+        let chore = unit("chore", 1, "2026-11-03T10:00:00Z");
+        write_run(
+            &mut s,
+            "p",
+            RunTarget::Task("chore".to_owned()),
+            vec![chore],
+        );
+        let lines: String = [(10, 1), (12, 20), (13, 300), (16, 4000)]
+            .iter()
+            .map(|(hour, output)| {
+                let line = json!({
+                    "type": "assistant",
+                    "requestId": format!("r{hour}"),
+                    "timestamp": format!("2026-11-02T{hour}:30:00Z"),
+                    "message": {"model": "opus", "usage": {"output_tokens": output}},
+                });
+                format!("{line}\n")
+            })
+            .collect();
+        let src = MemoryTranscriptSource::new().with_file("-p/s1.jsonl", lines);
+        let chore = DispatchRecord {
+            run: "chore-run".to_owned(),
+            unit: "chore".to_owned(),
+            ..indexed("p", "chore", 1, 9, None)
+        };
+        let index = vec![indexed("p", &both, 1, 50_000, None), chore];
+        let tokens = |index: &[DispatchRecord], join: bool| -> Vec<_> {
+            let o = MineOptions {
+                index: index.to_vec(),
+                tokens: join.then_some(&src as &dyn TranscriptSource),
+                ..opts()
+            };
+            let r = mine(&s, &o).unwrap();
+            [&both, &joined, &silent, &"chore".to_owned()]
+                .map(|name| {
+                    let i = r.items.iter().find(|i| i.id.ends_with(name.as_str()));
+                    let i = i.unwrap();
+                    (
+                        i.outcome.tokens,
+                        i.dispatch_units_with_tokens,
+                        i.dispatch_units,
+                    )
+                })
+                .to_vec()
+        };
+        assert_eq!(
+            tokens(&index, true),
+            [
+                // Attempt 1 by the index, whatever its window gives.
+                (Some(50_020), 2, 2),
+                (Some(300), 1, 1),
+                (None, 0, 2),
+                (Some(9), 1, 1),
+            ]
+        );
+        assert_eq!(
+            tokens(&index, false),
+            [
+                (Some(50_000), 1, 2),
+                (None, 0, 1),
+                (None, 0, 2),
+                (Some(9), 1, 1),
+            ]
+        );
+        // The join covers no task run.
+        assert_eq!(tokens(&[], true)[0], (Some(21), 2, 2));
+        assert_eq!(tokens(&[], true)[3], (None, 0, 1));
+    }
+
+    #[test]
+    fn an_items_profiles_are_those_of_its_first_unit_that_names_one() {
+        use super::super::dispatch_index::Profile;
+
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let when = "2026-11-02T00:00:00Z";
+        let stem = phase_through(&mut s, "p", ("core", "b"), when, &CLEAN);
+        let round = |step: &str, model: &str| rdm_ext_runs::model::RunRound {
+            step: step.to_owned(),
+            model: model.to_owned(),
+            effort: rdm_core::model::Effort::High,
+            round: 0,
+            provider: None,
+        };
+        let mut second = unit(&stem, 2, "2026-11-02T12:00:00Z");
+        second.rounds = vec![round("plan", "opus"), round("implement", "opus")];
+        let units = vec![unit(&stem, 1, "2026-11-02T10:00:00Z"), second];
+        write_units(&mut s, "p", units);
+        let seen = Profile {
+            model: "claude-sonnet".to_owned(),
+            effort: None,
+            source: "transcript".to_owned(),
+        };
+        let first = DispatchRecord {
+            implementer: Some(seen.clone()),
+            ..indexed("p", &stem, 1, 5, None)
+        };
+        let o = MineOptions {
+            index: vec![first],
+            ..opts()
+        };
+        let it = the_item(&s, &o, &stem);
+        assert_eq!(it.implementer, Some(seen));
+        let asked_for = Profile {
+            model: "opus".to_owned(),
+            effort: Some("high".to_owned()),
+            source: "run-round".to_owned(),
+        };
+        assert_eq!(it.planner, Some(asked_for));
+    }
+
+    #[test]
+    fn a_named_item_is_left_out_of_its_own_project_only() {
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        add_project(&mut s, "a");
+        let when = "2026-11-02T00:00:00Z";
+        let named = phase_through(&mut s, "p", ("named", "b"), when, &CLEAN);
+        let other = phase_through(&mut s, "p", ("other", "b"), when, &CLEAN);
+        assert_eq!(
+            phase_through(&mut s, "a", ("named", "b"), when, &CLEAN),
+            named
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("exclusions.json");
+        let load = |list: serde_json::Value| {
+            std::fs::write(&file, list.to_string()).unwrap();
+            load_exclusions(&file)
+        };
+        let window = json!({
+            "from": "2026-10-01T00:00:00Z", "to": "2026-10-02T00:00:00Z",
+            "reason": "a bug", "citation": "task/bug",
+        });
+        let id = format!("phase/r/{named}");
+        let item = json!({"project": "p", "item": id, "reason": "not ours to keep"});
+        let o = MineOptions {
+            projects: vec!["p".to_owned(), "a".to_owned()],
+            exclusions: load(json!([window, item])).unwrap(),
+            ..opts()
+        };
+        let r = mine(&s, &o).unwrap();
+        let kept: Vec<_> = r
+            .items
+            .iter()
+            .map(|i| (&*i.project, i.id.clone()))
+            .collect();
+        assert_eq!(kept, [("a", id), ("p", format!("phase/r/{other}"))]);
+        let projects = r.summary().projects;
+        let left_out = BTreeMap::from([("excluded-item".to_owned(), 1)]);
+        assert_eq!(projects["p"].excluded, left_out);
+        assert!(projects["a"].excluded.is_empty());
+
+        // An entry is a whole window or a whole item.
+        assert!(load(json!([{"project": "p", "reason": "which?"}])).is_err());
     }
 
     #[test]

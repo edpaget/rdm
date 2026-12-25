@@ -1,0 +1,163 @@
+{
+  "instrument": "rdm-measure estimate-eval score",
+  "nRatings": 15,
+  "unmatchedRatings": [
+    "sample-orchard task/trim-the-shared-hedge"
+  ],
+  "eras": [
+    {
+      "era": "pre-tier",
+      "nRated": 3,
+      "nUngraded": 0,
+      "rhoBurden": -1.0,
+      "nTokens": 0,
+      "rhoTokens": null,
+      "nReference": 0,
+      "referenceRhoBurden": null,
+      "p75Burden": 2,
+      "underrated": [
+        {
+          "project": "sample-orchard",
+          "id": "task/label-the-seed-beds",
+          "title": "Label the seed beds",
+          "rating": "easy",
+          "recordedDifficulty": null,
+          "burden": 2,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 1,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        }
+      ],
+      "overrated": [
+        {
+          "project": "sample-orchard",
+          "id": "phase/drip-lines/phase-1-lay-the-main-pipe",
+          "title": "Lay the main pipe",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        }
+      ]
+    },
+    {
+      "era": "tier",
+      "nRated": 4,
+      "nUngraded": 0,
+      "rhoBurden": 0.6325,
+      "nTokens": 0,
+      "rhoTokens": null,
+      "nReference": 3,
+      "referenceRhoBurden": -1.0,
+      "p75Burden": 2,
+      "underrated": [
+        {
+          "project": "sample-orchard",
+          "id": "task/oil-the-gate",
+          "title": "Oil the gate",
+          "rating": "easy",
+          "recordedDifficulty": null,
+          "burden": 2,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 1,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        }
+      ],
+      "overrated": []
+    },
+    {
+      "era": "effort",
+      "nRated": 6,
+      "nUngraded": 1,
+      "rhoBurden": 0.0636,
+      "nTokens": 6,
+      "rhoTokens": 0.1177,
+      "nReference": 5,
+      "referenceRhoBurden": -0.3611,
+      "p75Burden": 3,
+      "underrated": [
+        {
+          "project": "sample-orchard",
+          "id": "phase/harvest-ledger/phase-2-price-the-pears",
+          "title": "Price the pears",
+          "rating": "easy",
+          "recordedDifficulty": "easy",
+          "burden": 4,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 2,
+            "codeChangesRequested": 1,
+            "blockingFindings": 1,
+            "reviewBounces": 1,
+            "parks": 0,
+            "escalations": 1,
+            "dispatchAttempts": 2,
+            "verifyFailures": null,
+            "tokens": 300000
+          }
+        }
+      ],
+      "overrated": [
+        {
+          "project": "sample-orchard",
+          "id": "phase/harvest-ledger/phase-3-print-the-labels",
+          "title": "Print the labels",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 1,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 2,
+            "verifyFailures": null,
+            "tokens": 80000
+          }
+        }
+      ]
+    }
+  ]
+}

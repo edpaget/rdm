@@ -1,0 +1,15 @@
+{"project":"sample-orchard","id":"phase/drip-lines/phase-1-lay-the-main-pipe","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"hard"}
+{"project":"sample-orchard","id":"phase/drip-lines/phase-2-fit-the-valve-timer","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"moderate"}
+{"project":"sample-orchard","id":"task/label-the-seed-beds","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"easy"}
+{"project":"sample-orchard","id":"phase/frost-alarm/phase-1-read-the-thermometer","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"trivial"}
+{"project":"sample-orchard","id":"phase/frost-alarm/phase-2-ring-the-bell","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"moderate"}
+{"project":"sample-orchard","id":"phase/frost-alarm/phase-3-silence-the-bell","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"hard"}
+{"project":"sample-orchard","id":"task/oil-the-gate","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"easy"}
+{"project":"sample-orchard","id":"phase/harvest-ledger/phase-1-weigh-the-crates","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"moderate"}
+{"project":"sample-orchard","id":"phase/harvest-ledger/phase-2-price-the-pears","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"easy"}
+{"project":"sample-orchard","id":"phase/harvest-ledger/phase-3-print-the-labels","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"hard"}
+{"project":"sample-orchard","id":"phase/harvest-ledger/phase-4-count-the-ladders","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"moderate"}
+{"project":"sample-orchard","id":"phase/harvest-ledger/phase-5-book-the-cart","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"easy"}
+{"project":"sample-orchard","id":"task/mend-the-scarecrow","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"trivial"}
+{"project":"sample-orchard","id":"task/sweep-the-barn","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":null,"error":"no JSON answer in the rater output"}
+{"project":"sample-orchard","id":"task/trim-the-shared-hedge","promptSha256":"0000000000000000000000000000000000000000000000000000000000000000","difficulty":"moderate"}

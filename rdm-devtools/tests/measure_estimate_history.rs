@@ -2,17 +2,18 @@
 //! `rdm-measure estimate-eval prompts|rate|score`.
 
 mod measure_support;
+mod synthetic_history;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::path::{Path, PathBuf};
 
-use measure_support::{fails, fixture, ok, run, run_with};
+use measure_support::{fails, fixture, golden, json, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
 use rdm_core::ops::{self, BodyUpdate};
 use rdm_devtools::measure::DEFAULT_HOST_TIMEOUT;
 use rdm_devtools::measure::estimate_history::corpus::{
-    CorpusItem, ERAS, Outcome, load_corpus, to_jsonl,
+    CorpusItem, Outcome, PlanAbsent, StageOutcome, load_corpus, to_jsonl,
 };
 use rdm_devtools::measure::estimate_history::prompt::{
     EstimatorPrompt, NodeEstimatorPrompt, default_estimator_lib,
@@ -461,23 +462,97 @@ fn one_run_mines_several_projects_within_the_era_bounds_it_is_given() {
     assert!(e.contains("nope"), "{e}");
 }
 
+/// A plan repo with `project` and one finished task that `run` dispatched.
+fn repo_with_run(project: &str, task: &str, run: rdm_ext_runs::model::Run) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = GitStore::init(dir.path()).expect("git init");
+    ops::init::init(&mut store).expect("rdm init");
+    ops::project::create_project(&mut store, project, project).expect("project");
+    seed_task(
+        &mut store,
+        SeedTask {
+            project,
+            slug: task,
+            title: "Chore",
+            priority: Priority::Low,
+            tags: None,
+            body: Some("body"),
+            close_reason: None,
+        },
+    )
+    .expect("task");
+    land(&mut store, "add task");
+    for st in ["in-progress", "done"] {
+        set_task_status(&mut store, rdm_devtools::kinds(), project, task, st).expect("task");
+        land(&mut store, "task");
+    }
+    let id = run.id.clone();
+    let doc = rdm_core::document::Document {
+        frontmatter: run,
+        body: String::new(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
+    };
+    rdm_ext_runs::ops::write_run(&mut store, project, &id, &doc).expect("run");
+    land(&mut store, "run");
+    dir
+}
+
 #[test]
-fn the_frozen_corpus_loads_validates_and_covers_every_era() {
-    let items = load_corpus(&fixture("estimate-history/corpus.jsonl")).expect("valid corpus");
-    for era in ERAS {
-        assert!(
-            items.iter().any(|i| i.era == era),
-            "no corpus item in era {era}"
-        );
-    }
-    if let Some(i) = items.iter().find(|i| i.project != "rdm") {
-        panic!("a record of another project is checked in: {}", i.project);
-    }
-    let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
-    // Strictly increasing: sorted, and therefore unique.
-    if let Some(w) = ids.windows(2).find(|w| w[0] >= w[1]) {
-        panic!("ids are not unique and sorted: {:?} then {:?}", w[0], w[1]);
-    }
+fn a_mined_item_takes_its_tokens_from_the_dispatch_index_file() {
+    use rdm_ext_runs::model::{Run, RunStatus, RunUnit};
+
+    let (started, ended) = (
+        "2026-11-02T10:00:00Z".parse().expect("time"),
+        "2026-11-02T11:00:00Z".parse().expect("time"),
+    );
+    let run_record = Run {
+        id: "run-1".to_owned(),
+        project: "demo".to_owned(),
+        driver: RunDriver::DispatchPhase,
+        target: RunTarget::Task("chore".to_owned()),
+        session_uuid: None,
+        args: None,
+        status: RunStatus::Closed,
+        started,
+        ended: Some(ended),
+        stop_reason: Some("done".to_owned()),
+        units: vec![RunUnit {
+            unit: "chore".to_owned(),
+            attempt: 1,
+            started,
+            ended: Some(ended),
+            outcome: Some("reviewed".to_owned()),
+            rounds: Vec::new(),
+        }],
+    };
+    let repo = repo_with_run("demo", "chore", run_record);
+    let files = tempfile::tempdir().expect("tempdir");
+    let index = files.path().join("index.jsonl");
+    let record = serde_json::json!({
+        "project": "demo", "run": "run-1", "unit": "chore", "item": "task/chore",
+        "attempt": 1, "outcome": "reviewed",
+        "startedAt": started, "endedAt": ended, "tokens": 1234, "roles": {},
+        "planner": null, "implementer": null,
+        "implementationStartedAt": null, "implementers": [],
+    });
+    std::fs::write(&index, format!("{record}\n")).expect("write");
+    let mine = |extra: &[&str]| -> Value {
+        let mut args = vec!["mine-estimate-corpus", "--root", s(repo.path())];
+        args.extend(["--project", "demo"]);
+        args.extend(extra);
+        let mut items = jsonl(&ok(&run(&args)));
+        assert_eq!(items.len(), 1);
+        items.remove(0)["outcome"]["tokens"].take()
+    };
+    // With no transcript to read, only the index can say.
+    assert_eq!(mine(&[]), Value::Null);
+    assert_eq!(mine(&["--dispatch-index", s(&index)]), 1234);
+
+    std::fs::write(&index, "{}\n").expect("write");
+    let mut args = vec!["mine-estimate-corpus", "--root", s(repo.path())];
+    args.extend(["--project", "demo", "--dispatch-index", s(&index)]);
+    let e = fails(&run(&args));
+    assert!(e.contains("index.jsonl") && e.contains("line 1"), "{e}");
 }
 
 fn two_item_corpus(dir: &Path) -> PathBuf {
@@ -495,6 +570,16 @@ fn two_item_corpus(dir: &Path) -> PathBuf {
         final_status: "done".to_owned(),
         outcome: Outcome::default(),
         burden: 0,
+        dispatch_units: 0,
+        dispatch_units_with_tokens: 0,
+        planner: None,
+        implementer: None,
+        implementation_start: None,
+        plan: None,
+        plan_absent: Some(PlanAbsent::NoPlan),
+        plan_rounds: Vec::new(),
+        planning: StageOutcome::default(),
+        implementation: StageOutcome::default(),
     };
     let path = dir.join("corpus.jsonl");
     std::fs::write(
@@ -677,19 +762,105 @@ fn rate_without_a_rater_command_runs_nothing() {
     assert!(err.contains("rater-cmd"), "{err}");
 }
 
-#[test]
-fn score_of_the_baseline_matches_the_golden() {
-    let got = ok(&run(&[
+/// Mines the synthetic history with the checked-in index and exclusions:
+/// the corpus, its commit ids replaced by their labels, and the summary.
+fn mine_the_synthetic_history() -> (String, Value) {
+    let history = synthetic_history::build();
+    let o = run(&[
+        "mine-estimate-corpus",
+        "--root",
+        s(history.root()),
+        "--project",
+        synthetic_history::PROJECT,
+        "--dispatch-index",
+        s(&fixture("estimate-history/dispatch-index.jsonl")),
+        "--exclusions",
+        s(&fixture("estimate-history/exclusions.json")),
+    ]);
+    let corpus = history.relabel(&ok(&o));
+    (corpus, json(measure_support::stderr(&o).trim()))
+}
+
+fn score_the_synthetic_ratings() -> String {
+    ok(&run(&[
         "estimate-eval",
         "score",
         "--corpus",
-        s(&fixture("estimate-history/corpus.jsonl")),
+        s(&synthetic_corpus()),
         "--ratings",
-        s(&fixture("estimate-history/baseline-ratings.jsonl")),
-        "--format",
-        "json",
-    ]));
-    let want = std::fs::read_to_string(fixture("estimate-history/expected/baseline-score.json"))
-        .expect("golden");
-    assert_eq!(got, want);
+        s(&fixture("estimate-history/ratings.jsonl")),
+    ]))
+}
+
+fn synthetic_corpus() -> PathBuf {
+    fixture("estimate-history/corpus.jsonl")
+}
+
+fn synthetic_score() -> PathBuf {
+    fixture("estimate-history/expected/score.json")
+}
+
+#[test]
+fn mining_the_synthetic_history_gives_the_checked_in_corpus() {
+    let (corpus, summary) = mine_the_synthetic_history();
+    // Written out, so that a regenerated corpus cannot quietly lose a case.
+    let project = synthetic_history::PROJECT;
+    assert_eq!(
+        summary["projects"],
+        serde_json::json!({project: {
+            "eras": {
+                "pre-tier": {"mined": 3, "reworkedOrParked": 2, "withTokens": 0},
+                "tier": {"mined": 4, "reworkedOrParked": 3, "withTokens": 0},
+                "effort": {"mined": 7, "reworkedOrParked": 3, "withTokens": 6},
+            },
+            "bySplit": {"dev": 9, "heldout": 5},
+            "implementationStart": {
+                "dispatch": 5, "plan-approval": 4, "dispatch-index": 4, "unknown": 1,
+            },
+            "plans": {"recorded": 6, "no-plan": 6, "not-approved": 1, "not-committed": 1},
+            "observed": {"planning": 8, "implementation": 8},
+            "excluded": {
+                "exclusion-window": 1,
+                "excluded-item": 1,
+                "wont-fix": 1,
+                "collapsed-dispatch": 1,
+                "no-pre-dispatch-revision": 1,
+            },
+        }})
+    );
+    let want = golden(&synthetic_corpus());
+    for (got, want) in corpus.lines().zip(want.lines()) {
+        assert_eq!(json(got), json(want));
+    }
+    assert_eq!(corpus, want);
+}
+
+#[test]
+fn scoring_the_synthetic_ratings_gives_the_checked_in_score() {
+    assert_eq!(score_the_synthetic_ratings(), golden(&synthetic_score()));
+}
+
+/// Writes the corpus and the score the two tests above compare with. Run it
+/// after changing the synthetic history, the index, the exclusions or the
+/// ratings, or what the miner or the scorer writes, and read the diff.
+#[test]
+#[ignore = "generator: rewrites the checked-in synthetic corpus and score; run deliberately with `cargo test -p rdm-devtools --test measure_estimate_history regenerate_the_synthetic_corpus_and_score -- --ignored`"]
+fn regenerate_the_synthetic_corpus_and_score() {
+    let (corpus, _) = mine_the_synthetic_history();
+    std::fs::write(synthetic_corpus(), corpus).expect("write the corpus");
+    std::fs::write(synthetic_score(), score_the_synthetic_ratings()).expect("write the score");
+}
+
+#[test]
+fn prompts_and_score_refuse_to_run_without_a_corpus() {
+    let ratings = fixture("estimate-history/ratings.jsonl");
+    for args in [
+        &["estimate-eval", "prompts"][..],
+        &["estimate-eval", "score", "--ratings", s(&ratings)],
+    ] {
+        let o = run(args);
+        let e = fails(&o);
+        assert!(e.contains("--corpus"), "{e}");
+        assert_eq!(measure_support::stdout(&o), "");
+    }
 }

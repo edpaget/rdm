@@ -5,7 +5,7 @@
 //! historical phases and tasks predict how hard they actually turned out?
 //!
 //! - [`miner`] reads the plan repo **only through rdm-core** (its revision
-//!   history, plans, reviews and run records) and writes a frozen corpus of
+//!   history, plans, reviews and run records) and writes a corpus of
 //!   finished items: the body as it was when work began, the difficulty
 //!   recorded at dispatch, and the outcome that followed ([`corpus`],
 //!   [`outcome`]).
@@ -32,6 +32,3 @@ pub mod prompt;
 pub mod rate;
 pub mod report;
 pub mod score;
-
-/// The default frozen corpus, relative to the checkout.
-pub const DEFAULT_CORPUS: &str = "tests/fixtures/estimate-history/corpus.jsonl";

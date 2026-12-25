@@ -32,15 +32,16 @@
 //!     --rdm-bin PATH [--rdm-root DIR] [--work-dir DIR]
 //! rdm-measure index-dispatch --archive DIR [--root DIR] [--project P]...
 //!                            [--concurrency N] [--out PATH]
-//! rdm-measure mine-estimate-corpus [--root DIR] [--project P]... [--with-tokens]
+//! rdm-measure mine-estimate-corpus [--root DIR] [--project P]...
+//!                                   [--dispatch-index PATH] [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--tier-era-start TIME] [--effort-era-start TIME]
 //!                                   [--concurrency N] [--out PATH]
-//! rdm-measure estimate-eval prompts [--corpus PATH] [--split heldout|dev|all]
+//! rdm-measure estimate-eval prompts --corpus PATH [--split heldout|dev|all]
 //!                                   [--estimator-lib PATH] [--out PATH]
 //! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD [--out PATH]
 //!                                [--concurrency N]
-//! rdm-measure estimate-eval score [--corpus PATH] --ratings PATH
+//! rdm-measure estimate-eval score --corpus PATH --ratings PATH
 //!                                 [--format json|markdown] [--tail N]
 //! rdm-measure scbench run --out DIR [--manifest PATH] [--cache-dir DIR]
 //!                         [--arms NAME,...] [--problems NAME,...] [--seeds N]
@@ -124,8 +125,8 @@ use rdm_devtools::measure::args::{
     self, comma_split, flag_value, int_at_least_two, parse_or_exit, positive_int,
 };
 use rdm_devtools::measure::estimate_history::{
-    self, corpus as est_corpus, dispatch_index as est_index, miner as est_miner,
-    prompt as est_prompt, rate as est_rate, report as est_report, score as est_score,
+    corpus as est_corpus, dispatch_index as est_index, miner as est_miner, prompt as est_prompt,
+    rate as est_rate, report as est_report, score as est_score,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -387,14 +388,20 @@ struct MineEstimateArgs {
     /// $RDM_PROJECT, else `rdm`).
     #[arg(long, value_name = "P", value_parser = flag_value)]
     project: Vec<String>,
-    /// Join run records to Claude Code transcripts for token counts.
+    /// Take the token counts, profiles and implementation starts of the
+    /// units it holds from this `index-dispatch` output.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    dispatch_index: Option<String>,
+    /// Join the units the index lacks to Claude Code transcripts for token
+    /// counts.
     #[arg(long)]
     with_tokens: bool,
     /// Exclude items dispatched in FROM..TO (RFC 3339); repeatable.
     #[arg(long, value_name = "FROM..TO", value_parser = flag_value)]
     exclude_window: Vec<String>,
-    /// A JSON list of {from, to, reason, citation} windows to exclude
-    /// (the checked-in one is tests/fixtures/estimate-history/exclusions.json).
+    /// A JSON list of what to exclude: {from, to, reason, citation} for the
+    /// items dispatched in a window of time, {project, item, reason} for one
+    /// item.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     exclusions: Option<String>,
     /// When the `tier` era begins (RFC 3339; default: when rdm's own source
@@ -450,9 +457,11 @@ enum EstimateEvalCmd {
 
 #[derive(clap::Args)]
 struct EstPromptsArgs {
-    /// Corpus JSONL (default: the checked-in frozen corpus).
+    // docs/estimator-history-eval.md#scoring-a-candidate: no default, here
+    // and for `score`, or the synthetic corpus could be scored by mistake.
+    /// Corpus JSONL from `mine-estimate-corpus`.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    corpus: Option<String>,
+    corpus: String,
     /// Which split to emit.
     #[arg(long, value_enum, default_value = "heldout")]
     split: SplitArg,
@@ -486,9 +495,9 @@ struct EstRateArgs {
 
 #[derive(clap::Args)]
 struct EstScoreArgs {
-    /// Corpus JSONL (default: the checked-in frozen corpus).
+    /// Corpus JSONL from `mine-estimate-corpus`.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    corpus: Option<String>,
+    corpus: String,
     /// Ratings JSONL from `estimate-eval rate`.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     ratings: String,
@@ -1217,13 +1226,6 @@ fn emit(out_path: Option<&str>, body: &str) -> Result<(), String> {
     }
 }
 
-fn corpus_path(arg: Option<&str>) -> PathBuf {
-    arg.map_or_else(
-        || checkout_root().join(estimate_history::DEFAULT_CORPUS),
-        PathBuf::from,
-    )
-}
-
 fn count(n: u64) -> Result<usize, String> {
     usize::try_from(n).map_err(|_| format!("{n} is too many"))
 }
@@ -1376,7 +1378,9 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
         None => Vec::new(),
     };
     for w in &a.exclude_window {
-        exclusions.push(est_miner::parse_window_flag(w)?);
+        exclusions.push(est_miner::Exclusion::Window(est_miner::parse_window_flag(
+            w,
+        )?));
     }
     let store = plan_repo(a.root.as_deref())?;
     let source = if a.with_tokens {
@@ -1393,6 +1397,10 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
             projects,
             exclusions,
             eras,
+            index: match &a.dispatch_index {
+                Some(p) => est_index::load_index(std::path::Path::new(p))?,
+                None => Vec::new(),
+            },
             tokens: source
                 .as_ref()
                 .map(|s| s as &dyn rdm_transcript::transcript::TranscriptSource),
@@ -1407,7 +1415,7 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
 fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
     match &a.command {
         EstimateEvalCmd::Prompts(p) => {
-            let corpus = est_corpus::load_corpus(&corpus_path(p.corpus.as_deref()))?;
+            let corpus = est_corpus::load_corpus(std::path::Path::new(&p.corpus))?;
             let lib = p
                 .estimator_lib
                 .as_ref()
@@ -1452,7 +1460,7 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
             Ok(())
         }
         EstimateEvalCmd::Score(s) => {
-            let corpus = est_corpus::load_corpus(&corpus_path(s.corpus.as_deref()))?;
+            let corpus = est_corpus::load_corpus(std::path::Path::new(&s.corpus))?;
             let ratings = est_rate::load_ratings(std::path::Path::new(&s.ratings))?;
             #[allow(clippy::cast_possible_truncation)]
             let report = est_score::score(&corpus, &ratings, s.tail as usize);
