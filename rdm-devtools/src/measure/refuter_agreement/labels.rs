@@ -54,7 +54,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -62,7 +61,7 @@ use sha2::{Digest, Sha256};
 use super::checkout::{CheckoutCache, CheckoutKey, resolve_repository};
 use super::corpus::sha256;
 use super::dispatch::{
-    Dispatcher, Profile, is_legal_effort, run_pool, structured_payload, tokens_of,
+    Dispatcher, Journal, Profile, is_legal_effort, run_pool, structured_payload, tokens_of,
 };
 use super::is_legal_tier;
 use crate::measure::jsjson::{JsValue, obj};
@@ -1317,18 +1316,7 @@ pub fn run(o: &LabelOptions, stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     let journal = journal_path(&out);
     let key = run_key(o, &corpus.sha256);
     let reused = read_journal(&journal, &key)?;
-    let journal_is_fresh = std::fs::metadata(&journal).map_or(true, |m| m.len() == 0);
-    let mut journal_file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&journal)
-        .map_err(|e| format!("cannot open the journal {}: {e}", journal.display()))?;
-    if journal_is_fresh {
-        journal_file
-            .write_all(format!("{}\n", key.stringify()).as_bytes())
-            .map_err(|e| format!("cannot write the journal {}: {e}", journal.display()))?;
-    }
-    let journal_file = Mutex::new(journal_file);
+    let calls = Journal::open(&journal, "the journal", Some(&key.stringify()))?;
 
     let placements: Vec<Placement> = selection
         .selected
@@ -1433,10 +1421,7 @@ pub fn run(o: &LabelOptions, stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             cache.release(k);
         }
         let rec = record(sel, &o.judge, fields);
-        if let Ok(mut f) = journal_file.lock() {
-            // One write per line; a failed append only costs a re-dispatch.
-            let _ = f.write_all(format!("{}\n", rec.stringify()).as_bytes());
-        }
+        calls.append(&rec.stringify());
         let k = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let _ = writeln!(
             std::io::stderr().lock(),
@@ -1471,7 +1456,7 @@ pub fn run(o: &LabelOptions, stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         .iter()
         .filter(|r| rec_str(r, "verdict").is_none())
         .count();
-    drop(journal_file);
+    drop(calls);
     if unlabelled == 0 {
         let _ = std::fs::remove_file(&journal);
     } else {

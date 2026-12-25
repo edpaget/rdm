@@ -57,14 +57,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::checkout::{
     CheckoutCache, CheckoutKey, CheckoutKind, CheckoutUse, git_output, has_commit,
     resolve_repository,
 };
 use super::corpus::sha256;
-use super::dispatch::{Dispatcher, Profile, is_legal_effort, parse_refuter_result, run_pool};
+use super::dispatch::{
+    Dispatcher, EXIT_STOPPED, FailureStop, Journal, Profile, is_legal_effort, parse_refuter_result,
+    run_pool,
+};
 use super::is_legal_tier;
 use super::labels::{Corpus, default_out, draw, load_corpus, stratum_of};
 use super::recorded;
@@ -1785,24 +1788,14 @@ fn run_calls(
     std::fs::create_dir_all(&world.work)
         .map_err(|e| format!("cannot create {}: {e}", world.work.display()))?;
     let cache = CheckoutCache::persistent(&world.work, &uses, CheckoutKind::Clone)?;
-    let fresh = std::fs::metadata(&world.out).map_or(true, |m| m.len() == 0);
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&world.out)
-        .map_err(|e| format!("cannot open the replay file {}: {e}", world.out.display()))?;
-    if fresh {
-        file.write_all(format!("{}\n", header_line(&world.corpus.sha256)).as_bytes())
-            .map_err(|e| format!("cannot write the replay file {}: {e}", world.out.display()))?;
-    }
-    let file = Mutex::new(file);
-    let stop = AtomicBool::new(false);
+    let journal = Journal::open(
+        &world.out,
+        "the replay file",
+        Some(&header_line(&world.corpus.sha256)),
+    )?;
+    let failures = FailureStop::new(o.max_consecutive_failures);
     let made = AtomicUsize::new(0);
-    let failed = AtomicUsize::new(0);
-    let consecutive = AtomicUsize::new(0);
     let tokens = Mutex::new(0.0_f64);
-    let last_error: Mutex<Option<String>> = Mutex::new(None);
-    let k_max = o.max_consecutive_failures.max(1);
     let total = batch.len();
     let pool = run_pool(total, o.concurrency, &|n| {
         let call = batch[n];
@@ -1812,7 +1805,7 @@ fn run_calls(
                 cache.release(k);
             }
         };
-        if stop.load(Ordering::SeqCst) {
+        if failures.stopped() {
             release();
             return Ok(());
         }
@@ -1872,27 +1865,15 @@ fn run_calls(
             }
         };
         let rec = call_record(world, call, fields);
-        if let Ok(mut f) = file.lock() {
-            // One write per line; a failed append only costs a re-dispatch.
-            let _ = f.write_all(format!("{}\n", rec.stringify()).as_bytes());
-        }
+        journal.append(&rec.stringify());
         let k = made.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut t) = tokens.lock() {
             *t += record_tokens(&rec);
         }
         if decided(&rec) {
-            consecutive.store(0, Ordering::SeqCst);
+            failures.succeeded();
         } else {
-            failed.fetch_add(1, Ordering::SeqCst);
-            if let Ok(mut l) = last_error.lock() {
-                *l = rec
-                    .get("error")
-                    .and_then(JsValue::as_str)
-                    .map(str::to_owned);
-            }
-            if consecutive.fetch_add(1, Ordering::SeqCst) + 1 >= k_max {
-                stop.store(true, Ordering::SeqCst);
-            }
+            failures.failed(rec.get("error").and_then(JsValue::as_str).unwrap_or(""));
         }
         let _ = writeln!(
             std::io::stderr().lock(),
@@ -1910,7 +1891,7 @@ fn run_calls(
     drop(cache);
     pool?;
     let made = made.load(Ordering::SeqCst);
-    let failed = failed.load(Ordering::SeqCst);
+    let failed = failures.count();
     let tokens = tokens.lock().map_or(0.0, |t| *t);
     line(
         stderr,
@@ -1922,20 +1903,9 @@ fn run_calls(
             to_locale_en_us(tokens)
         ),
     );
-    if stop.load(Ordering::SeqCst) {
-        let last = last_error
-            .lock()
-            .ok()
-            .and_then(|l| l.clone())
-            .unwrap_or_default();
-        line(
-            stderr,
-            &format!(
-                "stopped after {k_max} consecutive failures (last: {last}); every finished call is in {}; re-run the same command to resume",
-                world.out.display()
-            ),
-        );
-        return Ok(3);
+    if let Some(stopped) = failures.message(&world.out) {
+        line(stderr, &stopped);
+        return Ok(EXIT_STOPPED);
     }
     Ok(0)
 }

@@ -1,18 +1,21 @@
 //! Opt-in paid dispatch: one `claude -p --model <tier> --output-format json`
 //! per trial with the prompt on stdin, through a bounded worker pool whose
 //! concurrency never changes the recorded order, plus the pure parsers for
-//! its response bodies.
+//! its response bodies. The [`Journal`] of finished calls and the
+//! [`FailureStop`] that ends a run whose calls all fail serve every command
+//! that pays for calls and can be resumed.
 //!
 //! A per-trial failure (non-zero exit, non-JSON body, no boolean `refuted`)
 //! records `verdict: null` — ungraded, never coerced to `refuted: false` —
 //! and never aborts the run. A missing `claude` binary is a setup error and
 //! is fatal, naming the fix.
 
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
@@ -689,6 +692,118 @@ pub fn run_pool<T: Send>(
         .collect()
 }
 
+/// The exit code of a run that a [`FailureStop`] ended, which the same command
+/// resumes.
+pub const EXIT_STOPPED: u8 = 3;
+
+/// An append-only file of finished paid calls, one JSON line each, so that a
+/// run cut short loses only the calls in flight.
+#[derive(Debug)]
+pub struct Journal {
+    file: Mutex<File>,
+}
+
+impl Journal {
+    /// Opens `path` for appending. A new or empty file first gets the line
+    /// `header`, if there is one. `what` names the file in an error ("the
+    /// replay file").
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be opened, or the header cannot be written.
+    pub fn open(path: &Path, what: &str, header: Option<&str>) -> Result<Self, String> {
+        let mut file = File::options()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| format!("cannot open {what} {}: {e}", path.display()))?;
+        let empty = file.metadata().map_or(true, |m| m.len() == 0);
+        if let Some(header) = header.filter(|_| empty) {
+            file.write_all(format!("{header}\n").as_bytes())
+                .map_err(|e| format!("cannot write {what} {}: {e}", path.display()))?;
+        }
+        Ok(Self {
+            file: Mutex::new(file),
+        })
+    }
+
+    /// Appends `line` in one write. A failed write is ignored: it only costs
+    /// the call again.
+    pub fn append(&self, line: &str) {
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = file.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+#[derive(Debug, Default)]
+struct Failures {
+    in_a_row: usize,
+    all: usize,
+    last: String,
+    stopped: bool,
+}
+
+/// Stops a run after so many failed calls in a row, because a usage limit
+/// fails every call.
+#[derive(Debug)]
+pub struct FailureStop {
+    limit: usize,
+    failures: Mutex<Failures>,
+}
+
+impl FailureStop {
+    /// Stops at the `limit`th failure in a row; 0 is taken as 1.
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit: limit.max(1),
+            failures: Mutex::default(),
+        }
+    }
+
+    fn failures(&self) -> MutexGuard<'_, Failures> {
+        self.failures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts a call that succeeded.
+    pub fn succeeded(&self) {
+        self.failures().in_a_row = 0;
+    }
+
+    /// Counts a call that failed with `error`.
+    pub fn failed(&self, error: &str) {
+        let mut f = self.failures();
+        f.in_a_row += 1;
+        f.all += 1;
+        f.last = error.to_owned();
+        f.stopped |= f.in_a_row >= self.limit;
+    }
+
+    /// Whether no more calls may start. A call in flight that still succeeds
+    /// does not change that.
+    pub fn stopped(&self) -> bool {
+        self.failures().stopped
+    }
+
+    /// The calls that failed, in a row or not.
+    pub fn count(&self) -> usize {
+        self.failures().all
+    }
+
+    /// When the run was stopped, what to tell the user, whose finished calls
+    /// are in `journal`.
+    pub fn message(&self, journal: &Path) -> Option<String> {
+        let f = self.failures();
+        f.stopped.then(|| {
+            format!(
+                "stopped after {} consecutive failures (last: {}); every finished call is in {}; re-run the same command to resume",
+                self.limit,
+                f.last,
+                journal.display()
+            )
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -939,5 +1054,58 @@ mod tests {
             }
         });
         assert_eq!(err, Err("fatal".to_owned()));
+    }
+
+    #[test]
+    fn a_journal_writes_its_header_once_and_one_line_per_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("journal.jsonl");
+        let journal = Journal::open(&path, "the journal", Some("head")).expect("open");
+        run_pool(50, 8, &|i| {
+            journal.append(&format!("record {i:02}"));
+            Ok(())
+        })
+        .expect("pool");
+        drop(journal);
+        let again = Journal::open(&path, "the journal", Some("head")).expect("open");
+        again.append("record 50");
+        let text = std::fs::read_to_string(&path).expect("read");
+        let mut lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.remove(0), "head");
+        lines.sort_unstable();
+        let want: Vec<String> = (0..=50).map(|i| format!("record {i:02}")).collect();
+        assert_eq!(lines, want);
+
+        let bare = dir.path().join("bare.jsonl");
+        Journal::open(&bare, "the journal", None)
+            .expect("open")
+            .append("record");
+        assert_eq!(std::fs::read_to_string(&bare).expect("read"), "record\n");
+        let nowhere = dir.path().join("nowhere/journal.jsonl");
+        let e = Journal::open(&nowhere, "the journal", None).expect_err("no directory");
+        assert!(e.starts_with("cannot open the journal "), "{e}");
+    }
+
+    #[test]
+    fn the_failure_stop_counts_failures_in_a_row() {
+        let stop = FailureStop::new(2);
+        stop.failed("first");
+        stop.succeeded();
+        stop.failed("second");
+        assert!(!stop.stopped(), "a success starts the count again");
+        assert_eq!(stop.message(Path::new("j")), None);
+        stop.failed("limit reached");
+        assert!(stop.stopped());
+        stop.succeeded();
+        assert!(stop.stopped(), "it stays stopped");
+        assert_eq!(stop.count(), 3);
+        let message = stop.message(Path::new("j")).expect("a message");
+        assert!(message.contains("2 consecutive failures (last: limit reached)"));
+        assert!(message.contains("is in j; re-run the same command"));
+
+        let zero = FailureStop::new(0);
+        assert!(!zero.stopped());
+        zero.failed("e");
+        assert!(zero.stopped());
     }
 }
