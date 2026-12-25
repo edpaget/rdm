@@ -11,6 +11,21 @@ rdm comes with skills and workflow scripts with which a coding agent does planne
 | [Model settings](model-settings.md) | The `[models]` table: other models, presets and reviewers of a second provider |
 | [Agent definitions](agent-definitions.md) | The files through which Claude Code runs an agent on such a profile |
 
+## The review
+
+| Page | Covers |
+|---|---|
+| [Review pipeline](review-pipeline.md) | The way from reviewers to an outcome, and what happens when an agent fails |
+| [Reviewers](reviewers.md) | Who looks for what, and which of them run |
+| [Findings](finding.md) | What a reviewer reports, and the evidence it has to give |
+| [Judging criteria](criteria.md) | The table that says whether each acceptance criterion holds |
+| [Verdicts](verdicts.md) | How each finding is checked, and what the check can say |
+| [Outcomes](outcomes.md) | What holds the work back, and when a person has to decide |
+| [Reproductions](reproductions.md) | When the code under review is run, and where |
+| [Re-reviews](re-reviews.md) | What is reviewed again after more commits |
+| [Recorded reviews](recorded-reviews.md) | The commands that store a review in the plan repo |
+| [Comment format](comment-format.md) | The form of the comments that agents leave |
+
 ## The example plan repo
 
 The examples run in the plan repo this script makes, each page in a fresh copy and its commands in order in one shell. The working directory holds the plan repo, `plans/`, and a home directory, `home/`, in which Claude Code has recorded a session. The numbers in it are invented.
