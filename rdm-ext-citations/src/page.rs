@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use askama::Template;
+use rdm_extkit::text::visible;
 use rdm_host::http::{Pages, RouteMethod, RouteRequest, RouteResponse, RouteSpec};
 use rdm_host::{ErrorClass, ExtensionError};
 use rdm_kernel::kind::DocRef;
@@ -19,7 +20,7 @@ use crate::diff::Side;
 use crate::outline::LineRange;
 use crate::present::{
     self, Changed, OwnText, Row, Source, covers, item_lines, numbered, place, rows_width, section,
-    section_ref, sign, status, text_side, visible, width, without_blank,
+    section_ref, sign, status, text_side, width, without_blank,
 };
 use crate::range::Asked;
 use crate::room::{LIST, Room};

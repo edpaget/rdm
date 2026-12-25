@@ -40,6 +40,7 @@ The rule for what may be added is in [Layering](../../standards/layering.md#what
 - the steps before a change of status: looking at the worktree and asking the gate;
 - when an item was last changed, as the lists show it;
 - globs over the files of a source repository;
+- how text of a source repository is made safe to show;
 - which revisions of a source repository are read, and for whom. [Source revisions](../server/source-revisions.md) says what follows for a client of the server.
 
 What it does by calling operations, a program can do too.

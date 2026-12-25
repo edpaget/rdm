@@ -54,7 +54,7 @@ Seen with more than 10,000 orders.
 
 ## Fingerprints
 
-A task can stand for places in the source that deviate from a standard. `fingerprints` names each of them, so that a deviation found again is recognized. To rdm a fingerprint is opaque text: two are the same only when every character is, letter case and spaces included.
+A task can stand for places in the source that deviate from a standard. `fingerprints` names each of them, so that a deviation found again is recognized. To rdm a fingerprint is opaque text: two are the same only when every character is, letter case and spaces included. Shown as text or markdown, a control character in it, and one that changes the direction of text, is written as an escape such as `\u{1b}`; the file and the JSON output keep it as it is.
 
 ### The fingerprint of a deviation
 

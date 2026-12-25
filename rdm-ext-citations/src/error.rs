@@ -8,11 +8,12 @@ use std::fmt;
 
 use rdm_extkit::glob::PathError;
 use rdm_extkit::source::RevisionError;
+use rdm_extkit::text::visible;
 use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::KIT;
 use crate::language::ParseError;
-use crate::present::{visible, visible_lines};
+use crate::present::visible_lines;
 
 /// Errors the citation operations return.
 #[derive(Debug)]

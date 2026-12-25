@@ -3,11 +3,12 @@
 //! rendering framework, decoded from the JSON the operations return
 //! ([`crate::json`]).
 
+use rdm_extkit::text::visible;
 use rdm_host::View;
 use serde_json::Value;
 
 use crate::json::{Broken, CitationJson, FromJson, ListJson, PartlyParsedJson, ToJson};
-use crate::present::{covers, group, one_line, section, visible};
+use crate::present::{covers, group, one_line, section};
 
 /// `citation.to`: the revision read, a row per citation, and in one line what
 /// was not analysed.

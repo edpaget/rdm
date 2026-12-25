@@ -11,6 +11,7 @@ use rdm_extkit::schema::{
 };
 use rdm_extkit::source::{attached, resolve};
 use rdm_extkit::status::{global_config, repo_config};
+use rdm_extkit::text::visible;
 use rdm_host::http::{RouteRequest, request_schema, response_schema};
 use rdm_host::semver::VersionReq;
 use rdm_host::{
@@ -29,7 +30,6 @@ use crate::error::{Error, Result};
 use crate::json::{Broken, TargetJson};
 use crate::language::Languages;
 use crate::lookup::{self, Target};
-use crate::present::visible;
 use crate::range::{self, Asked, Range};
 use crate::scan::Scan;
 use crate::tour_json::{LinkedFromJson, TourJson};

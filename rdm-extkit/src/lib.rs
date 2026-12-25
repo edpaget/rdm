@@ -24,7 +24,8 @@
 //! For the extensions that read a project's source repository, it holds the
 //! path globs they are configured with ([`glob`]), how they reach that
 //! repository or say why there is none, and which of its revisions they read
-//! for whom ([`source`]).
+//! for whom ([`source`]). For all that show text of one, it holds how that
+//! text is made safe to show ([`text`]).
 //!
 //! It is a library, not an extension: it implements no [`rdm_host::Extension`]
 //! and is not named `rdm-ext-*`. Extension crates may depend on it; it never
@@ -37,6 +38,7 @@ pub mod last_changed;
 pub mod source;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+pub mod text;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;

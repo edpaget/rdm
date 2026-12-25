@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use rdm_extkit::text::visible;
 use rdm_host::View;
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -10,7 +11,7 @@ use serde_json::Value;
 use crate::present::{
     Changed, OwnText, Row, above_changes, at_head, covers, item_lines, linking, lists, numbered,
     omitted, place, rows_width, said, section, section_ref, sign, status, subsections, summary,
-    unexplained, visible, width, without_blank,
+    unexplained, width, without_blank,
 };
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
 

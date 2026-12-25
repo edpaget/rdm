@@ -9,6 +9,7 @@ pub mod view {
     use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
     use rdm_core::json::PlanRefJson;
     use rdm_core::model::GateOverride;
+    use rdm_extkit::text::visible;
     use rdm_extkit::with_contributed_fields;
     use rdm_host::{NextStep, View};
     use rdm_kernel::Timestamp;
@@ -98,7 +99,7 @@ pub mod view {
         }
         // One row each: a path or a symbol can hold a comma.
         for fingerprint in task.fingerprints {
-            fields.push(("Fingerprint", fingerprint));
+            fields.push(("Fingerprint", visible(&fingerprint).into_owned()));
         }
         if let Some(plans) = plans_label(&task.plans) {
             fields.push(("Plans", plans));
@@ -201,7 +202,7 @@ pub mod view {
             .flat_map(|task| {
                 task.fingerprints
                     .iter()
-                    .map(move |key| format!("{} ({}): {key}", task.slug, task.status))
+                    .map(move |key| format!("{} ({}): {}", task.slug, task.status, visible(key)))
             })
             .collect()
     }
@@ -254,8 +255,8 @@ pub mod view {
         }
         let report: Exists = serde_json::from_value(output.clone())?;
         // One row each: a path or a symbol can hold a comma.
-        let known = report.known.into_iter().map(|key| ("Known", key));
-        let unknown = report.unknown.into_iter().map(|key| ("Unknown", key));
+        let known = report.known.iter().map(|key| ("Known", visible(key)));
+        let unknown = report.unknown.iter().map(|key| ("Unknown", visible(key)));
         Ok(View::new()
             .paragraph(format!(
                 "No task created in project '{}'. These tasks carry a given fingerprint:",
@@ -468,6 +469,55 @@ pub mod view {
                  Known: k1\nKnown: k2\n";
             assert_eq!(exists(json!([])), CARRIERS);
             assert_eq!(exists(json!(["k3"])), format!("{CARRIERS}Unknown: k3\n"));
+        }
+
+        /// A key holds paths and headings of source text, which could forge a
+        /// row, steer a terminal or turn a line around.
+        #[test]
+        fn a_fingerprint_is_shown_without_what_would_forge_a_row_or_steer_a_terminal() {
+            const KEY: &str = "R:a\nKnown: b\u{1b}[2J\u{202e}c";
+            const SHOWN: &str = "R:a\\nKnown: b\\u{1b}[2J\\u{202e}c";
+            let carrier = |status: &str| {
+                json!([{ "slug": "old", "ref": "task/old", "title": "Old", "status": status,
+                         "fingerprints": [KEY] }])
+            };
+
+            let shown = show(&task(json!({ "fingerprints": [KEY] }))).unwrap();
+            assert_eq!(
+                shown.text(&NoSpell),
+                format!(
+                    "# Fix it\n\nSlug: fix\nStatus: open\nPriority: high\nCreated: 2026-01-02\n\
+                     Fingerprint: {SHOWN}\n"
+                )
+            );
+            assert_eq!(
+                shown.markdown(&NoSpell),
+                format!(
+                    "# Fix it\n\n- **Slug:** fix\n- **Status:** open\n- **Priority:** high\n\
+                     - **Created:** 2026-01-02\n- **Fingerprint:** {SHOWN}\n"
+                )
+            );
+
+            let created = task(json!({ "outcome": "created", "earlier": carrier("done") }));
+            assert_eq!(
+                create(&created).unwrap().text(&NoSpell),
+                format!(
+                    "Created task 'fix' in project 'p'.\n\nEarlier tasks that are done:\n\n\
+                     old (done): {SHOWN}\n\nHint: show it with `rdm task show fix`\n"
+                )
+            );
+
+            let exists = json!({
+                "outcome": "exists", "project": "p", "tasks": carrier("open"),
+                "known": [KEY], "unknown": [KEY]
+            });
+            assert_eq!(
+                create(&exists).unwrap().text(&NoSpell),
+                format!(
+                    "No task created in project 'p'. These tasks carry a given fingerprint:\n\n\
+                     old (open): {SHOWN}\n\nKnown: {SHOWN}\nUnknown: {SHOWN}\n"
+                )
+            );
         }
 
         #[test]
