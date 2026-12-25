@@ -5,6 +5,7 @@ What rdm does now, one page per capability. A page says what a caller can rely o
 | Area | Covers |
 |---|---|
 | [Architecture](architecture/README.md) | What rdm is made of: its crates, the kernel, the shared layer, how changes are stored, and how a command or a request is handled |
+| [Extensions](extensions/README.md) | How to write an extension: a program that adds operations, commands, fields, checks and pages to rdm |
 | [Plan data](plan-data/README.md) | The files of a plan repo, how they are named and linked, and how changes to them are committed |
 | [Review](review/README.md) | Which rules a review judges by, how it is written and closed, and what is required before work lands |
 | [The autonomous lane](lane/README.md) | How agents work through a roadmap, which model does which part, how plans and changes are reviewed, what it costs, and what each host gets |

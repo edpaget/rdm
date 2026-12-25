@@ -1,0 +1,106 @@
+# Extensions
+
+An extension adds operations to rdm: commands, checks on what is written, and web pages. It is a program in any language that reads and writes lines of JSON. The [built-in features](../architecture/built-in-extensions.md) of rdm use the same contract.
+
+An extension says in its manifest what it offers. rdm starts it when that is needed, sends it a request, and prints or serves the answer. While it works on a request, the extension can ask rdm for documents and call other operations.
+
+To write one, start with the [example](#the-example-extension) below, and read [Manifest](manifest.md) and [Operations](operations.md).
+
+## The contract
+
+| Page | Covers |
+|---|---|
+| [Manifest](manifest.md) | What an extension says of itself, and the versions of the API |
+| [Registration](registration.md) | Which extensions rdm takes, and why one is refused |
+| [Operations](operations.md) | What an operation is, and how it is called |
+| [Schemas](schemas.md) | How input and output are described |
+| [Output](output.md) | How a result is printed |
+| [Command hints](command-hints.md) | How an operation shapes its command |
+| [Generated commands](generated-commands.md) | Which commands rdm makes from operations |
+| [Contributed fields](contributed-fields.md) | Adding fields to documents of another extension |
+| [Changesets](changesets.md) | What is written when an operation ends, and what undoes it |
+| [Events](events.md) | Checking and following what others write |
+| [Call context](call-context.md) | What a call knows beside its input |
+| [Errors](errors.md) | How an extension fails, and which errors it meets |
+
+## The example extension
+
+The examples of these pages run in the plan repo and with the extension `acme` that this script makes. Each page starts from a fresh copy.
+
+```sh setup
+export HOME="$PWD/home" RDM_ROOT="$PWD/plans" RDM_SESSION=example
+rdm init --default-project demo
+rdm task create fix-login --title "Fix login" --no-edit --body "Lock the account after five wrong passwords."
+rdm commit -m "Example plans"
+
+cat > acme <<'END'
+#!/usr/bin/env python3
+import json, sys
+
+class Failure(Exception):
+    """An error to answer with: its code, message and class."""
+
+def send(message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+def ask(method, params):
+    """Asks rdm for something in the middle of a request, and gives the result."""
+    send({"id": 1, "method": method, "params": params})
+    reply = json.loads(sys.stdin.readline())
+    if "error" in reply:
+        raise Failure("acme.host", reply["error"]["message"], "refused")
+    return reply["result"]
+
+def words(input):
+    text = ask("host/get", {"project": input["project"], "doc": "task/" + input["task"]})
+    if text is None:
+        raise Failure("acme.no-task", f"no task `{input['task']}`", "not-found")
+    return {"words": len(text.split("---\n", 2)[2].split())}
+
+manifest = {
+    "name": "acme", "version": "1.0.0", "api": "^0.1.15",
+    "operations": [{
+        "name": "acme.words",
+        "summary": "Count the words of a task",
+        "input": {
+            "type": "object",
+            "required": ["project", "task"],
+            "properties": {"project": {"type": "string"}, "task": {"type": "string"}},
+        },
+        "output": {"type": "object", "required": ["words"], "properties": {"words": {"type": "integer"}}},
+        "mutates": False,
+        "hints": {"positional": ["task"], "project": "project"},
+    }],
+}
+operations = {"acme.words": words}
+methods = {
+    "initialize": lambda params: {"manifest": manifest},
+    "op/call": lambda params: operations[params["op"]](params["input"]),
+}
+
+for line in sys.stdin:
+    request = json.loads(line)
+    answer = {"id": request["id"]}
+    try:
+        answer["result"] = methods[request["method"]](request["params"])
+    except Failure as failure:
+        code, message, kind = failure.args
+        error = {"code": code, "message": message, "class": kind}
+        answer["error"] = {"code": -32001, "message": message, "data": error}
+    send(answer)
+END
+chmod +x acme
+rdm ext trust acme --path acme
+```
+
+The operation `acme.words` is now a command:
+
+```console
+$ rdm acme words fix-login
+words: 7
+```
+
+## How examples are written
+
+- **A `python` block is a part of `acme`.** Put it above the last loop, the line `for line in sys.stdin:`. A page with several of them builds on the earlier ones.
+- **A `text exchange` block shows messages** between rdm and an extension. One that rdm sends begins with `→`, one that the extension sends with `←`. A message is sent as one line, and is broken here only for reading. `…` stands for something left out: a text, a value, the rest of a list, or as `"…": "…"` further members.
