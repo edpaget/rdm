@@ -1657,6 +1657,96 @@ fn merge_source_superseded_by_different_survivor_is_not_skipped() {
     );
 }
 
+/// Seeds a task in project `fbm` with `status` and `fingerprints`.
+fn seed_deviation(store: &mut MemoryStore, slug: &str, status: TaskStatus, fingerprints: &[&str]) {
+    seed_merge_task(store, slug, &[], slug);
+    let mut doc = rdm_ext_tasks::io::load_task(store, "fbm", slug).unwrap();
+    doc.frontmatter.status = status;
+    if !fingerprints.is_empty() {
+        doc.frontmatter.fingerprints = Some(fingerprints.iter().map(|f| f.to_string()).collect());
+    }
+    rdm_ext_tasks::io::write_task(store, "fbm", slug, &doc).unwrap();
+}
+
+/// The fingerprints of task `slug` in project `fbm`, as stored.
+fn fingerprints_of(store: &MemoryStore, slug: &str) -> Vec<String> {
+    let doc = rdm_ext_tasks::io::load_task(store, "fbm", slug).unwrap();
+    doc.frontmatter.fingerprints.unwrap_or_default()
+}
+
+#[test]
+fn merge_moves_the_fingerprints_of_open_sources_to_the_survivor() {
+    let mut store = setup_with_project();
+    seed_deviation(&mut store, "survivor", TaskStatus::Open, &["b", "a"]);
+    seed_deviation(&mut store, "dup", TaskStatus::InProgress, &["c", "a"]);
+    seed_deviation(&mut store, "plain", TaskStatus::Open, &[]);
+    let sources = ["dup".to_string(), "plain".to_string()];
+
+    let (survivor, closed) =
+        rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &sources).unwrap();
+
+    // The survivor's own come first, and none is repeated.
+    assert_eq!(fingerprints_of(&store, "survivor"), ["b", "a", "c"]);
+    assert_eq!(
+        survivor.frontmatter.fingerprints,
+        Some(fingerprints_of(&store, "survivor"))
+    );
+    assert_eq!(closed.len(), 2);
+    for (slug, doc) in ["dup", "plain"].iter().zip(&closed) {
+        assert_eq!(doc.frontmatter.fingerprints, None, "{slug}");
+        assert_eq!(fingerprints_of(&store, slug), [""; 0], "{slug}");
+    }
+
+    // A second merge folds nothing and moves nothing.
+    let (again, closed) =
+        rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &sources).unwrap();
+    assert!(closed.is_empty());
+    assert_eq!(
+        again.frontmatter.fingerprints,
+        survivor.frontmatter.fingerprints
+    );
+}
+
+#[test]
+fn merge_without_fingerprints_leaves_the_survivor_without_a_list() {
+    let mut store = setup_with_project();
+    seed_deviation(&mut store, "survivor", TaskStatus::Open, &[]);
+    seed_deviation(&mut store, "dup", TaskStatus::Open, &[]);
+    let (survivor, _) =
+        rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &["dup".to_string()])
+            .unwrap();
+    assert_eq!(survivor.frontmatter.fingerprints, None);
+}
+
+/// A dismissal outlives the survivor, and a deviation that was fixed does
+/// not become known again.
+#[test]
+fn merge_keeps_a_dismissal_on_its_source_and_drops_what_a_done_source_fixed() {
+    let mut store = setup_with_project();
+    seed_deviation(&mut store, "survivor", TaskStatus::Open, &["own"]);
+    seed_deviation(
+        &mut store,
+        "dismissed",
+        TaskStatus::WontFix,
+        &["dismissed-key"],
+    );
+    seed_deviation(&mut store, "fixed", TaskStatus::Done, &["fixed-key"]);
+
+    rdm_ext_tasks::ops::merge_tasks(
+        &mut store,
+        "fbm",
+        "survivor",
+        &["dismissed".to_string(), "fixed".to_string()],
+    )
+    .unwrap();
+
+    assert_eq!(fingerprints_of(&store, "survivor"), ["own"]);
+    assert_eq!(fingerprints_of(&store, "dismissed"), ["dismissed-key"]);
+    assert_eq!(fingerprints_of(&store, "fixed"), [""; 0]);
+    let fixed = rdm_ext_tasks::io::load_task(&store, "fbm", "fixed").unwrap();
+    assert_eq!(fixed.frontmatter.status, TaskStatus::WontFix);
+}
+
 // -- The task kind's typed view, read and written (moved from rdm-core) --
 
 #[test]
@@ -1670,6 +1760,7 @@ fn write_and_load_task() {
             priority: Priority::High,
             created: jiff::civil::date(2026, 3, 14),
             tags: Some(vec!["data".to_string()]),
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,

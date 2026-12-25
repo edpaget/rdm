@@ -154,6 +154,10 @@ pub struct Task {
     /// Optional tags for categorization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// The deviations this task stands for, so that each is filed once.
+    /// Opaque text, compared exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprints: Option<Vec<String>>,
     /// Date the task was completed.
     #[serde(
         default,
@@ -324,6 +328,7 @@ created: 2026-01-01
             priority: Priority::Low,
             created: date(2026, 1, 1),
             tags: None,
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,
@@ -348,6 +353,7 @@ created: 2026-01-01
             priority: Priority::Low,
             created: date(2026, 1, 1),
             tags: None,
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,

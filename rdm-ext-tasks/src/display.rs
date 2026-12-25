@@ -37,6 +37,8 @@ pub mod view {
         #[serde(default)]
         tags: Option<Vec<String>>,
         #[serde(default)]
+        fingerprints: Vec<String>,
+        #[serde(default)]
         plans: Vec<PlanRefJson>,
         #[serde(default)]
         body: String,
@@ -93,6 +95,10 @@ pub mod view {
         }
         if let Some(tags) = task.tags {
             fields.push(("Tags", tags.join(", ")));
+        }
+        // One row each: a path or a symbol can hold a comma.
+        for fingerprint in task.fingerprints {
+            fields.push(("Fingerprint", fingerprint));
         }
         if let Some(plans) = plans_label(&task.plans) {
             fields.push(("Plans", plans));
@@ -267,6 +273,7 @@ pub mod view {
                 "close_reason": "dup",
                 "gate_override": { "reason": "trust me", "actor": "ed", "at": "2026-01-03" },
                 "tags": ["a", "b"],
+                "fingerprints": ["R-1:src/a.rs:Map<K, V>::get", "R-1:src/b.rs:"],
                 "plans": [{ "slug": "pl", "title": "Plan", "status": "approved" }],
                 "body": "Body.\n"
             })))
@@ -277,6 +284,8 @@ pub mod view {
                  - **Priority:** high\n- **Created:** 2026-01-02\n- **Completed:** 2026-01-03\n\
                  - **Commit:** c0ffee\n- **Close reason:** dup\n\
                  - **Gate override:** trust me (by ed, 2026-01-03)\n- **Tags:** a, b\n\
+                 - **Fingerprint:** R-1:src/a.rs:Map<K, V>::get\n\
+                 - **Fingerprint:** R-1:src/b.rs:\n\
                  - **Plans:** pl (approved)\n\nBody.\n"
             );
         }

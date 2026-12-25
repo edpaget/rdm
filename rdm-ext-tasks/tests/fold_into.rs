@@ -24,6 +24,7 @@ fn seed() -> MemoryStore {
             priority: Priority::High,
             created: "2026-01-02".parse().unwrap(),
             tags: Some(vec!["bug".to_string()]),
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: Some("abc123".to_string()),

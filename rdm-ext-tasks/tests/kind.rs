@@ -154,6 +154,7 @@ fn full_task() -> Task {
         priority: Priority::High,
         created: date,
         tags: Some(vec![s()]),
+        fingerprints: Some(vec![s()]),
         completed: Some(date),
         commit: Some(s()),
         review_sha: Some(s()),
@@ -187,9 +188,9 @@ fn written_with_block(full: &Task, block: &str) -> String {
 
 #[test]
 fn a_task_is_written_as_before_with_every_field_set() {
-    const FULL: &str = "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n";
+    const FULL: &str = "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\nfingerprints:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n";
     // Without its gate override, a task's last value is its close reason.
-    const LAST: &str = "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\n";
+    const LAST: &str = "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\nfingerprints:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\n";
     let full = full_task();
     for (case, block, expected) in [
         ("as it is", "", format!("{FULL}---\n\nBody.\n")),
@@ -378,8 +379,8 @@ fn awkward_strings() -> Vec<String> {
     strings
 }
 
-/// A task with every string-valued field, its tags and its gate override's
-/// reason and actor set to `s`.
+/// A task with every string-valued field, its tags, its fingerprints and its gate
+/// override's reason and actor set to `s`.
 fn task_of(s: &str, status: TaskStatus) -> Task {
     let date = date(2026, 3, 14);
     Task {
@@ -389,6 +390,7 @@ fn task_of(s: &str, status: TaskStatus) -> Task {
         priority: Priority::High,
         created: date,
         tags: Some(vec![s.to_string(), "z".to_string()]),
+        fingerprints: Some(vec![s.to_string(), "z".to_string()]),
         completed: Some(date),
         commit: Some(s.to_string()),
         review_sha: Some(s.to_string()),

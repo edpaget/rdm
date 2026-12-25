@@ -413,6 +413,7 @@ fn seed() -> MemoryStore {
                 priority: Priority::Medium,
                 created: day(),
                 tags: None,
+                fingerprints: None,
                 completed: None,
                 commit: None,
                 review_sha: None,

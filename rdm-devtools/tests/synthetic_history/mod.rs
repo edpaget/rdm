@@ -916,6 +916,7 @@ impl Builder {
             priority: Priority::Medium,
             created: self.date(),
             tags: None,
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,

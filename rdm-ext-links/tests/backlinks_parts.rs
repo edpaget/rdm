@@ -130,6 +130,7 @@ fn seed() -> MemoryStore {
                     priority: rdm_core::model::Priority::Medium,
                     created: "2026-09-24".parse().unwrap(),
                     tags: None,
+                    fingerprints: None,
                     completed: None,
                     commit: None,
                     review_sha: None,

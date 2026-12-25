@@ -41,6 +41,9 @@ pub struct TaskJson {
     /// Tags for categorization.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// The deviations the task stands for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprints: Option<Vec<String>>,
     /// Date the task was completed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed: Option<Date>,
@@ -108,6 +111,9 @@ pub struct TaskSummaryJson {
     /// Tags for categorization.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// The deviations the task stands for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprints: Option<Vec<String>>,
 }
 
 /// Build a [`TaskJson`] from a task document and slug.
@@ -130,6 +136,7 @@ pub fn task_to_json(slug: &str, doc: &Document<Task>, revision: Option<&str>) ->
         priority: fm.priority,
         created: fm.created,
         tags: fm.tags.clone(),
+        fingerprints: fm.fingerprints.clone(),
         completed: fm.completed,
         commit: fm.commit.clone(),
         started_head: fm.started_head.clone(),
@@ -156,6 +163,7 @@ pub fn task_summary_to_json(slug: &str, doc: &Document<Task>) -> TaskSummaryJson
         priority: fm.priority,
         created: fm.created,
         tags: fm.tags.clone(),
+        fingerprints: fm.fingerprints.clone(),
     }
 }
 
@@ -202,6 +210,7 @@ mod tests {
                 priority: Priority::Medium,
                 created: date(2026, 3, 15),
                 tags: None,
+                fingerprints: None,
                 completed: None,
                 commit: None,
                 review_sha: None,
@@ -272,6 +281,25 @@ mod tests {
         let json = task_to_json("t", &doc, None);
         let serialized = serde_json::to_string(&json).unwrap();
         assert!(!serialized.contains("tags"));
+    }
+
+    #[test]
+    fn fingerprints_are_in_the_detail_and_the_summary_when_a_task_has_them() {
+        let mut doc = make_task_doc("t", "p");
+        let values = |doc: &Document<Task>| {
+            [
+                serde_json::to_value(task_to_json("t", doc, None)).unwrap(),
+                serde_json::to_value(task_summary_to_json("t", doc)).unwrap(),
+                serde_json::to_value(task_record_to_json("t", doc)).unwrap(),
+            ]
+        };
+        for value in values(&doc) {
+            assert!(value.get("fingerprints").is_none(), "{value}");
+        }
+        doc.frontmatter.fingerprints = Some(vec!["R-1:src/a.rs:f".to_string()]);
+        for value in values(&doc) {
+            assert_eq!(value["fingerprints"][0], "R-1:src/a.rs:f", "{value}");
+        }
     }
 
     #[test]

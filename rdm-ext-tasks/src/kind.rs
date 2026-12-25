@@ -126,6 +126,14 @@ pub fn task_entity() -> EntityInfo {
                 ..FieldInfo::default()
             },
             FieldInfo {
+                name: "fingerprints",
+                type_name: "list of strings",
+                required: false,
+                enum_values: &[],
+                description: "The deviations this task stands for, so that each is filed once.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
                 name: "completed",
                 type_name: "date (YYYY-MM-DD)",
                 required: false,
@@ -279,6 +287,7 @@ mod tests {
             priority: rdm_core::model::Priority::High,
             created: jiff::civil::date(2026, 1, 1),
             tags: Some(vec!["tag1".to_string()]),
+            fingerprints: Some(vec!["RULE-1:src/a.rs:f".to_string()]),
             completed: Some(jiff::civil::date(2026, 1, 2)),
             commit: Some("abc123".to_string()),
             review_sha: None,

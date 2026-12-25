@@ -2535,6 +2535,7 @@ fn seed_task(store: &mut MemoryStore, project: &str, slug: &str, title: &str, st
                 priority: Priority::Medium,
                 created: today,
                 tags: None,
+                fingerprints: None,
                 completed: status.is_terminal().then_some(today),
                 commit: None,
                 review_sha: None,

@@ -58,6 +58,7 @@ fn canonical() -> String {
             priority: Priority::High,
             created: "2026-01-02".parse().unwrap(),
             tags: Some(vec!["bug".to_string(), "ui".to_string()]),
+            fingerprints: None,
             completed: None,
             commit: Some("0123abc".to_string()),
             review_sha: Some("abc123".to_string()),

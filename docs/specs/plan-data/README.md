@@ -13,7 +13,7 @@ A plan repo is a git repository of markdown files that hold roadmaps, tasks, pla
 | [Project](project-file.md) | `project.md` |
 | [Roadmap](roadmap-file.md) | `roadmap.md` |
 | [Phase](phase-file.md) | A phase of a roadmap |
-| [Task](task-file.md) | A task |
+| [Task](task-file.md) | A task, and the fingerprints of the deviations it stands for |
 | [Plan](plan-file.md) | An implementation plan |
 | [Review](review-file.md) | A review of a document or of code |
 | [Review comments](review-comments.md) | The comments of a review, and where they are anchored |

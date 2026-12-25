@@ -133,6 +133,7 @@ fn seed(gated: bool) -> MemoryStore {
                 priority: rdm_core::model::Priority::Medium,
                 created: jiff::ZonedDateTime::now().date(),
                 tags: None,
+                fingerprints: None,
                 completed: None,
                 commit: None,
                 review_sha: None,

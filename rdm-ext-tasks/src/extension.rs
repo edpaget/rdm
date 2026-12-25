@@ -62,7 +62,8 @@ fn summary_schema() -> Value {
             "status": { "enum": STATUSES },
             "priority": { "enum": PRIORITIES },
             "created": string(),
-            "tags": strings()
+            "tags": strings(),
+            "fingerprints": strings()
         }
     })
 }
@@ -86,6 +87,7 @@ fn task_schema() -> Value {
             "priority": { "enum": PRIORITIES },
             "created": string(),
             "tags": strings(),
+            "fingerprints": strings(),
             "body": string(),
             "revision": string(),
             "plans": {
@@ -410,6 +412,7 @@ fn operations() -> Vec<OperationSpec> {
                     "Unions the sources' tags into the survivor, appends each source body to \
                      the survivor under a `## Merged from task <slug>` heading, and closes \
                      every source `wont-fix` with a `superseded by task/<survivor>` pointer. \
+                     The fingerprints of a source that was not closed move to the survivor. \
                      Idempotent: re-running the same merge is a no-op.",
                 )),
             renders: Vec::new(),

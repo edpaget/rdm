@@ -238,6 +238,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
             priority,
             created: jiff::ZonedDateTime::now().date(),
             tags,
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,
@@ -553,6 +554,10 @@ pub fn set_task_close_reason(
 /// first-seen order, and the survivor plus every source must exist before any
 /// write happens, so a rejected call never leaves partial mutation behind.
 ///
+/// The fingerprints of a source that was not closed move to the survivor,
+/// after its own and without repeats. A source that was already `wont-fix`
+/// keeps its list, and one that was `done` loses it.
+///
 /// It is idempotent. A source that is already terminal **and** already carries
 /// `close_reason == "superseded by task/<survivor>"` is skipped entirely — no
 /// tag re-union, no survivor body re-append, no re-close — so re-running the
@@ -609,6 +614,7 @@ pub fn merge_tasks(
     let survivor_doc = crate::io::load_task(store, project, survivor)?;
     let mut tags: Vec<String> = survivor_doc.frontmatter.tags.clone().unwrap_or_default();
     let mut body = survivor_doc.body.clone();
+    let mut moved: Vec<String> = Vec::new();
 
     // The machine string that marks a source as already folded into *this*
     // survivor — both the close_reason value and the idempotency key.
@@ -618,7 +624,7 @@ pub fn merge_tasks(
 
     // 6. Fold each source in encounter order.
     for source in &deduped {
-        let source_doc = crate::io::load_task(store, project, source)?;
+        let mut source_doc = crate::io::load_task(store, project, source)?;
 
         // Idempotency: a source already terminal and already superseded by this
         // exact survivor is skipped entirely.
@@ -626,6 +632,21 @@ pub fn merge_tasks(
             && source_doc.frontmatter.close_reason.as_deref() == Some(superseded_reason.as_str())
         {
             continue;
+        }
+
+        // docs/specs/plan-data/task-file.md#fingerprints
+        // Closing the source `wont-fix` must not dismiss its deviations, so
+        // it gives up its list, unless `wont-fix` is what it was. The
+        // survivor takes over what was still to be done, and not what a
+        // `done` source fixed: that suppresses nothing, and must not start to.
+        let was = source_doc.frontmatter.status;
+        if was != TaskStatus::WontFix
+            && let Some(fingerprints) = source_doc.frontmatter.fingerprints.take()
+        {
+            crate::io::write_task(store, project, source, &source_doc)?;
+            if was != TaskStatus::Done {
+                moved.extend(fingerprints);
+            }
         }
 
         // Union the source's tags (append not-already-present, preserve order).
@@ -675,9 +696,9 @@ pub fn merge_tasks(
         closed.push(closed_doc);
     }
 
-    // 7. Write the survivor once with the unioned tags and accumulated body.
+    // 7. Write the survivor with the unioned tags and accumulated body.
     // Deliberately UNGATED: writes `status: None` (tags/body only).
-    let survivor_updated = update_task(
+    let mut survivor_updated = update_task(
         store,
         project,
         survivor,
@@ -691,6 +712,19 @@ pub fn merge_tasks(
         None,
         TitleUpdate::Keep,
     )?;
+
+    if !moved.is_empty() {
+        let own = survivor_updated
+            .frontmatter
+            .fingerprints
+            .get_or_insert_default();
+        for fingerprint in moved {
+            if !own.contains(&fingerprint) {
+                own.push(fingerprint);
+            }
+        }
+        crate::io::write_task(store, project, survivor, &survivor_updated)?;
+    }
 
     // 8. Return survivor + the sources folded this call.
     Ok((survivor_updated, closed))
@@ -892,6 +926,7 @@ mod tests {
             } else {
                 Some(tags.iter().map(|s| s.to_string()).collect())
             },
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,

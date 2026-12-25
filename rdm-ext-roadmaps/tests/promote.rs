@@ -55,6 +55,7 @@ fn task(title: &str, status: TaskStatus, tags: Option<Vec<String>>, body: &str) 
             priority: Priority::High,
             created: date(2026, 3, 15),
             tags,
+            fingerprints: None,
             completed: status.is_terminal().then(|| date(2026, 3, 16)),
             commit: None,
             review_sha: None,
@@ -216,6 +217,27 @@ fn promote_task_moves_unknown_frontmatter_onto_the_phase() {
     assert!(!frontmatter.contains("difficulty"), "{frontmatter}");
     let phase = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, "fix-map", "fix").unwrap();
     assert_eq!(phase.frontmatter.difficulty, None);
+}
+
+#[test]
+fn promoting_a_task_leaves_its_fingerprints_behind() {
+    let mut store = setup();
+    let mut doc = task("fix", TaskStatus::Open, None, "Body.\n");
+    doc.frontmatter.fingerprints = Some(vec!["RULE-1:src/a.rs:f".to_string()]);
+    write_task(&mut store, "fix", &doc);
+
+    promote_task(
+        &mut StoreItems::new(&mut store, kinds()),
+        PROJECT,
+        "fix",
+        "fix-map",
+    )
+    .unwrap();
+
+    let phase_path = rdm_ext_roadmaps::kind::phase_path(PROJECT, "fix-map", "fix");
+    let frontmatter = stored_frontmatter(&store, &phase_path);
+    assert!(!frontmatter.contains("fingerprints"), "{frontmatter}");
+    assert!(!store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, "fix")));
 }
 
 #[test]

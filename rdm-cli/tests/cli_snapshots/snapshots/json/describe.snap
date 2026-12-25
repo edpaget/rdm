@@ -267,6 +267,13 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
         "type_name": "list of strings"
       },
       {
+        "description": "The deviations this task stands for, so that each is filed once.",
+        "enum_values": [],
+        "name": "fingerprints",
+        "required": false,
+        "type_name": "list of strings"
+      },
+      {
         "description": "Date the task was completed.",
         "enum_values": [],
         "name": "completed",

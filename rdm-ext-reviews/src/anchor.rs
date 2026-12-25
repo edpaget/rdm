@@ -1394,6 +1394,7 @@ mod tests {
                 priority: Priority::Medium,
                 created: jiff::civil::date(2026, 7, 1),
                 tags: None,
+                fingerprints: None,
                 completed: None,
                 commit: None,
                 review_sha: None,

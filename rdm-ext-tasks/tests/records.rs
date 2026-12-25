@@ -21,6 +21,7 @@ fn seed_task(store: &mut MemoryStore, slug: &str, status: TaskStatus, body: &str
             priority: Priority::High,
             created: "2026-01-02".parse().unwrap(),
             tags: Some(vec!["bug".to_string()]),
+            fingerprints: None,
             completed: None,
             commit: None,
             review_sha: None,
