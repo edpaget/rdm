@@ -477,6 +477,22 @@ pub fn page(tour: &Tour) -> String {
     page
 }
 
+/// `html` without its tags.
+pub fn plain(html: &str) -> String {
+    let mut parts = html.split('<');
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        text += part.split_once('>').map_or("", |(_, text)| text);
+    }
+    text
+}
+
+/// The words of `html`, with a space between each two.
+pub fn words(html: &str) -> String {
+    let text = plain(html);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// An extension with the kind `note`, whose parts are comments, and no
 /// operation.
 struct Notes;

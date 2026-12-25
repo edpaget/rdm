@@ -8,7 +8,8 @@ use rdm_host::http::Pages;
 use rdm_host::{ErrorClass, NoSpell};
 use serde_json::{Value, json};
 use support::{
-    BASE, FORK, HEAD, NOT_UTF8, PROJECT, Tour, answered, html, page, pages, request, rich,
+    BASE, FORK, HEAD, NOT_UTF8, PROJECT, Tour, answered, html, page, pages, plain, request, rich,
+    words,
 };
 
 const LANDING: &str = "\n# Landing\n\n## Refuse\n\nStale ones.\n";
@@ -54,22 +55,6 @@ fn a_blank_revision_is_the_one_the_command_takes() {
 fn source(target: String) -> String {
     let page = pages().source(PROJECT, &target).unwrap();
     format!("href=\"{page}\"")
-}
-
-/// `html` without its tags.
-fn plain(html: &str) -> String {
-    let mut parts = html.split('<');
-    let mut text = parts.next().unwrap_or_default().to_string();
-    for part in parts {
-        text += part.split_once('>').map_or("", |(_, text)| text);
-    }
-    text
-}
-
-/// The words of `html`, with a space between each two.
-fn words(html: &str) -> String {
-    let text = plain(html);
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The words of `text`, a tour as the command prints it, without the marks of

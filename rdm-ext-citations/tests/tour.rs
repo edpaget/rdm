@@ -12,7 +12,9 @@ use rdm_ext_citations::tour_json::{AtHead, RunJson, SectionRefJson, TourJson};
 use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
-use support::{Answer, BASE, FORK, HEAD, NOT_UTF8, Tour, call_over, listed, page, python, store};
+use support::{
+    Answer, BASE, FORK, HEAD, NOT_UTF8, Tour, call_over, listed, page, python, store, words,
+};
 
 /// `files` as [`Tour::new`] takes them.
 fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -578,6 +580,66 @@ fn a_file_that_changed_as_a_whole_is_listed_without_a_line() {
         json!(not_analysed),
         json!(["once.txt", "twice-1.txt", "twice-2.txt"])
     );
+}
+
+#[test]
+fn what_has_no_line_or_no_heading_is_named_for_what_it_is() {
+    let code = "// docs/gone.md#y\nfn a() {}\n";
+    let mut repo = support::repo(&[
+        ("docs/a.md", "New.\n\n# A\n"),
+        ("a.rs", code),
+        ("new.txt", ""),
+        ("to.rs", "fn moved() {}\n"),
+        ("vendored", "two"),
+    ])
+    .with_rev(BASE, BASE)
+    .with_file(BASE, "docs/a.md", "Old.\n\n# A\n")
+    .with_file(BASE, "a.rs", code)
+    .with_file(BASE, "old.txt", "")
+    .with_file(BASE, "from.rs", "fn moved() {}\n")
+    .with_file(BASE, "vendored", "one")
+    .with_bytes(HEAD, "new.png", b"\0new")
+    .with_bytes(BASE, "gone.png", b"\0gone");
+    for rev in [BASE, HEAD] {
+        repo = repo.with_object_kind(rev, "vendored", SourceObjectKind::Gitlink);
+    }
+    let tour = Tour::of(repo);
+    let output = tour.show();
+    let id = |path: &str, side: &str| {
+        let files = output["not_explained"]["whole_files"].as_array().unwrap();
+        let file = files.iter().find(|file| file["path"] == path);
+        let file = file.unwrap_or_else(|| panic!("no {path}: {files:#?}"));
+        file[side].as_str().unwrap().to_string()
+    };
+    let expected = [
+        "docs/a.md above its first heading (text changed)".to_string(),
+        "docs/a.md: no citation found of the text above its first heading".to_string(),
+        format!(
+            "vendored: a submodule, from {} to {}",
+            id("vendored", "base"),
+            id("vendored", "head")
+        ),
+        format!("new.png: not text, added at {}", id("new.png", "head")),
+        format!("gone.png: not text, removed at {}", id("gone.png", "base")),
+        format!("new.txt: an empty file, added at {}", id("new.txt", "head")),
+        format!(
+            "old.txt: an empty file, removed at {}",
+            id("old.txt", "base")
+        ),
+        "to.rs: moved, unchanged, from from.rs".to_string(),
+        "a.rs:1 cites docs/gone.md#y: no such document".to_string(),
+    ];
+    let page = page(&tour);
+    for shown in [text(&output), words(&page)] {
+        for said in &expected {
+            assert!(shown.contains(said), "{said}: {shown}");
+        }
+    }
+    // A commit of another repository has no page here.
+    assert!(page.contains("<li>vendored: a submodule"), "{page}");
+    for path in ["new.png", "gone.png"] {
+        assert!(page.contains(&format!(">{path}</a>: not text")), "{page}");
+    }
 }
 
 #[test]

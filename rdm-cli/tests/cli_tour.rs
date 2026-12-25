@@ -414,6 +414,9 @@ fn a_file_that_moved_or_is_a_submodule_or_changed_its_mode_has_no_line() {
         json!(commit_id)
     );
     assert_eq!(lines(&tour), BTreeSet::new());
+    let text = repos.text(&["--base", "main~1", "--head", "main"]);
+    let said = format!("vendored: a submodule, added at {commit_id}\n");
+    assert!(text.contains(&said), "{text}");
 }
 
 /// A source repo whose next commits name files by bytes, which not every
