@@ -43,7 +43,9 @@ Both review scripts take the [profile](model-profiles.md) of each step in two ar
 | `consolidateModel`, `consolidateEffort` | `review-consolidate` |
 | `crossFindModel`, `crossFindEffort` | `review-find-cross`, for a change alone. Without the model there are [no such reviewers](review-pipeline.md#a-second-providers-reviewers) |
 
-Each may be left out. The agent then has the model or the effort of the session, as the agents of the other three scripts always do.
+Each may be left out. The agent then has the model or the effort of the session.
+
+`rdm-wf-estimate` takes the profile of the step `estimate` in `model` and `effort`, and [refuses to run](batch-engines.md#refusals) without either. The agents of the other two scripts always have the model and effort of the session.
 
 ## The binary and the project
 

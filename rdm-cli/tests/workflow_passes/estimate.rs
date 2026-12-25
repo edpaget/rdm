@@ -35,6 +35,18 @@ const GEN: Generator = Generator {
     begin: ">>> estimate-core:begin",
 };
 
+/// The rater's profile in the cases below. It is no host's default for the
+/// step, so a call that carries it got it from the args.
+const RATER_MODEL: &str = "rater-model";
+const RATER_EFFORT: &str = "xhigh";
+
+/// `args` with the rater's profile, which every run requires.
+fn profiled(mut args: Value) -> Value {
+    args["model"] = json!(RATER_MODEL);
+    args["effort"] = json!(RATER_EFFORT);
+    args
+}
+
 fn rejects(r: &Result<Value, JsError>, needle: &str) -> bool {
     r.as_ref().is_err_and(|e| e.message.contains(needle))
 }
@@ -131,16 +143,19 @@ fn parse_estimate_args() {
         check_eq!(
             m.call(
                 "parseEstimateArgs",
-                vec![json!({ "roadmap": "rm", "rdmBin": "rdm" })]
+                vec![profiled(json!({ "roadmap": "rm", "rdmBin": "rdm" }))]
             )?,
-            json!({ "roadmap": "rm", "phase": null, "rdmBin": "rdm", "project": "" }),
+            json!({ "roadmap": "rm", "phase": null, "rdmBin": "rdm", "project": "",
+                    "model": RATER_MODEL, "effort": RATER_EFFORT }),
             "defaults: no narrowing, no project flag"
         );
         for (phase, want) in [(json!(3), 3), (json!("2"), 2)] {
             check_eq!(
                 m.call(
                     "parseEstimateArgs",
-                    vec![json!({ "roadmap": "rm", "phase": phase, "rdmBin": "rdm" })]
+                    vec![profiled(
+                        json!({ "roadmap": "rm", "phase": phase, "rdmBin": "rdm" })
+                    )]
                 )?["phase"],
                 json!(want),
                 "phase {phase}"
@@ -156,11 +171,87 @@ fn parse_estimate_args() {
         check_eq!(
             m.call(
                 "parseEstimateArgs",
-                vec![json!(r#"{"roadmap":"rm","rdmBin":"rdm"}"#)]
+                vec![json!(
+                    profiled(json!({ "roadmap": "rm", "rdmBin": "rdm" })).to_string()
+                )]
             )?["roadmap"],
             json!("rm"),
             "a stringified payload is coerced"
         );
+        Ok(())
+    });
+}
+
+#[test]
+fn parse_requires_the_rater_profile() {
+    run_real(|lib| {
+        let mut m = Module::open(lib, LIB)?;
+        let refusal = |m: &mut Module, args: Value| -> Result<String, Failure> {
+            match m.try_call("parseEstimateArgs", vec![args.clone()])? {
+                Ok(v) => Err(Failure::Check(format!("{args} was accepted: {v}"))),
+                Err(e) => Ok(e.message),
+            }
+        };
+        let base = json!({ "roadmap": "rm", "rdmBin": "/opt/x/rdm" });
+        for (field, other) in [("model", "effort"), ("effort", "model")] {
+            let mut unset = profiled(base.clone());
+            unset.as_object_mut().unwrap().remove(field);
+            let mut cases = vec![unset];
+            for bad in [json!(null), json!(""), json!("  "), json!(7)] {
+                let mut args = profiled(base.clone());
+                args[field] = bad;
+                cases.push(args);
+            }
+            for args in cases {
+                for args in [args.clone(), json!(args.to_string())] {
+                    let msg = refusal(&mut m, args.clone())?;
+                    check!(
+                        msg.contains(&format!("`{field}`")) && !msg.contains(&format!("`{other}`")),
+                        "{args}: names {field} alone: {msg}"
+                    );
+                    check!(
+                        msg.contains("/opt/x/rdm model resolve estimate --format json"),
+                        "{args}: names the command that yields it: {msg}"
+                    );
+                }
+            }
+        }
+        let msg = refusal(&mut m, base.clone())?;
+        check!(
+            msg.contains("`model`") && msg.contains("`effort`"),
+            "both are named when both are absent: {msg}"
+        );
+
+        let mut args = profiled(base.clone());
+        args["effort"] = json!("minimal");
+        let msg = refusal(&mut m, args)?;
+        check!(
+            msg.contains("minimal") && msg.contains("low, medium, high, xhigh, max"),
+            "an unknown effort is refused with the valid ones: {msg}"
+        );
+
+        for effort in ["low", "medium", "high", "xhigh", "max"] {
+            let mut args = base.clone();
+            args["model"] = json!(" acp/claude/opus ");
+            args["effort"] = json!(format!(" {effort} "));
+            let parsed = m.call("parseEstimateArgs", vec![args])?;
+            check_eq!(parsed["model"], json!("acp/claude/opus"), "{effort}: model");
+            check_eq!(parsed["effort"], json!(effort), "effort");
+        }
+
+        // The earlier refusals still come first.
+        for (args, needle) in [
+            (json!({}), "roadmap slug is required"),
+            (json!({ "roadmap": "rm", "phase": 0 }), "positive integer"),
+            (json!({ "roadmap": "rm", "rdmBin": 42 }), "rdmBin"),
+            (
+                json!({ "roadmap": "rm", "project": "a b" }),
+                "plain project name",
+            ),
+        ] {
+            let msg = refusal(&mut m, args.clone())?;
+            check!(msg.contains(needle), "{args}: {msg}");
+        }
         Ok(())
     });
 }
@@ -252,19 +343,25 @@ fn rdm_bin_resolution_and_refusals() {
             check_eq!(
                 m.call(
                     "parseEstimateArgs",
-                    vec![json!({ "roadmap": "rm", "rdmBin": absent })]
+                    vec![profiled(json!({ "roadmap": "rm", "rdmBin": absent }))]
                 )?["rdmBin"],
                 json!("rdm"),
                 "{absent} defaults through parse"
             );
         }
         check_eq!(
-            m.call("parseEstimateArgs", vec![json!({ "roadmap": "rm" })])?["rdmBin"],
+            m.call(
+                "parseEstimateArgs",
+                vec![profiled(json!({ "roadmap": "rm" }))]
+            )?["rdmBin"],
             json!("rdm"),
             "a missing key defaults"
         );
         check_eq!(
-            m.call("parseEstimateArgs", vec![json!(r#"{"roadmap":"rm"}"#)])?["rdmBin"],
+            m.call(
+                "parseEstimateArgs",
+                vec![json!(profiled(json!({ "roadmap": "rm" })).to_string())]
+            )?["rdmBin"],
             json!("rdm"),
             "and through a stringified payload"
         );
@@ -300,7 +397,7 @@ fn rdm_bin_resolution_and_refusals() {
             check_eq!(
                 m.call(
                     "parseEstimateArgs",
-                    vec![json!({ "roadmap": "rm", "rdmBin": v })]
+                    vec![profiled(json!({ "roadmap": "rm", "rdmBin": v }))]
                 )?["rdmBin"],
                 json!(want),
                 "{v} is kept verbatim"
@@ -322,7 +419,7 @@ fn project_arg_validation() {
         check_eq!(
             m.call(
                 "parseEstimateArgs",
-                vec![json!({ "roadmap": "rm", "rdmBin": "rdm" })]
+                vec![profiled(json!({ "roadmap": "rm", "rdmBin": "rdm" }))]
             )?["project"],
             json!(""),
             "absent means no flag"
@@ -373,7 +470,9 @@ fn project_arg_validation() {
         check_eq!(
             m.call(
                 "parseEstimateArgs",
-                vec![json!({ "roadmap": "rm", "rdmBin": "rdm", "project": "rdm-atlas.v2_x" })]
+                vec![profiled(
+                    json!({ "roadmap": "rm", "rdmBin": "rdm", "project": "rdm-atlas.v2_x" })
+                )]
             )?["project"],
             json!("rdm-atlas.v2_x"),
             "a plain name survives"
@@ -603,6 +702,10 @@ fn listed_by_engine(lib: &Lib, repo: &PlanRepo, args: &Value, run: &Run) -> Resu
     serde_json::from_str(&out).map_err(|e| Failure::Check(format!("{e}: {out}")))
 }
 
+fn engine_args() -> Value {
+    profiled(json!({ "roadmap": ROADMAP, "rdmBin": rdm_bin(), "project": PROJECT }))
+}
+
 fn with_list(args: &Value, list: Value) -> Value {
     let mut a = args.clone();
     a["phaseList"] = list;
@@ -613,7 +716,7 @@ fn with_list(args: &Value, list: Value) -> Value {
 fn engine_commands_use_injected_axes() {
     run_real(|lib| {
         let repo = seeded(None, "phase-3-c")?;
-        let args = json!({ "roadmap": ROADMAP, "rdmBin": rdm_bin(), "project": PROJECT });
+        let args = engine_args();
         let list = listed_by_engine(lib, &repo, &args, &Run::bare())?;
         let agent = rater();
         let r = run_driver(lib, ENGINE, with_list(&args, list), &agent)?.map_err(Failure::Js)?;
@@ -644,13 +747,62 @@ fn engine_commands_use_injected_axes() {
 }
 
 #[test]
+fn engine_rates_every_phase_on_the_supplied_profile() {
+    run_real(|lib| {
+        let repo = seeded(None, "phase-3-c")?;
+        let args = with_list(&engine_args(), phase_list(&repo)?);
+        let mut narrowed = args.clone();
+        narrowed["phase"] = json!(2);
+        for (args, labels, deferred) in [
+            (args, vec!["estimate:rate:a", "estimate:rate:b"], json!([])),
+            (narrowed, vec!["estimate:rate:b"], json!(["a"])),
+        ] {
+            let agent = rater();
+            let r = run_driver(lib, ENGINE, args, &agent)?.map_err(Failure::Js)?;
+            check_eq!(agent.labels(), labels, "the phases rated");
+            check_eq!(r["deferred"], deferred, "the phases left for a later run");
+            for c in agent.calls() {
+                check_eq!(c.opts["model"], json!(RATER_MODEL), "{}: model", c.label);
+                check_eq!(c.opts["effort"], json!(RATER_EFFORT), "{}: effort", c.label);
+            }
+        }
+
+        // With nothing to rate, no agent runs.
+        let estimated = json!([{ "stem": "a", "number": 1, "difficulty": "easy" }]);
+        let agent = rater();
+        let r = run_driver(lib, ENGINE, with_list(&engine_args(), estimated), &agent)?
+            .map_err(Failure::Js)?;
+        check!(
+            agent.calls().is_empty(),
+            "an agent ran with nothing to rate"
+        );
+        check_eq!(r["estimated"], json!([]), "nothing rated");
+        check_eq!(r["skipped"], json!(["a"]), "already estimated");
+        Ok(())
+    });
+}
+
+#[test]
+fn engine_refuses_half_a_profile_before_any_agent() {
+    run_real(|lib| {
+        let list = json!([{ "stem": "a", "number": 1 }]);
+        for field in ["model", "effort"] {
+            let mut args = with_list(&engine_args(), list.clone());
+            args.as_object_mut().unwrap().remove(field);
+            let agent = rater();
+            let r = run_driver(lib, ENGINE, args, &agent)?;
+            check!(rejects(&r, &format!("`{field}`")), "no {field}: {r:?}");
+            check!(agent.calls().is_empty(), "no {field}: an agent ran");
+        }
+        Ok(())
+    });
+}
+
+#[test]
 fn engine_output_deterministic() {
     run_real(|lib| {
         let repo = seeded(None, "phase-3-c")?;
-        let args = with_list(
-            &json!({ "roadmap": ROADMAP, "rdmBin": rdm_bin(), "project": PROJECT }),
-            phase_list(&repo)?,
-        );
+        let args = with_list(&engine_args(), phase_list(&repo)?);
         let a_agent = rater();
         let a = run_driver(lib, ENGINE, args.clone(), &a_agent)?.map_err(Failure::Js)?;
         let b_agent = rater();
@@ -672,7 +824,7 @@ fn engine_without_rdm_bin_uses_plain_rdm() {
         // The default project is the target project; no axes are passed.
         let repo = seeded(Some(PROJECT), "phase-3-c")?;
         let shim = Run::bare().path_prepend(&repo.rdm_on_path()?);
-        let args = json!({ "roadmap": ROADMAP });
+        let args = profiled(json!({ "roadmap": ROADMAP }));
         let list = listed_by_engine(lib, &repo, &args, &shim)?;
         let agent = rater();
         let r = run_driver(lib, ENGINE, with_list(&args, list), &agent)?.map_err(Failure::Js)?;

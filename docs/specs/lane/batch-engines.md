@@ -1,6 +1,6 @@
 # Scripts for estimates, tasks and documentation
 
-Three of rdm's [workflow scripts](engines.md) give the same small job to several agents at once: they rate phases, look through tasks, or read what each phase of a roadmap delivered. Their agents have the model of the session.
+Three of rdm's [workflow scripts](engines.md) give the same small job to several agents at once: they rate phases, look through tasks, or read what each phase of a roadmap delivered. The agents that rate have a model and an effort of their own, and the others have those of the session.
 
 ## Estimating a roadmap
 
@@ -11,6 +11,7 @@ Three of rdm's [workflow scripts](engines.md) give the same small job to several
 | `roadmap` | yes | The roadmap |
 | `phaseList` | yes | What `rdm phase list --roadmap <roadmap> --format json` prints |
 | `phase` | no | The number of a phase, to rate it alone |
+| `model`, `effort` | yes | What the agents that rate run on: the [profile](model-profiles.md) that `rdm model resolve estimate --format json` prints for the host in use. They are needed also when no phase is left to rate |
 | `rdmBin`, `project` | no | [As for the other scripts](engines.md#the-binary-and-the-project) |
 
 A phase that has a rating keeps it, also when `phase` names it.
@@ -158,6 +159,8 @@ These end the script with an error, besides [those that all scripts have](engine
 |---|---|
 | `estimate: a roadmap slug is required …` | `rdm-wf-estimate` without `roadmap` |
 | `estimate: --phase must be a positive integer phase number` | `phase` is no number, or less than 1 |
+| `estimate: the rater needs <arguments> …` | `model`, `effort` or both are missing. The text has the command that prints them |
+| `estimate: effort must be one of low, medium, high, xhigh, max (got "<text>") …` | `effort` is none of these |
 | `backlog: --older-than must be a non-negative integer (got "<text>")` | `olderThan` is no number of days |
 
 These come back in a result:

@@ -64,11 +64,17 @@ This skill is **non-interactive**.
 
 ### 3. Run the estimate pre-pass — one Workflow call, always
 
-{{claude}}Invoke the **`rdm-wf-estimate` Workflow** (`.claude/workflows/rdm-wf-estimate.js`) via the Workflow tool with `{ roadmap, phaseList, rdmBin, project }` as a JSON object{{/}}{{pi}}Call `Workflow({ name: 'rdm-wf-estimate', args })`, passing `args`, `{ roadmap, phaseList, rdmBin, project }`, as a JSON object, never a stringified value{{/}} (omit `phase` — autopilot always estimates the whole roadmap, never a single phase number; omit `project` when no project name applies). `rdmBin` and `project` are the same resolved values from step 1, so the pre-pass runs against this loop's binary and project instead of an ambient default. Run this call **unconditionally**, even if `phaseList` shows zero unestimated phases — it is a cheap no-op fan-out in that case, the same always-invoke-and-let-it-no-op design the `rdm-estimate` skill itself uses; do not skip it as an optimization.{{pi}} The call waits for the result. The tool also writes the result to a JSON file and names it, and it shows a long result only there. Take `writebackCommands` from that file with a program that reads JSON, such as `node` or `jq`, instead of copying it by hand.{{/}}
+First resolve the profile the rater runs on, with ` --preset <models>` only when `--models` was given, and no project flag:
+
+```bash
+<rdmBin> model resolve estimate{{pi}} --host pi{{/}} --preset <models> --format json   # no --models: drop --preset
+```
+
+{{claude}}Then invoke the **`rdm-wf-estimate` Workflow** (`.claude/workflows/rdm-wf-estimate.js`) via the Workflow tool with `{ roadmap, phaseList, model, effort, rdmBin, project }` as a JSON object{{/}}{{pi}}Then call `Workflow({ name: 'rdm-wf-estimate', args })`, passing `args`, `{ roadmap, phaseList, model, effort, rdmBin, project }`, as a JSON object, never a stringified value{{/}} (omit `phase` — autopilot always estimates the whole roadmap, never a single phase number; omit `project` when no project name applies). `model` and `effort` are those fields of the resolved profile, verbatim; the workflow refuses to run without either. `rdmBin` and `project` are the same resolved values from step 1, so the pre-pass runs against this loop's binary and project instead of an ambient default. Once the profile is resolved, run this call **unconditionally**, even if `phaseList` shows zero unestimated phases — it is a cheap no-op fan-out in that case, the same always-invoke-and-let-it-no-op design the `rdm-estimate` skill itself uses; do not skip it as an optimization.{{pi}} The call waits for the result. The tool also writes the result to a JSON file and names it, and it shows a long result only there. Take `writebackCommands` from that file with a program that reads JSON, such as `node` or `jq`, instead of copying it by hand.{{/}}
 
 Do not reimplement any part of the estimate pass in prose here — the filtering and the per-phase rating fan-out stay entirely inside the workflow. The workflow persists nothing: run each returned `writebackCommands` entry in {{claude}}Bash{{/}}{{pi}}`bash`{{/}}, in order, **exactly as returned** (each is one `phase update --difficulty` command).
 
-If the `rdm-wf-estimate` invocation or a writeback errors, log a warning and continue straight into the drive loop **non-fatally** — an unrated phase simply falls back to whatever tier `rdm next` reports (empty/medium) when it's dispatched. Do not let a failed pre-pass abort the run.
+If `model resolve estimate` fails, that is a failed pre-pass too: skip the Workflow call and pass no guessed profile. If it, the `rdm-wf-estimate` invocation or a writeback errors, log a warning and continue straight into the drive loop **non-fatally** — an unrated phase simply falls back to whatever tier `rdm next` reports (empty/medium) when it's dispatched. Do not let a failed pre-pass abort the run.
 
 ### 4. Enter the drive loop
 

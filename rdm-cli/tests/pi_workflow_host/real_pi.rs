@@ -1017,6 +1017,7 @@ fn a_workflow_stages_into_the_session_that_started_it() {
     let args = json!({
         "roadmap": "checkout", "rdmBin": rdm_bin(), "project": "demo",
         "phaseList": [{"stem": "phase-1-a", "status": "not-started"}],
+        "model": "local/session", "effort": "medium",
     });
     let project = plan_project(vec![
         conversation(

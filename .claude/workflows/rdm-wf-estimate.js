@@ -13,7 +13,12 @@
 // The model tier is NEVER computed here: the writeback sets `--difficulty` only
 // (never `--model`), and rdm-core derives the tier (Difficulty::model_tier).
 //
-// Invoke with args: { roadmap: '<slug>', phase?: <number> }.
+// Invoke with args: { roadmap: '<slug>', model: '<id>', effort: '<effort>',
+// phaseList: [...], phase?: <number>, rdmBin?: '<path>', project?: '<name>' }.
+// `model` and `effort` are the rater's, as `rdm model resolve estimate
+// --format json` reports them for the host in use. Both are required: without
+// them the rater would run on the session's own. `phaseList` is the parsed
+// output of `rdm phase list --roadmap <slug> --format json`.
 //
 // Its pure estimate core lives once in `.claude/workflows/lib/estimate.mjs` and
 // is copied BYTE-IDENTICAL into the marked block below (the Workflow runtime
@@ -103,8 +108,40 @@ function parseProjectArg(value) {
   return value;
 }
 
+// The reasoning efforts an `agent()` call accepts.
+const ESTIMATE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// parseRaterProfile(a, rdmBin) — the model and effort the rater runs on, both
+// REQUIRED: without either, the rater would silently run on the session's own,
+// which may be far costlier than rating difficulty needs. The caller resolves
+// them, because only it knows which host it is.
+//
+// Implements docs/specs/lane/batch-engines.md#estimating-a-roadmap: a run is refused here,
+// before any agent, unless both are present and the effort is a known one.
+function parseRaterProfile(a, rdmBin) {
+  const model = typeof a.model === 'string' ? a.model.trim() : '';
+  const effort = typeof a.effort === 'string' ? a.effort.trim() : '';
+  const missing = [];
+  if (!model) missing.push('`model`');
+  if (!effort) missing.push('`effort`');
+  const command = '`' + rdmBin + ' model resolve estimate --format json`';
+  if (missing.length) {
+    throw new Error(
+      'estimate: the rater needs ' + missing.join(' and ') + ' — run ' + command +
+        ' for the host in use and pass its model and effort fields'
+    );
+  }
+  if (ESTIMATE_EFFORTS.indexOf(effort) === -1) {
+    throw new Error(
+      'estimate: effort must be one of ' + ESTIMATE_EFFORTS.join(', ') + ' (got "' + effort + '") — pass what ' +
+        command + ' reports for the host in use'
+    );
+  }
+  return { model: model, effort: effort };
+}
+
 // parseEstimateArgs(args) — validate and normalize the run config. A roadmap
-// slug is REQUIRED. `phase` is an optional phase NUMBER (a positive integer) to
+// slug and the rater's `model` and `effort` are REQUIRED. `phase` is an optional phase NUMBER (a positive integer) to
 // narrow the run to a single phase; unset means "every unestimated phase in the
 // roadmap".
 // Defensive: a caller may stringify the Workflow tool payload, so a JSON-string
@@ -137,11 +174,20 @@ function parseEstimateArgs(args) {
   // payload missing BOTH should surface the actionable "a roadmap slug is
   // required" message for the far more common mis-invocation. Order among the
   // two is still deterministic: rdmBin first (defaulting to `rdm` when absent),
-  // then the optional project name. Both are validated HERE, at parse time, so a
+  // then the optional project name, then the rater's profile, whose refusal
+  // names the resolved rdmBin. All are validated HERE, at parse time, so a
   // mis-invocation costs zero tokens.
   const rdmBin = resolveRdmBin(a.rdmBin);
   const project = parseProjectArg(a.project);
-  return { roadmap: roadmap, phase: phase, rdmBin: rdmBin, project: project };
+  const profile = parseRaterProfile(a, rdmBin);
+  return {
+    roadmap: roadmap,
+    phase: phase,
+    rdmBin: rdmBin,
+    project: project,
+    model: profile.model,
+    effort: profile.effort,
+  };
 }
 
 // selectUnestimated(phaseList) — the stems of phases with NO difficulty and NO
@@ -223,7 +269,7 @@ function buildEstimateWritebackCommands(stem, difficulty, slug, cfg) {
 // phase list -> filter to the unestimated (optionally narrowed to one phase
 // number) -> parallel-rate each -> build each one's writeback command text ->
 // return a DETERMINISTIC summary object. THE ONLY AGENT IT DISPATCHES IS THE
-// RATER, which is judgment; the list read and the writeback belong to the
+// RATER, which is judgment, on the config's `model` and `effort`; the list read and the writeback belong to the
 // orchestrator, and the resulting tier is derived in rdm-core from the
 // difficulty the writeback sets. A phase whose
 // difficulty is already set is filtered out by selectUnestimated, so it is never
@@ -280,7 +326,7 @@ function buildEstimatePipeline(deps) {
     if (targetStems.length) {
       let rated = [];
       try {
-        rated = await d.parallelRate(targetStems);
+        rated = await d.parallelRate(targetStems, { model: cfg.model, effort: cfg.effort });
       } catch (e) {
         rated = [];
         log('estimate: rating pass failed wholesale — nothing was written back');
@@ -409,8 +455,9 @@ const realDeps = {
     log(msg)
   },
   // parallelRate is the difficulty-rating JUDGMENT agent, and the only agent
-  // here. It reads each phase body itself, from the command its prompt names.
-  parallelRate: async function (stems) {
+  // here. It reads each phase body itself, from the command its prompt names,
+  // and runs on the profile the caller resolved.
+  parallelRate: async function (stems, profile) {
     return parallel(
       stems.map(function (stem) {
         return function () {
@@ -425,7 +472,13 @@ const realDeps = {
                 projectFlag(estimateCfg) +
                 ' --format json` and use the returned `body` field as the phase body.'
             ),
-            { label: 'estimate:rate:' + stem, phase: 'Estimate', schema: ESTIMATE_SCHEMA }
+            {
+              label: 'estimate:rate:' + stem,
+              phase: 'Estimate',
+              schema: ESTIMATE_SCHEMA,
+              model: profile.model,
+              effort: profile.effort,
+            }
           ).then(function (r) {
             if (!r) return null
             return { stem: r.stem || stem, difficulty: r.difficulty, justification: r.justification }

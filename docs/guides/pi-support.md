@@ -50,6 +50,8 @@ model = "openai/gpt-x"
 effort = "high"
 ```
 
+If you do not run Claude this way, set `small` too: `rdm-estimate` rates phases on it.
+
 `rdm model show --host pi` prints what each step gets. See [the model settings](../specs/lane/model-settings.md).
 
 ### The model list

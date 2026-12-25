@@ -424,8 +424,9 @@ cargo test -p rdm-devtools --test measure_estimate_history \
 
 The current prompt was rated once, over the held-out split of the first
 corpus. The rater was `claude -p --model opus --effort low
---output-format json --tools ""` (concurrency 4). `rdm model resolve` has no
-estimate step, so the opus tier the estimate lane runs on was named directly.
+--output-format json --tools ""` (concurrency 4). The profile was named directly,
+because `rdm model resolve` had no `estimate` step then. It is what
+`rdm model resolve estimate` returns for Claude by default today.
 Every answer parsed. No item has been rated since: ratings were only dropped,
 when their item left the corpus.
 

@@ -393,6 +393,7 @@ fn each_emitted_script_runs_to_a_result() {
     let args = json!({
         "roadmap": "checkout", "rdmBin": "rdm", "project": "demo",
         "phaseList": [{"stem": "phase-1-a", "status": "not-started"}],
+        "model": OTHER_MODEL, "effort": "low",
     });
     let estimate = project.result("rdm-wf-estimate", args);
     let phase = &estimate["estimated"][0];
@@ -404,6 +405,18 @@ fn each_emitted_script_runs_to_a_result() {
             .is_some_and(|script| script.contains("--difficulty easy")),
         "{estimate}"
     );
+    let started = project.started();
+    let rater = started
+        .iter()
+        .find(|agent| agent.prompts[0].contains("difficulty-estimation"))
+        .unwrap();
+    assert_eq!(
+        rater.after("--model"),
+        Some(OTHER_MODEL),
+        "{:?}",
+        rater.args
+    );
+    assert_eq!(rater.after("--thinking"), Some("low"), "{:?}", rater.args);
 }
 
 #[test]
