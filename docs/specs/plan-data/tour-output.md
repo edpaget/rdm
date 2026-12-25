@@ -1,69 +1,93 @@
 # Tour output
 
-A [tour](tours.md) is printed as text, or as JSON with `--format json`, and `rdm serve` shows it as a page. All three hold the same. Text and page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
+A [tour](tours.md) is printed as text, or as JSON with `--format json`, and `rdm serve` shows it as a page. All three show the same tour. Text and page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
 
 ## JSON
 
-```json
+```console
+$ rdm tour --head fix-limit --format json
 {
-  "base": "0123456789abcdef0123456789abcdef01234567",
-  "head": "89abcdef0123456789abcdef0123456789abcdef",
-  "note": null,
+  "base": "<sha>",
   "documents": "docs/**/*.md",
+  "head": "<sha>",
   "links_note": null,
+  "not_explained": {
+    "broken": [],
+    "code": [],
+    "file_citations": [],
+    "more_broken": [],
+    "more_sections": [],
+    "not_analysed": [],
+    "partly_parsed": [],
+    "sections": [],
+    "skipped": [],
+    "whole_files": []
+  },
+  "note": null,
+  "omitted": {
+    "files": 0,
+    "lines": 0,
+    "sections": 0,
+    "undiffed": [],
+    "unlisted": []
+  },
   "stops": [
     {
-      "document": "docs/login.md",
-      "heading": "refuse-a-locked-account",
-      "title": "Refuse a locked account",
-      "status": "unchanged",
-      "lines": { "start": 3, "end": 6 },
-      "text": "## Refuse a locked account\n\nA locked account cannot log in, whatever the password.\n\n",
-      "subsections": [],
-      "text_changes": [],
       "code": [
         {
-          "path": "src/login.rs",
-          "side": "head",
           "at_head": "there",
-          "covers": {
-            "kind": "function",
-            "name": "Login::refuse",
-            "lines": { "start": 4, "end": 8 }
-          },
-          "citations": [{ "line": 4, "text": "Checked before the password, so the answer does not depend on it." }],
           "changes": [
             {
-              "side": "head",
-              "start": 7,
               "end": 7,
               "item": null,
-              "text": "        self.failures >= 5\n",
-              "no_newline": false
+              "no_newline": false,
+              "side": "base",
+              "start": 7,
+              "text": "        self.failures > 5\n"
+            },
+            {
+              "end": 7,
+              "item": null,
+              "no_newline": false,
+              "side": "head",
+              "start": 7,
+              "text": "        self.failures >= 5\n"
             }
           ],
+          "citations": [
+            {
+              "line": 4,
+              "text": "Checked before the password, so the answer does not depend on it."
+            }
+          ],
+          "covers": {
+            "kind": "function",
+            "lines": {
+              "end": 8,
+              "start": 4
+            },
+            "name": "Login::refuse"
+          },
+          "narrower_lines": 0,
+          "path": "src/login.rs",
           "shown_at": null,
-          "narrower_lines": 0
+          "side": "head"
         }
       ],
-      "linked_from": [
-        { "document": "phase/auth/design", "part": null, "link": "rdm:src/docs/login.md#refuse-a-locked-account" }
-      ]
+      "document": "docs/login.md",
+      "heading": "refuse-a-locked-account",
+      "lines": {
+        "end": 6,
+        "start": 3
+      },
+      "linked_from": [],
+      "status": "unchanged",
+      "subsections": [],
+      "text": "## Refuse a locked account\n\nA locked account cannot log in, whatever the password.\n\n",
+      "text_changes": [],
+      "title": "Refuse a locked account"
     }
-  ],
-  "not_explained": {
-    "code": [],
-    "not_analysed": [],
-    "whole_files": [],
-    "broken": [],
-    "more_broken": [],
-    "sections": [],
-    "more_sections": [],
-    "file_citations": [],
-    "partly_parsed": [],
-    "skipped": [{ "reason": "no-language", "extension": "py", "count": 12 }]
-  },
-  "omitted": { "files": 0, "lines": 0, "sections": 0, "undiffed": [], "unlisted": [] }
+  ]
 }
 ```
 
@@ -86,10 +110,11 @@ Every key is always there. Lines count from 1.
 | `code` | The items that cite the section |
 | `code.side` | The side that the name and the lines of the item are from: `head`, or `base` when the head is not known to have it |
 | `code.at_head` | `there`, `gone`, or `unknown` when the file at the head was not analysed, or only in part |
-| `code.covers`, `code.citations` | As in [`rdm citation`](citation-lookup.md#json) |
+| `code.covers` | As in [`rdm citation`](citation-lookup.md#json) |
+| `code.citations` | The `line` and the `text` of each citation of the section in this item |
 | `code.shown_at` | `document` and `heading` of the stop that has the changes, when it is not this one |
 | `code.narrower_lines` | How many changed lines are at the stop of a nearer citation |
-| `linked_from` | The plan documents that link to the section |
+| `linked_from` | The plan documents that link to the section, each with `document`, `link`, and in `part` the comment of a review that has the link, or `null` |
 
 ### A run of lines
 
