@@ -50,6 +50,8 @@ fn stops(tour: &Value) -> Vec<String> {
         let status = serde_json::to_value(stop.status).unwrap();
         told.push(format!("{name} {}", status.as_str().unwrap()));
         match stop.text_changes.as_deref() {
+            // Nothing is known of its text either.
+            None if stop.status == Status::NotRead => assert!(stop.text.is_none()),
             None => told.push("  text: no room".to_string()),
             Some([]) => {}
             Some(changes) => told.push(format!("  text: {}", runs(changes))),
@@ -182,11 +184,12 @@ fn a_change_is_at_the_section_its_code_cites() {
                     ]
                 }],
                 "not_analysed": [], "whole_files": [], "broken": [], "more_broken": [],
-                "sections": [], "more_sections": [], "file_citations": [],
+                "unread": [], "sections": [], "more_sections": [], "file_citations": [],
                 "partly_parsed": [], "skipped": []
             },
             "omitted": {
-                "files": 0, "lines": 0, "sections": 0, "undiffed": [], "unlisted": []
+                "files": 0, "lines": 0, "sections": 0, "documents": 0, "undiffed": [],
+                "unlisted": []
             }
         })
     );
@@ -978,10 +981,10 @@ fn a_changed_document_too_large_or_not_text_is_not_analysed() {
             ("long.md".to_string(), Reason::TooLarge, 2, true),
         ]
     );
-    // The change may be in the section cited.
+    // Whether it has the section cited is not known.
     assert_eq!(
         stops(&output),
-        ["docs/long.md#long unknown", "  function a: -2-2, +2-2"]
+        ["docs/long.md#long not-read", "  function a: -2-2, +2-2"]
     );
 }
 
@@ -1155,7 +1158,9 @@ fn a_text_the_output_has_no_room_for_is_left_out_and_counted() {
     // that changed takes its room once.
     assert_eq!(
         answer.output["omitted"],
-        json!({ "files": 0, "lines": 2, "sections": 2, "undiffed": [], "unlisted": [] })
+        json!({
+            "files": 0, "lines": 2, "sections": 2, "documents": 0, "undiffed": [], "unlisted": []
+        })
     );
     let stops = answer.output["stops"].as_array().unwrap();
     let there: Vec<(bool, bool)> = stops
@@ -2222,10 +2227,10 @@ fn a_control_character_is_written_out_in_the_text_and_kept_in_the_json() {
 fn the_text_says_what_was_left_out() {
     let mut output = Tour::new(&[], &[("a.rs", "fn a() {}\n")]).show();
     output["omitted"] = json!({
-        "files": 3, "lines": 7, "sections": 2, "undiffed": ["big.txt"],
+        "files": 3, "lines": 7, "sections": 2, "documents": 1, "undiffed": ["big.txt"],
         "unlisted": [
             {
-                "list": "partly_parsed", "count": 12, "lines": 0,
+                "list": "partly_parsed", "reason": null, "count": 12, "lines": 0,
                 "first": "a.rs", "last": "z.rs"
             }
         ]
@@ -2244,6 +2249,7 @@ fn the_text_says_what_was_left_out() {
     for said in [
         "3 files are listed as not analysed",
         "7 changed lines and 2 sections",
+        "Too many headings to hold: 1 document is not read.",
         "files read in part to list them all: 12 more, from a.rs to z.rs.",
         "big.txt",
         "+1  (too much to show)",
@@ -2821,4 +2827,296 @@ fn the_sections_without_room_for_their_names_are_counted() {
     let said = ended("sections changed without the code citing them", rest);
     assert!(warnings.contains(&said), "{said}: {warnings:?}");
     assert!(page(&tour).contains(&said) && text(&output).contains(&said));
+}
+
+/// A document of 1 MiB there is no room for the headings of.
+fn no_room() -> String {
+    "# a\n".repeat(MIB / 4 - 2)
+}
+
+#[test]
+fn a_document_without_room_for_its_headings_is_named_with_what_is_not_known_of_it() {
+    let headings = no_room();
+    let citing = |document: &str, body: &str| {
+        format!("// {document}#a\nfn a() {{ {body} }}\n// {document}#never\nfn b() {{}}\n")
+    };
+    let [big, gone, small] = ["docs/big.md", "docs/gone.md", "docs/small.md"];
+    let [calm, dead] = [citing(big, "1"), citing(big, "1") + &citing(gone, "1")];
+    let mut tour = Tour::new(
+        &[
+            (big, &headings),
+            (gone, &headings),
+            (small, "# A\n"),
+            ("calm.rs", &calm),
+            ("changed.rs", &citing(big, "1")),
+            ("dead.rs", &dead),
+            ("small.rs", &citing(small, "1")),
+        ],
+        &[
+            (big, &format!("{headings}one\ntwo\n")),
+            (small, "# A\nnew\n"),
+            ("calm.rs", &calm),
+            ("changed.rs", &citing(big, "2")),
+            ("small.rs", &citing(small, "1")),
+        ],
+    );
+    tour.notes = vec![(
+        "a",
+        "---\ntitle: A\n---\n\n[a](rdm:src/docs/big.md#a)\n".to_string(),
+    )];
+    let Answer { output, warnings } = tour.answer(json!({}));
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    let not = &shown.not_explained;
+    let deleted = u32::try_from(MIB / 4 - 2).unwrap();
+    let no_room = Reason::TooManyHeadings;
+    assert_eq!(
+        not_analysed(&shown),
+        [
+            ("big.md".to_string(), no_room, 2, true),
+            ("gone.md".to_string(), no_room, deleted, true),
+        ]
+    );
+    // The code is at the section it says it is of, and not called uncited.
+    assert_eq!(
+        stops(&output),
+        [
+            "docs/big.md#a not-read",
+            "  function a: -2-2, +2-2",
+            "  gone  function a: -1-2",
+            "docs/big.md#never not-read",
+            "  gone  function b: -3-4",
+            "docs/gone.md#a not-read",
+            "  gone  function a: -5-6",
+            "docs/gone.md#never not-read",
+            "  gone  function b: -7-8",
+            "docs/small.md#a changed",
+            "  text: +2-2",
+        ]
+    );
+    assert_eq!(unexplained(&output), [""; 0]);
+    let stop = &shown.stops[0];
+    assert_eq!((stop.lines.start, stop.lines.end), (0, 0));
+    assert_eq!((&stop.title, &stop.text_changes), (&None, &None));
+    assert_eq!(stop.linked_from.as_ref().unwrap()[0].document, "note/a");
+    // Two citations in each of the two files of the head.
+    assert_eq!(
+        output["not_explained"]["unread"],
+        json!([{ "document": big, "reason": "too-many-headings", "citations": 4 }])
+    );
+    let broken = not.broken.iter();
+    let broken: Vec<_> = broken
+        .map(|found| found.citation.document.as_str())
+        .collect();
+    assert_eq!((broken, not.more_broken.len()), (vec![small], 0));
+    assert_eq!((shown.omitted.documents, shown.omitted.sections), (2, 0));
+
+    let left_out = "Too many headings to hold: 2 documents are not read.";
+    assert!(warnings.iter().any(|said| said == left_out), "{warnings:?}");
+    let page = page(&tour);
+    for shown in [text(&output), plain(&page)] {
+        for said in [
+            "docs/big.md: no room for its headings: 2 changed lines",
+            "docs/gone.md: no room for its headings: 262142 changed lines",
+            "docs/big.md: no room for its headings: 4 citations not looked up, so any may be broken",
+            "Cited documents not read",
+            "(not read)",
+            "Its document was not read, so nobody knows whether it has this section.",
+            left_out,
+        ] {
+            assert!(shown.contains(said), "{said}: {shown}");
+        }
+        assert!(!shown.contains("too much to show"), "{shown}");
+    }
+    // Nothing leads to a section that may not be there.
+    assert!(page.contains("<h2>docs/big.md#a "), "{page}");
+}
+
+#[test]
+fn documents_without_room_for_headings_or_names_are_counted_apart() {
+    let name = |n: usize| format!("docs/{}", long_path(&format!("{n:04}")));
+    let headings = "# a\n".repeat(1_000);
+    let changed = format!("{headings}one\ntwo\n");
+    let document = |n: usize| name(n) + ".md";
+    let other = |n: usize| name(n) + ".txt";
+    let total = 2_800;
+    let repo = (0..total).fold(Tour::new(&[], &[]).repo, |repo, n| {
+        let document = document(n);
+        let code = format!("// {document}#a\nfn a() {{}}\n// {document}#never\nfn b() {{}}\n");
+        let path = format!("src/{n:04}.rs");
+        repo.with_file(BASE, &document, &headings)
+            .with_file(HEAD, &document, &changed)
+            .with_file(HEAD, &other(n), "1\n2\n3\n")
+            .with_file(BASE, &path, &code)
+            .with_file(HEAD, &path, &code)
+    });
+    let tour = Tour::of(repo);
+    let Answer { output, warnings } = tour.answer(json!({}));
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    let not = &shown.not_explained;
+    let left = usize::try_from(shown.omitted.documents).unwrap();
+    let fits = total - left;
+    assert!(fits > 0);
+    let of = |headings: bool| -> Vec<String> {
+        let files = not.not_analysed.iter();
+        let files = files.filter(|file| (file.reason == Reason::TooManyHeadings) == headings);
+        files.map(|file| file.path.clone()).collect()
+    };
+    let unread = not.unread.iter().map(|found| found.document.clone());
+    let lists: [Vec<String>; 3] = [of(false), of(true), unread.collect()];
+    let documents: Vec<String> = (fits..total).map(document).collect();
+    let all = [
+        (0..total).map(other).collect(),
+        documents.clone(),
+        documents,
+    ];
+    assert!(not.unread.iter().all(|found| found.citations == 2));
+    // No citation of one that was not read is called broken.
+    assert_eq!(not.broken.len() + not.more_broken.len(), fits);
+
+    let (page, text) = (page(&tour), text(&output));
+    let ends = &shown.omitted.unlisted;
+    let kinds: Vec<_> = ends.iter().map(|rest| (rest.list, rest.reason)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (List::NotAnalysed, None),
+            (List::NotAnalysed, Some(Reason::TooManyHeadings)),
+            (List::Unread, None),
+        ]
+    );
+    let of = [
+        (
+            "files not analysed for other reasons than their headings",
+            3,
+        ),
+        ("changed documents without room for their headings", 2),
+        ("cited documents not read", 0),
+    ];
+    for ((listed, all), (rest, (what, lines))) in lists.iter().zip(&all).zip(ends.iter().zip(of)) {
+        assert!(listed.len() > 1_000, "{what}: {}", listed.len());
+        assert!(*listed == all[..listed.len()], "{what}");
+        assert_eq!(counted(rest), left_out(&all[listed.len()..]), "{what}");
+        assert_eq!(rest.lines, lines * rest.count, "{what}");
+        let said = ended(what, rest);
+        assert!(page.contains(&said) && text.contains(&said), "{said}");
+        assert!(warnings.contains(&said), "{said}: {warnings:?}");
+    }
+    let top = format!("{} not analysed.", 3 * total + 2 * left);
+    assert!(page.contains(&top) && text.contains(&top), "{top}");
+}
+
+#[test]
+fn other_files_do_not_push_out_a_document_without_room_for_its_headings() {
+    let name = |n: usize| format!("docs/{}", long_path(&format!("{n:04}")));
+    let [between, after] = [1_300, 2_601].map(|n| name(n) + ".md");
+    let headings = no_room();
+    let repo = Tour::new(
+        &[(&between, &headings)],
+        &[(&between, &format!("{headings}one\n")), (&after, &headings)],
+    )
+    .repo;
+    let others = (0..=2_600).filter(|n| *n != 1_300);
+    let others: Vec<String> = others.map(|n| name(n) + ".txt").collect();
+    let repo = others
+        .iter()
+        .fold(repo, |repo, path| repo.with_file(HEAD, path, "1\n"));
+    let output = Tour::of(repo).show();
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    let files = shown.not_explained.not_analysed.iter();
+    let (documents, listed): (Vec<_>, Vec<_>) =
+        files.partition(|file| file.reason == Reason::TooManyHeadings);
+    let documents: Vec<_> = documents
+        .iter()
+        .map(|file| (&file.path[..], file.lines))
+        .collect();
+    assert_eq!(documents, [(&between[..], 1), (&after[..], 262_142)]);
+    let [rest] = &shown.omitted.unlisted[..] else {
+        panic!("{:?}", shown.omitted.unlisted)
+    };
+    assert_eq!((rest.list, rest.reason), (List::NotAnalysed, None));
+    assert_eq!(counted(rest), left_out(&others[listed.len()..]));
+    assert_eq!(rest.lines, rest.count);
+    let said = ended(
+        "files not analysed for other reasons than their headings",
+        rest,
+    );
+    assert!(text(&output).contains(&said), "{said}");
+}
+
+#[test]
+fn a_cited_document_over_a_mebibyte_is_not_read() {
+    let long = format!("# Long\n\n{}\n", "x".repeat(MIB));
+    let citing = "// docs/long.md#long\nfn a() { 1 }\n";
+    let calm = "// docs/long.md#long\nfn a() {}\n// docs/long.md#never\nfn b() {}\n";
+    let document = ("docs/long.md", &long[..]);
+    let tour = Tour::new(
+        &[document, ("a.rs", citing), ("calm.rs", calm)],
+        &[
+            document,
+            ("a.rs", &citing.replace('1', "2")),
+            ("calm.rs", calm),
+        ],
+    );
+    let output = tour.show();
+    assert_eq!(
+        stops(&output),
+        ["docs/long.md#long not-read", "  function a: -2-2, +2-2"]
+    );
+    let not = &output["not_explained"];
+    assert_eq!(
+        not["unread"],
+        json!([{ "document": "docs/long.md", "reason": "too-large", "citations": 3 }])
+    );
+    // The document did not change, and one of its citations names no section.
+    for none in ["not_analysed", "broken", "more_broken"] {
+        assert_eq!(not[none], json!([]), "{none}");
+    }
+    assert_eq!(output["omitted"]["documents"], 0);
+    let said = "docs/long.md: over 1 MiB: 3 citations not looked up, so any may be broken";
+    for shown in [text(&output), plain(&page(&tour))] {
+        assert!(shown.contains(said), "{shown}");
+        assert!(!shown.contains("Too many headings"), "{shown}");
+    }
+}
+
+#[test]
+fn whether_the_change_broke_a_citation_of_a_document_not_read_is_not_said() {
+    let code = "// docs/big.md#a\nfn a() {}\n";
+    let tour = Tour::new(
+        &[("docs/big.md", &no_room()), ("a.rs", code)],
+        &[("a.rs", code)],
+    );
+    let output = tour.show();
+    let [broken] = &output["not_explained"]["broken"].as_array().unwrap()[..] else {
+        panic!("{:?}", output["not_explained"])
+    };
+    // The head has no such document, which is known.
+    assert_eq!(broken["broken"], "document-missing");
+    assert_eq!(broken["by_this_range"], Value::Null);
+    assert_eq!(output["not_explained"]["unread"], json!([]));
+    let said = "; whether this change removed it is not known";
+    assert!(text(&output).contains(said) && page(&tour).contains(said));
+}
+
+/// It fits once, and not twice.
+#[test]
+fn a_cited_document_that_did_not_change_takes_room_once() {
+    let headings = "# a\n".repeat(100_000);
+    let citing = "// docs/a.md#a\nfn a() { 1 }\n";
+    let is = citing.replace('1', "2");
+    let code = [("a.rs", citing), ("a.rs", &is)];
+    let of = |head: &str| {
+        let output = Tour::new(
+            &[("docs/a.md", &headings), code[0]],
+            &[("docs/a.md", head), code[1]],
+        )
+        .show();
+        (
+            stops(&output)[0].clone(),
+            output["omitted"]["documents"].clone(),
+        )
+    };
+    let named = |status: &str| format!("docs/a.md#a {status}");
+    assert_eq!(of(&headings), (named("unchanged"), json!(0)));
+    assert_eq!(of(&format!("{headings}x\n")), (named("not-read"), json!(1)));
 }

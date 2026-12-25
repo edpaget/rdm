@@ -91,6 +91,9 @@ pub enum Reason {
     /// It was analysed, and has more changes than a tour has room for. Only a
     /// tour says so.
     TooManyChanges,
+    /// It is a document, and there is no room for the headings of its two
+    /// sides. Only a tour says so.
+    TooManyHeadings,
 }
 
 impl fmt::Display for Reason {
@@ -105,6 +108,7 @@ impl fmt::Display for Reason {
             Reason::Markdown => "a markdown file, which is not searched",
             Reason::Symlink => "a symlink",
             Reason::TooManyChanges => "too many changes to show",
+            Reason::TooManyHeadings => "no room for its headings",
         })
     }
 }

@@ -10,6 +10,13 @@ use crate::outline::{LineRange, innermost};
 /// repeats them.
 const TITLE_LENGTH: usize = 200;
 
+/// What a heading takes in memory beside its text and its slugs, in bytes: it,
+/// its place among the others, its own text's, and a place of a tour.
+const HEADING: usize = 400;
+
+/// The most a number after a repeated slug adds to it.
+const NUMBERED: usize = "-1048576".len();
+
 /// The lines of a section that are in none of its subsections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnText {
@@ -56,6 +63,8 @@ impl Document {
             if let Some((end, _)) = heading.text.char_indices().nth(TITLE_LENGTH) {
                 heading.text.truncate(end);
                 heading.text.push('…');
+                // A heading may be a megabyte long.
+                heading.text.shrink_to_fit();
             }
         }
         let mut open: Vec<usize> = Vec::new();
@@ -101,6 +110,67 @@ impl Document {
             own.bytes += line.len();
         }
         document
+    }
+
+    /// What its sections take in memory, in bytes, about: they are held as
+    /// long as whatever looks them up.
+    #[must_use]
+    pub fn size(&self) -> usize {
+        let headings = self.headings.iter();
+        headings
+            // The slug is held twice, to find the heading by it too.
+            .map(|heading| HEADING + heading.text.len() + 2 * heading.slug.len())
+            .sum()
+    }
+
+    /// The most the [`size`](Self::size) of the document `content` can be,
+    /// without parsing it, for one of at most a mebibyte. It counts every line
+    /// that can end a heading: those with a `#`, and those that end in `=` or
+    /// `-` as an underline does. So it is more where such a line is none, as in
+    /// a block of code.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_ext_citations::document::Document;
+    ///
+    /// let text = "# Landing\n\nRefuse\n---\n\nWhy it does.\n";
+    /// let most = Document::size_at_most(text.as_bytes());
+    /// assert!(Document::new(text).size() <= most);
+    /// assert_eq!(Document::size_at_most(b"No heading.\n"), 0);
+    /// ```
+    #[must_use]
+    pub fn size_at_most(content: &[u8]) -> usize {
+        // The text of a heading and its two slugs, of `bytes` in the file. A
+        // byte that is not UTF-8 becomes three in the text and none in a slug,
+        // and no letter grows by more than half in lower case.
+        let heading = |bytes: usize| {
+            let title = 4 * TITLE_LENGTH + '…'.len_utf8();
+            HEADING + 2 * NUMBERED + title.min(3 * bytes) + 3 * bytes
+        };
+        // Every line ending there is: `\n`, `\r\n` and `\r`.
+        let lines = content.split(|byte| *byte == b'\n').flat_map(|line| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            line.split(|byte| *byte == b'\r')
+        });
+        let mut size = 0;
+        // The bytes above the line that an underline there would make a
+        // heading of.
+        let mut paragraph = 0;
+        for line in lines {
+            if line.iter().all(|byte| matches!(byte, b' ' | b'\t')) {
+                paragraph = 0;
+                continue;
+            }
+            paragraph += line.len();
+            if matches!(line.trim_ascii_end().last(), Some(b'=' | b'-')) {
+                size += heading(paragraph);
+                paragraph = 0;
+            } else if line.contains(&b'#') {
+                size += heading(line.len());
+            }
+        }
+        size
     }
 
     /// The headings, in file order: the first is section 1's.
@@ -195,5 +265,51 @@ mod tests {
         assert_eq!(document.find("same-1"), Some(3));
         assert_eq!(document.sections_by_line(), [1, 1, 2, 3]);
         assert_eq!(Document::new("").sections_by_line(), [0; 0]);
+    }
+
+    /// What a tour leaves a document out by, before it parses it.
+    #[test]
+    fn no_document_is_larger_than_its_bytes_say() {
+        let most = |content: &[u8]| {
+            let document = Document::new(&String::from_utf8_lossy(content));
+            let (size, most) = (document.size(), Document::size_at_most(content));
+            let shown = String::from_utf8_lossy(&content[..content.len().min(60)]);
+            assert!(size <= most, "{size} > {most}: {shown:?}");
+            document.headings().len()
+        };
+        for (heading, count) in [
+            ("# a", 1),
+            ("#", 1),
+            ("###### a # b ##", 1),
+            ("a\n=", 1),
+            ("a\n-", 1),
+            ("a\nb\nc\n---  ", 1),
+            ("a-\nb=\nc\n===\t", 1),
+            ("a # b\n---", 1),
+            ("> # a", 1),
+            ("> a\n> ---", 1),
+            ("- # a", 1),
+            ("- a\n  ---", 1),
+            ("1. > a\n   > =", 1),
+            ("# \u{130}\u{23a}\u{23a}\u{23a}", 1),
+            ("# a\n# a\n# a\n# a", 4),
+            ("a\n\n---", 0),
+            ("```\n# a\n```", 0),
+        ] {
+            // Each once and many times, with every line ending there is.
+            for (times, end) in [1, 300].into_iter().zip(["\n", "\r\n", "\r"].repeat(2)) {
+                let text = format!("{}\n\n", heading).repeat(times).replace('\n', end);
+                assert_eq!(most(text.as_bytes()), count * times, "{text:?}");
+                most(text.trim_end().as_bytes());
+            }
+        }
+        for long in [100, 199, 200, 201, 5_000] {
+            for letter in ["a", "\u{10400}", "\u{130}", "a-"] {
+                let title = letter.repeat(long);
+                most(format!("# {title}\n").as_bytes());
+                most(format!("{title}\n===\n{title}\n---").as_bytes());
+            }
+            most(&[&b"# "[..], &b"\xe9".repeat(long), b"\n"].concat());
+        }
     }
 }

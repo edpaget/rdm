@@ -67,41 +67,42 @@ impl<'s, 'a, S: SourceRepo> Sections<'s, 'a, S> {
         Ok(self.documents[path].as_ref())
     }
 
-    /// The text of `heading` in `document`, or why there is none.
-    fn title(
-        &mut self,
-        document: &str,
-        heading: &str,
-    ) -> Result<std::result::Result<String, Broken>> {
-        Ok(match self.of(document)? {
-            None => Err(Broken::DocumentMissing),
-            Some(document) => document
-                .find(heading)
-                .and_then(|section| document.heading(section))
-                .map(|found| found.text.clone())
-                .ok_or(Broken::HeadingMissing),
-        })
-    }
-
     /// `found` with the section it names.
     pub(crate) fn resolve(&mut self, found: Found) -> Result<CitationJson> {
-        let Found {
-            path,
-            citation,
-            covers,
-            ..
-        } = found;
-        let title = self.title(&citation.document, &citation.heading)?;
-        Ok(CitationJson {
-            path,
-            line: citation.line,
-            broken: title.as_ref().err().copied(),
-            title: title.ok(),
-            document: citation.document,
-            heading: citation.heading,
-            text: citation.text.to_string(),
-            covers,
-        })
+        let document = self.of(&found.citation.document)?;
+        Ok(resolved(found, document))
+    }
+}
+
+/// The text of `heading` in `document`, or why there is none.
+fn title(document: Option<&Document>, heading: &str) -> std::result::Result<String, Broken> {
+    let document = document.ok_or(Broken::DocumentMissing)?;
+    document
+        .find(heading)
+        .and_then(|section| document.heading(section))
+        .map(|found| found.text.clone())
+        .ok_or(Broken::HeadingMissing)
+}
+
+/// `found` with the section it names in `document`, the one it cites; `None`
+/// when there is no such document.
+pub(crate) fn resolved(found: Found, document: Option<&Document>) -> CitationJson {
+    let Found {
+        path,
+        citation,
+        covers,
+        ..
+    } = found;
+    let title = title(document, &citation.heading);
+    CitationJson {
+        path,
+        line: citation.line,
+        broken: title.as_ref().err().copied(),
+        title: title.ok(),
+        document: citation.document,
+        heading: citation.heading,
+        text: citation.text.to_string(),
+        covers,
     }
 }
 
@@ -114,7 +115,7 @@ pub(crate) fn to<S: SourceRepo>(
     let mut sections = Sections::new(scan);
     let Target { document, heading } = target;
     let title = match &heading {
-        Some(heading) => sections.title(&document, heading)?.map(Some),
+        Some(heading) => title(sections.of(&document)?, heading).map(Some),
         None => sections
             .of(&document)?
             .map(|_| None)

@@ -191,15 +191,24 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
 
     /// The document at `path`; `None` when the revision has no such document.
     pub(crate) fn document(&self, path: &str) -> Result<Option<Document>> {
-        let there = self
-            .files
-            .get(path)
-            .is_some_and(|file| self.is_document(path, file.kind));
-        if !there {
-            return Ok(None);
-        }
-        let content = self.content(path)?;
+        let content = self.document_content(path)?;
         Ok(content.map(|content| Document::new(&String::from_utf8_lossy(&content))))
+    }
+
+    /// The bytes of the document at `path`; `None` when the revision has no
+    /// such document.
+    pub(crate) fn document_content(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match self.document_name(path) {
+            Some(path) => self.content(path),
+            None => Ok(None),
+        }
+    }
+
+    /// `path` as the listing has it, when a document that can be cited is
+    /// there.
+    pub(crate) fn document_name(&self, path: &str) -> Option<&str> {
+        let (name, file) = self.files.get_key_value(path)?;
+        self.is_document(name, file.kind).then_some(name)
     }
 
     /// The files, submodules and symlinks of the revision, by path.

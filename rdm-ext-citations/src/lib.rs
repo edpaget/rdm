@@ -55,6 +55,7 @@ pub mod language;
 mod lines;
 mod lookup;
 pub mod outline;
+mod outlines;
 mod page;
 pub mod place;
 mod present;

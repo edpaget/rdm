@@ -16,8 +16,10 @@ use crate::changed::{ChangedFile, WholeFile, changed_files};
 use crate::diff::{BUDGET, Side, beyond};
 use crate::error::Result;
 use crate::gather::{Gathered, Held, Place, Section, Shown, Unexplained};
-use crate::json::{CitationJson, PartlyParsedJson};
+use crate::json::{CitationJson, PartlyParsedJson, Reason};
+use crate::lookup::resolved;
 use crate::outline::{Covered, LineRange};
+use crate::outlines::Known;
 use crate::room::{
     End, LIST, MARKUP, NAMES, NUMBER, NUMBERS, Room, TEXT, Undiffed, broken_size, citing_size,
     listed, spelled,
@@ -26,7 +28,7 @@ use crate::scan::{Findings, Scan};
 use crate::tour_json::{
     BrokenJson, CitingJson, CodeJson, FileCitationJson, LinesJson, List, MoreBrokenJson,
     MoreSectionsJson, NotExplainedJson, OmittedJson, SectionRefJson, StopJson, TourJson,
-    UncodedJson, UnexplainedItemJson, UnexplainedJson,
+    UncodedJson, UnexplainedItemJson, UnexplainedJson, UnreadJson,
 };
 
 /// The changes from `base` to `head`, without the plan documents that link
@@ -52,6 +54,7 @@ pub(crate) fn tour<S: SourceRepo>(
         broken,
         more_broken,
         broken_end,
+        unread,
         citing,
         findings,
     } = cited(&mut gathered, &sections)?;
@@ -66,19 +69,32 @@ pub(crate) fn tour<S: SourceRepo>(
         mut runs,
         unexplained,
         not_analysed,
-        not_analysed_end,
+        documents_end,
+        others_end,
         partly_parsed: mut read_in_part,
+        outlines,
         ..
     } = gathered;
+    // The code of the head may cite documents no changed file does.
+    omitted.documents = outlines.left_out;
     let skipped = findings.not_analysed(false);
     read_in_part.extend(findings.partly_parsed);
 
     // In the order the lists are in.
     let unlisted = &mut omitted.unlisted;
-    unlisted.extend(not_analysed_end.rest());
+    unlisted.extend(others_end.rest());
+    unlisted.extend(documents_end.rest());
     let whole_files = listed(whole_files, unlisted).into_iter();
     let whole_files = whole_files.map(WholeFile::json).collect();
     unlisted.extend(broken_end.rest());
+    let unread = unread
+        .into_iter()
+        .map(|(document, (reason, citations))| UnreadJson {
+            document: document.to_string(),
+            reason,
+            citations,
+        });
+    let unread = listed(unread, unlisted);
     unlisted.extend(sections_end.rest());
     let read_in_part = read_in_part.into_iter();
     let partly_parsed = listed(
@@ -122,6 +138,7 @@ pub(crate) fn tour<S: SourceRepo>(
             whole_files,
             broken,
             more_broken,
+            unread,
             sections,
             more_sections,
             file_citations,
@@ -161,27 +178,30 @@ fn texts<S: SourceRepo>(
     let mut seen: HashSet<usize> = HashSet::new();
     let places: Vec<Place> = gathered.shown.keys().cloned().collect();
     for place in places {
-        let Section { side, number, .. } = gathered.section(&place)?;
-        let own = gathered
-            .document(side, &place.document)?
-            .and_then(|document| document.own_text(number));
-        // docs/tours.md#bounds
-        // "Text": a changed line takes its room once, with its run.
-        let runs = gathered.shown[&place].runs.iter();
-        let runs = runs.map(|&run| &gathered.runs[run]);
-        let changed = runs.filter(|run| run.side == side).map(Held::text_bytes);
-        let own = own.map_or(0, |own| own.bytes);
-        let own = own.saturating_sub(changed.sum());
-        let beneath = gathered.subsections(side, &place.document, number)?;
-        let names = beneath
-            .iter()
-            .map(|section| NUMBERS + 2 * spelled(&section.heading) + spelled(&section.title));
-        if fits(own + names.sum::<usize>()) {
-            let of = (Rc::clone(&place.document), side);
-            let wanted = sections.entry(of).or_insert_with(Vec::new);
-            wanted.push((number, place.clone()));
-        } else {
-            omitted.sections += 1;
+        // A document that was not read has no text to show or to leave out.
+        if place.unread.is_none() {
+            let Section { side, number, .. } = gathered.section(&place)?;
+            let own = gathered
+                .document(side, &place.document)?
+                .and_then(|document| document.own_text(number));
+            // docs/tours.md#bounds
+            // "Text": a changed line takes its room once, with its run.
+            let runs = gathered.shown[&place].runs.iter();
+            let runs = runs.map(|&run| &gathered.runs[run]);
+            let changed = runs.filter(|run| run.side == side).map(Held::text_bytes);
+            let own = own.map_or(0, |own| own.bytes);
+            let own = own.saturating_sub(changed.sum());
+            let beneath = gathered.subsections(side, &place.document, number)?;
+            let names = beneath
+                .iter()
+                .map(|section| NUMBERS + 2 * spelled(&section.heading) + spelled(&section.title));
+            if fits(own + names.sum::<usize>()) {
+                let of = (Rc::clone(&place.document), side);
+                let wanted = sections.entry(of).or_insert_with(Vec::new);
+                wanted.push((number, place.clone()));
+            } else {
+                omitted.sections += 1;
+            }
         }
         let Shown { runs, entries } = &gathered.shown[&place];
         choose(runs, gathered, &mut fits, &mut omitted);
@@ -227,7 +247,8 @@ fn texts<S: SourceRepo>(
     Ok((texts, omitted))
 }
 
-/// The name of the section at `place`, and its heading's text.
+/// The name of the section at `place`, and its heading's text, which is not
+/// known in a document that was not read.
 fn name<S: SourceRepo>(
     gathered: &mut Gathered<'_, '_, S>,
     place: &Place,
@@ -239,7 +260,10 @@ fn name<S: SourceRepo>(
     Ok((
         SectionRefJson {
             document: place.document.to_string(),
-            heading: heading.map(|heading| heading.slug.clone()),
+            heading: match &place.unread {
+                Some(slug) => Some(slug.to_string()),
+                None => heading.map(|heading| heading.slug.clone()),
+            },
         },
         heading.map(|heading| heading.text.clone()),
     ))
@@ -284,7 +308,8 @@ fn stops<S: SourceRepo>(
                 shown_at.insert(at, name.clone());
             }
         }
-        let text_changes = match gathered.is_unplaced(&place) {
+        let not_known = gathered.is_unplaced(&place) || place.unread.is_some();
+        let text_changes = match not_known {
             true => None,
             false => Some(runs.iter().map(|&run| gathered.runs[run].take()).collect()),
         };
@@ -366,6 +391,9 @@ struct Cited<'s> {
     more_broken: Vec<MoreBrokenJson>,
     /// Where that list ends.
     broken_end: End,
+    /// The documents that were not read, why, and how many citations of each
+    /// there are.
+    unread: BTreeMap<Rc<str>, (Reason, u32)>,
     /// Those of each section that changed without the code citing it.
     citing: Vec<Citing>,
     /// What the search for them found beside them.
@@ -400,11 +428,26 @@ fn cited<'s, S: SourceRepo>(
     let mut end = End::new(List::MoreBroken, NAMES);
     // The last line left out: one line may hold several.
     let mut left_out: Option<(String, u32)> = None;
+    let mut unread: BTreeMap<Rc<str>, (Reason, u32)> = BTreeMap::new();
     let head = gathered.head;
     let findings = head.search(
         |_| true,
         |found| {
-            let citation = gathered.head_sections.resolve(found)?;
+            let cited = found.citation.document.as_str();
+            // docs/tours.md#what-it-cannot-explain
+            // Nobody knows which sections a document has that was not read. So
+            // a citation of it is counted, and never called broken.
+            let citation = match gathered.outlines.of(Side::Head, cited)? {
+                Known::LeftOut(reason) => {
+                    if let Some((_, citations)) = unread.get_mut(cited) {
+                        *citations = citations.saturating_add(1);
+                    } else {
+                        unread.insert(gathered.outlines.path(cited), (reason, 1));
+                    }
+                    return Ok(());
+                }
+                known => resolved(found, known.held()),
+            };
             let headings = wanted.get(citation.document.as_str());
             if let Some(&section) = headings.and_then(|of| of.get(citation.heading.as_str())) {
                 let found = CitingJson {
@@ -423,10 +466,12 @@ fn cited<'s, S: SourceRepo>(
                 return Ok(());
             }
             if broken_room.take(broken_size(&citation)) {
-                let was = gathered.document(Side::Base, &citation.document)?;
-                let was = was.and_then(|document| document.find(&citation.heading));
                 broken.push(BrokenJson {
-                    by_this_range: was.is_some(),
+                    by_this_range: match gathered.outlines.of(Side::Base, &citation.document)? {
+                        Known::Missing => Some(false),
+                        Known::LeftOut(_) => None,
+                        Known::Held(was) => Some(was.find(&citation.heading).is_some()),
+                    },
                     citation,
                 });
                 return Ok(());
@@ -460,6 +505,7 @@ fn cited<'s, S: SourceRepo>(
         broken,
         more_broken,
         broken_end: end,
+        unread,
         citing,
         findings,
     })

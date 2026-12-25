@@ -23,7 +23,7 @@ use crate::present::{
 };
 use crate::range::Asked;
 use crate::room::{LIST, Room};
-use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
+use crate::tour_json::{CodeJson, RunJson, Status, StopJson, TourJson};
 
 /// The operation of the route.
 pub(crate) const OPERATION: &str = "tour.page";
@@ -371,7 +371,8 @@ impl Shown {
                 });
             }
         }
-        let lists = present::lists(&tour.not_explained).map(|(title, items)| {
+        let lists = present::lists(&tour.not_explained).into_iter();
+        let lists = lists.map(|(title, items)| {
             // Not every entry of a list is a link.
             let mut room = Room::new(LIST);
             let items = items
@@ -395,7 +396,7 @@ impl Shown {
             summary: present::summary(tour),
             stops,
             unexplained,
-            lists: lists.into(),
+            lists: lists.collect(),
             omitted: present::omitted(&tour.omitted)
                 .into_iter()
                 .map(|(_, said)| said)
@@ -421,7 +422,14 @@ impl Stop {
         };
         Stop {
             id: format!("stop-{}", at + 1),
-            name: links.lines(name, &stop.document, text_side(stop), stop.lines),
+            name: match stop.status {
+                // The section may not be there to be led to.
+                Status::NotRead => Link {
+                    text: name,
+                    href: None,
+                },
+                _ => links.lines(name, &stop.document, text_side(stop), stop.lines),
+            },
             title: visible(stop.title.as_deref().unwrap_or_default()).into_owned(),
             status: status(stop.status),
             text: whole,

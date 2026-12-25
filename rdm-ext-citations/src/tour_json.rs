@@ -41,23 +41,25 @@ pub struct StopJson {
     /// above the first heading, and empty for a heading none can name.
     pub heading: Option<String>,
     /// The heading's text; always serialized, `null` for the text above the
-    /// first heading.
+    /// first heading and when the document was not read.
     pub title: Option<String>,
     /// What the range did to the section's own text.
     pub status: Status,
     /// The first and last line of its own text: at the head, or at the base
-    /// when the section was removed.
+    /// when the section was removed. Both are 0 when the document was not
+    /// read.
     pub lines: LineRange,
     /// The lines of its own text, without its subsections, that are not in
     /// [`text_changes`](Self::text_changes): every line, the changed ones too,
     /// when that is `null`. Always serialized, `null` when the output limit
-    /// left them out.
+    /// left them out and when the document was not read.
     pub text: Option<Vec<LinesJson>>,
     /// The sections directly beneath it.
     pub subsections: Vec<SubsectionJson>,
     /// The changed lines of its own text; always serialized, `null` when it
     /// changed and there is no room for them: then the document is one of
-    /// those [not analysed](NotExplainedJson::not_analysed).
+    /// those [not analysed](NotExplainedJson::not_analysed). Also `null` when
+    /// the document was not read.
     pub text_changes: Option<Vec<RunJson>>,
     /// The changed code citing it.
     pub code: Vec<CodeJson>,
@@ -89,6 +91,10 @@ pub enum Status {
     Unchanged,
     /// It cannot be told: where the document changed is not known.
     Unknown,
+    /// It cannot be told whether there is such a section: the document was not
+    /// read, on neither side. [`NotExplainedJson::unread`] says why when the
+    /// head has a citation of it.
+    NotRead,
     /// Changed some of its lines.
     Changed,
     /// Added the section.
@@ -207,6 +213,9 @@ pub struct NotExplainedJson {
     pub broken: Vec<BrokenJson>,
     /// The others of them, which there is no room to show, by file.
     pub more_broken: Vec<MoreBrokenJson>,
+    /// The documents the code of the head cites that were not read, changed or
+    /// not.
+    pub unread: Vec<UnreadJson>,
     /// The sections whose own text changed while no code citing them did.
     pub sections: Vec<UncodedJson>,
     /// The others of them, which there is no room to show, by document.
@@ -296,8 +305,9 @@ pub struct BrokenJson {
     /// The citation.
     #[serde(flatten)]
     pub citation: CitationJson,
-    /// Whether the section was there at the base.
-    pub by_this_range: bool,
+    /// Whether the section was there at the base; always serialized, `null`
+    /// when that is not known, as the base's document was not read.
+    pub by_this_range: Option<bool>,
 }
 
 /// The citations of one file that name no section, by their lines alone.
@@ -307,6 +317,19 @@ pub struct MoreBrokenJson {
     pub path: String,
     /// The lines with such a citation.
     pub lines: Vec<u32>,
+}
+
+/// A cited document that was not read. Nothing is known of its sections, so any
+/// citation of it may be broken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadJson {
+    /// The document.
+    pub document: String,
+    /// Why: [`TooLarge`](Reason::TooLarge) or
+    /// [`TooManyHeadings`](Reason::TooManyHeadings), of either side.
+    pub reason: Reason,
+    /// How many citations of it the head has.
+    pub citations: u32,
 }
 
 /// A section whose own text changed, with the code citing it, which did not.
@@ -368,6 +391,9 @@ pub struct OmittedJson {
     /// How many sections are without their text and the names of those beneath
     /// them.
     pub sections: u32,
+    /// How many documents, changed or cited, were not read because there is no
+    /// room for their headings.
+    pub documents: u32,
     /// The files whose lines were not compared one by one: all between the
     /// first and the last changed line is shown as changed.
     pub undiffed: Vec<String>,
@@ -385,6 +411,8 @@ pub enum List {
     WholeFiles,
     /// [`NotExplainedJson::more_broken`].
     MoreBroken,
+    /// [`NotExplainedJson::unread`].
+    Unread,
     /// [`NotExplainedJson::more_sections`].
     MoreSections,
     /// [`NotExplainedJson::partly_parsed`].
@@ -400,6 +428,13 @@ pub enum List {
 pub struct UnlistedJson {
     /// The list.
     pub list: List,
+    /// [`TooManyHeadings`](Reason::TooManyHeadings) for the documents without
+    /// room for their headings that are not in
+    /// [`not_analysed`](NotExplainedJson::not_analysed). They have a room of
+    /// their own there, so they are counted apart from the other files, and
+    /// these may be listed between the first and the last of them. Always
+    /// serialized, `null` for those others and for every other list.
+    pub reason: Option<Reason>,
     /// How many files are not in it: lines for
     /// [`more_broken`](NotExplainedJson::more_broken), and sections for
     /// [`more_sections`](NotExplainedJson::more_sections). A file with two

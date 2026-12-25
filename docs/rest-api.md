@@ -1015,9 +1015,10 @@ changes nothing. So treat it as [`/ops`](#policy): whoever may read from the
 server can read the committed files of the configured `source.repo`.
 
 **Its size is limited, and the memory to make it is not as a whole.** The detail
-has a limit and so have the names in each list, which says how many it leaves
-out. The list of files of both revisions has none, nor has a single large file,
-the headings of the documents or the number of requests at once.
+has a limit, and so have the headings that are held of the documents and the
+names in each list, which says how many it leaves out. The list of files of both
+revisions has none, nor has a single large file or the number of requests at
+once.
 [`tours.md`](tours.md#bounds) says what a large change leaves out, and what a
 repository made to be costly can make the server hold.
 

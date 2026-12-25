@@ -11,8 +11,8 @@
 use std::borrow::Cow;
 
 use crate::changed::WholeFile;
-use crate::json::{CitationJson, CoversJson, PartlyParsedJson, SkippedJson};
-use crate::tour_json::{CitingJson, List, UnlistedJson};
+use crate::json::{CitationJson, CoversJson, PartlyParsedJson, Reason, SkippedJson};
+use crate::tour_json::{CitingJson, List, UnlistedJson, UnreadJson};
 
 const MIB: usize = 1024 * 1024;
 
@@ -31,6 +31,11 @@ pub(crate) const LIST: usize = MIB;
 /// The most the names in one list come to: about 20,000 files with paths of 50
 /// characters.
 pub(crate) const NAMES: usize = 8 * MIB;
+
+/// The most the headings of all documents a tour looks up take in memory, of
+/// both sides, as [`Document::size`](crate::document::Document::size) counts
+/// them: about 150,000 headings of a few characters.
+pub(crate) const OUTLINES: usize = 64 * MIB;
 
 /// What an entry, a heading or a link comes to beside the names in it.
 pub(crate) const MARKUP: usize = 300;
@@ -68,6 +73,11 @@ impl Room {
         Room(bytes)
     }
 
+    /// Whether `bytes` are left.
+    pub(crate) fn has(&self, bytes: usize) -> bool {
+        bytes <= self.0
+    }
+
     /// Takes `bytes` when there are as many, and says whether there were.
     pub(crate) fn take(&mut self, bytes: usize) -> bool {
         let left = self.0.checked_sub(bytes);
@@ -95,12 +105,14 @@ pub(crate) fn citing_size(citing: &CitingJson) -> usize {
     MARKUP + spelled(&citing.path) + covers_size(&citing.covers)
 }
 
-/// Where a list ends: at the first entry there is no room for.
+/// Where a list, or the part of one with a room of its own, ends: at the first
+/// entry there is no room for.
 // docs/tours.md#bounds
 // "Names": nothing after that entry is listed, however short it is, so what is
 // left out is one stretch of the list, from the first name to the last.
 pub(crate) struct End {
     list: List,
+    reason: Option<Reason>,
     room: Room,
     open: bool,
     rest: Option<UnlistedJson>,
@@ -111,9 +123,18 @@ impl End {
     pub(crate) fn new(list: List, bytes: usize) -> End {
         End {
             list,
+            reason: None,
             room: Room::new(bytes),
             open: true,
             rest: None,
+        }
+    }
+
+    /// The end of those entries alone that have `reason`.
+    pub(crate) fn only(self, reason: Reason) -> End {
+        End {
+            reason: Some(reason),
+            ..self
         }
     }
 
@@ -129,6 +150,7 @@ impl End {
         let name = shortened(name);
         let rest = self.rest.get_or_insert_with(|| UnlistedJson {
             list: self.list,
+            reason: self.reason,
             count: 0,
             lines: 0,
             first: name.clone(),
@@ -194,6 +216,19 @@ impl Entry for WholeFile<'_> {
 
     fn size(&self) -> usize {
         MARKUP + spelled(self.path) + self.from.map_or(0, spelled)
+    }
+}
+
+impl Entry for UnreadJson {
+    const LIST: List = List::Unread;
+    const ROOM: usize = NAMES;
+
+    fn name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.document)
+    }
+
+    fn size(&self) -> usize {
+        MARKUP + spelled(&self.document)
     }
 }
 
@@ -301,6 +336,7 @@ mod tests {
             assert_eq!(shown, groups[..2]);
             let rest = UnlistedJson {
                 list: List::Skipped,
+                reason: None,
                 count,
                 lines: 0,
                 first: shortened(&long),

@@ -137,10 +137,12 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
         "reason": "no-language"
       }
     ],
+    "unread": [],
     "whole_files": []
   },
   "note": null,
   "omitted": {
+    "documents": 0,
     "files": 0,
     "lines": 0,
     "sections": 0,

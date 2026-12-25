@@ -14,13 +14,13 @@ use crate::diff::{Changes, Side, count, lines};
 use crate::document::Document;
 use crate::error::Result;
 use crate::json::{CoversJson, Reason};
-use crate::lookup::Sections;
 use crate::outline::{Covered, LineRange, Outline};
+use crate::outlines::{Known, Outlines};
 use crate::place::{Analysis, Home, Run, place};
 use crate::room::{
     End, LIST, MARKUP, NAMES, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled,
 };
-use crate::scan::{Code, LARGEST, Listed, Scan};
+use crate::scan::{Code, Listed, Scan};
 use crate::tour_json::{
     AtHead, CitedJson, LinesJson, List, NotAnalysedJson, RunJson, Status, SubsectionJson,
     WholeChange,
@@ -35,9 +35,13 @@ pub(crate) struct Place {
     at: usize,
     /// The section of the base when it was removed, else 0.
     removed: usize,
+    /// The heading cited in a document that was not read: nobody knows whether
+    /// it has such a section, or where.
+    pub(crate) unread: Option<Rc<str>>,
 }
 
-/// What the documents say of the section at a [`Place`].
+/// What the documents say of the section at a [`Place`]. In one that was not
+/// read it has no number of its own.
 #[derive(Clone, Copy)]
 pub(crate) struct Section {
     pub(crate) status: Status,
@@ -174,17 +178,18 @@ impl Places {
 pub(crate) struct Gathered<'s, 'a, S> {
     base: &'s Scan<'a, S>,
     pub(crate) head: &'s Scan<'a, S>,
-    pub(crate) base_sections: Sections<'s, 'a, S>,
-    pub(crate) head_sections: Sections<'s, 'a, S>,
-    places: HashMap<String, Places>,
+    pub(crate) outlines: Outlines<'s, 'a, S>,
+    places: HashMap<Rc<str>, Places>,
     pub(crate) runs: Vec<Held>,
     pub(crate) entries: Vec<Entry>,
     pub(crate) shown: BTreeMap<Place, Shown>,
     /// By file.
     pub(crate) unexplained: Vec<(usize, Vec<Unexplained>)>,
     pub(crate) not_analysed: Vec<NotAnalysedJson>,
-    /// Where that list ends.
-    pub(crate) not_analysed_end: End,
+    /// Where that list ends for the documents without room for their headings,
+    /// and for all other files.
+    pub(crate) documents_end: End,
+    pub(crate) others_end: End,
     /// The files read in part, with the first line not understood.
     pub(crate) partly_parsed: BTreeMap<&'s str, u32>,
     /// What is left for the places of changed lines.
@@ -297,15 +302,15 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         Gathered {
             base,
             head,
-            base_sections: Sections::new(base),
-            head_sections: Sections::new(head),
+            outlines: Outlines::new(base, head),
             places: HashMap::new(),
             runs: Vec::new(),
             entries: Vec::new(),
             shown: BTreeMap::new(),
             unexplained: Vec::new(),
             not_analysed: Vec::new(),
-            not_analysed_end: End::new(List::NotAnalysed, NAMES),
+            documents_end: End::new(List::NotAnalysed, NAMES).only(Reason::TooManyHeadings),
+            others_end: End::new(List::NotAnalysed, NAMES),
             partly_parsed: BTreeMap::new(),
             room: Room::new(PLACES),
             numbers: Room::new(LIST),
@@ -324,25 +329,25 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         }
     }
 
-    /// The document at `path` on `side`.
+    /// The document at `path` on `side`, when it was read.
     pub(crate) fn document(&mut self, side: Side, path: &str) -> Result<Option<&Document>> {
-        match side {
-            Side::Base => self.base_sections.of(path),
-            Side::Head => self.head_sections.of(path),
-        }
+        Ok(self.outlines.of(side, path)?.held())
     }
 
     /// Where the sections of the base's document at `path` are.
     fn places(&mut self, path: &str) -> Result<&Places> {
         if !self.places.contains_key(path) {
-            let places = match self.base_sections.of(path)? {
-                Some(base) => Places::new(base, self.head_sections.of(path)?),
+            self.outlines.of(Side::Base, path)?;
+            let side = |side| self.outlines.known(side, path).held();
+            let places = match side(Side::Base) {
+                // Both sides of it were read, or the head has none.
+                Some(base) => Places::new(base, side(Side::Head)),
                 None => Places {
                     of: Vec::new(),
                     kept: HashSet::new(),
                 },
             };
-            self.places.insert(path.to_string(), places);
+            self.places.insert(self.outlines.path(path), places);
         }
         Ok(&self.places[path])
     }
@@ -357,19 +362,33 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             document: Rc::clone(path),
             at,
             removed,
+            unread: None,
         })
     }
 
     /// Where the section a citation names is: the head's, or for a citation
-    /// at the base also one this range removed.
+    /// at the base also one this range removed. In a document that was not read
+    /// it has a place too, as it may be there.
     fn cited_place(&mut self, side: Side, path: &str, slug: &str) -> Result<Option<Place>> {
-        let find = |document: &Document| document.find(slug);
         for from in [Side::Head, Side::Base] {
-            if from == Side::Head || side == Side::Base {
-                let found = self.document(from, path)?.and_then(find);
-                if let Some(number) = found {
-                    return self.place(from, &path.into(), number).map(Some);
+            if from == Side::Base && side == Side::Head {
+                break;
+            }
+            let found = match self.outlines.of(from, path)? {
+                Known::Missing => None,
+                Known::Held(document) => document.find(slug),
+                Known::LeftOut(_) => {
+                    return Ok(Some(Place {
+                        document: self.outlines.path(path),
+                        at: 0,
+                        removed: 0,
+                        unread: Some(slug.into()),
+                    }));
                 }
+            };
+            if let Some(number) = found {
+                let path = self.outlines.path(path);
+                return self.place(from, &path, number).map(Some);
             }
         }
         Ok(None)
@@ -381,7 +400,18 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             document,
             at,
             removed,
+            unread,
         } = place;
+        // docs/tours.md#the-stops
+        // Of a section in a document that was not read nothing is claimed, not
+        // even that it is there.
+        if unread.is_some() {
+            return Ok(Section {
+                status: Status::NotRead,
+                side: Side::Head,
+                number: 0,
+            });
+        }
         if *removed > 0 {
             return Ok(Section {
                 status: Status::Removed,
@@ -392,9 +422,9 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         // The text above the first heading is there when it has a line.
         let there =
             |document: Option<&Document>| document.is_some_and(|it| it.own_text(*at).is_some());
-        let is = there(self.head_sections.of(document)?);
+        let is = there(self.document(Side::Head, document)?);
         let was = match at {
-            0 => there(self.base_sections.of(document)?),
+            0 => there(self.document(Side::Base, document)?),
             at => self.places(document)?.kept.contains(at),
         };
         let changed = || {
@@ -451,14 +481,13 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             return Ok(Read::Skipped(Reason::Symlink));
         }
         if is_markdown_path(file.path) {
-            return Ok(if self.document(side, file.path)?.is_none() {
-                Read::Skipped(Reason::Markdown)
-            } else if content.len() > LARGEST {
-                Read::Skipped(Reason::TooLarge)
-            } else if std::str::from_utf8(content).is_err() {
-                Read::Skipped(Reason::NotText)
-            } else {
-                Read::Document
+            return Ok(match self.outlines.of(side, file.path)? {
+                Known::Missing => Read::Skipped(Reason::Markdown),
+                Known::LeftOut(reason) => Read::Skipped(reason),
+                Known::Held(_) if std::str::from_utf8(content).is_err() => {
+                    Read::Skipped(Reason::NotText)
+                }
+                Known::Held(_) => Read::Document,
             });
         }
         let code = match self.scan(side).code(file.path, content)? {
@@ -507,8 +536,8 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         let head_read = self.read(Side::Head, file, head.as_deref())?;
         let placement = place(
             &changes,
-            &analysis(&base_read, &mut self.base_sections, file.path)?,
-            &analysis(&head_read, &mut self.head_sections, file.path)?,
+            &analysis(&base_read, self.outlines.known(Side::Base, file.path)),
+            &analysis(&head_read, self.outlines.known(Side::Head, file.path)),
         );
         let lines = [&base, &head].map(|side| Lines::new(side.as_deref().unwrap_or_default()));
         let read = |side| match side {
@@ -587,7 +616,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             .any(|read| matches!(read, Read::Absent));
         let mut items: HashMap<(Side, Option<usize>), usize> = HashMap::new();
         let mut names: HashMap<(Side, usize), Rc<str>> = HashMap::new();
-        let document: Rc<str> = file.path.into();
+        let document = self.outlines.path(file.path);
         for found in placement.runs {
             let Run {
                 side, home, item, ..
@@ -687,9 +716,14 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         }
         // docs/tours.md#bounds
         // "Names": a file is listed with all its reasons or left out and
-        // counted once, so that the number left out is one of files.
+        // counted once, so that the number left out is one of files. The other
+        // files cannot use up the room of the documents without room for their
+        // headings. Such a document has no other reason, on neither side.
         let reasons = part.not_analysed.len();
-        let end = &mut self.not_analysed_end;
+        let end = match part.not_analysed.contains_key(&Reason::TooManyHeadings) {
+            true => &mut self.documents_end,
+            false => &mut self.others_end,
+        };
         if reasons > 0 && !end.takes(reasons * (MARKUP + spelled(path))) {
             let lines = part.not_analysed.values().flatten().map(Held::count);
             end.leave_out(path, 1, lines.sum());
@@ -742,7 +776,10 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         let heading = self
             .document(side, &place.document)?
             .and_then(|document| document.heading(number));
-        let heading = heading.map_or(0, |heading| spelled(&heading.slug) + spelled(&heading.text));
+        let heading = match &place.unread {
+            Some(slug) => spelled(slug),
+            None => heading.map_or(0, |heading| spelled(&heading.slug) + spelled(&heading.text)),
+        };
         Ok(spelled(&place.document) + heading)
     }
 
@@ -829,21 +866,15 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     }
 }
 
-/// `read` for its lines to be placed, the file at `path` when it is a
-/// document.
-fn analysis<'r, S: SourceRepo>(
-    read: &'r Read,
-    sections: &'r mut Sections<'_, '_, S>,
-    path: &str,
-) -> Result<Analysis<'r>> {
-    Ok(match read {
+/// `read` for its lines to be placed; `document` is what is known of the file as
+/// one.
+fn analysis<'r>(read: &'r Read, document: Known<'r>) -> Analysis<'r> {
+    match read {
         Read::Absent => Analysis::Absent,
         Read::Skipped(reason) => Analysis::NotAnalysed(*reason),
-        Read::Document => sections
-            .of(path)?
-            .map_or(Analysis::Absent, Analysis::Document),
+        Read::Document => document.held().map_or(Analysis::Absent, Analysis::Document),
         Read::Code(cited) => Analysis::Code(&cited.code.outline, &cited.covered),
-    })
+    }
 }
 
 #[cfg(test)]

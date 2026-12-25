@@ -13,7 +13,7 @@ use crate::outline::LineRange;
 use crate::tour_json::{
     AtHead, BrokenJson, LinkedFromJson, List, MoreBrokenJson, NotExplainedJson, OmittedJson,
     RunJson, SectionRefJson, Status, StopJson, TourJson, UncodedJson, UnexplainedItemJson,
-    UnexplainedJson, WholeChange, WholeFileJson,
+    UnexplainedJson, UnreadJson, WholeChange, WholeFileJson,
 };
 
 /// `text` with every control character but tab written out, and those that
@@ -180,10 +180,14 @@ pub(crate) fn linking(from: &LinkedFromJson) -> String {
 const TEXT_CHANGES_LEFT_OUT: &str =
     "Too much changed to show which lines: its document is among the files not analysed.";
 
+/// What stands for the text of a section in a document that was not read.
+const NOT_READ: &str = "Its document was not read, so nobody knows whether it has this section.";
+
 pub(crate) fn status(status: Status) -> &'static str {
     match status {
         Status::Unchanged => "text unchanged",
         Status::Unknown => "text not compared",
+        Status::NotRead => "not read",
         Status::Changed => "text changed",
         Status::Added => "added",
         Status::Removed => "removed",
@@ -206,14 +210,16 @@ pub(crate) struct Item<'t> {
 }
 
 /// The lists of what a tour cannot explain, but for the changed code: each
-/// with its title, and there when it is empty too.
-pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Item<'_>>); 7] {
+/// with its title. All are there when they are empty too, but for the cited
+/// documents not read.
+pub(crate) fn lists(not_explained: &NotExplainedJson) -> Vec<(&'static str, Vec<Item<'_>>)> {
     let NotExplainedJson {
         code: _,
         not_analysed,
         whole_files,
         broken,
         more_broken,
+        unread,
         sections,
         more_sections,
         file_citations,
@@ -225,7 +231,7 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
         label: visible(path).into_owned(),
         rest,
     };
-    [
+    let mut lists: Vec<(&'static str, Vec<Item<'_>>)> = vec![
         (
             "Changed files not analysed",
             not_analysed
@@ -290,6 +296,24 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                         ),
                     )
                 }))
+                .collect(),
+        ),
+        (
+            CITED_NOT_READ,
+            unread
+                .iter()
+                .map(|found| {
+                    let UnreadJson {
+                        document,
+                        reason,
+                        citations,
+                    } = found;
+                    let any = if *citations == 1 { "it" } else { "any" };
+                    let citations = counted(*citations, "citation");
+                    let rest =
+                        format!(": {reason}: {citations} not looked up, so {any} may be broken");
+                    file(document, rest)
+                })
                 .collect(),
         ),
         ("Sections changed without the code citing them", {
@@ -387,8 +411,15 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                 })
                 .collect()
         }),
-    ]
+    ];
+    // docs/tours.md#what-it-cannot-explain
+    // Few tours have one, so the others do not say `None.` of it.
+    lists.retain(|(title, items)| *title != CITED_NOT_READ || !items.is_empty());
+    lists
 }
+
+/// The one list that is absent when it is empty.
+const CITED_NOT_READ: &str = "Cited documents not read";
 
 /// `count` of the things named `one`.
 fn counted(count: u32, one: &str) -> String {
@@ -500,10 +531,10 @@ fn broken_citation(found: &BrokenJson) -> Item<'_> {
         Some(Broken::DocumentMissing) => "no such document",
         _ => "no such heading",
     };
-    let by = if found.by_this_range {
-        ", which this change removed"
-    } else {
-        ""
+    let by = match found.by_this_range {
+        Some(true) => ", which this change removed",
+        Some(false) => "",
+        None => "; whether this change removed it is not known",
     };
     Item {
         source: Some(Source {
@@ -591,6 +622,7 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
         files,
         lines,
         sections,
+        documents,
         undiffed,
         unlisted,
     } = omitted;
@@ -610,9 +642,28 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
              named without their text."
         ));
     }
+    if *documents > 0 {
+        said.push(format!(
+            "Too many headings to hold: {} not read.",
+            match documents {
+                1 => "1 document is".to_string(),
+                documents => format!("{documents} documents are"),
+            }
+        ));
+    }
     for rest in unlisted {
         let what = match rest.list {
+            // docs/tours.md#bounds
+            // "Names": the two kinds of file end apart in one list, and a file
+            // of the one may be listed between the ends of the other.
+            List::NotAnalysed if rest.reason.is_some() => {
+                "changed documents without room for their headings"
+            }
+            List::NotAnalysed if *documents > 0 => {
+                "files not analysed for other reasons than their headings"
+            }
             List::NotAnalysed => "files not analysed",
+            List::Unread => "cited documents not read",
             List::WholeFiles => "files changed as a whole",
             List::MoreBroken => "lines with a citation that names no section",
             List::MoreSections => "sections changed without the code citing them",
@@ -660,7 +711,7 @@ fn whole_text(stop: &StopJson) -> Option<OwnText<'_>> {
     let done = match stop.status {
         Status::Added => "added",
         Status::Removed => "removed",
-        Status::Unchanged | Status::Unknown | Status::Changed => return None,
+        Status::Unchanged | Status::Unknown | Status::NotRead | Status::Changed => return None,
     };
     // More than one run when a subsection is between its lines, or some of
     // them did not change.
@@ -865,6 +916,12 @@ impl<'t> Changed<'t> {
     pub(crate) fn own_text(&self, stop: &'t StopJson) -> OwnText<'t> {
         if let Some(whole) = whole_text(stop) {
             return whole;
+        }
+        if stop.status == Status::NotRead {
+            return OwnText {
+                said: vec![NOT_READ.to_string()],
+                ..OwnText::default()
+            };
         }
         let LineRange { start, end } = stop.lines;
         let Some(pieces) = &stop.text else {

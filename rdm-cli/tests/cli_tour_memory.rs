@@ -211,13 +211,46 @@ fn a_tour_over_moved_files_with_long_paths_takes_under_half_a_gigabyte() {
             }
         });
         eprintln!("{output:?}: {} MB", most / MB);
+        assert!(most < 500 * MB, "{output:?}: {} MB", most / MB);
         assert!(listed > 0 && left_out > 0, "{output:?}: {listed}");
         assert_eq!(listed + left_out, count, "{output:?}");
-        assert!(most < 500 * MB, "{output:?}: {} MB", most / MB);
     };
     std::thread::scope(|scope| {
         for output in OUTPUTS {
             scope.spawn(move || measure(output));
         }
     });
+}
+
+#[test]
+fn a_tour_over_documents_of_headings_alone_takes_under_a_gigabyte() {
+    // The few come first: without a limit they take over 1.1 GB, and all of
+    // them so much that the machine may not have it.
+    for count in [6, 40] {
+        let repos = Repos::new("tour", &[("a.rs", "fn a() {}\n")]);
+        let headings = "# a\n".repeat(1024 * 1024 / 4 - 2);
+        let documents = |to: &mut dyn Write, end: &str| {
+            for n in 0..count {
+                file(to, &format!("docs/{n:02}.md"), &format!("{headings}{end}"));
+            }
+        };
+        import(&repos, |to| documents(to, ""), |to| documents(to, "one\n"));
+        for output in OUTPUTS {
+            let (mut named, mut left_out) = (0, None);
+            let most = peak(&repos, output, |line| {
+                let (name, number) = match output {
+                    Output::Json => ("\"reason\": \"too-many-headings\"", "\"documents\": "),
+                    Output::Text | Output::Page => (
+                        ": no room for its headings: 1 changed line",
+                        "Too many headings to hold: ",
+                    ),
+                };
+                named += u32::from(line.contains(name));
+                left_out = number_after(line, number).or(left_out);
+            });
+            eprintln!("{count} documents, {output:?}: {} MB", most / MB);
+            assert!(most < 1_000 * MB, "{output:?}: {} MB", most / MB);
+            assert_eq!((named, left_out), (count, Some(count)), "{output:?}");
+        }
+    }
 }
