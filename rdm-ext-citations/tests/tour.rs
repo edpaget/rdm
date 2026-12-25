@@ -344,6 +344,33 @@ fn a_removed_item_is_not_taken_for_the_next_one_of_its_name() {
     );
 }
 
+/// The comment that was above the old one is above the new one now.
+#[test]
+fn lines_deleted_from_an_item_are_with_the_one_that_kept_its_body() {
+    let base = "// Shared.\nfn f() {\n    one();\n    two();\n}\n";
+    let head = "\
+// Shared.
+#[cfg(a)]
+fn f() { new(); }
+
+// docs/landing.md#refuse
+#[cfg(b)]
+fn f() {
+    uno();
+    two();
+}
+";
+    let landing = ("docs/landing.md", LANDING);
+    let tour = Tour::new(&[landing, ("a.rs", base)], &[landing, ("a.rs", head)]).show();
+    let [stop, code] = &stops(&tour)[..] else {
+        panic!("{:?}", stops(&tour));
+    };
+    assert_eq!(stop, "docs/landing.md#refuse unchanged");
+    assert!(code.starts_with("  function f: "), "{code}");
+    assert!(code.contains("-3-3, +8-8"), "{code}");
+    assert_eq!(unexplained(&tour), ["a.rs f: +2-3", "a.rs (between): +4-4"]);
+}
+
 #[test]
 fn a_document_added_or_removed_is_a_stop_per_section() {
     let one = [("docs/a.md", "# One\nx\n## Two\ny\n")];

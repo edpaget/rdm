@@ -222,6 +222,150 @@ fn a_deleted_item_is_not_the_only_one_left_of_its_name() {
     assert_eq!(covering, [""; 0]);
 }
 
+// The comment above the old one stays where the new one comes, and none of the
+// new one's own lines were there before.
+#[test]
+fn a_new_item_of_the_same_name_does_not_take_the_deleted_lines() {
+    let base = "// Shared.\nfn f() {\n    one();\n    two();\n}\n";
+    let head = "\
+// Shared.
+fn g() {}
+
+#[cfg(a)]
+fn f() { new(); }
+
+// docs/a.md#two
+#[cfg(b)]
+fn f() {
+    uno();
+    two();
+}
+";
+    let (runs, _) = told(base, head);
+    assert!(runs.contains(&"-3-3 head f".to_string()), "{runs:?}");
+}
+
+#[test]
+fn a_comment_left_above_a_new_item_does_not_take_the_lines_of_the_old_one() {
+    let comment: String = (1..7).map(|n| format!("/// Sentence {n}.\n")).collect();
+    let base = format!("{comment}fn f() {{\n    one();\n    two();\n}}\n");
+    for new in ["fn f() { new(); }", "fn f() {\n    new();\n    newer();\n}"] {
+        let head = format!(
+            "{comment}#[cfg(a)]\n{new}\n\n// docs/a.md#two\n#[cfg(b)]\n\
+             fn f() {{\n    uno();\n    two();\n}}\n"
+        );
+        let (runs, _) = told(&base, &head);
+        assert!(runs.contains(&"-8-8 head f".to_string()), "{new}: {runs:?}");
+    }
+}
+
+#[test]
+fn of_items_that_share_as_much_the_first_is_the_same() {
+    let base = "fn f() {\n    one();\n    gone();\n    two();\n}\n";
+    let first = "fn f() { // 1\n    one();\n} // 1\n";
+    let second = "fn f() { // 2\n    two();\n} // 2\n";
+    let cited = "// docs/a.md#f\n";
+    for (head, home) in [
+        (format!("{cited}{first}{second}"), "-3-3 head f"),
+        (format!("{first}{cited}{second}"), "-3-3 none in f"),
+    ] {
+        let (runs, _) = told(base, &head);
+        assert!(runs.contains(&home.to_string()), "{home}: {runs:?}");
+    }
+}
+
+#[test]
+fn of_items_that_share_no_code_the_one_that_kept_more_of_the_comment_is_the_same() {
+    let base = "// One.\n// Two.\n// Three.\nfn f() { old(); }\n";
+    let head = "\
+// One.
+fn f() { new(); }
+
+// docs/a.md#f
+// Two.
+// Three.
+fn f() { newer(); }
+";
+    let (runs, _) = told(base, head);
+    assert!(runs.contains(&"-4-4 head f".to_string()), "{runs:?}");
+}
+
+// The lines of the ones beside it are around the place it was in.
+#[test]
+fn an_item_with_no_line_left_is_gone_from_among_the_lines_of_its_namesake() {
+    let base = "\
+fn f() {
+    one();
+} // 1
+fn f() { gone(); }
+fn g() {
+    two();
+}
+";
+    let head = "// docs/a.md#f\nfn f() {\n    one();\n    two();\n}\n";
+    let (runs, _) = told(base, head);
+    assert!(runs.contains(&"-3-3 head f".to_string()), "{runs:?}");
+    assert!(runs.contains(&"-4-4 none in f".to_string()), "{runs:?}");
+}
+
+// The function of the first module goes to the second, and the module stays.
+#[test]
+fn a_member_of_a_repeated_module_is_decided_by_its_own_lines() {
+    let base = "\
+#[cfg(x)]
+mod a {
+    const ONE: u8 = 1;
+    const TWO: u8 = 2;
+    fn f() {
+        first();
+        old();
+        second();
+    }
+}
+#[cfg(y)]
+mod a {
+    fn f() { other(); }
+}
+";
+    let head = "\
+#[cfg(x)]
+mod a {
+    const ONE: u8 = 1;
+    const TWO: u8 = 2;
+    fn f() { new(); }
+}
+#[cfg(z)]
+mod a {
+    // docs/a.md#f
+    fn f() {
+        first();
+        second();
+    }
+}
+";
+    let (runs, _) = told(base, head);
+    assert!(runs.contains(&"-7-7 head a::f".to_string()), "{runs:?}");
+    // No line of this one is left.
+    assert!(
+        runs.contains(&"-13-13 none in a::f".to_string()),
+        "{runs:?}"
+    );
+}
+
+// What is chosen shows whether the bound is there, which saves the time that
+// comparing each with each would take.
+#[test]
+fn of_many_items_around_one_line_the_first_64_are_compared() {
+    let code = |small: usize, line: u32| {
+        let small = "fn a() {} ".repeat(small);
+        format!("{small}fn a() {{\n    //! docs/a.md#a\n    {line};\n    kept;\n}}\n")
+    };
+    for (small, home) in [(63, "-3-3 head a"), (64, "-3-3 none in a")] {
+        let (runs, _) = told(&code(small, 1), &code(small, 2));
+        assert_eq!(runs[0], home, "{small}: {runs:?}");
+    }
+}
+
 #[test]
 fn a_nearer_citation_that_is_broken_does_not_stop_the_search() {
     let base = "\

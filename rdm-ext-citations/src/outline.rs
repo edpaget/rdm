@@ -53,6 +53,8 @@ pub struct Item {
     pub kind: String,
     /// Its lines, from the first comment or attribute attached to it.
     pub lines: LineRange,
+    /// The line its own text begins on, after what is attached to it.
+    pub code: u32,
     /// The item directly around it, as an index into [`Outline::items`].
     pub parent: Option<usize>,
 }
@@ -172,6 +174,7 @@ impl Outline {
                         .lines
                         .number(item.range.end.saturating_sub(1).max(item.range.start)),
                 },
+                code: page.lines.number(item.range.start),
                 parent: parents[index],
             })
             .collect();
@@ -542,6 +545,20 @@ mod tests {
             assert_eq!(covered(&outline), [("c", "a")], "{text}");
             assert_eq!(outline.items()[0].lines.start, 1, "{text}");
         }
+    }
+
+    #[test]
+    fn the_code_of_an_item_begins_after_what_is_above_it() {
+        let outline = outline(
+            "# c\n@x\n# d\na{\n  b{ }\n}\n@y c{ }\n",
+            &["a{\n  b{ }\n}", "b{ }", "c{ }"],
+        );
+        let begins: Vec<(u32, u32)> = outline
+            .items()
+            .iter()
+            .map(|item| (item.lines.start, item.code))
+            .collect();
+        assert_eq!(begins, [(1, 4), (5, 5), (7, 7)]);
     }
 
     #[test]

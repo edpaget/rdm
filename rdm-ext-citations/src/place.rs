@@ -15,7 +15,9 @@
 //!
 //! The last holds whatever is left, so no line can be lost.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::diff::{Changes, Side};
 use crate::document::Document;
@@ -335,26 +337,67 @@ impl Code {
     }
 }
 
-/// The items of one side with one kind and name, in file order.
-#[derive(Default)]
+/// How many items of one name are compared with one of the other side. Source
+/// text is not trusted: without a bound, a line that holds thousands of small
+/// functions of one name has each compared with each. More than this many
+/// around the same lines do not occur in real code.
+// docs/tours.md#bounds
+// "Items of one name": the first in the file are the ones compared.
+const COMPARED: usize = 64;
+
+/// The items of the head with one kind and name.
 struct Namesakes {
-    items: Vec<usize>,
-    /// For each of them, how many unchanged lines of the file come before the
-    /// end of the last of those up to it.
+    /// How many there are.
+    count: usize,
+    /// The first of them.
+    first: usize,
+    /// Those that hold an unchanged line, in file order.
+    holding: Vec<Holding>,
+    /// For each of `holding`, the end of the last of the lines of those up to
+    /// it: one can be inside the one before it.
     reach: Vec<u32>,
 }
 
-/// For each item of `base`, the one of `head` it still is: the one of the same
-/// kind and name when there is one on both sides, else the first of that name
-/// that holds an unchanged line of it.
+/// An item with the unchanged lines it holds.
+struct Holding {
+    item: usize,
+    lines: Unchanged,
+}
+
+/// The unchanged lines of an item, as ranges of all those of the file: the
+/// same numbers are the same lines on both sides.
+struct Unchanged {
+    all: Range<u32>,
+    /// Those of its code, after the comments and attributes above it.
+    code: Range<u32>,
+}
+
+/// How many numbers are in both ranges.
+fn shared(a: &Range<u32>, b: &Range<u32>) -> u32 {
+    a.end.min(b.end).saturating_sub(a.start.max(b.start))
+}
+
+/// For each item of `base`, the one of `head` it still is.
+///
+/// A kind and name that is there once on both sides is the same item, whatever
+/// changed in it. Otherwise it is the item of that name that holds the most
+/// unchanged lines of its code, then the most of all its lines, then the first
+/// in the file. One that holds no unchanged line of it is another item.
+// docs/tours.md#where-a-changed-line-goes
+// This decides which item is "the same on both sides". Code comes before
+// comments: a comment that stays above a new item can be longer than the body
+// that moved down.
 fn counterparts(changes: &Changes, base: &[Item], head: &[Item]) -> Vec<Option<usize>> {
     fn key(item: &Item) -> (&str, &str) {
         (&item.kind, &item.name)
     }
-    // Where the lines of an item are among the unchanged ones.
     let unchanged = |side, item: &Item| {
         let before = |line| changes.unchanged_before(side, line);
-        (before(item.lines.start - 1), before(item.lines.end))
+        let end = before(item.lines.end);
+        Unchanged {
+            all: before(item.lines.start - 1)..end,
+            code: before(item.code - 1)..end,
+        }
     };
     let mut once: HashMap<(&str, &str), bool> = HashMap::new();
     for item in base {
@@ -364,27 +407,43 @@ fn counterparts(changes: &Changes, base: &[Item], head: &[Item]) -> Vec<Option<u
     }
     let mut named: HashMap<(&str, &str), Namesakes> = HashMap::new();
     for (at, item) in head.iter().enumerate() {
-        if once.contains_key(&key(item)) {
-            let namesakes = named.entry(key(item)).or_default();
-            let (_, end) = unchanged(Side::Head, item);
-            let reach = namesakes.reach.last().map_or(end, |last| end.max(*last));
-            namesakes.items.push(at);
-            namesakes.reach.push(reach);
+        if !once.contains_key(&key(item)) {
+            continue;
+        }
+        let namesakes = named.entry(key(item)).or_insert_with(|| Namesakes {
+            count: 0,
+            first: at,
+            holding: Vec::new(),
+            reach: Vec::new(),
+        });
+        namesakes.count += 1;
+        let lines = unchanged(Side::Head, item);
+        if !lines.all.is_empty() {
+            let last = namesakes.reach.last().copied().unwrap_or(0);
+            namesakes.reach.push(lines.all.end.max(last));
+            namesakes.holding.push(Holding { item: at, lines });
         }
     }
     base.iter()
         .map(|item| {
-            let Namesakes { items, reach } = named.get(&key(item))?;
-            if items.len() == 1 && once[&key(item)] {
-                return items.first().copied();
+            let namesakes = named.get(&key(item))?;
+            if namesakes.count == 1 && once[&key(item)] {
+                return Some(namesakes.first);
             }
-            let (start, end) = unchanged(Side::Base, item);
-            if start == end {
-                return None;
-            }
-            let found = *items.get(reach.partition_point(|&reach| reach <= start))?;
-            let (first, _) = unchanged(Side::Head, &head[found]);
-            (first < end).then_some(found)
+            let Unchanged { all, code } = unchanged(Side::Base, item);
+            let from = namesakes.reach.partition_point(|&reach| reach <= all.start);
+            namesakes.holding[from..]
+                .iter()
+                .take_while(|found| found.lines.all.start < all.end)
+                .take(COMPARED)
+                .map(|found| {
+                    let of_code = shared(&found.lines.code, &code);
+                    (found.item, (of_code, shared(&found.lines.all, &all)))
+                })
+                .filter(|(_, (_, lines))| *lines > 0)
+                // The first of equals, where `max_by_key` has the last.
+                .min_by_key(|(_, most)| Reverse(*most))
+                .map(|(item, _)| item)
         })
         .collect()
 }

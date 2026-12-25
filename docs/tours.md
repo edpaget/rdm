@@ -52,7 +52,7 @@ The head decides, and what is gone answers for itself. The first of these that a
 4. **The line was removed.** The items around it are asked in turn, from the innermost. An item that the head still has hands over to rule 3, so a citation the change removed explains nothing and one it added explains the old lines too. An item that is gone answers with its own citations: a deleted function is shown at the section it cited.
 5. **No citation explains it.**
 
-A [broken](citations.md#the-commands) citation explains nothing. An item is the same on both sides when it has the same kind and name. When a file has several of them, it is the one that holds an unchanged line of the other.
+A [broken](citations.md#the-commands) citation explains nothing. An item is the same on both sides when it has the same kind and name. When a file has several of them, it is the one that holds the most unchanged lines of the other's code. Lines of its comments and attributes decide only between equals, and then the first in the file does. One that holds no unchanged line of the other is another item.
 
 ## The stops
 
@@ -93,6 +93,7 @@ Source text is not trusted, so a tour has limits. None depends on time: the same
 
 - **Reading.** A file is read as `rdm citation` reads it, with the same limits on size, steps and citations. A document over 1 MiB is not analysed.
 - **Comparing.** Finding which lines of a file changed can take the product of its two line counts, without the start and end they share. A tour spends at most 10^10 on that, on the cheapest files first. In a file that is not reached, everything between the first and the last change is shown as changed. The tour names the file, and a warning goes to stderr. Such a file is over 100,000 lines long on both sides, or one of very many.
+- **Items of one name.** To tell which of several items of one name is the same item, at most 64 of those around the same lines are compared, the first in the file. A line deleted from a later one may be shown at another of them, or as one no citation explains.
 - **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. A section without its text is without the names of the sections beneath it too.
 - **Places.** Where the changed lines are can take more than their text: each run of lines has a link that repeats the path of its file. All of it, with the names of the stops and of the code citing them, may come to 8 MiB, as the longest it can be on the page. The files are taken in path order. One that does not fit is listed as not analysed, with the reason `too-many-changes` and the number of its changed lines, and a later one may still fit. No section is said to have changed without its code when such a file cites it.
 - **Lists.** Each list at the end has room for 1 MiB of detail. After that its entries are shorter, and none is missing:
