@@ -15,7 +15,7 @@ use rdm_kernel::source::SourceRepo;
 use crate::changed::{ChangedFile, changed_files};
 use crate::diff::{BUDGET, Side, beyond};
 use crate::error::Result;
-use crate::gather::{Gathered, Place, Section, Shown, Unexplained};
+use crate::gather::{Gathered, Held, Place, Section, Shown, Unexplained};
 use crate::json::PartlyParsedJson;
 use crate::outline::{Covered, LineRange};
 use crate::room::{
@@ -23,9 +23,9 @@ use crate::room::{
 };
 use crate::scan::{Findings, Scan};
 use crate::tour_json::{
-    BrokenJson, CitingJson, CodeJson, FileCitationJson, MoreBrokenJson, MoreSectionsJson,
-    NotExplainedJson, OmittedJson, SectionRefJson, StopJson, TourJson, UncodedJson,
-    UnexplainedItemJson, UnexplainedJson,
+    BrokenJson, CitingJson, CodeJson, FileCitationJson, LinesJson, MoreBrokenJson,
+    MoreSectionsJson, NotExplainedJson, OmittedJson, SectionRefJson, StopJson, TourJson,
+    UncodedJson, UnexplainedItemJson, UnexplainedJson,
 };
 
 /// The changes from `base` to `head`, without the plan documents that link
@@ -123,11 +123,11 @@ pub(crate) fn tour<S: SourceRepo>(
 
 /// Reads the text a tour has room for, in its order: that of a section, its
 /// changes, those of the code, and at last what nothing explains. Returns the
-/// sections', and how much was left out.
+/// sections', without the lines that changed, and how much was left out.
 fn texts<S: SourceRepo>(
     gathered: &mut Gathered<'_, '_, S>,
     files: &[ChangedFile<'_>],
-) -> Result<(HashMap<Place, String>, OmittedJson)> {
+) -> Result<(HashMap<Place, Vec<LinesJson>>, OmittedJson)> {
     let mut omitted = OmittedJson::default();
     let mut room = Room::new(TEXT);
     let mut fits = |bytes: usize| room.take(bytes);
@@ -154,7 +154,13 @@ fn texts<S: SourceRepo>(
         let own = gathered
             .document(side, &place.document)?
             .and_then(|document| document.own_text(number));
+        // docs/tours.md#bounds
+        // "Text": a changed line takes its room once, with its run.
+        let runs = gathered.shown[&place].runs.iter();
+        let runs = runs.map(|&run| &gathered.runs[run]);
+        let changed = runs.filter(|run| run.side == side).map(Held::text_bytes);
         let own = own.map_or(0, |own| own.bytes);
+        let own = own.saturating_sub(changed.sum());
         let beneath = gathered.subsections(side, &place.document, number)?;
         let names = beneath
             .iter()
@@ -184,7 +190,12 @@ fn texts<S: SourceRepo>(
     let mut texts = HashMap::new();
     for ((document, side), wanted) in sections {
         let numbers = wanted.iter().map(|(number, _)| *number).collect();
-        let mut found = gathered.section_texts(side, &document, &numbers)?;
+        let runs = wanted.iter().flat_map(|(_, of)| &gathered.shown[of].runs);
+        let runs = runs.map(|&run| &gathered.runs[run]);
+        let changed = runs.filter(|run| run.side == side).map(|run| run.lines);
+        let mut changed: Vec<LineRange> = changed.collect();
+        changed.sort_unstable_by_key(|lines| lines.start);
+        let mut found = gathered.section_texts(side, &document, &numbers, &changed)?;
         for (number, place) in wanted {
             texts.insert(place, found.remove(&number).unwrap_or_default());
         }
@@ -227,7 +238,7 @@ fn name<S: SourceRepo>(
 fn stops<S: SourceRepo>(
     gathered: &mut Gathered<'_, '_, S>,
     files: &[ChangedFile<'_>],
-    mut texts: HashMap<Place, String>,
+    mut texts: HashMap<Place, Vec<LinesJson>>,
 ) -> Result<Vec<StopJson>> {
     let mut stops = Vec::with_capacity(gathered.shown.len());
     // Where the changes of the code that has some are shown.

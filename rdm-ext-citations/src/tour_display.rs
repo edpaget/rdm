@@ -8,9 +8,9 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::present::{
-    Changed, TEXT_CHANGES_LEFT_OUT, above_changes, at_head, covers, item_lines, linking, lists,
-    numbered, omitted, place, said, section, section_ref, sign, status, subsections, summary,
-    text_changes, unexplained, visible, visible_lines, whole_text, without_blank,
+    Changed, OwnText, Row, above_changes, at_head, covers, item_lines, linking, lists, numbered,
+    omitted, place, rows_width, said, section, section_ref, sign, status, subsections, summary,
+    unexplained, visible, width, without_blank,
 };
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
 
@@ -37,13 +37,14 @@ pub fn show(output: &Value) -> Result<View, serde_json::Error> {
         .heading(1, "Tour of a change")
         .fields(fields)
         .paragraph(summary(&tour));
+    let changed = Changed::new(&tour);
     for stop in &tour.stops {
-        view = self::stop(view, stop);
+        view = self::stop(view, stop, changed.own_text(stop));
     }
-    Ok(not_explained(view, &tour))
+    Ok(not_explained(view, &tour, &changed))
 }
 
-fn stop(view: View, stop: &StopJson) -> View {
+fn stop(view: View, stop: &StopJson, own_text: OwnText<'_>) -> View {
     let title = stop
         .title
         .as_deref()
@@ -56,24 +57,19 @@ fn stop(view: View, stop: &StopJson) -> View {
             status(stop.status)
         ),
     );
-    view = match &stop.text {
-        Some(text) => view.quote(visible_lines(text)),
-        None => view.paragraph(format!(
-            "Lines {}-{}, too much to show.",
-            stop.lines.start, stop.lines.end
-        )),
-    };
+    let OwnText { whole, said, rows } = own_text;
+    if let Some(text) = whole {
+        view = view.quote(text);
+    }
     if !stop.subsections.is_empty() {
         view = view.paragraph(format!("Subsections, not shown: {}", subsections(stop)));
     }
-    if let Some(change) = whole_text(stop) {
-        view = view.paragraph(change);
-    } else if stop.text_changes.is_none() {
-        view = view.paragraph(TEXT_CHANGES_LEFT_OUT);
-    } else if !text_changes(stop).is_empty() {
-        view = view
-            .heading(3, format!("Its text: {}", visible(&stop.document)))
-            .body(changes(text_changes(stop)));
+    if !rows.is_empty() {
+        view = view.heading(3, format!("Its text: {}", visible(&stop.document)));
+    }
+    view = said.into_iter().fold(view, View::paragraph);
+    if !rows.is_empty() {
+        view = view.body(section_rows(&rows));
     }
     for code in &stop.code {
         view = self::code(view, code);
@@ -129,28 +125,13 @@ fn code(view: View, code: &CodeJson) -> View {
 // end a block that has no fence, whatever the source holds.
 fn changes<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> String {
     let (runs, blank) = without_blank(runs);
-    let last = runs.iter().map(|run| run.end).max().unwrap_or(0);
-    let width = last.to_string().len() + 1;
+    let width = width(runs.iter().map(|run| run.end));
     let mut out = String::new();
     for (run, item) in runs.iter().zip(item_lines(&runs)) {
         if let Some(item) = item {
             let _ = writeln!(out, "    {item}");
         }
-        match numbered(run) {
-            Some(lines) => {
-                let sign = sign(run.side);
-                for (number, line) in lines {
-                    let number = format!("{sign}{number}");
-                    let _ = writeln!(out, "    {number:>width$}  {line}");
-                }
-            }
-            None => {
-                let _ = writeln!(out, "    {}  (too much to show)", place(run));
-            }
-        }
-        if run.no_newline {
-            let _ = writeln!(out, "    {:width$}  (no line feed at the end)", "");
-        }
+        write_run(&mut out, run, width);
     }
     if !blank.is_empty() {
         let blank: Vec<String> = blank.into_iter().map(place).collect();
@@ -159,9 +140,48 @@ fn changes<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> String {
     out
 }
 
+/// Adds the lines of `run` to `out`, with their numbers in a column of
+/// `width`.
+fn write_run(out: &mut String, run: &RunJson, width: usize) {
+    match numbered(run) {
+        Some(lines) => {
+            let sign = sign(run.side);
+            for (number, line) in lines {
+                let number = format!("{sign}{number}");
+                let _ = writeln!(out, "    {number:>width$}  {line}");
+            }
+        }
+        None => {
+            let _ = writeln!(out, "    {}  (too much to show)", place(run));
+        }
+    }
+    if run.no_newline {
+        let _ = writeln!(out, "    {:width$}  (no line feed at the end)", "");
+    }
+}
+
+/// The text of a section, `rows`, as [`changes`] has changed code. It needs the
+/// same before it.
+fn section_rows(rows: &[Row<'_>]) -> String {
+    let width = rows_width(rows);
+    let mut out = String::new();
+    for row in rows {
+        match row {
+            Row::Run(run) => write_run(&mut out, run, width),
+            Row::Unchanged(number, line) => {
+                let _ = writeln!(out, "    {number:>width$}  {line}");
+            }
+            Row::LeftOut => {
+                let _ = writeln!(out, "    {:>width$}", "…");
+            }
+        }
+    }
+    out
+}
+
 /// The last part: what no citation explains, each list named when it is empty
 /// too.
-fn not_explained(view: View, tour: &TourJson) -> View {
+fn not_explained<'t>(view: View, tour: &'t TourJson, changed: &Changed<'t>) -> View {
     let code = &tour.not_explained.code;
     let mut view = view
         .heading(2, "What this tour cannot explain")
@@ -169,7 +189,6 @@ fn not_explained(view: View, tour: &TourJson) -> View {
     if code.is_empty() {
         view = view.paragraph("None.");
     }
-    let changed = Changed::new(tour);
     for file in code {
         for found in changed.items(file) {
             // A name such as `<!--.rs` would open a block in a paragraph. In a

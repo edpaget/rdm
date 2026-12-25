@@ -164,7 +164,13 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
           "title": "Refuse a stale review"
         }
       ],
-      "text": "# Landing\n\nHow work lands.\n\n",
+      "text": [
+        {
+          "end": 2,
+          "start": 1,
+          "text": "# Landing\n\n"
+        }
+      ],
       "text_changes": [
         {
           "end": 4,
@@ -228,7 +234,13 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
       "linked_from": [],
       "status": "unchanged",
       "subsections": [],
-      "text": "## Refuse a stale review\n\nNothing lands unreviewed.\n",
+      "text": [
+        {
+          "end": 7,
+          "start": 5,
+          "text": "## Refuse a stale review\n\nNothing lands unreviewed.\n"
+        }
+      ],
       "text_changes": [],
       "title": "Refuse a stale review"
     }

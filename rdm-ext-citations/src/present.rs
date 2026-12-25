@@ -4,7 +4,7 @@
 //! to show, and how a section and cited code are named, from here too.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 
 use crate::diff::Side;
@@ -73,6 +73,11 @@ pub(crate) fn numbered(run: &RunJson) -> Option<impl Iterator<Item = (u32, Cow<'
         .split_inclusive('\n')
         .map(|line| visible(line.strip_suffix('\n').unwrap_or(line)));
     Some((run.start..).zip(lines))
+}
+
+/// How wide a column has to be for the numbers `lines` and a sign.
+pub(crate) fn width(lines: impl IntoIterator<Item = u32>) -> usize {
+    lines.into_iter().max().unwrap_or(0).to_string().len() + 1
 }
 
 /// `<document>#<heading>`, or where in the document the text without one is.
@@ -172,7 +177,7 @@ pub(crate) fn linking(from: &LinkedFromJson) -> String {
 
 /// What stands for the changed lines of a section when there is no room for
 /// them.
-pub(crate) const TEXT_CHANGES_LEFT_OUT: &str =
+const TEXT_CHANGES_LEFT_OUT: &str =
     "Too much changed to show which lines: its document is among the files not analysed.";
 
 pub(crate) fn status(status: Status) -> &'static str {
@@ -628,7 +633,7 @@ pub(crate) fn text_changes(stop: &StopJson) -> &[RunJson] {
 
 /// What happened to the text of `stop` when that is all there is to say of its
 /// changed lines: they are the text shown.
-pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
+fn whole_text(stop: &StopJson) -> Option<OwnText<'_>> {
     let done = match stop.status {
         Status::Added => "added",
         Status::Removed => "removed",
@@ -640,8 +645,117 @@ pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
         return None;
     };
     let LineRange { start, end } = stop.lines;
+    let text = run.text.as_deref()?;
     let whole = stop.text.is_some() && (run.start, run.end) == (start, end);
-    whole.then(|| format!("Lines {start}-{end}, all {done}."))
+    whole.then(|| OwnText {
+        whole: Some(visible_lines(text)),
+        said: vec![format!("Lines {start}-{end}, all {done}.")],
+        rows: Vec::new(),
+    })
+}
+
+/// The side the text of `stop` is from.
+pub(crate) fn text_side(stop: &StopJson) -> Side {
+    match stop.status {
+        Status::Removed => Side::Base,
+        _ => Side::Head,
+    }
+}
+
+/// How many unchanged lines are shown before a change and after it.
+const AROUND: usize = 3;
+
+/// A row of the block that shows a section with changed lines.
+pub(crate) enum Row<'t> {
+    Run(&'t RunJson),
+    /// A line that did not change, with its number.
+    Unchanged(u32, Cow<'t, str>),
+    /// Lines of the section that are not shown.
+    LeftOut,
+}
+
+/// What is shown of the text of a section.
+#[derive(Default)]
+pub(crate) struct OwnText<'t> {
+    /// All of it, when it is shown as a whole.
+    pub(crate) whole: Option<String>,
+    /// What there is to say of it, or of its changed lines.
+    pub(crate) said: Vec<String>,
+    /// Its changed lines and what is around them.
+    pub(crate) rows: Vec<Row<'t>>,
+}
+
+/// The rows of a section, given its lines in their order. It holds no more of
+/// those left out than may still be shown.
+#[derive(Default)]
+struct Around<'t> {
+    rows: Vec<Row<'t>>,
+    /// The last lines not shown, at most [`AROUND`]. They are if a change
+    /// follows.
+    held: VecDeque<(u32, &'t str)>,
+    /// How many lines after the last change are still to be shown.
+    after: usize,
+    left_out: u32,
+    /// Whether any were left out since the last row.
+    gap: bool,
+}
+
+impl<'t> Around<'t> {
+    fn changed(&mut self, run: &'t RunJson) {
+        self.mark_gap();
+        for (number, line) in std::mem::take(&mut self.held) {
+            self.show(number, line);
+        }
+        self.rows.push(Row::Run(run));
+        self.after = AROUND;
+    }
+
+    fn unchanged(&mut self, number: u32, line: &'t str) {
+        if self.after > 0 {
+            self.after -= 1;
+            self.show(number, line);
+            return;
+        }
+        self.held.push_back((number, line));
+        if self.held.len() > AROUND {
+            self.held.pop_front();
+            self.leave_out();
+        }
+    }
+
+    /// The rows, and how many lines are not in them.
+    fn finish(mut self) -> (Vec<Row<'t>>, u32) {
+        while self.held.pop_front().is_some() {
+            self.leave_out();
+        }
+        self.mark_gap();
+        (self.rows, self.left_out)
+    }
+
+    fn show(&mut self, number: u32, line: &'t str) {
+        let line = visible(line.strip_suffix('\n').unwrap_or(line));
+        self.rows.push(Row::Unchanged(number, line));
+    }
+
+    fn leave_out(&mut self) {
+        self.left_out += 1;
+        self.gap = true;
+    }
+
+    fn mark_gap(&mut self) {
+        if std::mem::take(&mut self.gap) {
+            self.rows.push(Row::LeftOut);
+        }
+    }
+}
+
+/// How wide the numbers of `rows` are.
+pub(crate) fn rows_width(rows: &[Row<'_>]) -> usize {
+    width(rows.iter().map(|row| match row {
+        Row::Run(run) => run.end,
+        Row::Unchanged(number, _) => *number,
+        Row::LeftOut => 0,
+    }))
 }
 
 /// The changed lines of one item no citation explains, of both sides, or those
@@ -660,7 +774,7 @@ pub(crate) struct ItemChanges<'t> {
 /// one place.
 pub(crate) struct Changed<'t> {
     /// By file and side: the start of each run, and how many changed lines
-    /// come before it.
+    /// come before it. The last entry is after all runs.
     before: HashMap<(&'t str, Side), Vec<(u32, u32)>>,
 }
 
@@ -685,21 +799,99 @@ impl<'t> Changed<'t> {
         for runs in before.values_mut() {
             runs.sort_unstable();
             let mut total = 0;
-            for (_, lines) in runs {
+            for (_, lines) in runs.iter_mut() {
                 total += std::mem::replace(lines, total);
             }
+            runs.push((u32::MAX, total));
         }
         Changed { before }
     }
 
-    /// How many unchanged lines of the file at `path` come before `run`: the
-    /// same for the deleted and the added lines of one place.
-    fn unchanged_before(&self, path: &str, run: &RunJson) -> u32 {
-        let changed = self.before.get(&(path, run.side)).and_then(|runs| {
-            let at = runs.binary_search_by_key(&run.start, |(start, _)| *start);
-            at.ok().map(|at| runs[at].1)
+    /// The place of `line` among the unchanged lines of the file at `path`,
+    /// where it is one of them on `side`, or the first of a run. Deleted and
+    /// added lines of one place have the same, and so has the unchanged line
+    /// after them.
+    fn unchanged_place(&self, path: &str, side: Side, line: u32) -> u32 {
+        let changed = self.before.get(&(path, side)).and_then(|runs| {
+            let at = runs.partition_point(|(start, _)| *start < line);
+            runs.get(at).map(|(_, changed)| *changed)
         });
-        run.start.saturating_sub(changed.unwrap_or(0))
+        line.saturating_sub(changed.unwrap_or(0))
+    }
+
+    /// `runs` of the file at `path`, each with its place, in the order they
+    /// are read: those deleted in one place before those added there.
+    fn in_order(
+        &self,
+        path: &str,
+        runs: impl IntoIterator<Item = &'t RunJson>,
+    ) -> Vec<(u32, &'t RunJson)> {
+        let runs = runs.into_iter();
+        let mut runs: Vec<_> = runs
+            .map(|run| (self.unchanged_place(path, run.side, run.start), run))
+            .collect();
+        runs.sort_by_key(|(place, run)| (*place, run.side, run.start));
+        runs
+    }
+
+    /// What is shown of the text of `stop`.
+    // docs/tours.md#the-text-of-a-section
+    // This alone decides, for the text and the page, whether a section is
+    // shown whole or as its changed lines with what is around them, and counts
+    // what that leaves out. Only lines that did not change are left out.
+    pub(crate) fn own_text(&self, stop: &'t StopJson) -> OwnText<'t> {
+        if let Some(whole) = whole_text(stop) {
+            return whole;
+        }
+        let LineRange { start, end } = stop.lines;
+        let Some(pieces) = &stop.text else {
+            let mut said = vec![format!("Lines {start}-{end}, too much to show.")];
+            if stop.text_changes.is_none() {
+                said.push(TEXT_CHANGES_LEFT_OUT.to_string());
+            }
+            let runs = self.in_order(&stop.document, text_changes(stop));
+            return OwnText {
+                whole: None,
+                said,
+                rows: runs.into_iter().map(|(_, run)| Row::Run(run)).collect(),
+            };
+        };
+        if text_changes(stop).is_empty() {
+            let text: String = pieces.iter().map(|lines| lines.text.as_str()).collect();
+            let left_out = || TEXT_CHANGES_LEFT_OUT.to_string();
+            return OwnText {
+                whole: Some(visible_lines(&text)),
+                said: Vec::from_iter(stop.text_changes.is_none().then(left_out)),
+                rows: Vec::new(),
+            };
+        }
+
+        let side = text_side(stop);
+        let runs = self.in_order(&stop.document, text_changes(stop));
+        let mut runs = runs.into_iter().peekable();
+        let mut around = Around::default();
+        for lines in pieces {
+            for (number, line) in (lines.start..).zip(lines.text.split_inclusive('\n')) {
+                let place = self.unchanged_place(&stop.document, side, number);
+                while let Some((_, run)) = runs.next_if(|(before, _)| *before <= place) {
+                    around.changed(run);
+                }
+                around.unchanged(number, line);
+            }
+        }
+        for (_, run) in runs {
+            around.changed(run);
+        }
+        let (rows, left_out) = around.finish();
+        let said = (left_out > 0).then(|| {
+            let lines = counted(left_out, "unchanged line");
+            format!("{lines} of {start}-{end} left out:")
+        });
+        OwnText {
+            whole: None,
+            said: Vec::from_iter(said),
+            rows,
+        }
     }
 
     /// The changes of `file` by item: those of one that has its name to itself
@@ -720,12 +912,9 @@ impl<'t> Changed<'t> {
                     if std::ptr::eq(item, second) {
                         continue;
                     }
-                    let mut runs: Vec<&RunJson> =
-                        first.changes.iter().chain(&second.changes).collect();
-                    runs.sort_by_key(|run| {
-                        let before = self.unchanged_before(&file.path, run);
-                        (before, run.side, run.start)
-                    });
+                    let runs = first.changes.iter().chain(&second.changes);
+                    let runs = self.in_order(&file.path, runs).into_iter();
+                    let runs = runs.map(|(_, run)| run).collect();
                     let of_head = if first.side == Side::Head {
                         first
                     } else {

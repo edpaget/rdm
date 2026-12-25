@@ -54,23 +54,20 @@
 {% for stop in tour.stops %}
 <section id="{{ stop.id }}">
   <h2>{% call link(stop.name) %}{% endcall %}{% if !stop.title.is_empty() %} — {{ stop.title }}{% endif %} <small>({{ stop.status }})</small></h2>
-  {% match stop.text %}
-  {% when Ok(text) %}
+  {% if let Some(text) = stop.text %}
   <pre>
 {{ text }}</pre>
-  {% when Err(lines) %}
-  <p>Lines {{ lines.start }}-{{ lines.end }}, too much to show.</p>
-  {% endmatch %}
+  {% endif %}
   {% if !stop.subsections.is_empty() %}
   <p>Subsections, not shown: {{ stop.subsections }}</p>
   {% endif %}
-  {% if let Some(change) = stop.changed %}
-  <p>{{ change }}</p>
-  {% endif %}
-  {% if !stop.changes.is_empty() %}
+  {% if !stop.rows.is_empty() %}
   <h3>Its text</h3>
-  {% call lines(stop.changes) %}{% endcall %}
   {% endif %}
+  {% for said in stop.said %}
+  <p>{{ said }}</p>
+  {% endfor %}
+  {% call lines(stop.rows) %}{% endcall %}
   {% for code in stop.code %}
   <h3>{% call link(code.place) %}{% endcall %}: {{ code.covers }}{{ code.at_head }}</h3>
   <ul>

@@ -136,7 +136,10 @@ fn stops_are_in_document_order_with_text_citation_and_changes() {
     let refuse = &stops[0];
     assert_eq!(
         refuse["text"],
-        "## Refuse a stale review\n\nA review of another head is refused.\n\n"
+        json!([{
+            "start": 3, "end": 6,
+            "text": "## Refuse a stale review\n\nA review of another head is refused.\n\n"
+        }])
     );
     let code = &refuse["code"][0];
     assert_eq!(code["path"], "src/land.rs");

@@ -18,8 +18,8 @@ use crate::KIT;
 use crate::diff::Side;
 use crate::outline::LineRange;
 use crate::present::{
-    self, Changed, Source, covers, item_lines, numbered, place, section, section_ref, sign, status,
-    text_changes, visible, visible_lines, whole_text, without_blank,
+    self, Changed, OwnText, Row, Source, covers, item_lines, numbered, place, rows_width, section,
+    section_ref, sign, status, text_side, visible, width, without_blank,
 };
 use crate::range::Asked;
 use crate::room::{LIST, Room};
@@ -171,12 +171,13 @@ struct Stop {
     name: Link,
     title: String,
     status: &'static str,
-    /// The section's own text, or its lines when that is not shown.
-    text: Result<String, LineRange>,
+    /// The section's own text, when it is shown as a whole.
+    text: Option<String>,
     subsections: String,
-    /// What there is to say of the changed lines in place of `changes`.
-    changed: Option<String>,
-    changes: Block,
+    /// What there is to say of its text, or of `rows`.
+    said: Vec<String>,
+    /// Its changed lines and what is around them.
+    rows: Block,
     code: Vec<Code>,
     /// `None` when they could not be read.
     linked_from: Option<Vec<Link>>,
@@ -199,8 +200,8 @@ struct Unexplained {
     changes: Block,
 }
 
-/// Changed lines, as one piece of preformatted text.
-#[derive(Default)]
+/// Changed lines, or those of a section with some, as one piece of
+/// preformatted text.
 struct Block {
     runs: Vec<Lines>,
     blank: Vec<Link>,
@@ -212,7 +213,8 @@ impl Block {
     }
 }
 
-/// Consecutive changed lines.
+/// Consecutive changed lines, an unchanged one, or what stands for those left
+/// out.
 struct Lines {
     /// What says which item they are in.
     item: Option<String>,
@@ -263,45 +265,75 @@ impl Links<'_> {
     /// `runs` of the file at `path`.
     fn block<'r>(&self, path: &str, runs: impl IntoIterator<Item = &'r RunJson>) -> Block {
         let (runs, blank) = without_blank(runs);
-        let last = runs.iter().map(|run| run.end).max().unwrap_or(0);
-        let width = last.to_string().len() + 1;
-        let run_link = |text: String, run: &RunJson| {
-            let RunJson { start, end, .. } = *run;
-            self.lines(text, path, run.side, LineRange { start, end })
-        };
+        let width = width(runs.iter().map(|run| run.end));
         let items = item_lines(&runs);
         let runs = runs
             .into_iter()
             .zip(items)
-            .map(|(run, item)| {
-                let (first, mut rest) = match numbered(run) {
-                    None => (place(run), "  (too much to show)".to_string()),
-                    Some(mut lines) => {
-                        let sign = sign(run.side);
-                        let first = lines.next().map(|(_, line)| format!("  {line}"));
-                        let mut rest = first.unwrap_or_default();
-                        for (number, line) in lines {
-                            let number = format!("{sign}{number}");
-                            rest += &format!("\n{number:>width$}  {line}");
-                        }
-                        (format!("{sign}{}", run.start), rest)
-                    }
-                };
-                if run.no_newline {
-                    rest += &format!("\n{:width$}  (no line feed at the end)", "");
-                }
-                Lines {
-                    item,
-                    pad: " ".repeat(width.saturating_sub(first.len())),
-                    first: run_link(first, run),
-                    rest,
-                }
+            .map(|(run, item)| Lines {
+                item,
+                ..self.run_lines(path, run, width)
             })
             .collect();
-        let blank = blank.into_iter().map(|run| run_link(place(run), run));
+        let blank = blank.into_iter().map(|run| self.run(place(run), path, run));
         Block {
             runs,
             blank: blank.collect(),
+        }
+    }
+
+    /// `text`, which leads to `run` of the file at `path`.
+    fn run(&self, text: String, path: &str, run: &RunJson) -> Link {
+        let RunJson { start, end, .. } = *run;
+        self.lines(text, path, run.side, LineRange { start, end })
+    }
+
+    /// `run` of the file at `path`, its numbers in a column of `width`.
+    fn run_lines(&self, path: &str, run: &RunJson, width: usize) -> Lines {
+        let (first, mut rest) = match numbered(run) {
+            None => (place(run), "  (too much to show)".to_string()),
+            Some(mut lines) => {
+                let sign = sign(run.side);
+                let first = lines.next().map(|(_, line)| format!("  {line}"));
+                let mut rest = first.unwrap_or_default();
+                for (number, line) in lines {
+                    let number = format!("{sign}{number}");
+                    rest += &format!("\n{number:>width$}  {line}");
+                }
+                (format!("{sign}{}", run.start), rest)
+            }
+        };
+        if run.no_newline {
+            rest += &format!("\n{:width$}  (no line feed at the end)", "");
+        }
+        Lines {
+            item: None,
+            pad: " ".repeat(width.saturating_sub(first.len())),
+            first: self.run(first, path, run),
+            rest,
+        }
+    }
+
+    /// `rows` of the document at `path`. Only changed lines have a link.
+    fn rows(&self, path: &str, rows: &[Row<'_>]) -> Block {
+        let width = rows_width(rows);
+        let plain = |first: String, rest: String| Lines {
+            item: None,
+            pad: " ".repeat(width.saturating_sub(first.chars().count())),
+            first: Link {
+                text: first,
+                href: None,
+            },
+            rest,
+        };
+        let runs = rows.iter().map(|row| match row {
+            Row::Run(run) => self.run_lines(path, run, width),
+            Row::Unchanged(number, line) => plain(number.to_string(), format!("  {line}")),
+            Row::LeftOut => plain("…".to_string(), String::new()),
+        });
+        Block {
+            runs: runs.collect(),
+            blank: Vec::new(),
         }
     }
 }
@@ -317,14 +349,14 @@ impl Shown {
                 (name, format!("stop-{}", at + 1))
             })
             .collect();
+        let changed = Changed::new(tour);
         let stops = tour
             .stops
             .iter()
             .enumerate()
-            .map(|(at, stop)| Stop::new(at, stop, &ids, links))
+            .map(|(at, stop)| Stop::new(at, stop, changed.own_text(stop), &ids, links))
             .collect();
 
-        let changed = Changed::new(tour);
         let mut unexplained = Vec::new();
         for file in &tour.not_explained.code {
             for found in changed.items(file) {
@@ -376,20 +408,12 @@ impl Stop {
     fn new(
         at: usize,
         stop: &StopJson,
+        own_text: OwnText<'_>,
         ids: &HashMap<(&str, Option<&str>), String>,
         links: &Links<'_>,
     ) -> Stop {
-        let side = match stop.status {
-            crate::tour_json::Status::Removed => Side::Base,
-            _ => Side::Head,
-        };
         let name = section(&stop.document, stop.heading.as_deref());
-        let left_out = || present::TEXT_CHANGES_LEFT_OUT.to_string();
-        let changed = whole_text(stop).or_else(|| stop.text_changes.is_none().then(left_out));
-        let changes = match changed {
-            Some(_) => Block::default(),
-            None => links.block(&stop.document, text_changes(stop)),
-        };
+        let OwnText { whole, said, rows } = own_text;
         let document = |label: &str| {
             let (kind, id) = label.split_once('/')?;
             let doc = DocRef::new(kind, id);
@@ -397,13 +421,13 @@ impl Stop {
         };
         Stop {
             id: format!("stop-{}", at + 1),
-            name: links.lines(name, &stop.document, side, stop.lines),
+            name: links.lines(name, &stop.document, text_side(stop), stop.lines),
             title: visible(stop.title.as_deref().unwrap_or_default()).into_owned(),
             status: status(stop.status),
-            text: stop.text.as_deref().map(visible_lines).ok_or(stop.lines),
+            text: whole,
             subsections: present::subsections(stop),
-            changed,
-            changes,
+            said,
+            rows: links.rows(&stop.document, &rows),
             code: stop
                 .code
                 .iter()

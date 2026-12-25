@@ -265,12 +265,14 @@ fn a_change_without_its_text_is_not_said_to_be_in_an_item_or_between_two() {
         )
     };
     let [was, is] = [code(1), code(2)];
-    let documents = [document(1), document(2)];
+    let documents = [1, 2, 3, 4].map(document);
     let tour = Tour::new(
         &[("docs/z.md", "# Z\n"), ("a.rs", &was)],
         &[
             ("docs/1.md", &documents[0]),
             ("docs/2.md", &documents[1]),
+            ("docs/3.md", &documents[2]),
+            ("docs/4.md", &documents[3]),
             ("docs/z.md", "# Z\n"),
             ("a.rs", &is),
         ],

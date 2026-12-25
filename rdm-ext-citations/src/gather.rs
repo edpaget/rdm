@@ -20,7 +20,8 @@ use crate::place::{Analysis, Home, Run, place};
 use crate::room::{LIST, MARKUP, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled};
 use crate::scan::{Code, LARGEST, Listed, Scan};
 use crate::tour_json::{
-    AtHead, CitedJson, NotAnalysedJson, RunJson, Status, SubsectionJson, WholeChange, WholeFileJson,
+    AtHead, CitedJson, LinesJson, NotAnalysedJson, RunJson, Status, SubsectionJson, WholeChange,
+    WholeFileJson,
 };
 
 /// Where a section is in a tour: by document, then as the head has them, one
@@ -62,6 +63,13 @@ impl Held {
     /// How many lines they are.
     pub(crate) fn count(&self) -> u32 {
         self.lines.end - self.lines.start + 1
+    }
+
+    /// What its text alone comes to.
+    pub(crate) fn text_bytes(&self) -> usize {
+        let item = self.item.as_ref().map_or(0, |item| item.len());
+        let numbers = usize::try_from(self.count()).map_or(usize::MAX, |count| count * NUMBER);
+        self.bytes.saturating_sub(numbers.saturating_add(item))
     }
 
     /// The run as JSON, which its text moves to. A run without its text is
@@ -752,23 +760,42 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             .collect())
     }
 
-    /// The text of the sections `wanted` of the document at `path` on `side`.
+    /// The text of the sections `wanted` of the document at `path` on `side`,
+    /// without the lines `changed`, which are in the order of the file.
     pub(crate) fn section_texts(
         &mut self,
         side: Side,
         path: &str,
         wanted: &HashSet<usize>,
-    ) -> Result<HashMap<usize, String>> {
+        changed: &[LineRange],
+    ) -> Result<HashMap<usize, Vec<LinesJson>>> {
         let content = self.scan(side).content(path)?.unwrap_or_default();
         let by_line = match self.document(side, path)? {
             Some(document) => document.sections_by_line(),
             None => Vec::new(),
         };
-        let mut texts: HashMap<usize, String> = HashMap::new();
+        let mut texts: HashMap<usize, Vec<LinesJson>> = HashMap::new();
         let text = String::from_utf8_lossy(&content);
-        for (section, line) in by_line.iter().zip(text.split_inclusive('\n')) {
-            if wanted.contains(section) {
-                texts.entry(*section).or_default().push_str(line);
+        let mut changed = changed.iter().peekable();
+        for ((number, section), line) in (1..).zip(&by_line).zip(text.split_inclusive('\n')) {
+            while changed.next_if(|lines| lines.end < number).is_some() {}
+            // docs/tours.md#json
+            // A changed line is in its run and nowhere else.
+            let is_changed = changed.peek().is_some_and(|lines| lines.start <= number);
+            if is_changed || !wanted.contains(section) {
+                continue;
+            }
+            let pieces = texts.entry(*section).or_default();
+            match pieces.last_mut() {
+                Some(last) if last.end + 1 == number => {
+                    last.end = number;
+                    last.text.push_str(line);
+                }
+                _ => pieces.push(LinesJson {
+                    start: number,
+                    end: number,
+                    text: line.to_string(),
+                }),
             }
         }
         Ok(texts)

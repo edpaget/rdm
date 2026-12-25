@@ -61,8 +61,7 @@ A section is a stop when a citation of it covers changed code, or when its own t
 A stop shows:
 
 - the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`. It is `unknown` when the document changed and the tour cannot say in which sections, such as a document that became binary. In a document that moved every section is `added`, at the new path;
-- its own text at the head, or at the base when it was removed, and the names of the sections beneath it;
-- the changed lines of its text, unless it was added or removed as a whole. When there is no [room](#bounds) for them it says so, and its document is one of the files not analysed;
+- its own text at the head, or at the base when it was removed: [whole, or the part around its changes](#the-text-of-a-section). The names of the sections beneath it are there too;
 - each item citing it, with the text of the citations and the changed lines. Lines that only a citation of the whole file explains are under the item they are in, such as `in Landing::refuse:`, or `between items:`. `item not shown:` stands above those whose text there is no room for;
 - the plan documents that link to the section with a [heading link](link-grammar.md#headings-of-a-markdown-file).
 
@@ -70,7 +69,32 @@ Code that the head no longer has is marked `gone at the head`. When the head's f
 
 An item that cites two sections has its changed lines at the first of the two stops. The other one says where they are. Lines in the item that have a nearer citation are at the stop of that one, and counted here.
 
-An item's removed and added lines are together. Runs of nothing but empty lines are only named, as `(blank: +7, +12-13)`.
+An item's removed and added lines are together. Runs of nothing but empty lines of code are only named, as `(blank: +7, +12-13)`.
+
+### The text of a section
+
+A section whose text did not change is quoted whole, however long it is: it is there because it explains the code. One that was added or removed as a whole is quoted too, with a sentence that says so.
+
+Of any other section with changed lines the tour shows the changed lines in their places, with up to three unchanged lines before and after each change. All lines have their numbers, those of the head, or of the base in a removed section and for a line with `-`. A sentence above them says how many unchanged lines were left out, and `…` stands where they were:
+
+```text
+33 unchanged lines of 1-40 left out:
+
+      …
+     17  A review names the commit it read.
+     18
+     19  Its branch may have moved since.
+    -20  A review of another head is refused.
+    +20  A review of another head is refused, unless it is waived.
+     21  The refusal names both commits.
+     22
+     23  Nothing is written then.
+      …
+```
+
+A section that has no more lines than that is there with all of them, and without the sentence. Only unchanged lines are left out, and the [JSON](#json) has them all.
+
+When there is no [room](#bounds) to say which lines changed, the section is quoted whole with a sentence that says so, and its document is one of the files not analysed. A section whose text there is no room for has its changed lines alone, as far as those fit.
 
 ## What it cannot explain
 
@@ -96,7 +120,7 @@ Source text is not trusted, so a tour has limits. None depends on time: the same
 - **Reading.** A file is read as `rdm citation` reads it, with the same limits on size, steps and citations. A document over 1 MiB is not analysed.
 - **Comparing.** Finding which lines of a file changed can take the product of its two line counts, without the start and end they share. A tour spends at most 10^10 on that, on the cheapest files first. In a file that is not reached, everything between the first and the last change is shown as changed. The tour names the file, and a warning goes to stderr. Such a file is over 100,000 lines long on both sides, or one of very many.
 - **Items of one name.** To tell which of several items of one name is the same item, at most 64 of those around the same lines are compared, the first in the file. A line deleted from a later one may be shown at another of them, or as one no citation explains.
-- **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. The text of an added file that nothing cites is one such text, so it is shown whole or not at all. A section without its text is without the names of the sections beneath it too.
+- **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A changed line of a section counts once. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. The text of an added file that nothing cites is one such text, so it is shown whole or not at all. A section without its text is without the names of the sections beneath it too.
 - **Places.** Where the changed lines are can take more than their text: each run of lines has a link that repeats the path of its file. All of it, with the names of the stops and of the code citing them, may come to 8 MiB, as the longest it can be on the page. The files are taken in path order. One that does not fit is listed as not analysed, with the reason `too-many-changes` and the number of its changed lines, and a later one may still fit. No section is said to have changed without its code when such a file cites it.
 - **Lists.** Each list at the end has room for 1 MiB of detail. After that its entries are shorter, and none is missing:
 
@@ -153,7 +177,13 @@ It shows the source to whoever may read from the server, the [level](rest-api.md
       "title": "Refuse a stale review",
       "status": "unchanged",
       "lines": { "start": 12, "end": 15 },
-      "text": "## Refuse a stale review\n\nA review of another head is refused.\n\n",
+      "text": [
+        {
+          "start": 12,
+          "end": 15,
+          "text": "## Refuse a stale review\n\nA review of another head is refused.\n\n"
+        }
+      ],
       "subsections": [{ "heading": "exceptions", "title": "Exceptions" }],
       "text_changes": [],
       "code": [
@@ -211,7 +241,8 @@ Every key is always there. Lines count from 1.
 - `note` is what to know of the range. `links_note` is why the plan documents could not be read; `linked_from` is then `null` at every stop.
 - `heading` and `title` are `null` for the text above the first heading. `heading` is `""` for one with nothing in it a link could name.
 - `lines` is the first and last line of the section's own text, and `subsections` the sections directly beneath it.
-- `text_changes` is `null` when the text changed and there is no room to say where.
+- `text` has the lines of the section's own text that did not change, in pieces of consecutive lines. A changed line is in its run in `text_changes`, and nowhere else. So the pieces and the runs of the section's side, which is `base` for a removed section and else `head`, are together the whole text, by their line numbers. `text` is `[]` when every line changed, and `null` when the output limit left it out. The JSON leaves out none of the lines that the text output does.
+- `text_changes` is `null` when the text changed and there is no room to say where. Then `text` has every line, the changed ones too.
 - `linked_from` has one entry for each plan document and part with a link to the section. `part` is the number of the part, and `null` for links that are in none. `links` has each link once, as it is written.
 - `side` says which revision an item's name and lines are of: `head` when the head is known to have it, else `base`. The `at_head` of cited code is `there`, `gone`, or `unknown` when the head's file was not analysed or only in part. The `side` of a run is `base` for lines removed and `head` for lines added.
 - A run is consecutive lines of one side. Its `text` includes the line feeds, and is `null` when the output limit left it out. `no_newline` is true when the last line of the file is in it and has no line feed.
@@ -256,4 +287,4 @@ A refusal of `rdm review source --on` is passed on under its own code, such as t
 
 - It does not judge whether the change is right, or whether the section still describes it.
 - It does not find code that was moved to another place.
-- It does not replace the diff: `git diff` has the lines around a change, and the changes of mode.
+- It does not replace the diff: `git diff` has the lines around a change of code, and the changes of mode.

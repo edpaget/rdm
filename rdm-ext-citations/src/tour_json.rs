@@ -48,9 +48,10 @@ pub struct StopJson {
     /// The first and last line of its own text: at the head, or at the base
     /// when the section was removed.
     pub lines: LineRange,
-    /// Its own text, without its subsections; always serialized, `null` when
-    /// the output limit left it out.
-    pub text: Option<String>,
+    /// The lines of its own text, without its subsections, that are not in
+    /// [`text_changes`](Self::text_changes); always serialized, `null` when the
+    /// output limit left them out.
+    pub text: Option<Vec<LinesJson>>,
     /// The sections directly beneath it.
     pub subsections: Vec<SubsectionJson>,
     /// The changed lines of its own text; always serialized, `null` when it
@@ -62,6 +63,17 @@ pub struct StopJson {
     /// The plan documents that link it, an entry for each and each of its
     /// parts; always serialized, `null` when they could not be read.
     pub linked_from: Option<Vec<LinkedFromJson>>,
+}
+
+/// Consecutive lines of a section's own text that did not change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinesJson {
+    /// The first line.
+    pub start: u32,
+    /// The last line.
+    pub end: u32,
+    /// The lines, each with its line feed.
+    pub text: String,
 }
 
 /// What a range did to a section's own text.

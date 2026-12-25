@@ -8,7 +8,7 @@ use rdm_ext_citations::diff::{Changes, Side};
 use rdm_ext_citations::json::Reason;
 use rdm_ext_citations::language::Languages;
 use rdm_ext_citations::tour_display;
-use rdm_ext_citations::tour_json::{AtHead, RunJson, SectionRefJson, TourJson};
+use rdm_ext_citations::tour_json::{AtHead, RunJson, SectionRefJson, Status, TourJson};
 use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
@@ -129,7 +129,7 @@ fn a_change_is_at_the_section_its_code_cites() {
                 "document": "docs/landing.md", "heading": "refuse", "title": "Refuse",
                 "status": "unchanged",
                 "lines": { "start": 7, "end": 10 },
-                "text": "## Refuse\n\nStale ones.\n\n",
+                "text": [{ "start": 7, "end": 10, "text": "## Refuse\n\nStale ones.\n\n" }],
                 "subsections": [], "text_changes": [],
                 "code": [{
                     "path": "src/land.rs", "side": "head", "at_head": "there",
@@ -241,7 +241,8 @@ fn a_section_removed_or_renamed_keeps_its_place() {
         ]
     );
     let removed = &output["stops"][2];
-    assert_eq!(removed["text"], "# Gone\n");
+    assert_eq!(removed["text"], json!([]));
+    assert_eq!(removed["text_changes"][0]["text"], "# Gone\n");
     assert_eq!(removed["lines"], json!({ "start": 5, "end": 5 }));
     // Its own code went with it, and nothing cites the others.
     let sections = output["not_explained"]["sections"].as_array().unwrap();
@@ -386,14 +387,20 @@ fn a_document_added_or_removed_is_a_stop_per_section() {
             "  text: +3-4",
         ]
     );
-    assert_eq!(added["stops"][0]["text"], "# One\nx\n");
+    // Every line of it changed.
+    assert_eq!(added["stops"][0]["text"], json!([]));
+    assert_eq!(added["stops"][0]["text_changes"][0]["text"], "# One\nx\n");
     assert_eq!(
         added["stops"][0]["subsections"],
         json!([{ "heading": "two", "title": "Two" }])
     );
     let removed = Tour::new(&one, &[]).show();
     assert_eq!(removed["stops"][1]["status"], "removed");
-    assert_eq!(removed["stops"][1]["text"], "## Two\ny\n");
+    assert_eq!(removed["stops"][1]["text"], json!([]));
+    assert_eq!(
+        removed["stops"][1]["text_changes"][0]["text"],
+        "## Two\ny\n"
+    );
 }
 
 #[test]
@@ -1134,40 +1141,38 @@ fn a_document_that_links_a_section_twice_from_one_part_is_named_once() {
 
 #[test]
 fn a_text_the_output_has_no_room_for_is_left_out_and_counted() {
-    let line = "x".repeat(900_000);
-    let paths: Vec<String> = (0..5).map(|n| format!("docs/{n}.md")).collect();
-    let texts: Vec<String> = (0..5).map(|n| format!("# H\n{n}{line}\n")).collect();
-    let base: Vec<(&str, &str)> = paths.iter().map(|path| (path.as_str(), "# H\n")).collect();
-    let head: Vec<(&str, &str)> = paths
-        .iter()
-        .zip(&texts)
-        .map(|(path, text)| (path.as_str(), text.as_str()))
-        .collect();
-    let tour = Tour::new(&base, &head);
+    let line = "x".repeat(510_000);
+    let documents = |added: &str| -> Vec<(String, String)> {
+        let document = |n: u32| (format!("docs/{n}.md"), format!("# H\n{line}\n{added}"));
+        (0..6).map(document).collect()
+    };
+    let (base, head) = (documents(""), documents(&format!("{line}\n")));
+    let tour = Tour::new(&borrowed(&base), &borrowed(&head));
     let answer = tour.answer(json!({}));
-    // Two documents and their changes, then nothing the size of one.
+    // Four documents and their changes, then nothing the size of either: a line
+    // that changed takes its room once.
     assert_eq!(
         answer.output["omitted"],
-        json!({ "files": 0, "lines": 3, "sections": 3, "undiffed": [], "unlisted": [] })
+        json!({ "files": 0, "lines": 2, "sections": 2, "undiffed": [], "unlisted": [] })
     );
     let stops = answer.output["stops"].as_array().unwrap();
     let there: Vec<(bool, bool)> = stops
         .iter()
         .map(|stop| {
-            assert_eq!(stop["text_changes"][0]["start"], 2);
-            let text = |of: &Value| of["text"].is_string();
-            (text(stop), text(&stop["text_changes"][0]))
+            assert_eq!(stop["text_changes"][0]["start"], 3);
+            let there = |of: &Value| !of["text"].is_null();
+            (there(stop), there(&stop["text_changes"][0]))
         })
         .collect();
-    assert_eq!(there[..2], [(true, true), (true, true)]);
-    assert_eq!(there[2..], [(false, false); 3]);
+    assert_eq!(there[..4], [(true, true); 4]);
+    assert_eq!(there[4..], [(false, false); 2]);
     assert_eq!(answer.warnings.len(), 1);
-    let said = "Too much changed to show whole: 3 changed lines and 3 sections are named";
+    let said = "Too much changed to show whole: 2 changed lines and 2 sections are named";
     assert!(answer.warnings[0].contains(said), "{}", answer.warnings[0]);
     for shown in [text(&answer.output), page(&tour)] {
         assert_eq!(shown.matches(said).count(), 1);
-        assert_eq!(shown.matches("Lines 1-2, too much to show.").count(), 3);
-        assert_eq!(shown.matches("  (too much to show)").count(), 3);
+        assert_eq!(shown.matches("Lines 1-3, too much to show.").count(), 2);
+        assert_eq!(shown.matches("  (too much to show)").count(), 2);
     }
 }
 
@@ -1916,6 +1921,257 @@ fn lines_an_added_section_took_over_are_not_said_to_be_added() {
     }
 }
 
+/// What stands under `Its text` in the text of `tour` and on its page: each
+/// paragraph, and each line of the block as it is indented there.
+fn its_text(tour: &Tour) -> [Vec<String>; 2] {
+    let shown = text(&tour.show());
+    let (_, part) = shown
+        .split_once("### Its text: ")
+        .unwrap_or_else(|| panic!("no text: {shown}"));
+    let part = part.split("\n#").next().unwrap();
+    let lines = part.lines().skip(1).filter(|line| !line.is_empty());
+    let lines = lines.map(|line| line.strip_prefix("    ").unwrap_or(line).to_string());
+
+    let page = page(tour);
+    let (_, part) = page.split_once("<h3>Its text</h3>").unwrap();
+    let part = part.split("<h").next().unwrap();
+    let part = part.split("</section>").next().unwrap();
+    let (said, block) = part.split_once("<code>").unwrap();
+    let said = said.split("<p>").skip(1);
+    let said = said.map(|said| said.split_once("</p>").unwrap().0.to_string());
+    let block = plain(block.split_once("</code>").unwrap().0);
+    let block = block.lines().map(str::to_string);
+    [lines.collect(), said.chain(block).collect()]
+}
+
+/// The lines of a block: `-3` and `+3` are the third line of `base` and of
+/// `head`, `3` is that of `own`, and `…` stands for what is left out.
+fn block(rows: &str, base: &str, head: &str, own: &str) -> Vec<String> {
+    let digits = |row: &str| row.trim_start_matches(['-', '+', '…']).len();
+    let width = rows.split(' ').map(digits).max().unwrap() + 1;
+    rows.split(' ')
+        .map(|row| {
+            let of = match row.chars().next().unwrap() {
+                '…' => return format!("{row:>width$}"),
+                '-' => base,
+                '+' => head,
+                _ => own,
+            };
+            let number: usize = row.trim_start_matches(['-', '+']).parse().unwrap();
+            format!("{row:>width$}  {}", of.lines().nth(number - 1).unwrap())
+        })
+        .collect()
+}
+
+/// A document of one section with `lines` lines.
+fn long_section(lines: u32) -> String {
+    let lines = (2..=lines).map(|n| format!("line {n}\n"));
+    format!("# Long\n{}", lines.collect::<String>())
+}
+
+#[test]
+fn a_long_section_shows_what_is_around_its_changes_and_how_much_is_not() {
+    let document = long_section(40);
+    let edited = |lines: &[u32]| {
+        lines.iter().fold(document.clone(), |text, n| {
+            text.replace(&format!("line {n}\n"), &format!("edited {n}\n"))
+        })
+    };
+    let without = document.replace("line 20\n", "");
+    let blank = document.replace("line 20\n", "line 20\n\n");
+    let middle = "… 17 18 19 -20 +20 21 22 23 …";
+    for (what, head, left_out, rows) in [
+        (
+            "the middle",
+            edited(&[20]),
+            "33 unchanged lines of 1-40",
+            middle,
+        ),
+        (
+            "the second line",
+            edited(&[2]),
+            "35 unchanged lines of 1-40",
+            "1 -2 +2 3 4 5 …",
+        ),
+        (
+            "the last line",
+            edited(&[40]),
+            "36 unchanged lines of 1-40",
+            "… 37 38 39 -40 +40",
+        ),
+        (
+            "a line deleted",
+            without,
+            "33 unchanged lines of 1-39",
+            "… 17 18 19 -20 20 21 22 …",
+        ),
+        (
+            "an empty line added",
+            blank,
+            "34 unchanged lines of 1-41",
+            "… 18 19 20 +21 22 23 24 …",
+        ),
+        (
+            "six lines between",
+            edited(&[10, 17]),
+            "26 unchanged lines of 1-40",
+            "… 7 8 9 -10 +10 11 12 13 14 15 16 -17 +17 18 19 20 …",
+        ),
+        (
+            "seven lines between",
+            edited(&[10, 18]),
+            "26 unchanged lines of 1-40",
+            "… 7 8 9 -10 +10 11 12 13 … 15 16 17 -18 +18 19 20 21 …",
+        ),
+    ] {
+        let tour = Tour::new(&[("docs/a.md", &document)], &[("docs/a.md", &head)]);
+        let mut expected = vec![format!("{left_out} left out:")];
+        expected.extend(block(rows, &document, &head, &head));
+        for shown in its_text(&tour) {
+            assert_eq!(shown, expected, "{what}");
+        }
+        // The JSON has every line.
+        let output = tour.show();
+        let stop = &serde_json::from_value::<TourJson>(output).unwrap().stops[0];
+        let there = stop.text.iter().flatten().map(|lines| count(&lines.text));
+        let changes = stop.text_changes.iter().flatten();
+        let added = changes.filter(|run| run.side == Side::Head);
+        let added = added.map(|run| count(run.text.as_deref().unwrap()));
+        assert_eq!(there.chain(added).sum::<u32>(), count(&head), "{what}");
+    }
+
+    // The same when changed code cites it.
+    let (cited, head) = ("// docs/a.md#long\nfn a() { 1 }\n", edited(&[20]));
+    let tour = Tour::new(
+        &[("docs/a.md", &document), ("a.rs", cited)],
+        &[("docs/a.md", &head), ("a.rs", &cited.replace('1', "2"))],
+    );
+    let mut expected = vec!["33 unchanged lines of 1-40 left out:".to_string()];
+    expected.extend(block(middle, &document, &head, &head));
+    assert_eq!(its_text(&tour), [expected.clone(), expected]);
+
+    // One that is around its change as a whole, and one of a line more.
+    for (lines, left_out, rows) in [
+        (7, None, "1 2 3 -4 +4 5 6 7"),
+        (
+            8,
+            Some("1 unchanged line of 1-8 left out:"),
+            "1 2 3 -4 +4 5 6 7 …",
+        ),
+    ] {
+        let base = long_section(lines);
+        let head = base.replace("line 4\n", "edited 4\n");
+        let tour = Tour::new(&[("docs/a.md", &base)], &[("docs/a.md", &head)]);
+        let mut expected: Vec<String> = left_out.map(str::to_string).into_iter().collect();
+        expected.extend(block(rows, &base, &head, &head));
+        assert_eq!(its_text(&tour), [expected.clone(), expected]);
+    }
+}
+
+/// The numbers of the two sides are apart from there on.
+#[test]
+fn a_deleted_line_stands_where_it_was_after_lines_were_added() {
+    let base = long_section(40);
+    let head = base
+        .replace("line 5\n", "line 5\none\ntwo\nthree\n")
+        .replace("line 20\n", "");
+    let tour = Tour::new(&[("docs/a.md", &base)], &[("docs/a.md", &head)]);
+    let rows = "… 3 4 5 +6 +7 +8 9 10 11 … 20 21 22 -20 23 24 25 …";
+    let mut expected = vec!["27 unchanged lines of 1-42 left out:".to_string()];
+    expected.extend(block(rows, &base, &head, &head));
+    assert_eq!(its_text(&tour), [expected.clone(), expected]);
+}
+
+#[test]
+fn a_section_in_pieces_or_without_its_heading_shows_its_own_lines() {
+    let base = "# One\nfirst\n> ## Quoted\n> old\n\nlast\n";
+    let head = base.replace("last", "final");
+    let tour = Tour::new(&[("docs/a.md", base)], &[("docs/a.md", &head)]);
+    assert_eq!(
+        tour.show()["stops"][0]["text"],
+        json!([
+            { "start": 1, "end": 2, "text": "# One\nfirst\n" },
+            { "start": 5, "end": 5, "text": "\n" }
+        ])
+    );
+    let expected = block("1 2 5 -6 +6", base, &head, &head);
+    assert_eq!(its_text(&tour), [expected.clone(), expected]);
+
+    // What is left of a removed section has the numbers it had.
+    let base = "# One\nfirst\n# Two\nkept\n";
+    let head = "# One\nfirst\nkept\n";
+    let tour = Tour::new(&[("docs/a.md", base)], &[("docs/a.md", head)]);
+    let output = tour.show();
+    assert_eq!(stops(&output), ["docs/a.md#two removed", "  text: -3-3"]);
+    assert_eq!(
+        output["stops"][0]["text"],
+        json!([{ "start": 4, "end": 4, "text": "kept\n" }])
+    );
+    let expected = block("-3 4", base, head, base);
+    assert_eq!(its_text(&tour), [expected.clone(), expected]);
+}
+
+/// No part of it says more of the code than another.
+#[test]
+fn a_long_section_that_did_not_change_is_shown_whole() {
+    let document = long_section(40);
+    let cited = "// docs/a.md#long\nfn a() { 1 }\n";
+    let tour = Tour::new(
+        &[("docs/a.md", &document), ("a.rs", cited)],
+        &[("docs/a.md", &document), ("a.rs", &cited.replace('1', "2"))],
+    );
+    let shown = text(&tour.show());
+    let quoted = document.lines().map(|line| format!("  > {line}\n"));
+    // A line of the quote in the text stands for each of the document.
+    let quoted: String = quoted.skip(1).collect();
+    assert!(shown.contains(&quoted), "{quoted}: {shown}");
+    let page = page(&tour);
+    assert!(page.contains(document.trim_end()), "{page}");
+    for shown in [shown, page] {
+        assert!(!shown.contains("left out"), "{shown}");
+        assert!(!shown.contains("Its text"), "{shown}");
+    }
+}
+
+/// A title, a heading and the words of a citation are extracts of a line, not
+/// the line.
+#[test]
+fn the_json_has_each_changed_line_once() {
+    let code = |of: &str| -> String {
+        let one = |n: u32| {
+            format!("fn f{n}() {{ // {of} {n} a\n    1; // {of} {n} b\n}} // {of} {n} c\n")
+        };
+        (0..4).map(one).collect()
+    };
+    let cited = "// docs/new.md#added -- cited 1\nfn cited() {} // cited 2\n";
+    let (gone, new) = (code("gone"), format!("{}{cited}", code("new")));
+    let added = "Above 1.\nAbove 2.\n# Added\nBelow 1.\n## Beneath\nBelow 2.\n";
+    let long = long_section(40);
+    let edited = long
+        .replace("line 12\n", "edited 12\nand more\n")
+        .replace("line 30\n", "edited 30\n");
+    let tour = Tour::new(
+        &[("gone.rs", &gone), ("docs/long.md", &long)],
+        &[
+            ("new.rs", &new),
+            ("docs/new.md", added),
+            ("docs/long.md", &edited),
+        ],
+    );
+    let output = tour.show();
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    assert_eq!(shown.stops.len(), 4);
+    assert_eq!(unexplained(&output).len(), 2);
+    let json = output.to_string();
+    let in_long = "line 12\nline 30\nedited 12\nand more\nedited 30\n";
+    let all = [&gone, &new, added, in_long].concat();
+    for line in all.split_inclusive('\n') {
+        let written = json!(line).to_string();
+        let written = written.trim_matches('"');
+        assert_eq!(json.matches(written).count(), 1, "{line}: {output:#}");
+    }
+}
+
 #[test]
 fn a_control_character_is_written_out_in_the_text_and_kept_in_the_json() {
     let head = [("a.rs", "fn a() {\n    \"\u{1b}[2J\u{202e}\";\r\n}")];
@@ -2106,6 +2362,23 @@ fn every_changed_line_is_in_the_tour_once() {
         for file in &not.not_analysed {
             add(&file.path, &file.changes);
             assert_eq!(file.lines, changed(&file.changes));
+        }
+        // The rest of a section's text has none of them.
+        for stop in &tour.stops {
+            let (side, files) = match stop.status {
+                Status::Removed => (Side::Base, &base),
+                _ => (Side::Head, &head),
+            };
+            for lines in stop.text.as_deref().unwrap() {
+                let own = files[&*stop.document].split_inclusive('\n');
+                let own = own.skip(usize::try_from(lines.start).unwrap() - 1);
+                let own = own.take(usize::try_from(lines.end - lines.start).unwrap() + 1);
+                assert_eq!(lines.text, own.collect::<String>());
+                for line in lines.start..=lines.end {
+                    let line = (stop.document.clone(), side, line);
+                    assert!(!found.contains(&line), "{line:?} changed: {stop:#?}");
+                }
+            }
         }
 
         let mut whole: BTreeSet<&str> = BTreeSet::new();
