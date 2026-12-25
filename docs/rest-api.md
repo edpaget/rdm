@@ -912,7 +912,7 @@ to read which of its comments are open.
 
 ## Recorded guidance
 
-A review that recorded the project [guidance](guidance.md) it was judged by
+A review that recorded the project [guidance](specs/review/guidance-documents.md) it was judged by
 reports it on every review response as
 `guidance: { "revision": "<sha>", "documents": ["<path>", …] }`; the key is
 absent when none was recorded. It is recorded with
@@ -923,7 +923,7 @@ absent when none was recorded. It is recorded with
 
 A change review that follows an earlier one (started with
 `rdm review start --follows <id>`, see
-[`change-reviews.md`](change-reviews.md#follow-up-reviews---follows)) reports
+[Follow-ups](specs/review/follow-ups.md)) reports
 it on every review response:
 
 | Where | What |
@@ -933,7 +933,7 @@ it on every review response:
 | `_links.follows` (HAL) | the followed review's resource, `/projects/:project/reviews/:id`; absent when `follows` is |
 | `rechecked` | the gating comments of earlier reviews that this one checked again, each as `rdm:review/<id>#c<n>`; absent when there is none |
 
-A comment marked [gating](change-reviews.md#gating-comments---gating---rechecked)
+A comment marked [gating](specs/review/gating-comments.md)
 carries `gating: true`; the key is absent on every other comment.
 
 `POST /projects/:project/reviews` does not accept `follows` (it accepts
@@ -1247,7 +1247,7 @@ says what is compared, and what to do about each:
 
 With `gates.reviewed` enabled, a `PATCH` that sets a phase's or task's
 `status` to `reviewed` is refused with `409` until the review records exist
-([`core-enforced-gates.md`](core-enforced-gates.md)), unless the request
+([the gate for `reviewed`](specs/review/reviewed-gate.md)), unless the request
 overrides it (`override_gate`, see
 [Routes run host operations](#routes-run-host-operations)). The `detail` is
 the gates extension's message, which names the missing or broken record and

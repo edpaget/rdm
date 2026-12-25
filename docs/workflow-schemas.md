@@ -1754,7 +1754,7 @@ The six keys always come in this order and none is ever left out.
   stored `anchor_state` field is authoritative** — `whole-document` for a
   `wholeDocumentIntended` or `document` finding, the writer's own reason for a build-time
   drop, and core's reason (with the requested file in `intended_path`) for a
-  run-time refusal (see [`change-reviews.md`](change-reviews.md#degraded-and-whole-document-comments)).
+  run-time refusal (see [When an anchor fails](specs/review/code-anchors.md#when-an-anchor-fails)).
 - Every header VALUE is single-line (embedded newlines are collapsed to spaces),
   so the inverse parser can be line-based.
 - `formatCommentBody` and its inverse `parseCommentHeader` live side by side in
@@ -1768,7 +1768,7 @@ The six keys always come in this order and none is ever left out.
   `Reproduction:` line, each value read whole although it may span lines.
 - Every comment of a change review that holds the work back is written with `--gating`: a
   `confirmed` finding, a claim that `couldHaveGated`, and the gate comment (see
-  [`change-reviews.md`](change-reviews.md#gating-comments---gating---rechecked)).
+  [Gating comments](specs/review/gating-comments.md)).
 - A finding the consolidator merged from two or more findings (its
   `mergedFrom` has 2+ ids) gets two more prose lines after the narrative:
   `Consolidated: N findings from dimensions a, b, c (members: c0, c2, c3)` and
@@ -1914,7 +1914,7 @@ empty: the decision is `{ document: <ref>, quote: false, reason: null, … }`
 (`document` is `null` in every other decision). The writer then emits
 `review comment "$RDM_REVIEW_ID" --document '<ref>' --body …`. Core stores
 which document the comment is about and gives it a `plan-item` target linking
-that document (see [`change-reviews.md`](change-reviews.md)).
+that document (see [Comment targets](specs/review/comment-targets.md#the-target)).
 
 Core is the authority on whether the document exists. When it refuses the
 `--document` line (no such roadmap, phase, task or plan, or a ref it rejects),
@@ -1946,7 +1946,7 @@ the DRIVER region, not the stamped block, so a future consumer can choose a
 different target without editing `lib/review.mjs`. An explicit `persist.on` still overrides it,
 but only to the same change: the driver refuses a `persist.on` that names a
 different artifact (`source-bound persistence cannot target a different
-artifact`). See [`change-reviews.md`](change-reviews.md) for the target itself.
+artifact`). See [Change reviews](specs/review/change-reviews.md) for the target itself.
 
 **The `fallbackTarget` option is gone**, along with the second command list it
 built. It lived on `buildPersistReviewPrompts`, which no longer exists, and no
@@ -2807,7 +2807,7 @@ result carries its `acTable`; an implementation plan has none.
 ### `context.guidance`: the project guidance the agents read
 
 Every finder and every refuter is told to run one `rdm
-guidance show` command before judging (see [`guidance.md`](guidance.md) for the
+guidance show` command before judging (see [Guidance documents](specs/review/guidance-documents.md) for the
 documents themselves). `context.guidance` is what the driver knows about it:
 
 | key | value |
@@ -2870,7 +2870,7 @@ Code mode only. When a finding was already settled on the item under review,
 every finder and refuter, of a full review and of a follow-up alike, is told to
 run one more command before judging:
 `<rdm> review settled --on <item>` (see
-[`change-reviews.md`](change-reviews.md#settled-findings-rdm-review-settled)).
+[Settled findings](specs/review/gating-comments.md#settled-findings)).
 It prints the comments resolved `wont-fix` with a reply on the item's change
 reviews, each headed by its link, with the reply that settled it.
 
@@ -3576,9 +3576,10 @@ The prose `rdm-autopilot` skill's estimate pre-pass passes its resolved `rdmBin`
 > the same command and produces the same `VERIFY_RESULT`.
 
 `rdm-wf-dispatch-phase` runs the project's single declared verification command once per
-implementation attempt. Canonical write-up — what the command is, how it is resolved, the
-not-a-task-runner non-goal, and the commit-time vs phase-time split — lives in
-[`verify-gate.md`](verify-gate.md); this section records only the schema and the contract
+implementation attempt. [Verification](specs/review/verify-gate.md) says what the command is,
+how it is resolved, and that rdm is no task runner, and a
+[decision](decisions/slow-checks-stay-out-of-the-commit-hook.md) which checks run at commit time and
+which once per phase; this section records only the schema and the contract
 the workflow layer owns.
 
 **`VERIFY_RESULT`** — what the mechanical verification agent returns:
@@ -3600,7 +3601,8 @@ the workflow layer owns.
   are all treated as a non-zero exit.
 - **No new vocabulary.** A failure is folded in as a synthesized blocking finding, so the
   untouched `classifyOutcome`/`statusFor`/`writesCompletion`/`GATE_POLICY` resolve it to
-  `rework`. What bounds the rounds is in [`verify-gate.md`](verify-gate.md) § 5.
+  `rework`. What bounds the rounds is in the
+  [escalation protocol](escalation-protocol.md#code-rework-is-bounded-by-progress-and-by-consequence).
 - **Escalate on unresolvable.** The command is resolved at Stage 0 as an optional `verify`
   string on `PHASE_META`/`TASK_META` (declared key first, then discovery). When it resolves
   empty and the run is not `--plan-only`, the driver short-circuits to the existing

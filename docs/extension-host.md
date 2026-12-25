@@ -1580,7 +1580,8 @@ read-only `gate.check` operation rather than by linking it, and its
 that moves an item into `reviewed`. `rdm phase update`/`rdm task update` run
 `phase.update`/`task.update` through the extension host, so they reach the
 gate the same way, as do the web extension's phase and task routes. See
-[`docs/core-enforced-gates.md`](core-enforced-gates.md).
+[the gate for `reviewed`](specs/review/reviewed-gate.md) and
+[writes by extensions](specs/review/gate-settings.md#writes-by-extensions).
 
 Reviews followed (`extract-review-workflow` phase 2): `rdm review` is
 generated from the reviews extension's operations and, but for `rdm review
@@ -2156,8 +2157,7 @@ override value) **implies** `gates = "*"`, merged under any declared range,
 which wins. A build without the `gates` extension therefore refuses such a
 repo, and the refusal says the requirement comes from `gates.reviewed`; `rdm
 ext list` and `rdm ext doctor` list it. See
-[`docs/core-enforced-gates.md`](core-enforced-gates.md) § "Fail closed: the
-implied `gates` requirement".
+[What rdm requires then](specs/review/gate-settings.md#what-rdm-requires-then).
 
 A requirement is met when an extension of that name is registered at a
 version in the range: a built-in this build compiled in, or an executable

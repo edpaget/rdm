@@ -67,7 +67,7 @@ Say how many wrong passwords lock the account.
 
 The first four name a document. It has to exist when the review is started, and not later.
 
-A `change` is code: the commits from `base` to `head` in the project's source repository. Both are full commits of 40 lower-case characters, whatever revision was given. A file with another form is refused. `base` says what the change was compared with, and is not part of the reference. [Change reviews](../../change-reviews.md) describes how the two are found.
+A `change` is code: the commits from `base` to `head` in the project's source repository. Both are full commits of 40 lower-case characters, whatever revision was given. A file with another form is refused. `base` says what the change was compared with, and is not part of the reference. [Change reviews](../review/change-reviews.md) describes how the two are found.
 
 ```yaml
 target:
@@ -80,11 +80,11 @@ target:
 
 A review of a `change` can follow an earlier one, and then covers only the commits since. Its `base` is the `head` of the earlier review, and `follows` is the id of that one. `rechecked` names the comments that held an earlier review back and that this one checked again.
 
-Both fields are written once, when the review is started. [Change reviews](../../change-reviews.md#follow-up-reviews---follows) has the rules.
+Both fields are written once, when the review is started. [Follow-ups](../review/follow-ups.md) has the rules for `follows`, and [gating comments](../review/gating-comments.md#checking-again) those for `rechecked`.
 
 ## Guidance
 
-`guidance` records which of the project's [guidance documents](../../guidance.md) the review was judged by. `rdm review start --guidance` writes it once, for any kind of target.
+`guidance` records which of the project's [guidance documents](../review/guidance-documents.md) the review was judged by. `rdm review start --guidance` writes it once, for any kind of target.
 
 ```yaml
 guidance:

@@ -15,7 +15,7 @@ The commit hook of this repository runs only checks that are quick enough for ea
 - **At landing alone, failures come late.** Phases had passed their code review, with each commit through the hook, and their tests failed when they were to land.
 - **Landing cannot do without its own run.** Only then is the work on the main branch as it is now.
 
-The price is that a commit within a branch can break a slow test, which shows only when the phase is verified.
+The price is that a commit within a branch can break a slow test, which shows only when the phase is verified, or lands.
 
 ## Rejected
 

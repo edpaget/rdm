@@ -86,7 +86,7 @@ write is simply impossible or unsafe.
 starts: the planner and the plan reviser at `plan`, the implementer and the rework implementer at
 `implement` for the paths they will touch. They read it at the base of the item's change, the text
 its reviewers judge by. The command goes in the brief; its output never enters the orchestrator's
-context. See [`docs/guidance.md`](guidance.md).
+context. See [Guidance selection](specs/review/guidance-selection.md).
 
 **Per-round routing.** The lane reads `rdm model resolve` for every role, at every round:
 
@@ -139,6 +139,23 @@ Skill(rdm-dispatch-phase)
      phase/task update --status reviewed, source-bound, through the core gate
  14  return OUTCOME + planId + reviewIds
 ```
+
+**Verification.** Step 9 runs [`rdm verify run`](specs/review/verify-gate.md) in the item's worktree.
+
+- **No command is set (exit 2).** The orchestrator runs the one line under `## Verification command` of
+  the approved plan. The planner took it from the project's CI configuration, else from
+  `docs/principles.md`, else from `CLAUDE.md` or `AGENTS.md`. It is
+  [never written to the configuration](decisions/guessed-verify-commands-are-not-configured.md). If the
+  plan has none either, the item is parked with `[code] no verification command resolved from
+  dispatch.verify or plan/<slug>`.
+- **There is no worktree to run it in (exit 3).** That escalates too: the command is known, and running
+  it elsewhere would prove nothing.
+- **The command fails.** That starts a round of rework, and the new commit is verified before any review.
+  The [escalation protocol](escalation-protocol.md#code-rework-is-bounded-by-progress-and-by-consequence)
+  says what bounds the rounds. An item they do not help is parked with `[code] verification fails as
+  before: <checks>`.
+
+The rework implementer is given the command and the last 4,000 characters of its output.
 
 **The persisted trail is the archeology.** A Workflow journal lives outside the plan repo and
 disappears. What survives is `plan/<slug>`, the review that approved it, the `change/<sha>`
@@ -257,8 +274,7 @@ checked, which is what lets the gate accept a chain through a review that reques
 
 A follow-up that leaves comments is triaged like any other review and becomes the next `prior`.
 See [`docs/workflow-schemas.md`](workflow-schemas.md) § "Source-bound standalone code review" for
-the engine side and [`docs/change-reviews.md`](change-reviews.md) § "Follow-up reviews" for the
-record.
+the engine side and [Follow-ups](specs/review/follow-ups.md) for the record.
 
 **Refusal as escalation.** The terminal write is source-bound
 (`--source`/`--base`/`--expected-head`/`--expected-branch`) and goes through the core
@@ -449,7 +465,7 @@ cached `agent()` results.
   `rdm-dispatch-phase`'s plan gate and stop before implementation. Cheap plan
   vetting across a roadmap without writing any code.
 - `--land` (opt-in, **default OFF**) — after the roadmap reaches `reviewed`,
-  invoke the [`rdm-land`](./landing.md) skill to land the work to `main` with
+  invoke the [`rdm-land`](specs/review/landing.md) skill to land the work to `main` with
   linear history. Without it, autopilot **never touches `main`**; it leaves every
   reviewed phase on the `roadmap/<slug>` branch for a human to land.
 - `--models <preset>` — the run's model preset, forwarded unchanged to every
@@ -516,5 +532,6 @@ Do not treat the absent hook as review approval or permission to land.
 
 See also [`docs/escalation-protocol.md`](./escalation-protocol.md) for the
 shared rule on what escalates, what retries, and how parked escalations are
-recorded and resumed, and [`docs/landing.md`](./landing.md) for the landing tail
-(`rdm-land` + `rdm worktree prune`) that integrates reviewed work into `main`.
+recorded and resumed, and [Landing](specs/review/landing.md) and
+[Pruning](specs/review/worktrees.md#pruning) for the landing tail (`rdm-land` + `rdm worktree
+prune`) that integrates reviewed work into `main`.

@@ -27,7 +27,7 @@ Markdown with YAML frontmatter is human-readable, diff-friendly, and git-native.
 Status types (`PhaseStatus`, `TaskStatus`) are enums with `Display` and `FromStr` implementations. The enum fixes which statuses exist, not how an item moves between them.
 
 - **Kebab-case serialization.** Statuses serialize as `"not-started"`, `"in-progress"`, `"done"` — matching the YAML frontmatter convention. Use `#[serde(rename_all = "kebab-case")]` for consistency.
-- **Transitions are guidance.** The intended order is documented, and any status can move to any other. Only the [`reviewed` gate](../core-enforced-gates.md) refuses a move.
+- **Transitions are guidance.** The intended order is documented, and any status can move to any other. Only the [`reviewed` gate](../specs/review/reviewed-gate.md) refuses a move.
 - **`done` and `wont-fix` are called terminal because work ends there,** not because rdm enforces it. An item can leave either.
 - **The owner of a kind owns its statuses:** `rdm-ext-roadmaps` those of phases, `rdm-ext-tasks` those of tasks.
 - **FromStr errors are actionable.** An invalid status string produces an error message listing all valid options, not just "parse error."

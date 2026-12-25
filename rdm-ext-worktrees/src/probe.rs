@@ -137,8 +137,9 @@ pub trait WorktreeProbe {
 /// the obsolete per-phase worktree, which is the shape
 /// `rdm worktree add <roadmap>/<phase>` produces. A sibling phase's
 /// uncommitted edit therefore blocks this phase's `reviewed` transition; that
-/// is deliberate (`docs/verify-gate.md` § 8), and the refusal names the dirty
-/// paths so an operator can tell instantly that the dirt was not theirs.
+/// is deliberate (`docs/specs/review/reviewed-gate.md#the-worktree`), and the
+/// refusal names the dirty paths so an operator can tell instantly that the
+/// dirt was not theirs.
 #[derive(Debug, Clone)]
 pub struct RepoWorktreeProbe<R> {
     repo: R,

@@ -15,7 +15,8 @@ local linters = new Mapping<String, Step> {
     }
     // No cargo_nextest builtin, hence a custom step: one run over every workspace
     // crate except rdm-cli and rdm-devtools, whose tests take minutes. Those two,
-    // and the doctests, run later: docs/verify-gate.md § 4 says where.
+    // and the doctests, run later: see
+    // docs/guides/dev-harnesses.md#which-checks-run-where
     //
     // `--features rdm-server/git`: git is an optional rdm-server feature that only
     // rdm-cli turns on, so excluding rdm-cli alone would silently drop the

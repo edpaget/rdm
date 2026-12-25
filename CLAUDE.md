@@ -137,7 +137,7 @@ Canonical: [`docs/workflow-vs-prose-boundary.md`](docs/workflow-vs-prose-boundar
 
 Every review-producing lane runs the canonical review before its finalize step returns and persists the resulting status itself, so nothing is left parked in `needs-review` — see [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "Relation to the retired needs-review safety net".
 
-The dispatch runs a phase-time verification gate through the repo-only `dispatch.verify` config key (with a documented discovery fallback, and rework on failure) — see [`docs/verify-gate.md`](docs/verify-gate.md).
+The dispatch runs a phase-time verification gate through the repo-only `dispatch.verify` config key (with a documented discovery fallback, and rework on failure) — see [verification](docs/autonomous-loop.md).
 
 The dispatch also stamps the target phase/task `in-progress` itself, best-effort, before planning begins (skipped under `--plan-only`) — see [`docs/autonomous-loop.md`](docs/autonomous-loop.md).
 
@@ -159,5 +159,5 @@ Do NOT use the Read, Glob, Grep, or Bash tools to read, search, list, or modify 
 
 `"$RDM_BIN" agent-config claude --project rdm` prints rdm's full CLI usage guide (discovering work, reading, searching, updating status, document reviews, linking, creating items, status transitions, session-scoped commits) with `--project rdm` already filled in, instead of the guide's own `--project <PROJECT>` placeholder; the same content lives in `rdm-ext-agent-config/src/templates/instructions-cli.md`. Substitute `"$RDM_BIN"` for the bare `rdm` it shows.
 
-This repo also enables `gates.reviewed` on its own plan data — see [`docs/core-enforced-gates.md`](docs/core-enforced-gates.md) for config and override policy.
+This repo also enables `gates.reviewed` on its own plan data — see [gate settings](docs/specs/review/gate-settings.md) for config and override policy.
 

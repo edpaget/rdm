@@ -6,7 +6,9 @@
 //! decision a write stamps ([`decide`]), its refusals ([`Error`]), and the
 //! [`ReviewedGate`] a write is evaluated against, which reads an operator's
 //! override from an operation's call context
-//! ([`ReviewedGate::from_context`]). See `docs/core-enforced-gates.md`.
+//! ([`ReviewedGate::from_context`]). See
+//! `docs/specs/review/reviewed-gate.md#conditions` and
+//! `docs/specs/review/gate-settings.md#the-override`.
 //!
 //! The gate is reached three ways, all through the same function:
 //!

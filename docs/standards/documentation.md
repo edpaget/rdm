@@ -18,7 +18,7 @@ The directory says which kind a document is, and the document holds that kind of
 | Decision | `docs/decisions/` | Why one binding choice was made: the question, the choice, the reasons and what it rules out | A description of current behavior |
 | Guide | `docs/guides/` | How to do one task, step by step, for a user or a contributor | The full contract, which it links |
 
-Every standard is also a [guidance document](../guidance.md): it has frontmatter, and each rule has an anchor.
+Every standard is also a [guidance document](../specs/review/guidance-documents.md): it has frontmatter, and each rule has an anchor.
 
 #### Why
 

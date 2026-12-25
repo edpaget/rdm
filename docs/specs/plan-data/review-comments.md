@@ -73,7 +73,7 @@ The target, the text and the anchor of a comment do not change once the review i
 
 **`file-quote`** is a passage of a source file at the `head` of the change. `occurrence` says which one of several equal passages it is, from 1. The file's own text beyond the quote is not stored, because the plan repo should hold no more of the code than the reviewer chose.
 
-[Change reviews](../../change-reviews.md) says which code can be quoted, and how rdm tells that a place has changed since.
+[Code anchors](../review/code-anchors.md) says which code can be quoted, and [drift](../review/drift.md) how rdm tells that a place has changed since.
 
 `rdm review show` says of a comment on a document whether its place is still there. It is `resolved` while the quote is found in the document, and lines while the same numbers have the same text. It is `drifted` when that was so at the `created_commit` and is not any longer. So a line added above a `line-range` makes it `drifted`. It is `unresolved` when it was not so there either, or when there is no anchor that rdm can read. In a document that the `created_commit` does not have, an edited quote is `resolved` with its new text, while enough of the text around it is left. A stored text is shown, except the quote of an `unresolved` comment.
 

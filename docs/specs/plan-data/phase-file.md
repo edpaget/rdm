@@ -52,7 +52,7 @@ Setting `difficulty` also sets `model`: `trivial` and `easy` give `small`, `mode
 
 ## Gate override
 
-A project can have rdm [refuse `reviewed`](../../core-enforced-gates.md) for a phase or task without an approved plan and review. `--override-gate "<reason>"` passes over that, and records who did it:
+A project can have rdm [refuse `reviewed`](../review/reviewed-gate.md) for a phase or task without an approved plan and review. `--override-gate "<reason>"` passes over that, and records who did it:
 
 ```yaml
 gate_override:

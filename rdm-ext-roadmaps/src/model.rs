@@ -187,7 +187,8 @@ pub struct Phase {
     /// so `rdm review source` (`rdm_ext_worktrees::source`) can default a phase's
     /// review `base` to it rather than to the merge-base with the default
     /// branch — scoping the review to this phase's own commits in a shared
-    /// roadmap worktree. See `docs/change-reviews.md` § "The target".
+    /// roadmap worktree. See
+    /// `docs/specs/review/review-source.md#choosing-the-base`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_head: Option<String>,
     /// Estimated difficulty of the phase, if assessed.
@@ -884,7 +885,7 @@ phases:
 
     // --- AC4: the recorded status-model decision, mechanically enforced -----
     //
-    // `docs/plan-review-gate-policy.md` records the decision that rdm adds NO
+    // `docs/decisions/no-planned-status.md` records the decision that rdm adds NO
     // `planned` status between `in-progress` and `reviewed` — the plan
     // document's own `PlanStatus` already carries that signal, and a seventh
     // phase status would be a second source of truth for one fact. These two
@@ -928,7 +929,7 @@ phases:
                 "wont-fix"
             ],
             "the phase status set changed — revisit the recorded `planned`-status \
-             decision in docs/plan-review-gate-policy.md before updating this list"
+             decision in docs/decisions/no-planned-status.md before updating this list"
         );
         for (s, name) in all.iter().zip(names.iter()) {
             assert_eq!(s.to_string(), *name);

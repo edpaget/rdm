@@ -23,8 +23,8 @@
 //! a local directory) and map the answer back onto their own messages.
 //!
 //! See the decision table on [`select_source`], and
-//! `docs/change-reviews.md` § "Source discovery" for the same table in
-//! prose.
+//! `docs/specs/review/source-repository.md#where-rdm-looks` for the same
+//! table in prose.
 
 /// The project's configured `source.repo`, reduced to what the decision
 /// actually depends on.

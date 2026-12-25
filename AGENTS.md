@@ -3,7 +3,7 @@
 rdm is a Rust CLI with a separate git-backed plan repository. Run
 `"$RDM_BIN" guidance show --stage implement --path <path>` for the paths you
 will change before implementation
-([how documents are selected](docs/guidance.md)). Domain logic belongs in the
+([how documents are selected](docs/specs/review/guidance-selection.md)). Domain logic belongs in the
 extension crate (`rdm-ext-*`) that owns it, over `rdm-core`'s shared layer;
 CLI/server are thin adapters, and plan persistence goes through `Store`.
 “Zero-dependency” means users need only the binary, not that Cargo dependencies
@@ -47,7 +47,7 @@ and hand off; never claim a workflow ran or mark the item `reviewed`/`done`.
 Use one shared worktree per roadmap (`rdm worktree add <roadmap>`), inspect any
 existing work before editing, and rebind `RDM_BIN` to the returned checkout.
 Do not merge or add completion directives during ordinary implementation.
-Landing follows [landing policy](docs/landing.md) with the explicit Codex
+Landing follows [landing policy](docs/specs/review/landing.md) with the explicit Codex
 boundaries above; Claude-specific runtime and permission advice does not
 apply. `.claude/` workflows are not executable Codex tools.
 

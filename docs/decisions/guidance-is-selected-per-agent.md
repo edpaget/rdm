@@ -7,14 +7,14 @@
 
 ## Decision
 
-A project tells agents how it wants to be built in several documents in its source repository. Each says at which stage, for which paths and for which reviewers it applies, and each agent gets only those that apply to it. [Guidance documents](../guidance.md) describes the format and the commands.
+A project tells agents how it wants to be built in several documents in its source repository. Each says at which stage, for which paths and for which reviewers it applies, and each agent gets only those that apply to it. [Guidance documents](../specs/review/guidance-documents.md) describes the format, and [guidance selection](../specs/review/guidance-selection.md) the commands.
 
 These choices belong to it:
 
 - **Three kinds.** `architecture` is a rule about the code, `practice` a rule about the work, `premise` a fact to take as given. A finding may cite a broken rule. A premise never proves a finding wrong; it makes it an observation that holds nothing back.
 - **One setting for the location,** a glob.
 - **Read at the base of a change.** A branch cannot rewrite the rules it is judged by. A change to a rule and to its code together is judged by the old rule.
-- **No commands in a document.** What must be enforced is a command in [`dispatch.verify`](../verify-gate.md). The document says why.
+- **No commands in a document.** What must be enforced is a command in [`dispatch.verify`](../specs/review/verify-gate.md). The document says why.
 - **Not also loaded through `CLAUDE.md`,** or every agent would pay for it twice.
 
 ## Why

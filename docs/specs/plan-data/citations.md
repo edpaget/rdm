@@ -70,7 +70,7 @@ A file with a syntax error is searched, and listed with the first line that was 
 
 ## Which documents can be cited
 
-The key [`citations.documents`](configuration.md#keys) is a glob from the root of the source repository, in the [syntax of guidance scopes](../../guidance.md#scopes). Its default is `docs/**/*.md`. The `.md` and `.markdown` files it matches can be cited.
+The key [`citations.documents`](configuration.md#keys) is a glob from the root of the source repository, in the [syntax of guidance scopes](../review/guidance-documents.md#scopes). Its default is `docs/**/*.md`. The `.md` and `.markdown` files it matches can be cited.
 
 `rdm config set citations.documents "specs/**/*.md" --project <project>` sets it for one project.
 

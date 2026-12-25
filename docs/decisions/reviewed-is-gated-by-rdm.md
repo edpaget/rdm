@@ -7,7 +7,7 @@
 
 ## Decision
 
-Where the gate is enabled, rdm refuses to set `reviewed` on a phase or task unless its records show an approved plan and an approving review of the change. [Core-enforced gates](../core-enforced-gates.md) states the conditions and how a person overrides them.
+Where the gate is enabled, rdm refuses to set `reviewed` on a phase or task unless its records show an approved plan and an approving review of the change. [The gate for `reviewed`](../specs/review/reviewed-gate.md) states the conditions, and [gate settings](../specs/review/gate-settings.md#the-override) how a person overrides them.
 
 ## Why
 

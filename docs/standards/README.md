@@ -7,7 +7,7 @@ scope: ["docs/standards/"]
 
 # Standards
 
-How rdm is built. Each document here is a [guidance document](../guidance.md): its frontmatter says at which stage and for which paths it applies, and reviews cite its rules by anchor.
+How rdm is built. Each document here is a [guidance document](../specs/review/guidance-documents.md): its frontmatter says at which stage and for which paths it applies, and reviews cite its rules by anchor.
 
 Print the ones that apply to what you are about to change:
 

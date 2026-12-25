@@ -350,7 +350,8 @@ fn a_renamed_file_is_listed_at_both_paths() {
     assert_eq!(changed, ["new/lib.rs", "old/lib.rs"]);
 }
 
-/// Phase-scoped review base (`docs/change-reviews.md` § "The target"):
+/// Phase-scoped review base
+/// (`docs/specs/review/review-source.md#choosing-the-base`):
 /// with no explicit `--base`, `review_source` prefers the item's
 /// recorded `started_head` over the merge-base with the default branch,
 /// so a second phase implemented in the same shared roadmap worktree is

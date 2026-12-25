@@ -17,9 +17,10 @@
 //! running in. Only the `ReadConfiguredLocal` cell can be reached.
 //!
 //! Every other outcome degrades to an explicit note, never to silence. The
-//! read path's contract (`docs/change-reviews.md` § "The degrade rule") is that
-//! a surface which cannot verify anchors says so — which is why the build
-//! *without* the `git` feature still returns a note rather than nothing.
+//! read path's contract
+//! (`docs/specs/review/drift.md#reading-without-the-source`) is that a surface
+//! which cannot verify anchors says so — which is why the build *without* the
+//! `git` feature still returns a note rather than nothing.
 
 use rdm_host::{RepoLocation, RepoPorts, Workspace};
 

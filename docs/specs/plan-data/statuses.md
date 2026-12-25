@@ -1,6 +1,6 @@
 # Statuses
 
-A status says how far a piece of work is. The order below is the usual one. rdm does not enforce it: a phase or task can go from any status to any other. The one status that a project can have refused is `reviewed`, by [requiring a review for it](../../core-enforced-gates.md).
+A status says how far a piece of work is. The order below is the usual one. rdm does not enforce it: a phase or task can go from any status to any other. The one status that a project can have refused is `reviewed`, by [requiring a review for it](../review/reviewed-gate.md).
 
 ## Phases
 
@@ -60,7 +60,7 @@ A change of status also changes other fields of the file:
 | New status | Sets | Removes |
 |---|---|---|
 | `done`, `wont-fix` | `completed` to today, and `commit` when `--commit` is given | `commit`, when it is not given |
-| `needs-review` | `review_sha` and `review_branch`, when the command runs in a checkout of the source repository | `completed`, `commit` |
+| `needs-review` | `review_sha` and `review_branch`, [when the command runs in a git repository](../review/pending-reviews.md#what-needs-review-records) | `completed`, `commit` |
 | `reviewed` | `gate_override`, when `--override-gate` is given | `completed`, `commit` |
 | Any other | | `completed`, `commit` |
 

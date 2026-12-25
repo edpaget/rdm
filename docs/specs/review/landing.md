@@ -57,7 +57,7 @@ sequenceDiagram
 - **A task** has a branch of its own. The task becomes `done`.
 - **The phases of a roadmap share a branch.** So landing one phase lands all that is committed there. Every phase of the roadmap that is `reviewed` becomes `done`, each with [the same commit](../../decisions/landed-phases-share-the-landed-commit.md), the new tip of the main branch.
 
-rdm sets each item to `done` in a command of its own. It takes nothing from commit messages.
+The lander sets each item to `done` with a command of its own. rdm takes nothing from commit messages.
 
 ## Landing by hand
 

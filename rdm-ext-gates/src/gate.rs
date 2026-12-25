@@ -66,7 +66,8 @@
 //! for.
 //!
 //! The gate is opt-in behind the repo-only `gates.reviewed` config key and
-//! defaults to `false`. See `docs/core-enforced-gates.md`.
+//! defaults to `false`. See
+//! `docs/specs/review/gate-settings.md#turning-it-on`.
 //!
 //! # Where the gate's inputs come from
 //!

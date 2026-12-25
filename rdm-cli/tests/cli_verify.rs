@@ -1,5 +1,6 @@
 //! Integration tests for `rdm verify resolve` / `rdm verify run` — the CLI
-//! surface over the repo-only `dispatch.verify` key (`docs/verify-gate.md`).
+//! surface over the repo-only `dispatch.verify` key
+//! (`docs/specs/review/verify-gate.md#verify-run`).
 
 use predicates::prelude::*;
 use serde_json::Value;

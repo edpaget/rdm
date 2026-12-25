@@ -168,7 +168,8 @@ pub struct DispatchConfig {
     ///
     /// rdm never decomposes, reorders, or partially runs it — timeouts,
     /// ordering, parallelism and output formatting belong to whatever task
-    /// runner the command invokes. See `docs/verify-gate.md`.
+    /// runner the command invokes. See
+    /// `docs/specs/review/verify-gate.md#not-a-task-runner`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<String>,
 }
@@ -187,7 +188,8 @@ pub struct GatesConfig {
     ///
     /// Defaults to `false`: the gate is opt-in, so enabling core-enforced
     /// gates is always a deliberate act and no existing plan repo changes
-    /// behavior on upgrade. See `docs/core-enforced-gates.md`.
+    /// behavior on upgrade. See
+    /// `docs/specs/review/gate-settings.md#turning-it-on`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed: Option<bool>,
 }
@@ -202,7 +204,7 @@ pub struct GuidanceConfig {
     /// its source repository; [`DEFAULT_GUIDANCE_DOCUMENTS`] when unset.
     ///
     /// Read it through [`resolve_guidance_documents`]. See
-    /// `docs/guidance.md`.
+    /// `docs/specs/review/guidance-documents.md#where-documents-are`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub documents: Option<String>,
 }

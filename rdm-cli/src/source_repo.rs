@@ -178,7 +178,7 @@ fn same_repository(repo: &Path, other: &Path) -> bool {
 /// this function is the adapter that gathers the environment and turns an
 /// unavailable answer into an actionable message. See that function's
 /// seven-environment decision table for the policy, and
-/// `docs/change-reviews.md` § "Source discovery" for the prose.
+/// `docs/specs/review/source-repository.md#where-rdm-looks` for the prose.
 ///
 /// The returned [`rdm_git::GitSourceRepo`] is rooted at the **cwd** rather
 /// than the repository's main working tree, so `HEAD` and the current

@@ -1,7 +1,8 @@
 //! `rdm verify run`: run the project's configured verification command in
 //! the current directory or in an item's worktree, and report its result.
 //!
-//! `docs/verify-gate.md` is canonical for the `dispatch.verify` key itself:
+//! `docs/specs/review/verify-gate.md#the-command` is canonical for the
+//! `dispatch.verify` key itself:
 //! one project-supplied command, never decomposed or partially run, whose
 //! exit code gates a phase. Resolving the key is configuration
 //! (`rdm_core::config::resolve_verify`, `rdm verify resolve`); this module
@@ -21,8 +22,9 @@ use crate::items::{Calls, PlanItems, to_core};
 /// How many characters of merged command output [`run`] reports.
 ///
 /// The **last** 4000, not the first: a failing command prints its diagnosis
-/// at the end. Matches the bound `docs/verify-gate.md` § 6 states, so the two
-/// surfaces cannot disagree.
+/// at the end. Matches the bound
+/// `docs/specs/review/verify-gate.md#verify-run` states, so the two surfaces
+/// cannot disagree.
 pub const TAIL_LIMIT: usize = 4000;
 
 /// Exit code for "no verification command is configured".
@@ -54,10 +56,11 @@ pub const EXIT_ITEM_UNRESOLVED: i32 = 3;
 /// The refusal of a multi-line `dispatch.verify` value, naming the fix for
 /// where it was set (`source`) in `project`.
 ///
-/// `docs/verify-gate.md` § 6: a multi-line value is refused rather than
-/// guessed at. rdm never decomposes the command — ordering, parallelism and
-/// output formatting belong to whatever task runner it invokes — so a value
-/// that looks like a script is a configuration mistake, not a shell to run.
+/// `docs/specs/review/verify-gate.md#exit-codes`: a multi-line value is
+/// refused rather than guessed at. rdm never decomposes the command —
+/// ordering, parallelism and output formatting belong to whatever task runner
+/// it invokes — so a value that looks like a script is a configuration
+/// mistake, not a shell to run.
 #[must_use]
 pub fn multi_line_refusal(source: ConfigSource, project: &str) -> String {
     let fix = match source {

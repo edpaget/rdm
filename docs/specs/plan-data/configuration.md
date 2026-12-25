@@ -33,9 +33,9 @@ In both files a dot in a key separates a table from the key in it.
 | `root` | global | `$XDG_DATA_HOME/rdm`, else `~/.local/share/rdm` | `RDM_ROOT` | Where the plan repo is |
 | `default_branch` | repo, global, project | `main` | `RDM_DEFAULT_BRANCH` | The branch of the source repository that changes are compared with. The [project's own](project-file.md#fields) `source.default_branch` comes first |
 | `server.quick_filters` | repo | none | `RDM_SERVER_QUICK_FILTERS` | The [quick filters](tags.md#quick-filters) of the web pages |
-| `dispatch.verify` | repo, project | none | `RDM_DISPATCH_VERIFY` | The command that [verifies](../../verify-gate.md) an implementation |
-| `gates.reviewed` | repo, project | `false` | `RDM_REVIEWED_GATE`, then `RDM_GATES_REVIEWED` | Whether the status `reviewed` [requires a review](../../core-enforced-gates.md) |
-| `guidance.documents` | repo, project | `docs/guidance/*.md` | `RDM_GUIDANCE_DOCUMENTS` | A glob for the project's [guidance documents](../../guidance.md#where-documents-are) |
+| `dispatch.verify` | repo, project | none | `RDM_DISPATCH_VERIFY` | The command that [verifies](../review/verify-gate.md) an implementation |
+| `gates.reviewed` | repo, project | `false` | `RDM_REVIEWED_GATE`, then `RDM_GATES_REVIEWED` | Whether the status `reviewed` [requires a review](../review/reviewed-gate.md) |
+| `guidance.documents` | repo, project | `docs/guidance/*.md` | `RDM_GUIDANCE_DOCUMENTS` | A glob for the project's [guidance documents](../review/guidance-documents.md#where-documents-are) |
 | `citations.documents` | repo, project | `docs/**/*.md` | `RDM_CITATIONS_DOCUMENTS` | A glob for the documents that [code can cite](citations.md#which-documents-can-be-cited) |
 | `min_rdm_version` | repo | none | none | The oldest rdm that [may open the plan repo](repo-requirements.md#minimum-version) |
 | `server.access.user_header` | global | none | `RDM_SERVER_ACCESS_USER_HEADER` | The header in which a proxy on this machine names the user |

@@ -1,6 +1,6 @@
 # Document anchors
 
-A comment on a roadmap, phase, task or plan is about a passage, some lines, or the whole document. rdm looks the place up when the comment is added, and refuses one it cannot find. [Review comments](../plan-data/review-comments.md#anchors) says what it stores, and [drift](drift.md) how it finds the place again.
+A comment on a roadmap, phase, task or plan is about a passage, some lines, or the whole document. rdm looks the place up when the comment is added, and refuses one it cannot find, unless it is [told not to](#whole-document-comments). [Review comments](../plan-data/review-comments.md#anchors) says what it stores, and [drift](drift.md) how it finds the place again.
 
 A place is looked up in the text the document had at the commit named as `Created commit` in the review. That was the last commit of the plan repo when the review was started. An edit that is not committed is not seen, and a later one changes nothing. A document that this commit does not have is read as it stands now.
 

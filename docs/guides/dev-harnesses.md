@@ -42,11 +42,30 @@ When rdm has stopped, it creates `<file>.parked`, so a test can wait for that in
 
 These are for tests of rdm and are no part of what it promises its users. No spec describes them, and this table is their only description.
 
+## Which checks run where
+
+The commit hook is `hk.pkl`. The verify column is this repository's own [verify command](../specs/review/verify-gate.md), which runs once for each phase or task. Landing runs its checks again on the rebased branch.
+
+| Check | Commit | Verify | Landing | CI (`ci.yml`) |
+|---|---|---|---|---|
+| `cargo fmt --check` | Yes | Yes | Yes | Yes |
+| Clippy, warnings denied | Workspace, all targets | Without `--all-targets`, so not test code | Workspace, all targets | Workspace, all targets |
+| Tests | Every crate except `rdm-cli` and `rdm-devtools` | Full suite | Full suite | Full suite |
+| Doctests | No | No | Yes | Yes |
+| `shellcheck`, `shfmt` | Staged scripts | All scripts | Not in its list | All scripts |
+| Feature-matrix `cargo check` | No | Yes | Not in its list | Yes |
+| Feature-matrix tests, release build | No | No | Not in its list | Yes |
+| `cargo deny check` | No | Yes | Not in its list | Yes |
+
+A check of the commit hook runs only when a file it covers is staged. CI runs its column as the jobs `lint` (formatting, clippy, the shell checks, the feature matrix and `cargo deny check`), `test` (the full suite and the doctests) and `release-build`, side by side. The Emacs package has a job of its own, `emacs`.
+
+The slow checks are [kept out of the hook on purpose](../decisions/slow-checks-stay-out-of-the-commit-hook.md).
+
 ## Exceptions to `cargo nextest run`
 
 `cargo nextest run` is the contributor acceptance command. The checks it does not run are:
 
-- `cargo test --doc --workspace`: nextest does not run doctests; landing and CI run it, the commit hook does not. The hook runs the tests of every crate except `rdm-cli` and `rdm-devtools`; see [`verify-gate.md`](../verify-gate.md) § 4 for which checks run where.
+- `cargo test --doc --workspace`: nextest does not run doctests; landing and CI run it, the commit hook does not. See [which checks run where](#which-checks-run-where).
 - Live observations that need a real client and report non-execution distinctly: `scripts/observe-plugin-install.sh`, `scripts/observe-workflow-listing.sh`, `rdm-smoke codex-coexistence` (the ignored `codex_coexistence_live` test), and the opt-in Codex spike runner.
 - Non-test gates: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `shellcheck`, `shfmt`, the feature-matrix `cargo check`s, the release build and `cargo deny check`.
 - A deliberate `#[ignore]` writer, not a regression: `rdm-ext-agent-config`'s `regenerate_raw_skills_baseline`.

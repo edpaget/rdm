@@ -411,7 +411,7 @@ created: 2026-01-01
                 "wont-fix"
             ],
             "the task status set changed — revisit the recorded `planned`-status \
-             decision in docs/plan-review-gate-policy.md before updating this list"
+             decision in docs/decisions/no-planned-status.md before updating this list"
         );
         for (s, name) in all.iter().zip(names.iter()) {
             assert_eq!(s.to_string(), *name);

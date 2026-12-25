@@ -4,9 +4,9 @@
 //! with `unresolved_reason` and `source_verification_skipped` both absent —
 //! indistinguishable from anchors that genuinely no longer resolve — while
 //! `rdm review show --format json` reported real states for the same review
-//! file. `docs/change-reviews.md` § "The degrade rule" promises the read path
-//! degrades *with a note*, so that was a defect against the contract, not a
-//! deferral.
+//! file. `docs/specs/review/drift.md#reading-without-the-source` promises
+//! the read path degrades *with a note*, so that was a defect against the
+//! contract, not a deferral.
 //!
 //! What this file pins:
 //!
