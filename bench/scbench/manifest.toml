@@ -45,6 +45,15 @@ step_limit = 100
 cost_limit = 0
 net_cost_limit = 0
 
+# The model file each alias stands for in the rdm lane: the file holds the id
+# and the prices, and the runner has Claude Code resolve the alias to that id
+# (README.md § "What is pinned"). It does not change the session's own model
+# above, which runs the main thread of every arm.
+[agent.lane_models]
+opus = "models/opus-5.5.yaml"
+sonnet = "models/sonnet-5.5.yaml"
+fable = "models/fable-5.2.yaml"
+
 # The arms are the ablation ladder (ladder.md), run in ladder order: the
 # upstream controls first, then the rdm rungs. `group` tags each arm as an rdm
 # treatment or a control; the report compares by it.
@@ -148,6 +157,88 @@ name = "plan-floor.low-flat"
 base = "full-lane"
 opt_in = true
 models = { plan_floor = "small", steps = { plan = "small" }, escalation = { enabled = false } }
+
+# The model-mix arms (opt_in, as above): full-lane with a model named for every
+# step the lane runs, so each differs from model-mix.baseline only in who
+# plans, builds or reviews. A preset's steps hold at every tier, so an
+# escalated rework round stays on the building model; efforts and tiers are the
+# shipped ones. The main thread runs on [agent] model in all of them. The
+# screens leave dynamic_buffer out through --problems, because it takes far
+# longer than the rest; the subset above keeps it.
+[[arm]]
+name = "model-mix.baseline"
+base = "full-lane"
+opt_in = true
+[arm.models]
+preset = "mix"
+[arm.models.presets.mix.claude.steps]
+plan = { model = "opus" }
+plan-revise = { model = "opus" }
+implement = { model = "opus" }
+implement-rework = { model = "opus" }
+review-find = { model = "opus" }
+review-verify = { model = "opus" }
+review-consolidate = { model = "opus" }
+
+[[arm]]
+name = "model-mix.sonnet-builds"
+base = "full-lane"
+opt_in = true
+[arm.models]
+preset = "mix"
+[arm.models.presets.mix.claude.steps]
+plan = { model = "opus" }
+plan-revise = { model = "opus" }
+implement = { model = "sonnet" }
+implement-rework = { model = "sonnet" }
+review-find = { model = "opus" }
+review-verify = { model = "opus" }
+review-consolidate = { model = "opus" }
+
+[[arm]]
+name = "model-mix.fable-plans"
+base = "full-lane"
+opt_in = true
+[arm.models]
+preset = "mix"
+[arm.models.presets.mix.claude.steps]
+plan = { model = "fable" }
+plan-revise = { model = "fable" }
+implement = { model = "opus" }
+implement-rework = { model = "opus" }
+review-find = { model = "opus" }
+review-verify = { model = "opus" }
+review-consolidate = { model = "opus" }
+
+[[arm]]
+name = "model-mix.fable-plans-sonnet-builds"
+base = "full-lane"
+opt_in = true
+[arm.models]
+preset = "mix"
+[arm.models.presets.mix.claude.steps]
+plan = { model = "fable" }
+plan-revise = { model = "fable" }
+implement = { model = "sonnet" }
+implement-rework = { model = "sonnet" }
+review-find = { model = "opus" }
+review-verify = { model = "opus" }
+review-consolidate = { model = "opus" }
+
+[[arm]]
+name = "model-mix.sonnet-reviews"
+base = "full-lane"
+opt_in = true
+[arm.models]
+preset = "mix"
+[arm.models.presets.mix.claude.steps]
+plan = { model = "opus" }
+plan-revise = { model = "opus" }
+implement = { model = "opus" }
+implement-rework = { model = "opus" }
+review-find = { model = "sonnet" }
+review-verify = { model = "sonnet" }
+review-consolidate = { model = "sonnet" }
 
 # An ablation sweep (README.md § "Variants and sweeps"): one full-lane variant
 # per --max-plan-revise value, named full-lane.max_plan_revise-<n>. Not part of

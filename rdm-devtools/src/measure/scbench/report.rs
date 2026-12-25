@@ -1908,7 +1908,7 @@ pub(super) fn build(
     let schema2 = record.schema.is_some_and(|s| s >= 2);
     let expected = m.problems.checkpoints.as_ref();
     let pricing = match record.model_file.as_ref().and_then(|f| f.source.as_ref()) {
-        Some(source) => Pricing::read(source)?,
+        Some(source) => Pricing::from_file(source)?,
         None => None,
     };
     let mut arms: Vec<ArmUnits> = Vec::new();

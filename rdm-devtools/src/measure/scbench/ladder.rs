@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 use super::exec::{Io, signal_name, spawn_command};
 use super::image::{self, ImageOptions};
 use super::manifest::{ArmImage, Manifest};
+use super::models::RunModels;
 use super::plan::{self, CommandSpec, Probes, Tools};
 use super::report::{self, Format, ReportOptions};
 use super::{RunOptions, baseline, refuse_used_out};
@@ -149,7 +150,8 @@ fn preflight(
 /// When the manifest cannot be loaded, `--problems` names a problem outside
 /// the manifest's `[problems] subset` or selects none
 /// ([`Manifest::select_problems`]; refused before the preflight, with
-/// nothing spawned and `--out` not created), `--out` is used, the
+/// nothing spawned and `--out` not created), a prompt or model file cannot
+/// be read or parsed (likewise before the preflight), `--out` is used, the
 /// `--baseline` name is invalid, the signal handling cannot be installed
 /// (`cannot install SIGINT/SIGTERM handling: ...`), a signal arrives during
 /// the preflight (`ladder: interrupted by <SIG> during the preflight; no
@@ -176,8 +178,10 @@ pub fn run(
     let out = std::path::absolute(&opts.out).unwrap_or(opts.out.clone());
     refuse_used_out(&out)?;
     // Before the preflight, so a prompt missing a placeholder an arm's
-    // dispatch flags need stops the ladder before any spend.
+    // dispatch flags need, or a bad model file, stops the ladder before any
+    // spend.
     super::read_prompts(&manifest).map_err(|e| format!("{e} ({})", manifest_path.display()))?;
+    RunModels::read(&manifest)?;
     let projection = plan::projection(&manifest, opts.seeds, opts.workers);
     let probes = plan::probes(&opts.tools);
     let image_check = manifest.arms.iter().any(|a| a.image == ArmImage::Rdm);

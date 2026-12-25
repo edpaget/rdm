@@ -14,9 +14,9 @@ dropped rungs are listed below.
 
 ## The ladder
 
-Arms run in this order. The manifest's `plan-floor.*` arms are opt-in
-variants of `full-lane` for a model-policy sweep, not rungs: the ladder never
-runs them.
+Arms run in this order. The manifest's `plan-floor.*` and `model-mix.*` arms
+are opt-in variants of `full-lane` for model-policy sweeps, not rungs: the
+ladder never runs them.
 
 | arm | `group` | image | prompt | shipped entrypoints | limits (step / cost / net cost) |
 |---|---|---|---|---|---|

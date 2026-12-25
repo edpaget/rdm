@@ -19,7 +19,12 @@ use std::process::{Command, Output};
 
 use measure_support::git_test_support::git_command;
 use measure_support::{fails, json, measure, ok, repo_root, stderr};
+use rdm_core::model::ModelTier;
 use rdm_devtools::measure::scbench::manifest::Manifest;
+use rdm_ext_models::config::ModelsConfig;
+use rdm_ext_models::policy::{
+    DispatchStep, Escalation, Host, PresetRequest, ResolveRequest, select_policy,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -871,7 +876,7 @@ fn run_seeds_run_each_selected_arm_per_seed() {
     assert_eq!(b.argvs("uv"), expected);
 
     let record = b.record();
-    assert_eq!(record["schema"], 4);
+    assert_eq!(record["schema"], 5);
     assert_eq!(record["environment_file"], Value::Null);
     assert_eq!(record["seeds"], json!([1, 2, 3]));
     assert_eq!(record["selected_arms"], json!(["just-solve", "anti_slop"]));
@@ -4667,6 +4672,215 @@ fn committed_plan_floor_arms_load_and_set_their_models_tables() {
         );
     }
     assert!(!cache.exists() && !out.exists());
+}
+
+// --- The committed model-mix arms -------------------------------------------
+
+/// Each model-mix arm with its planning, building and reviewing model.
+const MODEL_MIXES: [(&str, [&str; 3]); 5] = [
+    ("model-mix.baseline", ["opus", "opus", "opus"]),
+    ("model-mix.sonnet-builds", ["opus", "sonnet", "opus"]),
+    ("model-mix.fable-plans", ["fable", "opus", "opus"]),
+    (
+        "model-mix.fable-plans-sonnet-builds",
+        ["fable", "sonnet", "opus"],
+    ),
+    ("model-mix.sonnet-reviews", ["opus", "opus", "sonnet"]),
+];
+
+#[test]
+fn committed_model_mix_arms_run_every_step_on_their_models() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    let names = MODEL_MIXES.map(|(name, _)| name);
+    let plan = committed_plan_for(&cache, &out, &names.join(","));
+    let lane = committed_plan_for(&cache, &out, "full-lane");
+    let lane_arm = &lane["plan"]["arms"][0];
+    let arms = plan["plan"]["arms"].as_array().expect("arms");
+    assert_eq!(
+        arms.iter()
+            .map(|a| a["name"].as_str().expect("name"))
+            .collect::<Vec<_>>(),
+        names
+    );
+    let default = committed_plan(&cache, &out);
+    assert!(
+        default["plan"]["arms"]
+            .as_array()
+            .expect("arms")
+            .iter()
+            .all(|a| !names.contains(&a["name"].as_str().expect("name"))),
+        "a model-mix arm runs without --arms"
+    );
+    for (arm, (name, mix)) in arms.iter().zip(MODEL_MIXES) {
+        assert_eq!(arm["base"], "full-lane", "{name}");
+        assert_eq!(arm["opt_in"], true, "{name}");
+        assert_eq!(arm["prompt"], lane_arm["prompt"], "{name}");
+        assert_eq!(arm["verify"], lane_arm["verify"], "{name}");
+        for key in ["config", "dispatch"] {
+            assert_eq!(
+                arm["overrides"][key], lane_arm["overrides"][key],
+                "{name}: {key}"
+            );
+        }
+        assert_eq!(
+            arm["agent_config"]["cost_limits"], lane_arm["agent_config"]["cost_limits"],
+            "{name}"
+        );
+        let env = &arm["agent_config"]["env"];
+        for (var, id) in [
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-5"),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-5-5"),
+            ("ANTHROPIC_DEFAULT_FABLE_MODEL", "claude-fable-5-2"),
+        ] {
+            assert_eq!(env[var], id, "{name}: {var}");
+        }
+        assert_steps_resolve_to(name, env, mix);
+    }
+    assert!(!cache.exists() && !out.exists());
+}
+
+/// Asserts the `[models]` document in `env` resolves every lane step to its
+/// model of `[plan, build, review]`, at every tier and escalation.
+fn assert_steps_resolve_to(name: &str, env: &Value, [plan, build, review]: [&str; 3]) {
+    let document = env["RDM_SCBENCH_MODELS"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: no RDM_SCBENCH_MODELS"));
+    let models = ModelsConfig::from_document(document)
+        .expect("a [models] document")
+        .expect("a [models] table");
+    let (policy, _) =
+        select_policy(PresetRequest::Unspecified, &models, |_| None).expect("a known preset");
+    for step in DispatchStep::ALL {
+        let want = match step {
+            DispatchStep::Plan | DispatchStep::PlanRevise => Some(plan),
+            DispatchStep::Implement | DispatchStep::ImplementRework => Some(build),
+            DispatchStep::ReviewFind
+            | DispatchStep::ReviewVerify
+            | DispatchStep::ReviewConsolidate => Some(review),
+            DispatchStep::Mechanical | DispatchStep::Estimate => Some("opus"),
+            DispatchStep::ReviewFindCross => None,
+        };
+        let rounds = if step.escalation_base().is_some() {
+            0..6
+        } else {
+            0..1
+        };
+        for hint in [
+            None,
+            Some(ModelTier::Small),
+            Some(ModelTier::Medium),
+            Some(ModelTier::Large),
+            Some(ModelTier::Frontier),
+        ] {
+            for prior in rounds.clone() {
+                let request = ResolveRequest {
+                    hint,
+                    escalation: Escalation {
+                        prior,
+                        ..Escalation::default()
+                    },
+                    ..ResolveRequest::new(step, Host::Claude)
+                };
+                let got = policy.resolve_request(&request).expect("resolves");
+                assert_eq!(
+                    got.as_ref().map(|r| r.profile.model.as_str()),
+                    want,
+                    "{name}: {step} at {hint:?}, {prior} earlier rounds"
+                );
+            }
+        }
+    }
+}
+
+// --- The pinned models ------------------------------------------------------
+
+/// Adds `[agent.lane_models]` to `b`'s manifest: `opus` on the session's own
+/// file and `sonnet` on a second one, which holds `sonnet`.
+fn pin_lane_models(b: &Bench, sonnet: Option<&str>) -> PathBuf {
+    let manifest = std::fs::read_to_string(&b.manifest).expect("manifest");
+    write(
+        &b.manifest,
+        &manifest.replacen(
+            "\n[[arm]]",
+            "\n[agent.lane_models]\nopus = \"models/opus-5.5.yaml\"\n\
+             sonnet = \"models/s.yaml\"\n\n[[arm]]",
+            1,
+        ),
+    );
+    let file = b.rdm_dir().join("bench/scbench/models/s.yaml");
+    if let Some(text) = sonnet {
+        write(&file, text);
+    }
+    file
+}
+
+const SONNET_FILE: &str = "internal_name: stand-in-s\naliases:\n  - s\npricing:\n  input: 2\n  \
+                           output: 10\n  cache_read: 0.1\n  cache_write: 2.5\n";
+
+/// What a run on [`pin_lane_models`] with [`SONNET_FILE`] records.
+fn pinned_models() -> Value {
+    json!({
+        "lane": { "opus": "stand-in", "sonnet": "stand-in-s" },
+        "prices": [
+            { "internal_name": "stand-in", "aliases": [], "input": 4.0, "output": 20.0,
+              "cache_read": 0.2, "cache_write": 5.0 },
+            { "internal_name": "stand-in-s", "aliases": ["s"], "input": 2.0, "output": 10.0,
+              "cache_read": 0.1, "cache_write": 2.5 },
+        ],
+    })
+}
+
+#[test]
+fn a_run_records_its_models_and_a_resume_keeps_them() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        ..Spec::default()
+    });
+    let file = pin_lane_models(&b, Some(SONNET_FILE));
+    let dry = json(&ok(&b.run(&["--dry-run", "--arms", "just-solve-rdm"])));
+    assert_eq!(dry["models"], pinned_models());
+
+    let seed1 = unit_output(&b, "just-solve-rdm", 1);
+    cut_off_run(&b, "just-solve-rdm", 2, 1, Some(vec![saved_config()]));
+    assert_eq!(b.record()["models"], pinned_models());
+
+    write(&file, &SONNET_FILE.replace("stand-in-s", "later"));
+    resume_places(&b, &seed1, &[saved_config()]);
+    ok(&b.resume(&[]));
+    let record = b.record();
+    assert_eq!(record["models"], pinned_models());
+    for arm in record["arms"].as_array().expect("arms") {
+        assert!(arm["finished"].is_string(), "{arm}");
+        let env = &arm["agent_config"]["env"];
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "stand-in");
+        assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "stand-in-s");
+    }
+}
+
+#[test]
+fn a_bad_lane_model_file_is_refused_before_anything_is_spawned() {
+    for text in [
+        None,
+        Some("internal_name: x\n"),
+        Some("pricing:\n  input: 2\n  output: 10\n  cache_read: 0.1\n  cache_write: 2.5\n"),
+    ] {
+        let b = Bench::new(&Spec::default());
+        let file = pin_lane_models(&b, text);
+        for o in [
+            b.run(&["--dry-run"]),
+            b.run(&[]),
+            b.ladder(&b.out, &["--seeds", "1"], &[]),
+        ] {
+            let err = fails(&o);
+            assert!(err.contains(&p(&file)), "{text:?}: {err}");
+            assert!(!err.contains("preflight"), "{text:?}: {err}");
+        }
+        for role in ["uv", "docker", "claude"] {
+            assert!(b.calls(role).is_none(), "{text:?}: {role} was spawned");
+        }
+        assert!(!b.out.exists() && !b.cache.exists(), "{text:?}");
+    }
 }
 
 // --- The pinned environment -------------------------------------------------

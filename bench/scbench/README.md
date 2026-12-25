@@ -24,7 +24,8 @@ baseline. This README is the reference for the runner itself.
 `manifest.toml` holds every value a result depends on:
 
 - the SCBench commit and the `scb-problems` commit
-- the provider and the model (Claude Opus 5.5)
+- the provider, the session's model (Claude Opus 5.5) and the version of each
+  model alias the rdm lane names
 - the thinking level and the Claude Code version installed in the agent image
 - the pass policy, the environment and the cost limits
 - the problem subset, each problem's checkpoint count
@@ -34,10 +35,33 @@ The runner builds the `slop-code` run config and agent config from the
 manifest alone. No SCBench default decides anything, so the manifest always
 describes the configuration that would run.
 
-`models/opus-5.5.yaml` defines Opus 5.5 for SCBench. The pinned SCBench has
-no Opus 5.5 entry and loads models only from its own `configs/models/`, so
-the runner copies this file there. It is the only addition rdm makes to the
-SCBench checkout.
+### The pinned models
+
+Each file in `models/` describes one model, and is the only place of its id
+(`internal_name`) and its list prices. The manifest names files, never an id
+or a price.
+
+- **The session's model** is `[agent] model`, defined by `[agent] model_file`
+  (`models/opus-5.5.yaml`). It runs the main thread of every arm. The pinned
+  SCBench has no Opus 5.5 entry and loads models only from its own
+  `configs/models/`, so the runner copies this file there. It is the only
+  addition rdm makes to the SCBench checkout.
+- **The lane's models.** The rdm lane starts its agents on an alias: `opus`,
+  `sonnet` or `fable`. `[agent.lane_models]` names the model file each alias
+  stands for. In every rdm arm the runner sets
+  `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to that file's id, which Claude Code uses
+  before anything else, so an alias is one version for the whole run. SCBench
+  never loads these files, so they are not copied.
+
+`haiku` is not accepted as an alias: its price depends on the length of each
+prompt, which a model file's flat prices cannot express.
+
+The runner reads every model file before it spawns anything, and refuses one
+that is missing or does not parse. It writes the ids and prices it read into
+the run record (`models`), and `--dry-run` prints them. To move an alias to
+another version, add its model file and change the path in the manifest. The
+`claude_code_version` must know the model: Claude Code gives one it does not
+know the price of its default model.
 
 ### The pinned environment
 
@@ -317,6 +341,10 @@ SlopCodeBench would re-run, and pay again for, every finished checkpoint whose
 spec shows the command, and one run would mix two treatments. To move to the
 pinned environment, start a fresh run.
 
+**The models.** The pinned lane models and the prices come from the record
+too, so a model file edited since the run started changes neither. A run
+recorded without `models` stays without pins, as it started.
+
 **The image.** Units that run an agent run in the image named from the
 record's rdm SHA (`slop-code:claude_code-<version>-rdm.<sha>-<env>`), never
 the checkout's HEAD, so every seed of one run measures the same lane. A
@@ -496,7 +524,7 @@ bench/scbench/
 The run record `rdm-scbench-run.json` sits beside the arm directories, never
 inside SCBench's `output/` trees. It holds:
 
-- `schema: 4`, `seeds` (`[1, ..., n]`) and `selected_arms`
+- `schema: 5`, `seeds` (`[1, ..., n]`) and `selected_arms`
 - `problems_filter`: the problems `--problems` selected, in manifest order,
   or `null` without it; the record's `manifest.problems` is then narrowed to
   them, as its arms are to `--arms`
@@ -504,6 +532,9 @@ inside SCBench's `output/` trees. It holds:
 - the rdm SHA
 - the observed `uv`, Docker and `claude` versions
 - the model file's source, installed path and SHA-256
+- `models`: the id each lane alias was pinned to (`lane`) and every pinned
+  model's names and prices (`prices`), as read when the run started; `null`
+  in a record before schema 5, whose aliases were not pinned
 - `environment_file`: the same three for the environment file, or `null` when
   the manifest names one of the SCBench checkout's environments
   (`manifest.agent.environment` holds the manifest's value either way)
@@ -1180,13 +1211,37 @@ checkpoint has no export. The config is recorded per checkpoint because the
 agent can change it mid-run.
 
 The wrapper applies `RDM_SCBENCH_CONFIG` and `RDM_SCBENCH_MODELS` itself, so rebuild the rdm image
-(`scbench image build`) before the first variant run. The committed manifest
-declares no ladder-run variant: its only variants are the three opt-in
-plan-floor arms (`plan-floor.low-escalating`, `plan-floor.shipped`,
-`plan-floor.low-flat`), which run only when `--arms` names them, so the
-ladder still runs exactly its 8 rungs. `manifest.toml` also holds a
-commented-out sweep to copy. [`ladder.md`](ladder.md) § "Dropped rungs"
-records why "code review off" has no variant.
+(`scbench image build`) before the first variant run. `manifest.toml` also
+holds a commented-out sweep to copy. [`ladder.md`](ladder.md) § "Dropped
+rungs" records why "code review off" has no variant.
+
+**The committed variants** are all opt-in, so the ladder still runs exactly
+its 8 rungs:
+
+- The plan-floor arms (`plan-floor.low-escalating`, `plan-floor.shipped`,
+  `plan-floor.low-flat`) vary the tier that plans.
+- The model-mix arms vary the model that plans, builds or reviews:
+
+  | Arm | Plans and revises | Builds and reworks | Reviews |
+  |---|---|---|---|
+  | `model-mix.baseline` | opus | opus | opus |
+  | `model-mix.sonnet-builds` | opus | sonnet | opus |
+  | `model-mix.fable-plans` | fable | opus | opus |
+  | `model-mix.fable-plans-sonnet-builds` | fable | sonnet | opus |
+  | `model-mix.sonnet-reviews` | opus | opus | sonnet |
+
+The main thread runs on the session's model in every arm, so an arm that
+builds on Sonnet still has Opus usage in its implementation stage. Tiers and
+efforts are the shipped ones, at every tier and in every rework round.
+
+`dynamic_buffer` takes far longer than the other problems. A first screen
+leaves it out:
+
+```bash
+cargo run -q -p rdm-devtools --bin rdm-measure -- scbench run --dry-run \
+  --arms model-mix.baseline,model-mix.sonnet-builds \
+  --problems file_backup,code_search,xjq,mvvault --out bench/scbench/runs/<name>
+```
 
 ## Full-lane arm
 

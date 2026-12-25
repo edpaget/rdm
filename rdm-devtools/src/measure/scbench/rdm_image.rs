@@ -10,12 +10,13 @@
 //! a `ClaudeCodeConfig` field (`docker_template`, `version`, `binary`,
 //! `extra_args`, `env`), so SCBench runs it unmodified.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use super::lane;
-use super::manifest::{Arm, Limits, Manifest, Rdm};
+use super::manifest::{Arm, LaneAlias, Limits, Manifest, Rdm};
 use super::plan::{CommandSpec, stock_agent_config};
 
 /// The payload image's repository; its tag is the rdm SHA.
@@ -81,7 +82,7 @@ pub fn inspect_image(docker: &str, image: &str) -> CommandSpec {
             .map(|&a| a.to_owned())
             .collect(),
         cwd: None,
-        env: std::collections::BTreeMap::new(),
+        env: BTreeMap::new(),
     }
 }
 
@@ -120,6 +121,9 @@ pub fn render_template(
 /// which would override the plan repo's config invisibly and never land in
 /// its `rdm.toml`. `arm` is `None` for the image smoke check, which runs no
 /// arm.
+///
+/// `lane` is the model id each alias is pinned to: one variable per alias
+/// ([`LaneAlias::env_var`]). It is empty for the image smoke check.
 pub fn agent_config(
     manifest: &Manifest,
     rdm: &Rdm,
@@ -127,6 +131,7 @@ pub fn agent_config(
     template_path: &Path,
     limits: &Limits,
     arm: Option<&Arm>,
+    lane: &BTreeMap<LaneAlias, String>,
 ) -> Value {
     let mut config = stock_agent_config(&manifest.agent, limits);
     config["binary"] = json!(WRAPPER);
@@ -150,6 +155,13 @@ pub fn agent_config(
     }
     if let Some(models) = arm.and_then(Arm::models_toml) {
         config["env"]["RDM_SCBENCH_MODELS"] = json!(models);
+    }
+    // docs/specs/lane/agent-definitions.md#other-models: the `Agent` tool
+    // takes only an alias, and a full id would need a generated definition
+    // the image does not hold. So an arm names aliases, and the variables fix
+    // which version each one is.
+    for (alias, id) in lane {
+        config["env"][alias.env_var()] = json!(id);
     }
     config
 }
@@ -205,7 +217,13 @@ prompt = "configs/prompts/a1.jinja"
             Path::new("/t/docker.j2"),
             &manifest.agent.limits(),
             Some(&manifest.arms[0]),
+            &BTreeMap::from([(LaneAlias::Sonnet, "claude-s-1".to_owned())]),
         );
+        assert_eq!(
+            config["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+            json!("claude-s-1")
+        );
+        assert!(config["env"].get("ANTHROPIC_DEFAULT_OPUS_MODEL").is_none());
         assert_eq!(config["env"]["RDM_ROADMAP"], json!(lane::ROADMAP));
         assert_eq!(config["env"]["RDM_PROJECT"], json!("bench"));
         assert_eq!(
@@ -264,6 +282,7 @@ config.dispatch.verify = "pytest -x"
                 Path::new("/t/docker.j2"),
                 &arm.limits(&manifest.agent),
                 Some(arm),
+                &BTreeMap::new(),
             )["env"]
                 .clone()
         };
@@ -323,6 +342,7 @@ models = { plan_floor = "large" }
                 Path::new("/t/docker.j2"),
                 &arm.limits(&manifest.agent),
                 Some(arm),
+                &BTreeMap::new(),
             )["env"]
                 .clone()
         };

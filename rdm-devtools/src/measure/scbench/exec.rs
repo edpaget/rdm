@@ -15,6 +15,7 @@ use super::containers;
 use super::environment;
 use super::lane;
 use super::manifest::{ArmGroup, ArmImage, Manifest, Rdm};
+use super::models::RunModels;
 use super::plan::{self, CommandSpec, Paths, RescoreStep, RunPlan, Tools};
 use super::redact;
 use super::rescore;
@@ -24,10 +25,10 @@ use crate::process::{self, Interrupts};
 /// seed; 3 adds [`RunRecord::cache_dir`], [`RunRecord::resumes`],
 /// [`ArmRecord::run_finished`], [`ArmRecord::previous_interruptions`] and
 /// [`ArmRecord::plan_repo_restarts`] (`scbench run --resume`,
-/// [`super::resume`]); 4 adds [`RunRecord::environment_file`]. A record
-/// without `schema` (phases 1-4) has one per arm, at seed 1. Schema-2 and
-/// schema-3 records still load and resume.
-pub const RECORD_SCHEMA: u32 = 4;
+/// [`super::resume`]); 4 adds [`RunRecord::environment_file`]; 5 adds
+/// [`RunRecord::models`]. A record without `schema` has one per arm, at seed
+/// 1. Records from schema 2 on still load and resume.
+pub const RECORD_SCHEMA: u32 = 5;
 
 /// The run record written to `<out>/rdm-scbench-run.json`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -56,6 +57,12 @@ pub struct RunRecord {
     /// and in a record before schema 4.
     #[serde(default)]
     pub environment_file: Option<CopiedFileRecord>,
+    /// The lane models the run pinned and the prices it is reported at, as
+    /// read when it started; `null` in a record before schema 5, whose lane
+    /// aliases were not pinned. A resume keeps it, like the agent configs
+    /// that carry the pins.
+    #[serde(default)]
+    pub models: Option<RunModels>,
     /// The seeds each selected arm runs with (`1..=n`).
     pub seeds: Vec<u64>,
     /// How many problems of one unit SCBench ran at once (`--workers`).
@@ -946,7 +953,8 @@ pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// step, and returns the plan it ran. The plan is built once the rdm SHA is
 /// resolved, so rdm arms carry it;
 /// `template` is the unrendered [`super::rdm_image::TEMPLATE`] and `prompts`
-/// the unrendered manifest prompts (see [`plan::build_plan`]). Between an rdm
+/// the unrendered manifest prompts (see [`plan::build_plan`]). `models` goes
+/// into the plan and, unchanged, into the record. Between an rdm
 /// arm's run and its eval, its plan repos are copied out and classified
 /// (`lane::collect`) and a `<landed>/<total>` line goes to `stderr`. Every
 /// arm's agent config, agent template and prompt are written once, before
@@ -974,7 +982,10 @@ pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// An arm failure reads
 /// `arm <name> seed <n>: <run|eval> exited <code>`; an interruption reads
 /// `arm <name> seed <n>: interrupted by <SIG> during <run|lane|eval> ...`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is an independent input that the one caller holds"
+)]
 pub fn execute(
     manifest: &Manifest,
     manifest_path: &Path,
@@ -985,6 +996,7 @@ pub fn execute(
     problems_filter: Option<&[String]>,
     template: Option<&str>,
     prompts: &BTreeMap<String, String>,
+    models: &RunModels,
     interrupts: &Interrupts,
     stop_grace: Duration,
     stderr: &mut dyn Write,
@@ -1003,6 +1015,7 @@ pub fn execute(
             observed: Observed::default(),
             model_file: None,
             environment_file: None,
+            models: Some(models.clone()),
             seeds: seeds.to_vec(),
             workers,
             selected_arms: manifest.arms.iter().map(|a| a.name.clone()).collect(),
@@ -1037,6 +1050,7 @@ pub fn execute(
         Some(&sha),
         template,
         prompts,
+        models,
     );
     ex.record.rdm.sha = Some(sha);
     ex.record.arms = plan

@@ -79,7 +79,8 @@ The counts are:
 Agent cost and time scale with checkpoint runs. The per-problem checkpoint
 counts come from the manifest's `[problems] checkpoints`, pinned with the
 problem set's SHA. The committed manifest's ladder has 8 arms (the opt-in
-plan-floor arms are not rungs and run only when `--arms` names them) and a
+`plan-floor.*` and `model-mix.*` arms are not rungs and run only when `--arms`
+names them) and a
 20-problem subset with 97 checkpoints per arm and seed (7 Easy, 7 Medium and
 6 Hard problems; `manifest.toml` gives the selection rule). At 3 seeds that
 is 8 × 3 × 97 = **2,328 checkpoint runs** in 8 × 3 × 20 = **480 problem

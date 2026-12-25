@@ -1,0 +1,23 @@
+# Claude Fable 5.2, the version the lane's `fable` alias is pinned to
+# (`[agent.lane_models]` in ../manifest.toml).
+#
+# SCBench never loads this file: it runs the session's model alone. The runner
+# reads the id and the prices from here into the run record.
+#
+# Pricing is USD per million tokens, from
+# https://platform.claude.com/docs/en/about-claude/pricing. cache_write is the
+# 5-minute write rate (1.25x input).
+internal_name: claude-fable-5-2
+provider: anthropic
+thinking_style: effort
+aliases:
+  - claude-fable-5-2
+  - fable-5.2
+pricing:
+  input: 8
+  output: 40
+  cache_read: 0.20
+  cache_write: 10.00
+agent_specific:
+  claude_code:
+    endpoint: anthropic

@@ -85,6 +85,10 @@ pub struct Agent {
     /// The model definition rdm ships, relative to the manifest's directory
     /// unless absolute.
     pub model_file: String,
+    /// The model file of each model alias the lane's agents may name, by
+    /// path like [`Agent::model_file`]. An alias without one is not pinned.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lane_models: BTreeMap<LaneAlias, String>,
     /// SCBench thinking preset.
     pub thinking: String,
     /// The Claude Code version installed in the agent image.
@@ -102,6 +106,42 @@ pub struct Agent {
     pub cost_limit: f64,
     /// The agent's net cost limit (0 = unlimited).
     pub net_cost_limit: f64,
+}
+
+/// A model alias the lane may dispatch an agent on, which
+/// `[agent.lane_models]` pins to one version.
+///
+/// Claude Code's `haiku` is not one: its price depends on the length of each
+/// prompt, which a model file's flat rates cannot express.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaneAlias {
+    /// `opus`.
+    Opus,
+    /// `sonnet`.
+    Sonnet,
+    /// `fable`.
+    Fable,
+}
+
+impl LaneAlias {
+    /// The alias as an agent definition or a `models` table writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LaneAlias::Opus => "opus",
+            LaneAlias::Sonnet => "sonnet",
+            LaneAlias::Fable => "fable",
+        }
+    }
+
+    /// The variable Claude Code resolves the alias from before anything else.
+    pub fn env_var(self) -> &'static str {
+        match self {
+            LaneAlias::Opus => "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            LaneAlias::Sonnet => "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            LaneAlias::Fable => "ANTHROPIC_DEFAULT_FABLE_MODEL",
+        }
+    }
 }
 
 /// One concrete arm: a named prompt, run in the stock or the rdm-equipped
@@ -989,6 +1029,16 @@ impl Manifest {
         self.dir.join(&self.agent.model_file)
     }
 
+    /// The absolute source path of each alias's model file
+    /// ([`Agent::lane_models`]).
+    pub fn lane_model_sources(&self) -> BTreeMap<LaneAlias, PathBuf> {
+        self.agent
+            .lane_models
+            .iter()
+            .map(|(&alias, path)| (alias, self.dir.join(path)))
+            .collect()
+    }
+
     /// The absolute path of the environment file [`Agent::environment`]
     /// names; `None` when it names a config in the SCBench checkout.
     pub fn environment_file_source(&self) -> Option<PathBuf> {
@@ -1013,6 +1063,14 @@ impl Manifest {
         for (field, value) in strings {
             if value.trim().is_empty() {
                 return Err(format!("{field} must not be empty"));
+            }
+        }
+        for (alias, path) in &self.agent.lane_models {
+            if path.trim().is_empty() {
+                return Err(format!(
+                    "agent.lane_models.{} must not be empty",
+                    alias.as_str()
+                ));
             }
         }
         for (field, sha) in [
@@ -1233,6 +1291,43 @@ prompt = "configs/prompts/anti_slop.jinja"
         let t = text().replace("\"models/opus-5.5.yaml\"", "\"/abs/x.yaml\"");
         let m = parse(&t).expect("valid");
         assert_eq!(m.model_file_source(), PathBuf::from("/abs/x.yaml"));
+    }
+
+    fn with_lane_models(table: &str) -> String {
+        text().replacen(
+            "\n[[arm]]",
+            &format!("\n[agent.lane_models]\n{table}\n[[arm]]"),
+            1,
+        )
+    }
+
+    #[test]
+    fn lane_models_resolve_against_the_manifest_and_survive_a_record() {
+        assert!(
+            parse(&text())
+                .expect("valid")
+                .lane_model_sources()
+                .is_empty()
+        );
+        let m = parse(&with_lane_models(
+            "sonnet = \"models/s.yaml\"\nopus = \"/abs/o.yaml\"\n",
+        ))
+        .expect("valid");
+        let sources = m.lane_model_sources();
+        assert_eq!(sources[&LaneAlias::Opus], PathBuf::from("/abs/o.yaml"));
+        assert_eq!(sources[&LaneAlias::Sonnet], m.dir.join("models/s.yaml"));
+        let recorded = serde_json::to_value(&m.agent).expect("json");
+        let agent: Agent = serde_json::from_value(recorded).expect("a record's agent");
+        assert_eq!(agent, m.agent);
+    }
+
+    #[test]
+    fn an_unknown_lane_alias_or_an_empty_path_fails() {
+        fails_naming(&with_lane_models("haiku = \"models/h.yaml\"\n"), "haiku");
+        fails_naming(
+            &with_lane_models("fable = \" \"\n"),
+            "agent.lane_models.fable",
+        );
     }
 
     #[test]

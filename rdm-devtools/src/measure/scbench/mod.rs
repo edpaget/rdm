@@ -16,8 +16,8 @@
 //!    `--problems` selects ([`Manifest::select_problems`]), refusing an
 //!    unknown name before anything is read or spawned;
 //! 2. refuses an `--out` that exists and is non-empty (`--resume` takes an
-//!    existing one instead; see below), and a manifest environment file that
-//!    is missing or does not parse;
+//!    existing one instead; see below), and a manifest environment file or
+//!    model file ([`models`]) that is missing or does not parse;
 //! 3. with `--dry-run`, prints the plan ([`plan`]) as JSON and stops;
 //! 4. resolves the rdm SHA (`git -C <manifest dir> rev-parse HEAD`);
 //! 5. probes the `uv`, Docker server and host `claude` versions;
@@ -99,6 +99,7 @@ pub mod image;
 pub mod ladder;
 pub mod lane;
 pub mod manifest;
+pub mod models;
 pub mod outputs;
 pub mod plan;
 pub mod power;
@@ -120,6 +121,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use manifest::{ArmImage, Manifest};
+use models::RunModels;
 use plan::{Paths, Tools, build_plan};
 
 /// Options for [`run`].
@@ -233,7 +235,7 @@ pub fn run(
 /// selecting none ([`Manifest::select_arms`], [`Manifest::select_problems`];
 /// `--problems: no problem "<n>" in the manifest's [problems] subset; ...`,
 /// with nothing read or spawned and `--out` not created), a manifest
-/// environment file that cannot be read or parsed (naming its path, with
+/// environment or model file that cannot be read or parsed (naming its path, with
 /// nothing spawned and `--out` not created), a signal recorded
 /// before the run starts (`interrupted by <SIG> before the run started; ...`,
 /// with nothing spawned and `--out` not created) or during it (see
@@ -271,6 +273,7 @@ pub fn run_with(
         None
     };
     let prompts = read_prompts(&manifest)?;
+    let models = RunModels::read(&manifest)?;
     if let Some(source) = manifest.environment_file_source() {
         environment::load(&source)?;
     }
@@ -284,6 +287,7 @@ pub fn run_with(
             None,
             template.as_deref(),
             &prompts,
+            &models,
         );
         let selected: Vec<&str> = manifest.arms.iter().map(|a| a.name.as_str()).collect();
         let body = serde_json::to_string_pretty(&json!({
@@ -293,6 +297,7 @@ pub fn run_with(
             "seeds": seeds,
             "selected_arms": selected,
             "problems_filter": problems_filter,
+            "models": models,
             "projection": plan::projection(&manifest, opts.seeds, opts.workers),
             "plan": plan,
         }))
@@ -318,6 +323,7 @@ pub fn run_with(
         problems_filter.as_deref(),
         template.as_deref(),
         &prompts,
+        &models,
         interrupts,
         opts.stop_grace,
         stderr,

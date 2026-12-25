@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::lane;
 use super::manifest::{Agent, ArmGroup, ArmImage, Limits, Manifest, Overrides};
+use super::models::RunModels;
 use super::rdm_image;
 use super::rescore;
 
@@ -463,8 +464,12 @@ pub(super) fn checkout(repo: &str, sha: &str, dir: PathBuf) -> Checkout {
 /// `template` is the unrendered [`rdm_image::TEMPLATE`]; the caller reads it
 /// when an arm selects the rdm image. `prompts` maps each
 /// `prompt_from = "manifest"` arm's name to its unrendered template, which
-/// the caller reads.
-#[allow(clippy::too_many_arguments)]
+/// the caller reads. `models` is the manifest's model files as read
+/// ([`RunModels::read`]): every rdm arm's agent config pins its lane aliases.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is an independent input that a caller reads or parses itself"
+)]
 pub fn build_plan(
     manifest: &Manifest,
     paths: &Paths,
@@ -474,6 +479,7 @@ pub fn build_plan(
     rdm_sha: Option<&str>,
     template: Option<&str>,
     prompts: &BTreeMap<String, String>,
+    models: &RunModels,
 ) -> RunPlan {
     let scbench_dir = scbench_dir(&paths.cache_dir);
     let problems_dir = paths.cache_dir.join("scb-problems");
@@ -524,7 +530,15 @@ pub fn build_plan(
                             &rdm.plan_root,
                         );
                         (
-                            rdm_image::agent_config(manifest, rdm, sha, &path, &limits, Some(arm)),
+                            rdm_image::agent_config(
+                                manifest,
+                                rdm,
+                                sha,
+                                &path,
+                                &limits,
+                                Some(arm),
+                                &models.lane,
+                            ),
                             Some(path),
                             Some(rendered),
                         )
@@ -653,6 +667,7 @@ prompt = "configs/prompts/a2.jinja"
             None,
             None,
             &BTreeMap::new(),
+            &RunModels::default(),
         )
     }
 

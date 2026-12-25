@@ -275,14 +275,21 @@ pub fn attribute(report: &SessionReport) -> Vec<(Stage, &RequestUsage)> {
     out
 }
 
-/// The prices of the run's model file (USD per million tokens).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Pricing {
-    names: Vec<String>,
-    input: f64,
-    output: f64,
-    cache_read: f64,
-    cache_write: f64,
+/// One model file's names and list prices (USD per million tokens).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelPrice {
+    /// The model's full id.
+    pub internal_name: Option<String>,
+    /// The other names it is priced under.
+    pub aliases: Vec<String>,
+    /// Uncached input.
+    pub input: f64,
+    /// Output.
+    pub output: f64,
+    /// Cache reads.
+    pub cache_read: f64,
+    /// 5-minute cache writes.
+    pub cache_write: f64,
 }
 
 #[derive(Deserialize)]
@@ -302,7 +309,7 @@ struct PricingYaml {
     cache_write: f64,
 }
 
-impl Pricing {
+impl ModelPrice {
     /// Parses an SCBench model file's `internal_name`, `aliases` and
     /// `pricing`.
     ///
@@ -312,7 +319,8 @@ impl Pricing {
     pub fn parse(text: &str) -> Result<Self, String> {
         let y: ModelFileYaml = serde_saphyr::from_str(text).map_err(|e| e.to_string())?;
         Ok(Self {
-            names: y.internal_name.into_iter().chain(y.aliases).collect(),
+            internal_name: y.internal_name,
+            aliases: y.aliases,
             input: y.pricing.input,
             output: y.pricing.output,
             cache_read: y.pricing.cache_read,
@@ -341,18 +349,71 @@ impl Pricing {
             .map_err(|e| format!("cannot parse the model file {}: {e}", path.display()))
     }
 
-    /// `usage`'s dollars at these prices; `None` when `model` is neither the
-    /// file's `internal_name` nor one of its aliases.
-    #[allow(clippy::cast_precision_loss)]
+    /// Whether `model` is the file's `internal_name` or one of its aliases.
+    pub fn names(&self, model: &str) -> bool {
+        self.internal_name
+            .iter()
+            .chain(&self.aliases)
+            .any(|n| n == model)
+    }
+
+    /// `usage`'s dollars at these prices.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "token counts are far below 2^53"
+    )]
+    pub fn cost(&self, usage: &TokenUsage) -> f64 {
+        (usage.input as f64 * self.input
+            + usage.output as f64 * self.output
+            + usage.cache_read as f64 * self.cache_read
+            + usage.cache_write_5m as f64 * self.cache_write
+            + usage.cache_write_1h as f64 * self.input * HOUR_CACHE_WRITE_INPUT_MULTIPLIER)
+            / 1_000_000.0
+    }
+}
+
+/// The prices a run's usage is reported at: one [`ModelPrice`] per model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pricing {
+    models: Vec<ModelPrice>,
+    recorded: bool,
+}
+
+impl Pricing {
+    /// The prices `models` a run read before it started and recorded.
+    pub fn recorded(models: Vec<ModelPrice>) -> Self {
+        Self {
+            models,
+            recorded: true,
+        }
+    }
+
+    /// The price in the model file at `path` as it is now, for a run whose
+    /// record holds no prices; `None` when the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// When it exists but cannot be read or parsed, naming it.
+    pub fn from_file(path: &Path) -> Result<Option<Self>, String> {
+        Ok(ModelPrice::read(path)?.map(|price| Self {
+            models: vec![price],
+            recorded: false,
+        }))
+    }
+
+    /// Whether the prices are the run's own ([`Pricing::recorded`]) rather
+    /// than whatever its model file says today.
+    pub fn is_recorded(&self) -> bool {
+        self.recorded
+    }
+
+    /// `usage`'s dollars at `model`'s own prices; `None` for a model without
+    /// a price, never the price of another.
     pub fn cost(&self, model: &str, usage: &TokenUsage) -> Option<f64> {
-        self.names.iter().any(|n| n == model).then(|| {
-            (usage.input as f64 * self.input
-                + usage.output as f64 * self.output
-                + usage.cache_read as f64 * self.cache_read
-                + usage.cache_write_5m as f64 * self.cache_write
-                + usage.cache_write_1h as f64 * self.input * HOUR_CACHE_WRITE_INPUT_MULTIPLIER)
-                / 1_000_000.0
-        })
+        self.models
+            .iter()
+            .find(|m| m.names(model))
+            .map(|m| m.cost(usage))
     }
 }
 
@@ -480,7 +541,7 @@ mod tests {
                               cache_write: 5.00\n";
 
     fn pricing() -> Pricing {
-        Pricing::parse(MODEL_FILE).expect("model file")
+        Pricing::recorded(vec![ModelPrice::parse(MODEL_FILE).expect("model file")])
     }
 
     /// A tool call: `(id, name, input)`.
@@ -788,6 +849,37 @@ mod tests {
     }
 
     #[test]
+    fn each_model_is_priced_at_its_own_rates() {
+        let price =
+            |name: &str, input: f64, output: f64, cache_read: f64, cache_write: f64| ModelPrice {
+                internal_name: Some(name.to_owned()),
+                aliases: vec![format!("{name}-alias")],
+                input,
+                output,
+                cache_read,
+                cache_write,
+            };
+        let p = Pricing::recorded(vec![
+            price("big", 4.0, 20.0, 0.5, 5.0),
+            price("mid", 2.0, 10.0, 0.25, 2.5),
+            price("top", 8.0, 40.0, 1.0, 10.0),
+        ]);
+        let u = TokenUsage {
+            input: 1_000_000,
+            output: 100_000,
+            cache_read: 4_000_000,
+            cache_write_5m: 200_000,
+            cache_write_1h: 500_000,
+        };
+        // big: 4 + 2 + 2 + 1 + 0.5 * 4 * 2; mid is half of it, top twice.
+        assert_eq!(p.cost("big", &u), Some(13.0));
+        assert_eq!(p.cost("mid", &u), Some(6.5));
+        assert_eq!(p.cost("mid-alias", &u), Some(6.5));
+        assert_eq!(p.cost("top", &u), Some(26.0));
+        assert_eq!(p.cost("claude-other", &u), None);
+    }
+
+    #[test]
     fn the_remainder_against_the_recorded_totals_is_unattributed() {
         let p = pricing();
         // 1M input in other ($4), 1M input in planning ($4).
@@ -937,10 +1029,13 @@ mod tests {
     #[test]
     fn a_model_file_that_does_not_parse_is_named() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        assert_eq!(Pricing::read(&tmp.path().join("missing.yaml")), Ok(None));
+        assert_eq!(
+            Pricing::from_file(&tmp.path().join("missing.yaml")),
+            Ok(None)
+        );
         let bad = tmp.path().join("m.yaml");
         std::fs::write(&bad, "internal_name: x\n").expect("write");
-        let e = Pricing::read(&bad).expect_err("no pricing");
+        let e = Pricing::from_file(&bad).expect_err("no pricing");
         assert!(e.contains(&bad.display().to_string()), "{e}");
     }
 }
