@@ -38,7 +38,7 @@ The first of these that is set is the author: `--author`, `RDM_REVIEW_AUTHOR`, `
 
 ## Commenting
 
-`rdm review comment <review> --body <text>` adds a comment to a draft. It is about the whole target, or about a place in [a document](document-anchors.md) or in [code](code-anchors.md). Comments are numbered from 1.
+`rdm review comment <review> --body <text>` adds a comment to a draft. It is about the whole target, or about a place in [a document](document-anchors.md) or in [code](code-anchors.md). Comments are numbered from 1. The web pages can also edit and remove a comment of a draft.
 
 ```console
 $ rdm review comment $id --quote "some wrong passwords" --body "How many?" --no-edit

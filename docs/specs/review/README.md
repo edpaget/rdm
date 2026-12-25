@@ -21,6 +21,17 @@ Work in rdm is reviewed twice: its plan before it is done, and its code before i
 | [Drift](drift.md) | How rdm says that such a place has changed since |
 | [Comment targets](comment-targets.md) | What a comment links to, and how exactly |
 
+## Reviews of a change
+
+| Page | Covers |
+|---|---|
+| [Change reviews](change-reviews.md) | Reviewing commits instead of a document |
+| [Follow-ups](follow-ups.md) | Reviewing what was committed since an earlier review |
+| [Gating comments](gating-comments.md) | Comments that hold a change back, and findings that are settled |
+| [Review source](review-source.md) | Which commits belong to a phase or task |
+| [Pending reviews](pending-reviews.md) | What waits for a review, and what is blocked |
+| [Source repository](source-repository.md) | Which repository rdm reads for all this |
+
 ## The example repositories
 
 The examples run in the repositories this script makes, each page in a fresh copy. The working directory holds the plan repo, `plans/`, the source repository of its project, `code/`, and a worktree of the task `fix-login`, `code__worktrees/task-fix-login/`. The task has an approved plan, and its branch one commit.
