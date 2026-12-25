@@ -55,13 +55,15 @@ A phase or task can also be moved to `reviewed` by an [extension](../../extensio
 
 ## Refusals
 
+Some messages call `--override-gate` by the names it has for other callers, `override_gate` and `gate.override`.
+
 | Message | Cause | Exit |
 |---|---|---|
 | `` `override_gate` requires a non-empty reason …`` | `--override-gate " "` | 1 |
 | `` `gate.override` can only be used with status reviewed …`` | `--override-gate` with another status, or with none | 1 |
 | `` `override_gate` has nothing to bypass …`` | `--override-gate` while the gate is off for the project | 1 |
 | `` `gate.override` needs an actor …`` | None of `RDM_REVIEW_AUTHOR`, `USER` and `USERNAME` is set | 1 |
-| ``the `gate.override` context entry must be a string`` | `rdm op call` of a status change with `--context gate.override=5` | 1 |
-| ``the reviewed gate's override for <item> is not recorded in gate_override …`` | An extension wrote the status itself, with an override in the call and none in the item | 1 |
+| ``the `gate.override` context entry must be a string`` | `rdm op call task.update --input '{"project":"demo","slug":"fix-login","status":"reviewed"}' --context gate.override=5`, which gives a number | 1 |
+| ``the reviewed gate's override for <item> is not recorded in gate_override …`` | An extension [wrote the status itself](#writes-by-extensions), with an override in the call and none in the item. A plan and a review do not help. The message comes after the lines that say which operation and which extension refused | 1 |
 | `invalid value '<value>' for 'RDM_REVIEWED_GATE' …` | The variable is neither `true` nor `false`, and so may be empty. A change of a phase or task is then refused, whatever it changes. The same for `RDM_GATES_REVIEWED` | 1 |
 | `'gates.reviewed' can only be set in repo config …` | `rdm config set gates.reviewed true --global` | 1 |

@@ -38,6 +38,8 @@ flowchart TD
 
 With several approved plans, or several reviews of one, any that passes is enough. When none does, a broken chain is reported before an outdated review.
 
+rdm reads the plans of the project first, and then its reviews if there is an approved plan. A file among them that cannot be read [is refused](#refusals) at that point, even if it is about another item.
+
 If the worktree cannot be read, its `HEAD` is not compared either. The plan and the review are then checked first, and the worktree refused after them.
 
 ## Which review counts
@@ -73,7 +75,9 @@ There is nothing to compare when the item has no worktree, or its directory is g
 
 ## Refusals
 
-All but the last begin with `refusing to mark <item> reviewed: `, where the one about uncommitted changes has `this item` for `<item>`. [`--override-gate`](gate-settings.md#the-override) passes over those of the first two tables.
+These need the gate [turned on](gate-settings.md#turning-it-on). A refusal about `HEAD` or the worktree also needs a command that runs in the source repository, or has `--source`.
+
+All but those of the last table begin with `refusing to mark <item> reviewed: `, where the one about uncommitted changes has `this item` for `<item>`. [`--override-gate`](gate-settings.md#the-override) passes over all but those about the worktree, in the third table.
 
 | Message | Cause | Exit |
 |---|---|---|
@@ -82,29 +86,30 @@ All but the last begin with `refusing to mark <item> reviewed: `, where the one 
 | `no approving change review implements any of its <n> approved plans …` | The same, for an item with several approved plans | 1 |
 | `the approving change review <id> was recorded at HEAD <sha> but the checkout is at HEAD <sha> …` | The worktree got a commit after the approval | 1 |
 
-The next ones are about a follow-up that approves the `HEAD`. They go on with `the approving change review <id> is a follow-up, and its chain back to a full review is broken at review <id>: `.
+The next ones are about a follow-up that approves the `HEAD`. They go on with `the approving change review <id> is a follow-up, and its chain back to a full review is broken at review <id>: `. Some causes are an edit by hand of a [review file](../plan-data/review-file.md), `projects/<project>/reviews/<id>.md` in the plan repo.
 
 | Message | Cause | Exit |
 |---|---|---|
-| ``it is `submitted`, not `addressed` …`` | The followed review was not closed | 1 |
-| ``it is `dismissed`, not `addressed` …`` | The followed review was dismissed | 1 |
-| ``its verdict is `comment`, not `approve` …`` | The followed review neither approved nor asked for changes, and was closed as `addressed` | 1 |
+| ``it is `submitted`, not `addressed` …`` | The followed review approved, or has a gating comment, and was not closed | 1 |
+| ``it is `dismissed`, not `addressed` …`` | The followed review approved, or has a gating comment, and was dismissed | 1 |
+| ``its verdict is `comment`, not `approve` …`` | The followed review neither approved nor asked for changes, whether it was closed or not | 1 |
 | ``it has no verdict, not `approve` …`` | The followed review is still a draft | 1 |
-| ``it marks no comment as `gating` …`` | The followed review asked for changes, none of its comments is gating, and it was closed as `addressed` | 1 |
-| `does not record that it checked its gating comments again: …` | The followed review, closed as `addressed`, has a gating comment that the last follow-up does not name in `--rechecked` | 1 |
-| `follows it, but no such review exists …` | The followed review was deleted with `--force` | 1 |
+| ``its verdict is `request-changes`, but it marks no comment as `gating` …`` | The followed review asked for changes, and none of its comments is gating, whether it was closed or not | 1 |
+| `review <id> does not record that it checked its gating comments again: …` | The followed review, closed as `addressed`, has a gating comment that the last follow-up does not name in `--rechecked` | 1 |
+| `review <id> follows it, but no such review exists …` | The followed review was deleted with `--force` | 1 |
 | ``it is already part of the chain, so the `follows` records form a cycle …`` | `follows` in the file of the follow-up was edited by hand, and names the review itself | 1 |
-| `it is not a change review implementing plan/<plan> …` | `implements` in the file of the follow-up was edited by hand, and names another plan than the followed review does | 1 |
-| `follows it from base <sha>, but it was recorded at HEAD <sha> …` | `base` in the file of the follow-up was edited by hand, and is not the `head` of the followed review | 1 |
-| `follows it from no recorded base, but …` | `base` in the file of the follow-up was removed by hand | 1 |
+| `it is not a change review implementing plan/<plan> …` | `implements` in the file of the follow-up was edited by hand, and names another approved plan of the item than the followed review does. With any other plan, the follow-up is no review of the item | 1 |
+| `review <id> follows it from base <sha>, but it was recorded at HEAD <sha> …` | `base`, under `target` in the file of the follow-up, was edited by hand, and is not the `head` of the followed review | 1 |
+| `review <id> follows it from no recorded base, but …` | `base`, under `target` in the file of the follow-up, was removed by hand | 1 |
 
 | Message | Cause | Exit |
 |---|---|---|
 | `worktree <dir> has uncommitted changes: <files> …` | A file in the worktree is changed, staged or untracked | 1 |
 | `its worktree could not be inspected (the registered checkout <dir> is in detached-HEAD state …` | `git checkout --detach` was run in the worktree | 1 |
 | `its worktree could not be inspected (the registered checkout <dir> was registered on branch '<branch>' but is now on '<branch>' …` | Another branch is checked out in it | 1 |
-| `its worktree could not be inspected (git error: …` | git cannot answer, as when the branch has no commit | 1 |
+| `its worktree could not be inspected (git error: …` | git cannot answer, as when the branch has no commit after `git checkout --orphan <branch>` | 1 |
 
 | Message | Cause | Exit |
 |---|---|---|
-| `document is missing frontmatter delimiters (---)` | The file of any review of the project cannot be read, whichever item it is about. The message is that of the file | 1 |
+| `document is missing frontmatter delimiters (---)` | A file in `plans/` or `reviews/` of the project has lost its frontmatter, whichever item it is about | 1 |
+| `failed to parse frontmatter in <file>: …` | Such a file has frontmatter that is not valid, for example without a required field | 1 |
