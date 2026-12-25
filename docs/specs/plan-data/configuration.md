@@ -129,16 +129,17 @@ The path and query of `server.access.hook` can hold a secret, and are shown as `
 | `unknown config key '<key>': it is retired …` | The key has no effect any longer | 1 |
 | `'<key>' can only be set in repo config …`, `… global config …` | It is set in a file that its scope does not name | 1 |
 | `'<key>' cannot be set per project …` | Its scope does not name `project` | 1 |
-| `invalid value '<value>' for '<key>' …`, `invalid boolean value: <value> …`, `invalid <key>: …`, `'<key>' requires a non-empty command …` | The key cannot have this value | 1 |
+| `invalid value '<value>' for '<key>' …`, `invalid boolean value: <value> …`, `invalid <key>: …`, `<key> must …`, `'<key>' requires a non-empty command …` | The key cannot have this value | 1 |
 | `invalid value '<value>' for '<variable>' — valid values: true or false` | The variable of a key that is true or false holds something else. Every command that needs the key is refused | 1 |
 | `no plan repo found at <dir> …` | There is no `rdm.toml` | 1 |
-| `<path> was left as it is, because it could not be read …` | A command would change the global file, and that has an error in it | 1 |
+| `<path> was left as it is, because it could not be read …`, `invalid config at <path>: …` | A command would change the global file, and that has an error in it | 1 |
 
-A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Four cases differ:
+A file that is not valid TOML, or has a value of the wrong kind, does not stop the other commands. They print `warning: ignoring malformed config …` and go on as if the file were empty. Five cases differ:
 
 - `rdm serve` does not start when the global file is malformed, because access to the server may depend on it.
+- `rdm model` is refused when either file is malformed.
 - `rdm config set` replaces a malformed `rdm.toml` by one that holds the new key alone.
 - A command that writes a roadmap [is refused](repo-requirements.md#when-rdm-raises-it) when `rdm.toml` is not valid TOML.
 - A wrong `min_rdm_version` or `[extensions]` in `rdm.toml` [refuses every command](repo-requirements.md#refusals).
 
-A key that rdm does not know is ignored in a file. Only under `[server]` and `[extensions]` of the global file it makes the file malformed.
+Any other key that rdm does not know is ignored in a file. Only under `[server]` and `[extensions]` of the global file it makes the file malformed.

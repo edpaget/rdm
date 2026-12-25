@@ -1,6 +1,6 @@
 # Tour output
 
-A [tour](tours.md) is printed as text, or as JSON with `--format json`, and `rdm serve` shows it as a page. All three show the same tour. Text and page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
+A [tour](tours.md) is printed as text, or as JSON with `--format json`, and `rdm serve` shows it as a page. All three show the same tour. Text and page show control characters except tabs, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
 
 ## JSON
 

@@ -29,7 +29,7 @@ The list has:
 
 | What | `Where` | In JSON |
 |---|---|---|
-| A link in the body of a document, or in the summary or a comment of a review | `body` | Its place in that text as the bytes `range_start` to `range_end` |
+| A link in the body of a document, or in the summary or a comment of a review, but not in a reply | `body` | Its place in that text as the bytes `range_start` to `range_end` |
 | A plan or a review that names the document in `implements` | `implements` | `field` |
 | A document with the link as the value of an [undeclared key](undeclared-keys.md), or inside that value | The key at the top level | `field` |
 | The review of a change that was made for a plan of the document | `implements via rdm:plan/<plan>` | `field` is `implements`, and `via` is the link to the plan |

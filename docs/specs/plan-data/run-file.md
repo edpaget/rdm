@@ -108,7 +108,7 @@ A refused command changes nothing. A missing option or a wrong value of `--drive
 
 | Message | Cause |
 |---|---|
-| `run '<id>' is closed …`, `run '<id>' is abandoned …` | Something is added to a run that has ended |
+| `run '<id>' is closed …`, `run '<id>' is abandoned …` | Something is added to a run that has ended, or it is closed again |
 | `run '<id>' still has unit '<unit>' (attempt <n>) open …` | A unit is started before the last one ended |
 | `run '<id>' has no open unit …` | A unit is ended, or a round recorded, with none open |
 | `unit '<unit>' is not part of run '<id>' …` | The unit of a task's run is another task |

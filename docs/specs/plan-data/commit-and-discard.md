@@ -76,7 +76,7 @@ In JSON, `changes` has the lists `user`, `others` and `unattributed`.
 
 `rdm discard --force` puts the files of the changeset back to the last commit, removes those that were new, and empties the changeset.
 
-A file that something else changed afterwards is left as it is, and named on a `skipped:` line. The command still exits with 0.
+A file that something else changed afterwards is left as it is, and named on a `skipped:` line, but one that was deleted is put back. The command still exits with 0.
 
 `rdm discard --all --force` puts back every changed file. It first lists the other changesets whose work it destroys. It empties no changeset, so `rdm commit` there skips a file that is gone, and refuses one that is back at the last commit. `rdm session discard <id> --force` ends that. Discarded work cannot be brought back.
 

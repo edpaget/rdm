@@ -93,4 +93,4 @@ This holds for every rdm on the machine, and not for a program that changes the 
 
 ## When state cannot be kept
 
-No command that reads or writes plan data fails because of session state. A lease that cannot be read is removed, and the search goes on. If no state can be written, what a command wrote belongs to no changeset, and `rdm commit --all` commits it. Only `rdm session journal`, `list` and `adopt` are refused then.
+No command that reads or writes plan data fails because of session state. A lease that cannot be read is removed, and the search goes on. If no state can be written, what a command wrote belongs to no changeset, and `rdm commit --all` commits it. Only `rdm session` can be refused then: `adopt` and `discard` when the state cannot be written, and `list`, `journal` and `discard` when it cannot be read.

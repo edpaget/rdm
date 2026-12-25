@@ -67,4 +67,4 @@ gate_override:
 | `actor` | Yes | Text | `RDM_REVIEW_AUTHOR`, else `USER` |
 | `at` | Yes | A date | When |
 
-The block is there only while the status is `reviewed`. Any other status removes it, and so does a later `reviewed` that needs no override. So an old one never allows a new `reviewed`.
+The block is there only while the status is `reviewed`. Any other status removes it, and so does a later `reviewed` that has the required plan and review. So an old one never allows a new `reviewed`.

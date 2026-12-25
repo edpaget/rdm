@@ -60,7 +60,7 @@ $ rdm search "" --tag bug --tag ui
 
 `rdm phase list` cannot filter by tag. The [HTTP server](../../rest-api.md#endpoints) can filter phases too.
 
-JSON output has the tags of a document as an array `tags`, and leaves it out when the document has no such field.
+Where JSON output has the tags of a document, they are an array `tags`, which is left out when the document has no such field.
 
 ## Counting
 

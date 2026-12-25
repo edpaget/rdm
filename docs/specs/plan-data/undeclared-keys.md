@@ -1,6 +1,6 @@
 # Undeclared keys
 
-A frontmatter key that rdm does not know, such as the note of another tool, is kept through every write, in any kind of document. rdm does not interpret its value, except that an `rdm:` link there counts as a [backlink](backlinks.md#documents).
+A frontmatter key that rdm does not know, such as the note of another tool, is kept through every write, in any kind of document. rdm does not interpret its value, except that an `rdm:` link there counts as a [backlink](backlinks.md#documents), but not in `project.md`.
 
 ## What is kept
 
