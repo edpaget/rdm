@@ -6,7 +6,7 @@
 //! `RDM_SESSION`, keeps session state in a temp `XDG_STATE_HOME`, and sets or
 //! removes `CLAUDE_CODE_SESSION_ID` explicitly — the suite itself often runs
 //! inside a Claude Code session, whose id would otherwise leak into
-//! `session_uuid`.
+//! `session_uuid`. The test about pi's `PI_SESSION_ID` sets that one alone.
 
 use std::process::Output;
 
@@ -376,6 +376,79 @@ fn close_sets_end_time_stop_reason_and_closed_or_abandoned() {
     );
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("rdm run record"));
+}
+
+#[test]
+fn a_run_is_recorded_from_shells_that_have_only_pi_session_id() {
+    let repo = Repo::new();
+    // Each command runs in a shell of its own that ends with it, as pi's tool
+    // calls do. The `:` keeps the shell from becoming rdm.
+    let rdm = |args: &[&str]| {
+        let out = Command::from_std(sandbox::Sandbox::detached().command("sh"))
+            .args(["-c", "\"$@\"; status=$?; :; exit $status", "sh"])
+            .arg(sandbox::rdm_bin())
+            .arg("--root")
+            .arg(repo.dir.path())
+            .args(args)
+            .env("XDG_STATE_HOME", repo.state.path())
+            .env("PI_SESSION_ID", "019b-pi")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "rdm {args:?} failed: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let run = |args: &[&str]| rdm(&[&["run"], args, &["--project", "test"]].concat());
+
+    let given = "alpha --max-phases 2";
+    let recorded = run(&[
+        "record",
+        "--driver",
+        "autopilot",
+        "--roadmap",
+        "alpha",
+        "--args",
+        given,
+        "--format",
+        "json",
+    ]);
+    let recorded: Value = serde_json::from_str(&recorded).unwrap();
+    let id = recorded["id"].as_str().unwrap();
+    for (unit, outcome) in [("one", "reviewed"), ("two", "escalated")] {
+        run(&["unit-start", id, "--unit", unit]);
+        run(&["unit-end", id, "--outcome", outcome]);
+    }
+    run(&["close", id, "--stop-reason", "escalated (two)"]);
+    rdm(&["commit", "-m", "chore(plan): close run"]);
+
+    let shown: Value = serde_json::from_str(&run(&["show", id, "--format", "json"])).unwrap();
+    assert_eq!(shown["args"], given);
+    assert_eq!(shown["status"], "closed");
+    assert_eq!(shown["stop_reason"], "escalated (two)");
+    assert!(shown.get("session_uuid").is_none(), "{shown}");
+    let units: Vec<_> = shown["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| (unit["unit"].as_str(), unit["outcome"].as_str()))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            (Some("one"), Some("reviewed")),
+            (Some("two"), Some("escalated"))
+        ]
+    );
+    let text = run(&["show", id]);
+    for part in [
+        given,
+        "one (attempt 1)",
+        "reviewed",
+        "two (attempt 1)",
+        "Stop reason: escalated (two)",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(rdm(&["status"]).trim(), "No uncommitted changes.");
 }
 
 #[test]
