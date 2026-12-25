@@ -774,7 +774,8 @@ again.
 whatever became of them. It reads the same reviews as `rdm review settled`
 ([below](#settled-findings-rdm-review-settled)): every change review of the
 item through every one of its plans, superseded ones included, oldest first.
-With `--format json` it is an array of
+A `draft` counts for nothing, because its comments hold nothing back before it is
+submitted. With `--format json` it is an array of
 `{ comment, change, status, body, reply }`, where `reply` is absent when the
 comment has none. `--no-body` leaves out the body and the reply. An item with
 none prints `No gating comments.`, or an empty array in JSON.

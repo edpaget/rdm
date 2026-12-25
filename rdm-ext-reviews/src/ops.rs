@@ -1548,8 +1548,12 @@ struct ItemReview {
 /// A change review belongs to the item whose plan it records in
 /// `implements`. Every plan of the item counts, whatever its status, so a
 /// record outlives the plan it was made under; a review that records no
-/// plan belongs to no item. The review's own state is not asked, and no
+/// plan belongs to no item. A draft is no review yet: a save that was cut off
+/// leaves one behind, and the next save writes the same findings again. No
 /// anchor is resolved, so no source repository is needed.
+///
+/// docs/change-reviews.md#gating-comments---gating---rechecked: this is where
+/// a draft is left out, and where the reviews of superseded plans are kept.
 ///
 /// `item` is compared as `plan.list` compares it
 /// ([`PlanItems::plans_implementing`]): a phase may be named by its number,
@@ -1575,6 +1579,9 @@ fn change_reviews_of<S: Store + Calls>(
         .into_iter()
         .filter_map(|(id, doc)| {
             let review = doc.frontmatter;
+            if review.state == ReviewState::Draft {
+                return None;
+            }
             let ReviewTarget::Change { head, .. } = review.target else {
                 return None;
             };
@@ -1600,9 +1607,9 @@ fn change_reviews_of<S: Store + Calls>(
 ///
 /// A change review belongs to the item whose plan it records in
 /// `implements`, and every plan of the item counts, whatever its status, so
-/// a decision outlives the plan it was made under. The review's own state is
-/// not asked: the comment's status is the decision. An item that does not
-/// exist has nothing settled.
+/// a decision outlives the plan it was made under. Whether the review is still
+/// open is not asked: the comment's status is the decision. An item that does
+/// not exist has nothing settled.
 ///
 /// # Errors
 ///
@@ -1658,7 +1665,8 @@ pub struct GatingComment {
 /// Lists the gating comments of `item`, whatever became of them: those of
 /// every change review of `item`, from the oldest review to the newest and
 /// in comment order within one. The reviews are the ones
-/// [`settled_comments`] reads, so those under a superseded plan count too.
+/// [`settled_comments`] reads, so those under a superseded plan count too, and
+/// drafts do not.
 ///
 /// # Errors
 ///

@@ -715,6 +715,52 @@ fn review_gating_lists_the_comments_that_held_an_item_back() {
 }
 
 #[test]
+fn review_gating_leaves_out_the_comments_of_a_draft() {
+    let (src, plan, saved, _) = fixture_with_a_full_review();
+    let run = |args: &[&str]| {
+        let (ok, _, stderr) = run_rdm(plan.path(), src.path(), args);
+        assert!(ok, "rdm {args:?}: {stderr}");
+    };
+    // The same finding, saved twice. The second save was cut off before it
+    // submitted its review.
+    let draft = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/HEAD",
+        &["--implements", "plan/design-plan"],
+    );
+    for id in [&saved, &draft] {
+        run(&[
+            "review",
+            "comment",
+            id,
+            "--gating",
+            "--body",
+            "It fails.",
+            "--no-edit",
+        ]);
+    }
+    run(&[
+        "review",
+        "submit",
+        &saved,
+        "--verdict",
+        "request-changes",
+        "--no-edit",
+    ]);
+
+    let on = ["review", "gating", "--on", "phase/auth/1", "--no-body"];
+    let listed = rdm_json(plan.path(), src.path(), &on);
+    let links: Vec<&Value> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["comment"])
+        .collect();
+    assert_eq!(links, [&format!("rdm:review/{saved}#c1")]);
+}
+
+#[test]
 fn change_review_start_rejects_an_unknown_rev() {
     let src = init_source_repo();
     let plan = init_plan_repo(src.path());
