@@ -5,7 +5,7 @@ stages: [plan, implement, review]
 scope: ["docs/", "README.md"]
 ---
 
-These rules bind new and changed documents. Many older documents directly under `docs/` do not meet them yet.
+These rules bind new and changed documents. Four [guides](../guides/README.md#working-on-rdm) and `docs/estimator-history-eval.md` do not meet them yet.
 
 ### DOC-1 — Each document is one of four kinds
 

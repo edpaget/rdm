@@ -70,7 +70,7 @@ A section is that of the entry's own revision, or of the checkout's `HEAD` if it
 | `reason_note` | With `ineligible` | Why it is none |
 | `unverified` | Always | Whether the source repository could not confirm that the file is in the `head` |
 
-The server gives the same entries at [`/projects/<project>/annotations`](../../rest-api.md#code-location-annotations).
+The server gives the same entries at [`/projects/<project>/annotations`](../server/annotations.md#route).
 
 ## Empty or refused
 

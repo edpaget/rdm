@@ -7,7 +7,7 @@
 
 ## Decision
 
-A write through `rdm serve` changes the files and does not commit, unless the server runs with `--autocommit`. The server says that a write is uncommitted when it starts, in its log for every write, and in a header of every response to a write. [Mutations are staged](../rest-api.md#mutations-are-staged-not-committed) describes the behavior.
+A write through `rdm serve` changes the files and does not commit, unless the server runs with `--autocommit`. The server says that a write is uncommitted when it starts, in its log for every write, and in a header of every response to a write. [Staging](../specs/server/staging.md#what-happens-to-a-change) describes the behavior.
 
 ## Why
 

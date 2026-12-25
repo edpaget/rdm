@@ -7,7 +7,7 @@
 
 ## Decision
 
-rdm reads and writes git objects through the `gix` library. It runs the installed `git` program to clone, fetch, push, merge, and add or remove a worktree. [The Store Trait](../architecture.md#the-store-trait) says what that asks of a user.
+rdm reads and writes git objects through the `gix` library. It runs the installed `git` program to clone, fetch, push, merge, and add or remove a worktree. [Git](../specs/architecture/storage.md#git) says what that asks of a user.
 
 ## Why
 

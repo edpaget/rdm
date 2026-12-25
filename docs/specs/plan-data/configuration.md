@@ -42,11 +42,11 @@ In both files a dot in a key separates a table from the key in it.
 | `server.access.capability_header` | global | none | `RDM_SERVER_ACCESS_CAPABILITY_HEADER` | The header with what the user was granted |
 | `server.access.capability` | global | none | `RDM_SERVER_ACCESS_CAPABILITY` | The capability in it that holds the user's level |
 | `server.access.level` | global | none | `RDM_SERVER_ACCESS_LEVEL` | One level for every named user: `read`, `write`, `commit` or `sync` |
-| `server.access.cloudflare` | global | `false` | `RDM_SERVER_ACCESS_CLOUDFLARE` | Whether [Cloudflare Access](../../rest-api.md#behind-cloudflare-access) names the user |
-| `server.access.hook` | global | none | `RDM_SERVER_ACCESS_HOOK` | The address of the [authorization hook](../../rest-api.md#authorization-hook) that is asked about each request |
+| `server.access.cloudflare` | global | `false` | `RDM_SERVER_ACCESS_CLOUDFLARE` | Whether [Cloudflare Access](../server/proxy-headers.md#cloudflare-access) names the user |
+| `server.access.hook` | global | none | `RDM_SERVER_ACCESS_HOOK` | The address of the [authorization hook](../server/authorization-hook.md#the-question) that is asked about each request |
 | `server.access.hook_headers` | global | none | `RDM_SERVER_ACCESS_HOOK_HEADERS` | The headers the hook is sent, separated by commas |
 | `server.access.hook_timeout` | global | `5` | `RDM_SERVER_ACCESS_HOOK_TIMEOUT` | How many seconds the hook has to answer, 1 to 60 |
-| `server.allow_sync` | global | `false` | `RDM_SERVER_ALLOW_SYNC` | Whether requests to the server may [fetch, pull and push](../../rest-api.md#syncing-with-a-remote) |
+| `server.allow_sync` | global | `false` | `RDM_SERVER_ALLOW_SYNC` | Whether requests to the server may [fetch, pull and push](../server/syncing.md#switching-it-on) |
 | `server.sync_timeout` | global | `45` | `RDM_SERVER_SYNC_TIMEOUT` | How many seconds each of those may take, 1 to 3600 |
 
 [Access settings](../server/access-settings.md#which-go-together) says which of the `server.access` keys go together.

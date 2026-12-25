@@ -43,11 +43,11 @@ A plan repo with the gate on needs an rdm that can enforce it. When any project 
 
 ## Writes by extensions
 
-A phase or task can also be moved to `reviewed` by an [extension](../../extension-host.md) that writes the document itself. rdm then checks the plan and the review, and refuses the whole write if one is missing. The message then comes after others that say which operation and which extension refused. It does not look at the worktree, nor compare its `HEAD`. When the call has an override, the extension has to record it in the `gate_override` of the item.
+A phase or task can also be moved to `reviewed` by an [extension](../extensions/document-requests.md#documents) that writes the document itself. rdm then checks the plan and the review, and refuses the whole write if one is missing. The message then comes after others that say which operation and which extension refused. It does not look at the worktree, nor compare its `HEAD`. When the call has an override, the extension has to record it in the `gate_override` of the item.
 
 ## What is not checked
 
-- **`HEAD` and uncommitted changes,** when there is [no worktree to compare with](reviewed-gate.md#the-worktree). A change made over [HTTP](../../rest-api.md) is such a case, and so is any change by an rdm that was built without git.
+- **`HEAD` and uncommitted changes,** when there is [no worktree to compare with](reviewed-gate.md#the-worktree). A change made over [HTTP](../server/errors.md#the-gate-for-reviewed) is such a case, and so is any change by an rdm that was built without git.
 - **An edit of the file by hand.** The gate acts when rdm writes the status.
 - **A plan repo whose `rdm.toml` cannot be read.** rdm warns, and goes on as if no key was set.
 - **A phase or task that an extension creates as `reviewed`.** The gate looks at changes of a status.

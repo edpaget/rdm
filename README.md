@@ -287,7 +287,7 @@ See [Agent sessions](docs/agent-sessions.md) for the options each agent takes, t
 
 ## REST API
 
-For programmatic integrations beyond the CLI, `rdm serve` starts a REST API that mirrors the CLI commands, and a web UI in which to read and edit the plan repo. See [Running the server](docs/guides/running-the-server.md) for how to run it on your own machine or share it over Tailscale, and [docs/rest-api.md](docs/rest-api.md) for endpoints, content negotiation, and error format.
+For programmatic integrations beyond the CLI, `rdm serve` starts a REST API that mirrors the CLI commands, and a web UI in which to read and edit the plan repo. See [Running the server](docs/guides/running-the-server.md) for how to run it on your own machine or share it over Tailscale, and [The server](docs/specs/server/README.md) for its routes, content negotiation and errors.
 
 ```bash
 rdm serve --port 8400
@@ -298,12 +298,13 @@ rdm serve --port 8400
 [The documentation index](docs/README.md) lists every document. Good places to start:
 
 - [Plan data](docs/specs/plan-data/README.md) — every file of a plan repo and its fields, configuration, links, tags, sessions and commits
-- [Architecture](docs/architecture.md) — crate layout, Store trait, and design overview
+- [Architecture](docs/specs/architecture/README.md) — what the kernel knows, what is an extension, and how plan data is stored
 - [Standards](docs/standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
 - [Running the server](docs/guides/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/specs/plan-data/citations.md) — how a code comment names the document section it implements, and how to look the citations up
 - [Tours of a change](docs/specs/plan-data/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
-- [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
+- [Extensions](docs/specs/extensions/README.md) — how a program of your own adds operations, commands, checks, fields and pages
+- [The server](docs/specs/server/README.md) — the REST API and web pages of `rdm serve`: routes, content negotiation, errors and access
 - [Bootstrap & Init](docs/guides/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
 - [Emacs package](docs/guides/emacs.md) — installing and using the in-repo Emacs integration
 
