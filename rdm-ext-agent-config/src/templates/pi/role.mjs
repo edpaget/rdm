@@ -28,7 +28,12 @@ async function requireDirectory(path) {
  * another checkout, whose branch may be an outside contributor's, with an
  * extension that would run at once.
  *
- * docs/pi-support.md#trust: this is where a role gets a trust flag or none.
+ * This holds for pi only. With an `acp/` model, the agent behind it, such as
+ * Claude Code, loads the settings of the checkout it starts in and runs the
+ * hooks in them, whatever pi trusts.
+ *
+ * docs/pi-support.md#trust: this is where a role gets a trust flag or none, and
+ * the section says what a user can do about an agent behind ACP.
  */
 async function trustIn(directory, ctx) {
   return await realpath(directory) === await realpath(ctx.cwd) ? ctx.isProjectTrusted() : undefined;
