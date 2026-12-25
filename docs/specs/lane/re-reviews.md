@@ -1,6 +1,6 @@
 # Re-reviews
 
-When a change was reviewed and commits followed, it needs another review, but seldom a whole one. The script `rdm-wf-review-refute-fix` gets the last review of the item in its argument `prior`, and works out which one the present commit still needs.
+When a change was reviewed and commits followed, it needs another review, but seldom a whole one. The script [`rdm-wf-review-refute-fix`](code-review-engine.md) gets the last review of the item in its argument `prior`, and works out which one the present commit still needs.
 
 ## Which review is needed
 

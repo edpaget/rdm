@@ -31,7 +31,7 @@ flowchart TD
 
 | | A change | A document |
 |---|---|---|
-| Workflow script | `rdm-wf-review-refute-fix` | `rdm-wf-plan-review` |
+| Workflow script | [`rdm-wf-review-refute-fix`](code-review-engine.md) | [`rdm-wf-plan-review`](plan-review-engine.md) |
 | Reviews | The commits of a phase or task, or others that the caller names | A roadmap, phase or task, or the plan for one |
 | A defect is shown by | A [reproduction](reproductions.md) that a refuter runs | Quoted passages that a refuter reads |
 | Commits after a review | A [follow-up](re-reviews.md) can cover them alone | The document is reviewed whole each time |

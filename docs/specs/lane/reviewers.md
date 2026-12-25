@@ -37,7 +37,7 @@ No reviewer has the rules of a project built in. They come from the project's [g
 
 ## Choosing them
 
-`reviewers`, an argument of both scripts, names the ones to run.
+`reviewers`, an argument of [both](code-review-engine.md#arguments) [scripts](plan-review-engine.md#arguments), names the ones to run.
 
 - **Left out,** a change gets the first seven of its table, and a document those that run on it by default.
 - **A list is taken as it is.** It can name any reviewer of the same mode, so `scope` can be run on a plan. For a roadmap the list holds for its phases too.

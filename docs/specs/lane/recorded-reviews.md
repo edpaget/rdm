@@ -2,7 +2,7 @@
 
 What agents find is stored as an ordinary [review](../review/review-lifecycle.md) in the plan repo, like one a person writes. The workflow script writes nothing itself. It returns the commands, in the list `persistCommands` and as one text in `persistScript`, and the caller runs them.
 
-For a document the script returns them unless the argument `persist` is `false`, and for a change when it is `true`, which it is not by default. The review of a plan that is a mere file cannot be stored.
+For [a document](plan-review-engine.md#arguments) the script returns them unless the argument `persist` is `false`, and for [a change](code-review-engine.md#arguments) when it is `true`, which it is not by default. The review of a plan that is a mere file cannot be stored.
 
 ## What is stored
 

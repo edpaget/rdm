@@ -26,6 +26,15 @@ rdm comes with skills and workflow scripts with which a coding agent does planne
 | [Recorded reviews](recorded-reviews.md) | The commands that store a review in the plan repo |
 | [Comment format](comment-format.md) | The form of the comments that agents leave |
 
+## The engines
+
+| Page | Covers |
+|---|---|
+| [Workflow scripts](engines.md) | The five scripts, what they are given, and the commands they return |
+| [The code review script](code-review-engine.md) | Arguments and result of `rdm-wf-review-refute-fix` |
+| [The plan review script](plan-review-engine.md) | Arguments and result of `rdm-wf-plan-review` |
+| [Scripts for estimates, tasks and documentation](batch-engines.md) | The same for `rdm-wf-estimate`, `rdm-wf-backlog` and `rdm-wf-document` |
+
 ## The example plan repo
 
 The examples run in the plan repo this script makes, each page in a fresh copy and its commands in order in one shell. The working directory holds the plan repo, `plans/`, and a home directory, `home/`, in which Claude Code has recorded a session. The numbers in it are invented.
