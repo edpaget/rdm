@@ -1076,6 +1076,7 @@ fn skill_returns_the_instructions_with_the_arguments() {
             [
                 skill("rdm-revise", json!({"args": "the-review"})),
                 skill("rdm-revize", json!({})),
+                skill("../notes", json!({})),
                 role_reply("look", "../worktree"),
                 Reply::Text("done"),
             ],
@@ -1089,6 +1090,9 @@ fn skill_returns_the_instructions_with_the_arguments() {
     let written = fs::read_to_string(&installed).unwrap();
     let body = written.splitn(3, "---\n").last().unwrap().trim();
     project.root.mkdir("worktree");
+    // Beside the directory of the skills, and none of them.
+    let notes = project.root.mkdir("project/.pi/notes").join("SKILL.md");
+    fs::write(notes, "My notes.\n").unwrap();
 
     let mut pi = project.pi();
     pi.prompt("go");
@@ -1098,10 +1102,12 @@ fn skill_returns_the_instructions_with_the_arguments() {
     let after = text.split(body).last().unwrap();
     assert!(after.contains("the-review"), "{after}");
 
-    let (failed, message) = pi.tool_end("Skill");
-    assert!(failed, "{message}");
-    for part in ["rdm-revize", "rdm-revise"] {
-        assert!(message.contains(part), "{message}");
+    for unknown in ["rdm-revize", "../notes"] {
+        let (failed, message) = pi.tool_end("Skill");
+        assert!(failed, "{message}");
+        for part in [unknown, "rdm-revise"] {
+            assert!(message.contains(part), "{message}");
+        }
     }
 
     // pi has no skill in a directory without one, but the installation does.
@@ -1124,6 +1130,8 @@ fn a_long_skill_comes_in_parts() {
             part(2),
             part(3),
             part(4),
+            // Arguments that would fit by themselves, but not beside a full part.
+            skill("long", json!({"args": "x".repeat(6000), "part": 2})),
             Reply::Text("done"),
         ],
     )]);
@@ -1160,6 +1168,8 @@ fn a_long_skill_comes_in_parts() {
 
     let (failed, message) = pi.tool_end("Skill");
     assert!(failed && message.contains("part 4"), "{message}");
+    let (failed, message) = pi.tool_end("Skill");
+    assert!(failed && message.contains("'long'"), "{message}");
 }
 
 #[test]
@@ -1195,6 +1205,12 @@ fn the_installed_copy_wins(name: &str) {
     assert!(codex.exists());
     let user = project.root.sandbox.home.join(file(".pi/agent/skills"));
     let own = project.root.join(&file("project/.pi/skills"));
+    let description = |file: &Path| {
+        let written = fs::read_to_string(file).unwrap();
+        let mut lines = written.lines();
+        let line = lines.find_map(|line| line.strip_prefix("description: "));
+        line.unwrap().to_owned()
+    };
 
     let given = |expected: &Path| {
         let before = |when: &str| project.models.requests(when).len();
@@ -1206,6 +1222,11 @@ fn the_installed_copy_wins(name: &str) {
         for (when, before) in before {
             let requests = &project.models.requests(when)[before..];
             let system = requests[0]["messages"][0].to_string();
+            // The model chooses a skill by its description.
+            for path in [&codex, &user, &own].into_iter().filter(|p| p.exists()) {
+                let described = system.contains(&description(path));
+                assert_eq!(described, path == expected, "{when}: {system}");
+            }
             let texts = [system, first_prompt(&requests[0]), told(&requests[1])];
             for text in texts {
                 for path in [&codex, &user, &own] {
