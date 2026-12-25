@@ -67,7 +67,7 @@ pub struct View {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "block", rename_all = "kebab-case")]
 pub enum Block {
-    /// A heading, of level 1 to 3.
+    /// A heading, of level 1 to 6.
     Heading {
         /// Its level: 1 is the document's title.
         level: u8,

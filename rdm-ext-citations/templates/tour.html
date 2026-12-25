@@ -78,7 +78,7 @@
     <li>{% call link(line) %}{% endcall %}: {{ text }}</li>
     {% endfor %}
   </ul>
-  {% if let Some(said) = code.by_file %}
+  {% if let Some(said) = code.above %}
   <p>{{ said }}</p>
   {% endif %}
   {% call lines(code.changes) %}{% endcall %}

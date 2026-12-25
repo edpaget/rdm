@@ -21,4 +21,5 @@ tree-sitter-language = { workspace = true }
 tree-sitter-rust = { workspace = true }
 
 [dev-dependencies]
+pulldown-cmark = { workspace = true }
 tree-sitter-python = { workspace = true }

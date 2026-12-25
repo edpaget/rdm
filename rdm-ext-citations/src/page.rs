@@ -188,7 +188,7 @@ struct Code {
     at_head: &'static str,
     citations: Vec<(Link, String)>,
     /// What stands above `changes`.
-    by_file: Option<&'static str>,
+    above: Option<&'static str>,
     changes: Block,
     shown_at: Option<Link>,
     narrower: u32,
@@ -328,16 +328,10 @@ impl Shown {
         let mut unexplained = Vec::new();
         for file in &tour.not_explained.code {
             for found in changed.items(file) {
-                let path = visible(&file.path);
+                let text = present::unexplained(&file.path, found.item);
                 let item = match found.item {
-                    Some(item) => {
-                        let text = format!("{path}: {}", covers(item));
-                        links.lines(text, &file.path, found.side, item.lines)
-                    }
-                    None => Link {
-                        text: format!("{path}: between items"),
-                        href: None,
-                    },
+                    Some(item) => links.lines(text, &file.path, found.side, item.lines),
+                    None => Link { text, href: None },
                 };
                 unexplained.push(Unexplained {
                     item,
@@ -390,11 +384,6 @@ impl Stop {
             _ => Side::Head,
         };
         let name = section(&stop.document, stop.heading.as_deref());
-        let subsections: Vec<String> = stop
-            .subsections
-            .iter()
-            .map(|beneath| format!("#{}", visible(&beneath.heading)))
-            .collect();
         let left_out = || present::TEXT_CHANGES_LEFT_OUT.to_string();
         let changed = whole_text(stop).or_else(|| stop.text_changes.is_none().then(left_out));
         let changes = match changed {
@@ -412,7 +401,7 @@ impl Stop {
             title: visible(stop.title.as_deref().unwrap_or_default()).into_owned(),
             status: status(stop.status),
             text: stop.text.as_deref().map(visible_lines).ok_or(stop.lines),
-            subsections: subsections.join(", "),
+            subsections: present::subsections(stop),
             changed,
             changes,
             code: stop
@@ -421,18 +410,10 @@ impl Stop {
                 .map(|code| Code::new(code, ids, links))
                 .collect(),
             linked_from: stop.linked_from.as_ref().map(|from| {
-                let mut from: Vec<_> = from
-                    .iter()
-                    .map(|from| (from.document.as_str(), from.part))
-                    .collect();
-                from.dedup();
-                from.into_iter()
-                    .map(|(label, part)| {
-                        let part = part.map_or(String::new(), |part| format!(" (part {part})"));
-                        Link {
-                            text: format!("{}{part}", visible(label)),
-                            href: document(label),
-                        }
+                from.iter()
+                    .map(|from| Link {
+                        text: present::linking(from),
+                        href: document(&from.document),
                     })
                     .collect()
             }),
@@ -467,8 +448,7 @@ impl Code {
             covers: covers(&code.covers),
             at_head: present::at_head(code.at_head),
             citations,
-            by_file: (code.covers.kind == "file" && !code.changes.is_empty())
-                .then_some(present::BY_FILE),
+            above: (!code.changes.is_empty()).then(|| present::above_changes(&code.covers)),
             changes: links.block(path, &code.changes),
             shown_at: code.shown_at.as_ref().map(|at| {
                 let id = ids.get(&(at.document.as_str(), at.heading.as_deref()));

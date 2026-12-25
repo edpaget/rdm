@@ -72,6 +72,14 @@ fn words(html: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The words of `text`, a tour as the command prints it, without the marks of
+/// its headings: the page has tags for them.
+fn printed(text: &str) -> String {
+    let words = text.split_whitespace();
+    let words = words.filter(|word| word.chars().any(|c| c != '#'));
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// What stands before the stops of `page`, each stop, and what follows them.
 fn sections(page: &str) -> Vec<&str> {
     page.split("<section id=").collect()
@@ -87,7 +95,7 @@ fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
         let text = tour_display::show(&output).unwrap().text(&NoSpell);
         let (status, page) = html(tour, &[("base", BASE)]);
         assert_eq!(status, 200, "{page}");
-        let text: Vec<String> = text.split("\n## ").map(words).collect();
+        let text: Vec<String> = text.split("\n## ").map(printed).collect();
         let page: Vec<String> = sections(&page).into_iter().map(words).collect();
         [text, page]
     };
@@ -96,21 +104,21 @@ fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
         &[
             "docs/a.md#shared — Shared (text unchanged)",
             "src/nested.rs: module outer (1-6) Line 1: cited without a word of its own \
-             -5 fn other() { 1 } +5 fn other() { 2 } \
+             Its changed lines: -5 fn other() { 1 } +5 fn other() { 2 } \
              Changed lines in it shown with a nearer citation: 2.",
             "src/shared.rs: function shared (1-4) Line 1: Both. \
-             -4 fn shared() { 1 } +4 fn shared() { 2 } Linked from: note/a",
+             Its changed lines: -4 fn shared() { 1 } +4 fn shared() { 2 } Linked from: note/a",
         ],
         &[
             "docs/a.md#gone — Gone (removed)",
             "Lines 5-8, all removed.",
             "src/gone.rs: function gone (1-3), gone at the head Line 1: Goes with it. \
-             -1 // docs/a.md#gone -2 // Goes with it. -3 fn gone() {}",
+             Its changed lines: -1 // docs/a.md#gone -2 // Goes with it. -3 fn gone() {}",
         ],
         &[
             "docs/a.md#nearer — Nearer (text unchanged)",
             "src/nested.rs: function outer::inner (3-4) Line 3: cited without a word of its own \
-             -4 fn inner() { 1 } +4 fn inner() { 2 }",
+             Its changed lines: -4 fn inner() { 1 } +4 fn inner() { 2 }",
             "src/shared.rs: function shared (1-4) Line 2: Both. \
              Its changes are shown at docs/a.md#shared.",
             "src/whole.rs: the whole file Line 1: cited without a word of its own \
@@ -171,8 +179,13 @@ fn the_page_has_the_changed_lines_in_the_columns_of_the_text() {
         &[landing, ("a.rs", &was)],
         &[landing, ("a.rs", &format!("{is}\n"))],
     );
+    // An empty line among others and one that ends in spaces are as they are.
+    let spaces = Tour::new(
+        &[landing, ("a.rs", "fn a() {\n}\n")],
+        &[landing, ("a.rs", "fn a() {\n    1;  \n\n    2;\n}\n")],
+    );
     let mut blocks = Vec::new();
-    for tour in [rich(), numbers] {
+    for tour in [rich(), spaces, numbers] {
         let shown = tour_display::show(&tour.show()).unwrap().text(&NoSpell);
         let mut text = vec![String::new()];
         for line in shown.lines() {
@@ -205,7 +218,7 @@ fn the_page_has_the_changed_lines_in_the_columns_of_the_text() {
 /// The words of `tour` as the command prints it, and as its page has it.
 fn told(tour: &Tour) -> [String; 2] {
     let text = tour_display::show(&tour.show()).unwrap().text(&NoSpell);
-    [words(&text), words(&page(tour))]
+    [printed(&text), words(&page(tour))]
 }
 
 /// A header holds for the lines beneath it up to the next one.

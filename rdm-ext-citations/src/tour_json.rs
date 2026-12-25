@@ -59,8 +59,8 @@ pub struct StopJson {
     pub text_changes: Option<Vec<RunJson>>,
     /// The changed code citing it.
     pub code: Vec<CodeJson>,
-    /// The plan documents that link it; always serialized, `null` when they
-    /// could not be read.
+    /// The plan documents that link it, an entry for each and each of its
+    /// parts; always serialized, `null` when they could not be read.
     pub linked_from: Option<Vec<LinkedFromJson>>,
 }
 
@@ -144,16 +144,17 @@ pub struct SectionRefJson {
     pub heading: Option<String>,
 }
 
-/// A plan document linking a section.
+/// A plan document linking a section, from one of its parts or from outside
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedFromJson {
     /// The document, as `<kind>/<id>`.
     pub document: String,
-    /// The number of the part the link is in; always serialized, `null` when
-    /// it is in none.
+    /// The number of the part the links are in; always serialized, `null` when
+    /// they are in none.
     pub part: Option<u32>,
-    /// The link as written.
-    pub link: String,
+    /// The links as written, each once, in the order of the document.
+    pub links: Vec<String>,
 }
 
 /// Consecutive changed lines of one side that belong together.

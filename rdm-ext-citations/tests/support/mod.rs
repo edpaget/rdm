@@ -15,7 +15,7 @@ use rdm_host::{
     AdapterHints, CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest,
     OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
-use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
+use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Parts, Roles};
 use rdm_kernel::source::{
     ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceListing, SourceRepo,
     WorktreeRepo,
@@ -477,7 +477,8 @@ pub fn page(tour: &Tour) -> String {
     page
 }
 
-/// An extension with the kind `note` and no operation.
+/// An extension with the kind `note`, whose parts are comments, and no
+/// operation.
 struct Notes;
 
 impl Extension for Notes {
@@ -498,7 +499,13 @@ impl Extension for Notes {
             references: &[],
             view_check: None,
             hooks: KindHooks::default(),
-            parts: None,
+            parts: Some(Parts {
+                field: "comments",
+                name: "comment",
+                number: "id",
+                body: "body",
+                fragment: None,
+            }),
         }]
     }
 

@@ -322,15 +322,25 @@ fn links(host: &dyn Host, project: &str) -> std::result::Result<Links, String> {
             ..
         } = edge.target
         {
-            let from = LinkedFromJson {
-                document: edge.source.label(),
-                part,
-                link,
-            };
+            let document = edge.source.label();
             let known = links.entry((path, heading)).or_default();
-            // A document's links are together, and one link may be in it twice.
-            if known.last() != Some(&from) {
-                known.push(from);
+            // docs/tours.md#json
+            // `linked_from` has one entry for each document and part. A
+            // document's links are together, but those outside its parts can be
+            // before and after those of a part.
+            let same = known
+                .iter_mut()
+                .rev()
+                .take_while(|from| from.document == document)
+                .find(|from| from.part == part);
+            match same {
+                Some(from) if from.links.contains(&link) => {}
+                Some(from) => from.links.push(link),
+                None => known.push(LinkedFromJson {
+                    document,
+                    part,
+                    links: vec![link],
+                }),
             }
         }
     }

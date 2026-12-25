@@ -10,7 +10,7 @@ rdm tour --on phase/auth/phase-1-design --project web      # the change of a pha
 
 The command changes nothing and exits 0 whatever it finds. It judges nothing either: a line without an explanation may need none.
 
-`--format table` prints the same text as `human`.
+`--format table` prints the same text as `human`. `--format markdown` prints the tour as markdown, with the changed lines as code blocks.
 
 `rdm serve` shows the same tour as a page, `/x/citations/projects/<project>/tour`, which the navigation of every project page lists. See [The page](#the-page).
 
@@ -183,7 +183,7 @@ It shows the source to whoever may read from the server, the [level](rest-api.md
         {
           "document": "phase/auth/phase-1-design",
           "part": null,
-          "link": "rdm:src/docs/landing.md#refuse-a-stale-review"
+          "links": ["rdm:src/docs/landing.md#refuse-a-stale-review"]
         }
       ]
     }
@@ -210,6 +210,7 @@ Every key is always there. Lines count from 1.
 - `heading` and `title` are `null` for the text above the first heading. `heading` is `""` for one with nothing in it a link could name.
 - `lines` is the first and last line of the section's own text, and `subsections` the sections directly beneath it.
 - `text_changes` is `null` when the text changed and there is no room to say where.
+- `linked_from` has one entry for each plan document and part with a link to the section. `part` is the number of the part, and `null` for links that are in none. `links` has each link once, as it is written.
 - `side` says which revision an item's name and lines are of: `head` when the head is known to have it, else `base`. The `at_head` of cited code is `there`, `gone`, or `unknown` when the head's file was not analysed or only in part. The `side` of a run is `base` for lines removed and `head` for lines added.
 - A run is consecutive lines of one side. Its `text` includes the line feeds, and is `null` when the output limit left it out. `no_newline` is true when the last line of the file is in it and has no line feed.
 - A run's `item` is the function or type it is in, where only a citation of the whole file explains it. It is `null` between items, and when the run is without its text. `shown_at` is `{ "document", "heading" }` of the stop that has the changes, and `narrower_lines` how many lines a nearer citation explains.

@@ -11,9 +11,9 @@ use crate::diff::Side;
 use crate::json::{Broken, CitationJson, CoversJson, SkippedJson};
 use crate::outline::LineRange;
 use crate::tour_json::{
-    AtHead, BrokenJson, List, MoreBrokenJson, NotExplainedJson, OmittedJson, RunJson,
-    SectionRefJson, Status, StopJson, TourJson, UncodedJson, UnexplainedItemJson, UnexplainedJson,
-    WholeChange, WholeFileJson,
+    AtHead, BrokenJson, LinkedFromJson, List, MoreBrokenJson, NotExplainedJson, OmittedJson,
+    RunJson, SectionRefJson, Status, StopJson, TourJson, UncodedJson, UnexplainedItemJson,
+    UnexplainedJson, WholeChange, WholeFileJson,
 };
 
 /// `text` with every control character but tab written out, and those that
@@ -113,7 +113,42 @@ pub(crate) fn at_head(at_head: AtHead) -> &'static str {
 
 /// What stands above changed lines that only a citation of their whole file
 /// explains.
-pub(crate) const BY_FILE: &str = "Covered only by a citation of the whole file:";
+const BY_FILE: &str = "Covered only by a citation of the whole file:";
+
+/// What stands above the changed lines of the cited code `covers`.
+pub(crate) fn above_changes(covers: &CoversJson) -> &'static str {
+    if covers.kind == "file" {
+        BY_FILE
+    } else {
+        "Its changed lines:"
+    }
+}
+
+/// `<path>: <item>` for changed code no citation covers; `between items` for
+/// what is in none.
+pub(crate) fn unexplained(path: &str, item: Option<&CoversJson>) -> String {
+    let item = item.map_or("between items".to_string(), covers);
+    format!("{}: {item}", visible(path))
+}
+
+/// The names of the sections beneath `stop`; empty when there are none.
+pub(crate) fn subsections(stop: &StopJson) -> String {
+    let names: Vec<String> = stop
+        .subsections
+        .iter()
+        .map(|beneath| format!("#{}", visible(&beneath.heading)))
+        .collect();
+    names.join(", ")
+}
+
+/// `<document>`, or `<document> (part <n>)`: what links a section.
+pub(crate) fn linking(from: &LinkedFromJson) -> String {
+    let document = visible(&from.document);
+    match from.part {
+        Some(part) => format!("{document} (part {part})"),
+        None => document.into_owned(),
+    }
+}
 
 /// What stands for the changed lines of a section when there is no room for
 /// them.

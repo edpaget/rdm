@@ -2352,6 +2352,7 @@ version = "0.25.0"
 dependencies = [
  "askama",
  "gix-imara-diff",
+ "pulldown-cmark",
  "rdm-core",
  "rdm-extkit",
  "rdm-host",

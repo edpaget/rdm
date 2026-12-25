@@ -8,9 +8,9 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::present::{
-    BY_FILE, Changed, TEXT_CHANGES_LEFT_OUT, at_head, covers, item_lines, lists, numbered, omitted,
-    place, said, section, section_ref, sign, status, summary, text_changes, visible, visible_lines,
-    whole_text, without_blank,
+    Changed, TEXT_CHANGES_LEFT_OUT, above_changes, at_head, covers, item_lines, linking, lists,
+    numbered, omitted, place, said, section, section_ref, sign, status, subsections, summary,
+    text_changes, unexplained, visible, visible_lines, whole_text, without_blank,
 };
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
 
@@ -64,12 +64,7 @@ fn stop(view: View, stop: &StopJson) -> View {
         )),
     };
     if !stop.subsections.is_empty() {
-        let names: Vec<String> = stop
-            .subsections
-            .iter()
-            .map(|beneath| format!("#{}", visible(&beneath.heading)))
-            .collect();
-        view = view.paragraph(format!("Subsections, not shown: {}", names.join(", ")));
+        view = view.paragraph(format!("Subsections, not shown: {}", subsections(stop)));
     }
     if let Some(change) = whole_text(stop) {
         view = view.paragraph(change);
@@ -87,14 +82,7 @@ fn stop(view: View, stop: &StopJson) -> View {
         None => view.paragraph("Linked from: unavailable"),
         Some([]) => view,
         Some(links) => {
-            let mut names: Vec<String> = links
-                .iter()
-                .map(|from| match from.part {
-                    Some(part) => format!("{} (part {part})", visible(&from.document)),
-                    None => visible(&from.document).into_owned(),
-                })
-                .collect();
-            names.dedup();
+            let names: Vec<String> = links.iter().map(linking).collect();
             view.paragraph(format!("Linked from: {}", names.join(", ")))
         }
     }
@@ -117,10 +105,9 @@ fn code(view: View, code: &CodeJson) -> View {
         .collect();
     view = view.list(citations);
     if !code.changes.is_empty() {
-        if code.covers.kind == "file" {
-            view = view.paragraph(BY_FILE);
-        }
-        view = view.body(changes(&code.changes));
+        view = view
+            .paragraph(above_changes(&code.covers))
+            .body(changes(&code.changes));
     }
     if let Some(at) = &code.shown_at {
         view = view.paragraph(format!("Its changes are shown at {}.", section_ref(at)));
@@ -135,7 +122,11 @@ fn code(view: View, code: &CodeJson) -> View {
 }
 
 /// `runs` a line each, with its sign and number, indented to be code in
-/// markdown.
+/// markdown. It is that only after a paragraph or a heading, so the caller puts
+/// one before it: after a list it would be text of the last item.
+// docs/tours.md#tours-of-a-change
+// This makes the changed lines code blocks in `--format markdown`. No line can
+// end a block that has no fence, whatever the source holds.
 fn changes<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> String {
     let (runs, blank) = without_blank(runs);
     let last = runs.iter().map(|run| run.end).max().unwrap_or(0);
@@ -150,8 +141,7 @@ fn changes<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> String {
                 let sign = sign(run.side);
                 for (number, line) in lines {
                     let number = format!("{sign}{number}");
-                    let line = format!("    {number:>width$}  {line}");
-                    let _ = writeln!(out, "{}", line.trim_end());
+                    let _ = writeln!(out, "    {number:>width$}  {line}");
                 }
             }
             None => {
@@ -182,9 +172,10 @@ fn not_explained(view: View, tour: &TourJson) -> View {
     let changed = Changed::new(tour);
     for file in code {
         for found in changed.items(file) {
-            let item = found.item.map_or("between items".to_string(), covers);
+            // A name such as `<!--.rs` would open a block in a paragraph. In a
+            // heading it ends with its line.
             view = view
-                .paragraph(format!("{}: {item}", visible(&file.path)))
+                .heading(4, unexplained(&file.path, found.item))
                 .body(changes(found.runs));
         }
     }

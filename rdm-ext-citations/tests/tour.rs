@@ -905,8 +905,11 @@ fn the_plan_documents_linking_a_section_are_with_it() {
     assert_eq!(
         output["stops"][0]["linked_from"],
         json!([
-            { "document": "note/a", "part": null, "link": "rdm:src/docs/landing.md#refuse" },
-            { "document": "note/a", "part": null, "link": pinned }
+            {
+                "document": "note/a",
+                "part": null,
+                "links": ["rdm:src/docs/landing.md#refuse", pinned]
+            }
         ])
     );
 
@@ -920,6 +923,49 @@ fn the_plan_documents_linking_a_section_are_with_it() {
     let mut whole = whole;
     whole["stops"][0]["linked_from"].take();
     assert_eq!(output, whole);
+}
+
+/// A document's links are read in the order of its body and then its
+/// frontmatter, so those outside a part stand on both sides of it.
+#[test]
+fn a_document_that_links_a_section_twice_from_one_part_is_named_once() {
+    let base = [("docs/landing.md", LANDING), ("src/land.rs", LAND)];
+    let head = [
+        ("docs/landing.md", LANDING),
+        ("src/land.rs", &LAND.replace("1;", "2;")),
+    ];
+    let mut tour = Tour::new(&base, &head);
+    let plain = "rdm:src/docs/landing.md#refuse".to_string();
+    let pinned = format!("rdm:src/docs/landing.md@{BASE}#refuse");
+    for (written, links) in [
+        ([&plain, &plain, &plain], vec![&plain]),
+        ([&plain, &pinned, &plain], vec![&plain, &pinned]),
+    ] {
+        let comment = written.map(|link| format!("[it]({link})")).join(" and ");
+        let comments = format!("comments:\n- id: 3\n  body: \"{comment}\"\n");
+        tour.notes = vec![
+            (
+                "a",
+                format!("---\ntitle: A\n{comments}see_also: {plain}\n---\n\n[it]({plain})\n"),
+            ),
+            ("b", format!("---\ntitle: B\n{comments}---\n")),
+        ];
+        let output = tour.show();
+        assert_eq!(
+            output["stops"][0]["linked_from"],
+            json!([
+                { "document": "note/a", "part": null, "links": [plain] },
+                { "document": "note/a", "part": 3, "links": links },
+                { "document": "note/b", "part": 3, "links": links }
+            ])
+        );
+        let shown = text(&output);
+        let said = "Linked from: note/a, note/a (part 3), note/b (part 3)\n";
+        assert!(shown.contains(said), "{shown}");
+        let page = page(&tour);
+        assert_eq!(page.matches(">note/a (part 3)</a>").count(), 1, "{page}");
+        assert_eq!(page.matches("\"/docs/demo/note/a\"").count(), 2, "{page}");
+    }
 }
 
 #[test]
@@ -1538,6 +1584,118 @@ fn the_text_has_each_stop_and_at_the_end_every_list() {
     .map(at);
     assert!(order.is_sorted(), "{order:?}: {shown}");
     assert_eq!(shown.matches("None.").count(), 7, "{shown}");
+}
+
+/// The text of each code block of `markdown` outside a quote, with the
+/// heading above it.
+fn code_blocks(markdown: &str) -> Vec<(String, String)> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let (mut quoted, mut in_heading, mut in_code) = (0, false, false);
+    let mut heading = String::new();
+    let mut blocks = Vec::new();
+    for event in Parser::new(markdown) {
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => quoted += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quoted -= 1,
+            Event::Start(Tag::Heading { .. }) if quoted == 0 => {
+                in_heading = true;
+                heading.clear();
+            }
+            Event::End(TagEnd::Heading(_)) => in_heading = false,
+            Event::Start(Tag::CodeBlock(_)) if quoted == 0 => {
+                in_code = true;
+                blocks.push((heading.clone(), String::new()));
+            }
+            Event::End(TagEnd::CodeBlock) => in_code = false,
+            Event::Text(text) if in_code => blocks.last_mut().unwrap().1 += &text,
+            Event::Text(text) if in_heading => heading += &text,
+            _ => {}
+        }
+    }
+    blocks
+}
+
+/// Each line of `runs` as a reader gets it: its sign, its number and itself,
+/// with an escape character written out.
+fn signed(runs: &[RunJson]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for run in runs {
+        let sign = if run.side == Side::Base { '-' } else { '+' };
+        for (number, line) in (run.start..).zip(run.text.as_deref().unwrap().lines()) {
+            let line = line.replace('\u{1b}', "\\u{1b}");
+            lines.push(format!("{sign}{number}  {line}"));
+        }
+    }
+    lines.sort();
+    lines
+}
+
+/// The names of the files are not trusted either: three of them would open a
+/// comment or a list.
+#[test]
+fn changed_lines_are_code_in_markdown() {
+    let lines = |n: u32| {
+        [
+            format!("Vec<T> *x* _y_ &amp; [a](b) {n}"),
+            format!("``` {n} ```` {n} `````"),
+            format!("~~~ {n}"),
+            format!("\ttab\t{n}"),
+            format!("            deep {n}"),
+            format!("trailing {n}   "),
+            format!("    {n}\\"),
+            format!("\u{1b}[{n}m"),
+        ]
+        .join("\n")
+    };
+    let code = |n: u32| format!("fn a() {{\n    r##\"\n{}\n\"##;\n}}\n", lines(n));
+    let document = |n: u32| format!("# Item\n\n# File\n\n# Text\n\nIt:\n{}\n", lines(n));
+    let files = |n: u32| {
+        [
+            ("- a.rs", code(n)),
+            ("1. a.rs", code(n)),
+            ("<!--.rs", code(n)),
+            ("docs/a.md", document(n)),
+            ("src/item.rs", format!("// docs/a.md#item\n{}", code(n))),
+            ("src/whole.rs", format!("//! docs/a.md#file\n\n{}", code(n))),
+        ]
+        .map(|(path, text)| (path.to_string(), text))
+    };
+    let (base, head) = (files(1), files(2));
+    let output = Tour::new(&borrowed(&base), &borrowed(&head)).show();
+    let tour: TourJson = serde_json::from_value(output.clone()).unwrap();
+    let mut places: Vec<(String, Vec<String>)> = Vec::new();
+    for stop in &tour.stops {
+        let changes = stop.text_changes.as_deref().unwrap();
+        if !changes.is_empty() {
+            places.push((stop.document.clone(), signed(changes)));
+        }
+        for code in &stop.code {
+            places.push((code.path.clone(), signed(&code.changes)));
+        }
+    }
+    for file in &tour.not_explained.code {
+        let changes = file.items.iter().flat_map(|item| item.changes.clone());
+        places.push((file.path.clone(), signed(&changes.collect::<Vec<_>>())));
+    }
+    assert_eq!(places.len(), 6, "{places:?}");
+
+    let markdown = tour_display::show(&output).unwrap().markdown(&NoSpell);
+    let found: Vec<(String, Vec<String>)> = code_blocks(&markdown)
+        .into_iter()
+        .map(|(heading, block)| {
+            // The numbers are aligned, and a line can name an item.
+            let lines = block.lines().map(|line| line.trim_start_matches(' '));
+            let lines = lines.filter(|line| line.starts_with(['-', '+']));
+            let mut lines: Vec<String> = lines.map(str::to_string).collect();
+            lines.sort();
+            (heading, lines)
+        })
+        .collect();
+    assert_eq!(found.len(), places.len(), "{found:#?}\n{markdown}");
+    for ((heading, lines), (path, expected)) in found.iter().zip(&places) {
+        assert!(heading.contains(path), "{path}: {heading}");
+        assert_eq!(lines, expected, "{path}");
+    }
 }
 
 #[test]
