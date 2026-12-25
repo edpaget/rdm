@@ -932,6 +932,25 @@ fn consecutive_failures_stop_the_run_and_resume_continues() {
 }
 
 #[test]
+fn a_call_recorded_after_a_cut_line_is_not_made_again() {
+    let fx = standard();
+    let whole = full_run(&fx, keep_all(), &["--concurrency", "1"]);
+    ok(&whole.output);
+    let text = std::fs::read_to_string(fx.out()).expect("replay file");
+    // A crash in the middle of the last record.
+    let last = text.trim_end().rfind('\n').expect("a last line") + 1;
+    let cut = last + (text.len() - last) / 2;
+    std::fs::write(fx.out(), &text[..cut]).expect("write");
+    let again = full_run(&fx, keep_all(), &[]);
+    ok(&again.output);
+    assert_eq!(again.calls.len(), 1, "the lost call");
+    let third = full_run(&fx, keep_all(), &[]);
+    ok(&third.output);
+    assert_eq!(third.calls.len(), 0, "every call is recorded");
+    assert_eq!(records(&fx.out()).len(), whole.calls.len());
+}
+
+#[test]
 fn a_replay_file_for_another_corpus_is_refused() {
     let fx = standard();
     let other = "f".repeat(64);

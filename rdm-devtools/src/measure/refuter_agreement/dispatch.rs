@@ -708,20 +708,39 @@ impl Journal {
     /// `header`, if there is one. `what` names the file in an error ("the
     /// replay file").
     ///
+    /// A last line that a crash left without its newline is ended when it is
+    /// whole and cut off when it is not, so that the next record does not run
+    /// into it.
+    ///
     /// # Errors
     ///
-    /// When the file cannot be opened, or the header cannot be written.
+    /// When the file cannot be opened, read or repaired, or the header cannot
+    /// be written.
     pub fn open(path: &Path, what: &str, header: Option<&str>) -> Result<Self, String> {
         let mut file = File::options()
             .create(true)
             .append(true)
             .open(path)
             .map_err(|e| format!("cannot open {what} {}: {e}", path.display()))?;
-        let empty = file.metadata().map_or(true, |m| m.len() == 0);
-        if let Some(header) = header.filter(|_| empty) {
-            file.write_all(format!("{header}\n").as_bytes())
-                .map_err(|e| format!("cannot write {what} {}: {e}", path.display()))?;
-        }
+        let written = std::fs::read(path)
+            .map_err(|e| format!("cannot read {what} {}: {e}", path.display()))?;
+        let ended = written
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |n| n + 1);
+        let last = &written[ended..];
+        let whole = serde_json::from_slice::<Value>(last).is_ok();
+        let prepared = if whole {
+            file.write_all(b"\n")
+        } else if let Some(header) = header.filter(|_| ended == 0) {
+            file.set_len(0)
+                .and_then(|()| file.write_all(format!("{header}\n").as_bytes()))
+        } else if last.is_empty() {
+            Ok(())
+        } else {
+            file.set_len(ended as u64)
+        };
+        prepared.map_err(|e| format!("cannot write {what} {}: {e}", path.display()))?;
         Ok(Self {
             file: Mutex::new(file),
         })
@@ -1084,6 +1103,25 @@ mod tests {
         let nowhere = dir.path().join("nowhere/journal.jsonl");
         let e = Journal::open(&nowhere, "the journal", None).expect_err("no directory");
         assert!(e.starts_with("cannot open the journal "), "{e}");
+    }
+
+    #[test]
+    fn opening_a_journal_repairs_its_last_line() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("journal.jsonl");
+        let next = |left: &str, header: Option<&str>| {
+            std::fs::write(&path, left).expect("write");
+            Journal::open(&path, "the journal", header)
+                .expect("open")
+                .append(r#"{"n":3}"#);
+            std::fs::read_to_string(&path).expect("read")
+        };
+        let whole = "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n";
+        assert_eq!(next("{\"n\":1}\n{\"n\":2}\n{\"n\"", None), whole, "cut");
+        assert_eq!(next("{\"n\":1}\n{\"n\":2}", None), whole, "ended");
+        assert_eq!(next("{\"n\":1}\n{\"n\":2}\n", None), whole, "left alone");
+        assert_eq!(next("{\"n\":2}", Some("{}")), "{\"n\":2}\n{\"n\":3}\n");
+        assert_eq!(next("{\"n", Some("{}")), "{}\n{\"n\":3}\n");
     }
 
     #[test]
