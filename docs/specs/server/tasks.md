@@ -34,7 +34,7 @@ With several filters, a task has to fit all.
 
 ## Changing a task
 
-A `PATCH` takes `status`, `priority`, `tags`, `body`, `clear_body` and [`override_gate`](item-fields.md#who-makes-a-change). What it does not name stays as it is. To change the title, call the operation `task.update`. [Statuses](../plan-data/statuses.md#tasks) has the values, and what a change of the status does besides.
+A `PATCH` takes `status`, `priority`, `tags`, `body`, `clear_body` and [`override_gate`](item-fields.md#who-makes-a-change). What it does not name stays as it is. To change the title, call the operation [`task.update`](operations.md). [Statuses](../plan-data/statuses.md#tasks) has the values, and what a change of the status does besides.
 
 ```console
 $ curl -s -X PATCH http://127.0.0.1:8400/projects/demo/tasks/fix-login -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"status": "in-progress", "priority": "high"}' | jq -c '[.status, .priority]'
@@ -43,7 +43,7 @@ $ curl -s -X PATCH http://127.0.0.1:8400/projects/demo/tasks/fix-login -H 'Accep
 
 ## Promoting
 
-`POST …/promote` takes `roadmap_slug`, and does what `rdm promote --roadmap-slug` does: a new roadmap has the task as its phase, and the task is gone. The answer has the roadmap, and `Location` leads to it. To add a task to a roadmap that there is already, call the operation `task.fold-into`.
+`POST …/promote` takes `roadmap_slug`, and does what `rdm promote --roadmap-slug` does: a new roadmap has the task as its phase, and the task is gone. The answer has the roadmap, and `Location` leads to it. To add a task to a roadmap that there is already, call the operation [`task.fold-into`](operations.md).
 
 ## Refusals
 

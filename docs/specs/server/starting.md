@@ -7,13 +7,13 @@
 | Flag | Meaning |
 |---|---|
 | `--port <port>` | The port, 3000 if none is given |
-| `--bind <address>` | The address to listen on, `127.0.0.1` if none is given. Another one lets others in |
-| `--allowed-host <host>` | A host name to answer for besides `localhost` |
+| `--bind <address>` | The address to listen on, `127.0.0.1` if none is given. Another one [lets others in](request-forgery.md#hosts) |
+| `--allowed-host <host>` | A [host name](request-forgery.md#hosts) to answer for besides `localhost` |
 | `--changeset <id>` | The [changeset](../plan-data/commit-and-discard.md#the-servers-session) that the server's changes belong to |
-| `--autocommit` | Commit each change at once |
+| `--autocommit` | [Commit each change](staging.md#--autocommit) at once |
 | `--quick-filter <label>:<tag>` | A link on the pages that [filters by a tag](../plan-data/tags.md#quick-filters) |
-| `--access-…` | Who may do what |
-| `--allow-sync`, `--sync-timeout <seconds>` | Fetching, pulling and pushing |
+| `--access-…` | [Who may do what](access-settings.md#settings) |
+| `--allow-sync`, `--sync-timeout <seconds>` | [Fetching, pulling and pushing](syncing.md#switching-it-on) |
 | `--no-index` | Nothing. It is still accepted so that old scripts run |
 
 Extensions are [read once, at the start](../extensions/shared-processes.md). The server has those that the commands have.
@@ -24,8 +24,8 @@ The server prints to stderr. At the start it says, one line each:
 
 - `WARN:` for settings that have no effect, such as access settings in the plan repo;
 - `WARN:` for each extension that it [does not take](../extensions/registration.md#refusals);
-- that changes are only staged, and in which changeset;
-- `rdm serve: …`, who may do what: `every request may read, write and commit`, or where access comes from;
+- [that changes are only staged](staging.md#what-happens-to-a-change), and in which changeset;
+- `rdm serve: …`, who may do what: `every request may read, write and commit`, or where [access](access-settings.md) comes from;
 - ``rdm serve: a request with the `sync` level may fetch, pull and push …``, with `--allow-sync`;
 - `rdm serve listening on http://127.0.0.1:3000`.
 
@@ -50,9 +50,9 @@ A build without some [features](../architecture/components.md#optional-features)
 
 | Without | Missing |
 |---|---|
-| `ext-web` | The pages. What is left is `/healthz`, `/ops`, [documents](documents.md) and `/x/…`. `--quick-filter` prints a warning |
+| `ext-web` | The pages. What is left is `/healthz`, [`/ops`](operations.md), [documents](documents.md) and `/x/…`. `--quick-filter` prints a warning |
 | `ext-citations` | The [tour](tour.md) |
-| `git` | Operations that commit, discard or sync, [histories](document-history.md), and everything read from a source repository |
+| `git` | [Operations](operation-policy.md#the-policy) that commit, discard or sync, [histories](document-history.md), and everything read from a source repository |
 
 An address or operation that is missing is answered with 404.
 
@@ -67,4 +67,4 @@ The server does not start, and exits with 1:
 | `invalid quick filter: …` | [It](../plan-data/tags.md#quick-filters) has no label or no tag |
 | `this plan repo requires extensions …` | [A required extension](../plan-data/repo-requirements.md#refusals) is missing, or the server does not take it |
 
-A wrong host name, access setting or sync setting stops the start too.
+A wrong [host name](request-forgery.md#refusals), [access setting](access-settings.md#refusals) or [sync setting](syncing.md#refusals) stops the start too.

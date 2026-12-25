@@ -18,7 +18,7 @@ The addresses of projects, roadmaps and phases. [Item fields](item-fields.md) sa
 | `GET` | `/projects/{project}/roadmaps/{roadmap}/phases/{phase}` | read | One phase |
 | `PATCH` | `/projects/{project}/roadmaps/{roadmap}/phases/{phase}` | write | Changes it |
 
-`{phase}` is the [stem or the number](../plan-data/phase-identity.md) of the phase. For the rest, such as a new title, archiving and deleting, there are operations.
+`{phase}` is the [stem or the number](../plan-data/phase-identity.md) of the phase. For the rest, such as a new title, archiving and deleting, there are [operations](operations.md).
 
 ## Projects
 

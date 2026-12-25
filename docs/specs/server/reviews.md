@@ -63,7 +63,7 @@ Each answer but that to `DELETE` has the whole review, also after a change of on
 
 ## Follow-ups
 
-A [review of a change](../review/change-reviews.md) cannot be started here: it needs a base and a plan, which this address does not take. Use `rdm review start`, or the operation `review.start`. The same holds for marking a comment as [gating](../review/gating-comments.md). Everything else works here for such a review too.
+A [review of a change](../review/change-reviews.md) cannot be started here: it needs a base and a plan, which this address does not take. Use `rdm review start`, or the operation [`review.start`](operations.md). The same holds for marking a comment as [gating](../review/gating-comments.md). Everything else works here for such a review too.
 
 A [follow-up](../review/follow-ups.md) has the id of the review before it in `follows`, and the gating comments that it checked again in `rechecked`. `guidance` has the revision and the paths of the [guidance](../review/guidance-documents.md) that a review was judged by. What a review does not have is not in the answer.
 

@@ -24,7 +24,7 @@ These answer with the JSON object, also to a client that asks for HTML:
 
 - `/ops/<operation>`, and everything below `/projects/<project>/docs/`;
 - [reviews](reviews.md), which have no pages;
-- the check of the sender;
+- the [check of the sender](request-forgery.md#refusals);
 - a body or query that cannot be read: 415, 422, and some 400.
 
 A [review form](review-forms.md#answers) has a form of its own for most errors. A document's address answers in plain text when a parameter is there twice, or when the path cannot be decoded.
@@ -38,7 +38,7 @@ When an operation fails, the status follows from the [class of its error](../ext
 | Status | Cause |
 |---|---|
 | 400 | A value in the query or the body is not allowed, or belongs with others that are not there |
-| 403 | The sender is refused, the level is too low, or the operation is not served |
+| 403 | The [sender](request-forgery.md) is refused, the [level](access-levels.md) is too low, or the [operation](operation-policy.md) is not served |
 | 404 | Nothing is served at the address, or it names a document or revision that does not exist |
 | 405 | The address does not take the method. The header `Allow` has those that it takes. `/healthz`, `/ops`, and the addresses of operations and documents send no body with it |
 | 409 | A rule or the state of things does not allow it: a name is taken, a review is closed, or [somebody else was first](#lost-updates) |
@@ -46,7 +46,7 @@ When an operation fails, the status follows from the [class of its error](../ext
 | 415 | `/ops` or a form gets a body of another type |
 | 422 | A body for an item or a review is of another type, is not valid JSON, lacks a required property, or has one of the wrong type |
 | 500 | A fault in the server or an extension, or a document that cannot be read |
-| 502 | A git remote failed or did not answer |
+| 502 | A git remote [failed or did not answer](syncing.md#refusals) |
 
 The server gives no reason for a 500, neither in the answer nor in what it prints. The `rdm` command that does the same usually prints it: `rdm task list` names the file that cannot be read.
 
@@ -59,7 +59,7 @@ allow: GET, HEAD, POST
 
 When a document changed while a request was working on it, the answer is 409. Nothing was written or committed. Read the document again, and repeat the request if it is still right. The same holds when a commit finds that another session changed a file, and when another rdm process held the plan repo for too long. [Commit and discard](../plan-data/commit-and-discard.md#refusals) has the messages.
 
-The server compares with what this request read, and not with what the client read before it. A client that sends a body it read an hour ago overwrites what came since.
+The server compares with what this request read, and not with what the client read before it. A client that sends a body it read an hour ago [overwrites](concurrent-writes.md#one-after-the-other) what came since.
 
 ## The gate for `reviewed`
 

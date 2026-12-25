@@ -9,7 +9,7 @@ Each address has a list of formats that it can answer in:
 | Address | Formats, the default first |
 |---|---|
 | [Projects, roadmaps, phases](roadmaps.md), [tasks](tasks.md), [search](search.md), [annotations](annotations.md), and `/` | `text/html`, `application/hal+json`, `application/json` |
-| `GET` of `/ops` and of [documents](documents.md) | The same |
+| `GET` of [`/ops`](operations.md) and of [documents](documents.md) | The same |
 | [Reviews](reviews.md) | `application/hal+json`, `application/json` |
 | [Review forms](review-forms.md) | `text/html`, `application/json` |
 | `POST /ops/<operation>` | `application/json` |
@@ -33,7 +33,7 @@ text/html; charset=utf-8
 
 ## Links
 
-HAL is JSON with links. An object has its links in `_links`, and the objects that belong to it in `_embedded`. Plain JSON is the same without `_links`, so a list is in `_embedded` there too. Operations and [documents](documents.md#representations) are different: in plain JSON they are what the operation returned.
+HAL is JSON with links. An object has its links in `_links`, and the objects that belong to it in `_embedded`. Plain JSON is the same without `_links`, so a list is in `_embedded` there too. [Operations](operations.md) and [documents](documents.md#representations) are different: in plain JSON they are what the operation returned.
 
 ```console
 $ curl -s http://127.0.0.1:8400/projects/demo/roadmaps/auth/phases/design -H 'Accept: application/hal+json' | jq ._links
@@ -68,6 +68,6 @@ The forms on the pages that edit a roadmap, phase or task need JavaScript, and t
 ## Bodies
 
 - A change of an item, a review or a comment takes a JSON object with `Content-Type: application/json`, or another type that ends in `+json`. A [review form](review-forms.md) takes `application/x-www-form-urlencoded`.
-- A property or a parameter of the query that the address does not know is ignored, and nothing tells the client. `/ops` refuses an unknown property.
+- A property or a parameter of the query that the address does not know is ignored, and nothing tells the client. [`/ops`](operations.md#calling) refuses an unknown property.
 - A body has at most 2 MiB.
 - `HEAD` is answered like `GET`, without the body.

@@ -2,7 +2,7 @@
 
 The kernel offers five operations that work with documents of every kind, also of those that a later version adds. They only read. All take `project`.
 
-They have no commands of their own. Extensions call them with [`host/call`](document-requests.md#calling-an-operation), people with `rdm op call`, and clients of a server under `/ops`.
+They have no commands of their own. Extensions call them with [`host/call`](document-requests.md#calling-an-operation), people with `rdm op call`, and clients of a server under [`/ops`](../server/operations.md).
 
 ## `doc.list`
 

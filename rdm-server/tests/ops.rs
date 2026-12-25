@@ -1,6 +1,7 @@
 //! `POST /ops/{name}`: the host's plan-repo operations over HTTP, under the
-//! policy `docs/rest-api.md` states, against a real git-backed plan repo and
-//! a real bound listener, with the server pinned to its own changeset.
+//! policy of `docs/specs/server/operation-policy.md#the-policy`, against a
+//! real git-backed plan repo and a real bound listener, with the server
+//! pinned to its own changeset.
 
 mod support;
 

@@ -2,7 +2,7 @@
 
 Committing, discarding and syncing the plan repo are operations too, but the host does them itself. They act on the git repository and not on documents. An extension cannot call them.
 
-People use their commands, such as `rdm commit`, and clients of a server call them under `/ops`. The commands are described under [Commit, status and discard](../plan-data/commit-and-discard.md) and [Sessions](../plan-data/sessions.md). This page is about the operations behind them, which have the extension name `repo`.
+People use their commands, such as `rdm commit`, and clients of a server call them under `/ops`, [as far as they are served](../server/operation-policy.md#the-policy). The commands are described under [Commit, status and discard](../plan-data/commit-and-discard.md) and [Sessions](../plan-data/sessions.md). This page is about the operations behind them, which have the extension name `repo`.
 
 ## The operations
 

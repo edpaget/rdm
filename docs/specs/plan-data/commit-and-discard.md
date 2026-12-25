@@ -82,7 +82,7 @@ A file that something else changed afterwards is left as it is, and named on a `
 
 ## The server's session
 
-A running server is one session. Its changeset is the one of `--changeset <id>`, else it is [found as for a command](sessions.md#which-session-a-command-belongs-to) once, when the server starts. It commits nothing by itself, says so with each change, and names its changeset in every answer. With `--autocommit` or `RDM_SERVER_AUTOCOMMIT=1` it commits each change at once. [The REST API](../../rest-api.md#mutations-are-staged-not-committed) has the headers.
+A running server is one session. Its changeset is the one of `--changeset <id>`, else it is [found as for a command](sessions.md#which-session-a-command-belongs-to) once, when the server starts. [Staging](../server/staging.md#what-happens-to-a-change) says when its changes are committed.
 
 ## Refusals
 

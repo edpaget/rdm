@@ -25,6 +25,32 @@
 | [Documents](documents.md) | Documents of every kind, at addresses of one form |
 | [Document history](document-history.md) | The commits that changed a document |
 
+## Operations and extensions
+
+| Page | Covers |
+|---|---|
+| [Operations](operations.md) | Running any operation under `/ops` |
+| [Operation policy](operation-policy.md) | Which operations the server refuses to run |
+| [Extension routes](extension-routes.md) | The addresses of extensions, and the files of the pages |
+
+## Access
+
+| Page | Covers |
+|---|---|
+| [Access levels](access-levels.md) | What a request may do, and in which order that is checked |
+| [Access settings](access-settings.md) | How levels are switched on, and who can still get in |
+| [Proxy headers](proxy-headers.md) | Users that a proxy names, such as Tailscale Serve or Cloudflare Access |
+| [Authorization hook](authorization-hook.md) | A service of your own that decides about each request |
+| [Request forgery](request-forgery.md) | How requests of foreign web pages are kept out |
+
+## Changes
+
+| Page | Covers |
+|---|---|
+| [Staging](staging.md) | When a change is committed, and how a client learns of it |
+| [Concurrent writes](concurrent-writes.md) | Several clients and commands at once |
+| [Syncing](syncing.md) | Fetching, pulling and pushing from the server |
+
 ## The example server
 
 The examples ask a server that was started with `rdm serve --port 8400`, in the plan repo that this script makes. A page that needs other flags says so. Each page starts from a fresh copy.

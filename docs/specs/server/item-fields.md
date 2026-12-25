@@ -65,14 +65,14 @@ fix-login
 
 ## Who makes a change
 
-The actor of a request is the user that the access settings name. Without these, it is what the client writes in the header `X-Rdm-Actor`, without the spaces around it. That is only the client's word.
+The actor of a request is the user that the [access settings](access-settings.md) name. Without these, it is what the client writes in the header `X-Rdm-Actor`, without the spaces around it. That is only the client's word.
 
 The actor is recorded in two places:
 
 - `override_gate`, in the `PATCH` of a phase or task, sets the status `reviewed` although [the gate](../review/gate-settings.md#the-override) would refuse it. Its text is the reason. Reason, actor and date are kept, and are in the answer as `gate_override`.
-- `review.start` takes the actor as the author of a review when none is given.
+- [`review.start`](operations.md) takes the actor as the author of a review when none is given.
 
-Every change belongs to the changeset of the server, whoever made it.
+Every change belongs to [the changeset of the server](staging.md#what-happens-to-a-change), whoever made it.
 
 ## Which source repository is read
 

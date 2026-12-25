@@ -15,7 +15,7 @@ A revision that is left out or empty stands for [what the command takes](../plan
 
 ## What a reader gets to see
 
-A tour has source code: the changed lines between any two commits that the client names. A file that was added or deleted is there in full, so with an early `base` nearly the whole repository is. Whoever has the level `read` can see that. Give a project a local `source.repo` on a server only if its readers may see the code.
+A tour has source code: the changed lines between any two commits that the client names. A file that was added or deleted is there in full, so with an early `base` nearly the whole repository is. Whoever has the level [`read`](access-levels.md#the-levels) can see that. Give a project a local `source.repo` on a server only if its readers may see the code.
 
 What no branch or tag leads to is not shown, such as a stash. [Citations](../plan-data/citations.md#which-files-are-read) has the rule.
 
