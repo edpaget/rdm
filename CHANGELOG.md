@@ -163,6 +163,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **How agents work through a roadmap is described in `docs/specs/lane/`,** in short pages on the skills that drive the work, the models they use, the reviews and the scripts behind them, what a run costs, and what each host gets. `docs/specs/lane/README.md` lists them.
 - **The guides are in `docs/guides/`.** Running the server, bootstrap and init, Claude Code web, the Emacs package and Codex setup moved there from `docs/`. `docs/guides/README.md` lists them.
 - **What rdm does with plan data is described in `docs/specs/plan-data/`,** in short pages on the files, configuration, phase identity, links, tags, citations, tours, sessions and commits. They replace the longer documents on these subjects, and `docs/specs/plan-data/README.md` lists them.
 - **How work is reviewed and landed is described in `docs/specs/review/`,** in short pages on how rdm selects guidance, keeps reviews of documents and of code, gates the status `reviewed`, verifies a change and lands it. They replace the longer documents on these subjects, and `docs/specs/review/README.md` lists them.

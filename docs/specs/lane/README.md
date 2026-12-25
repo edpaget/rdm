@@ -44,6 +44,23 @@ rdm comes with skills and workflow scripts with which a coding agent does planne
 | [The plan review script](plan-review-engine.md) | Arguments and result of `rdm-wf-plan-review` |
 | [Scripts for estimates, tasks and documentation](batch-engines.md) | The same for `rdm-wf-estimate`, `rdm-wf-backlog` and `rdm-wf-document` |
 
+## What it costs
+
+| Page | Covers |
+|---|---|
+| [Run costs](run-costs.md) | How `rdm cost` counts the tokens of a Claude Code session |
+| [Roadmap costs](roadmap-costs.md) | What a roadmap took, phase by phase |
+
+## Hosts and installing
+
+| Page | Covers |
+|---|---|
+| [Distribution](distribution.md) | What `rdm agent-config` installs for each host, and as a plugin |
+| [Codex runtime](codex-runtime.md) | Reviews and estimates on Codex |
+| [Codex runs](codex-runs.md) | What such a run leaves behind, and what to do when it was cut off |
+| [pi](pi.md) | The skills and tools that pi gets, and what it lacks |
+| [Agents in pi](pi-agents.md) | How pi runs the agents: models, time limits, trust and failures |
+
 ## The example plan repo
 
 The examples run in the plan repo this script makes, each page in a fresh copy and its commands in order in one shell. The working directory holds the plan repo, `plans/`, and a home directory, `home/`, in which Claude Code has recorded a session. The numbers in it are invented.

@@ -63,7 +63,7 @@ Who approves a plan does not matter. The driver reads the status of the plan alo
 
 With `--interactive` the review of the plan by agents is left out. The driver prints the commands with which a person reviews it, and waits. It also asks before it records what it decided about a comment.
 
-On pi, waiting ends the reply, and the run record with it. When the person has answered, the driver goes on in a new one.
+On [pi](pi.md), waiting ends the reply, and the run record with it. When the person has answered, the driver goes on in a new one.
 
 ## Who does what
 

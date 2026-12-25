@@ -21,7 +21,7 @@ Broken rules and structural problems are checked in every case, because that tak
 
 The refuter reads each command first. It is told not to run one that writes outside the worktree and temporary directories, uses the network or credentials, or acts on another repository. Such a one is `could-not-run`, as is one that takes too long. A reproduction that needs a plan repo has to make one of its own.
 
-On Codex the refuter runs in a sandbox that can write to the worktree and to temporary directories, and has no network. Elsewhere rdm sets up no sandbox, and only what the refuter was told keeps a command within these bounds.
+On [Codex](codex-runtime.md#reproductions) the refuter runs in a sandbox that can write to the worktree and to temporary directories, and has no network. Elsewhere rdm sets up no sandbox, and only what the refuter was told keeps a command within these bounds.
 
 ## The worktree
 

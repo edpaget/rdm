@@ -36,7 +36,7 @@ flowchart TD
 | A defect is shown by | A [reproduction](reproductions.md) that a refuter runs | Quoted passages that a refuter reads |
 | Commits after a review | A [follow-up](re-reviews.md) can cover them alone | The document is reviewed whole each time |
 
-A roadmap and each of its phases that is still to be done count as documents of their own, with their own reviewers and outcome. On Codex, rdm's own runtime goes through the same stages.
+A roadmap and each of its phases that is still to be done count as documents of their own, with their own reviewers and outcome. On Codex, [rdm's own runtime](codex-runtime.md) goes through the same stages.
 
 ## What the agents read
 

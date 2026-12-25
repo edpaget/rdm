@@ -17,7 +17,7 @@ flowchart TD
 
 `/rdm-autopilot <roadmap>` starts it. The roadmap has to be named: which one to work on is for a person to decide.
 
-1. It records the run, so that its cost can be worked out later.
+1. It records the run, so that [its cost](roadmap-costs.md) can be worked out later.
 2. It has the phases without a rating [rated](batch-engines.md#estimating-a-roadmap). If that fails, it warns and goes on. The phase is then worked on with the default tier.
 3. It asks `rdm next` for a phase and [dispatches](dispatch.md) it, until something [stops it](#when-it-stops).
 

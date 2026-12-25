@@ -12,7 +12,7 @@ rdm installs five workflow scripts, which its skills start with the `Workflow` t
 | [`rdm-wf-backlog`](batch-engines.md#grooming-the-backlog) | Proposes how to tidy up the tasks | `rdm-backlog` |
 | [`rdm-wf-document`](batch-engines.md#documenting-a-roadmap) | Drafts documentation of a finished roadmap | `rdm-document` |
 
-Another skill, or a person, can start them too. On Codex there are no workflow scripts, and a runtime of rdm's does the first two jobs.
+Another skill, or a person, can start them too. [Distribution](distribution.md) says which host gets which. On Codex there are no workflow scripts, and [a runtime of rdm's](codex-runtime.md) reviews and estimates instead.
 
 ## What the caller supplies
 
