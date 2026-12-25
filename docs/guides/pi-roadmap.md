@@ -13,7 +13,7 @@ pi rates the phases that have no difficulty yet, then works on one after the oth
 - **It stays on this roadmap and does not touch `main`.** The reviewed phases are on the branch `roadmap/<roadmap>` until you ask for `/skill:rdm-land`.
 - **`--max-phases <n>` limits the phases of one run.** Without it a run ends after 50.
 
-All phases are led from one session. pi summarizes it when it gets long, and then has to find its place in the record of the run. That works as long as the model follows the skill. To avoid it, give `--max-phases 1` and start a new session for each phase. No run over several phases has been measured yet.
+All phases are led from one session. pi summarizes it when it gets long. rdm's extension then [names the skills in use](../specs/lane/pi.md#after-a-compaction), so that the model loads them again and finds its place in the record of the run. To avoid it, give `--max-phases 1` and start a new session for each phase. No run over several phases has been measured yet.
 
 ## Unattended runs
 

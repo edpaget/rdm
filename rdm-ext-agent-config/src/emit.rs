@@ -477,7 +477,7 @@ pub fn generate_codex_runtime() -> Vec<WorkflowFile> {
 ///
 /// Paths are relative to the extension's own directory, `.pi/extensions/rdm`
 /// in a project and `~/.pi/agent/extensions/rdm` for a user. The files import
-/// only each other and Node built-ins.
+/// only each other, Node built-ins and pi's own package.
 ///
 /// # Examples
 ///
@@ -494,6 +494,10 @@ pub fn generate_pi_extension() -> Vec<WorkflowFile> {
         ("workflow.mjs", include_str!("templates/pi/workflow.mjs")),
         ("role.mjs", include_str!("templates/pi/role.mjs")),
         ("skills.mjs", include_str!("templates/pi/skills.mjs")),
+        (
+            "compaction.mjs",
+            include_str!("templates/pi/compaction.mjs"),
+        ),
         ("agent.mjs", include_str!("templates/pi/agent.mjs")),
         ("output.mjs", include_str!("templates/pi/output.mjs")),
         ("child.mjs", include_str!("templates/pi/child.mjs")),

@@ -119,9 +119,11 @@ fn first_prompt(body: &Value) -> String {
     user.unwrap()["content"].to_string()
 }
 
-/// The text of a message, which pi sends as a string or in parts.
+/// The text of a message, which pi sends as a string or in parts. A reply that
+/// only calls tools has none.
 fn content(message: &Value) -> String {
     match &message["content"] {
+        Value::Null => String::new(),
         Value::String(text) => text.clone(),
         parts => {
             let parts = parts.as_array().unwrap().iter();
@@ -245,6 +247,22 @@ impl Project {
         assert!(output.status.success(), "{output:?}");
     }
 
+    /// Adds a skill of the project.
+    fn add_skill(&self, name: &str, body: &str) {
+        let dir = self.root.mkdir(&format!("project/.pi/skills/{name}"));
+        let written = format!("---\nname: {name}\ndescription: Mine.\n---\n\n{body}\n");
+        fs::write(dir.join("SKILL.md"), written).unwrap();
+    }
+
+    /// Has pi keep only the end of a session that it compacts. It compacts by
+    /// itself when no more than `reserve` tokens of the 128,000 are free that
+    /// it assumes for a model.
+    fn compact_beyond(&self, reserve: u32) {
+        let compaction = json!({"keepRecentTokens": 1, "reserveTokens": reserve});
+        let file = self.root.sandbox.home.join(".pi/agent/settings.json");
+        fs::write(file, json!({"compaction": compaction}).to_string()).unwrap();
+    }
+
     /// Gives the user an MCP server, `notes`.
     fn mcp_server(&self, command: &str, args: &[&str]) {
         let servers = json!({"mcpServers": {"notes": {"command": command, "args": args}}});
@@ -268,10 +286,13 @@ impl Project {
     }
 
     fn pi_with(&self, env: &[(&str, &str)]) -> Pi {
-        let mut spec = self.command().args(["--mode", "rpc"]);
-        for (key, value) in env {
-            spec = spec.env(key, value);
-        }
+        let add = |spec: ProcessSpec, (key, value): &(&str, &str)| spec.env(key, value);
+        Self::rpc(env.iter().fold(self.command(), add))
+    }
+
+    /// Starts pi with this command, in RPC mode.
+    fn rpc(command: ProcessSpec) -> Pi {
+        let spec = command.args(["--mode", "rpc"]);
         let session = Session::spawn(&spec).unwrap_or_else(|e| panic!("{e}"));
         Pi(Some(session))
     }
@@ -361,6 +382,26 @@ impl Pi {
 
     fn prompt(&mut self, message: &str) {
         self.send(json!({"id": "prompt", "type": "prompt", "message": message}));
+    }
+
+    fn settled(&mut self) {
+        self.next("the end of the work", |r| r["type"] == "agent_settled");
+    }
+
+    /// Prompts, and waits until pi has nothing left to do.
+    fn work_on(&mut self, message: &str) {
+        self.prompt(message);
+        self.settled();
+    }
+
+    /// Goes on in a new session, which ends before the prompt `message`.
+    fn fork_before(&mut self, message: &str) {
+        let prompts = self.request("get_fork_messages");
+        let mut prompts = prompts["messages"].as_array().unwrap().iter();
+        let prompt = prompts.find(|prompt| prompt["text"] == message).unwrap();
+        self.send(json!({"id": "fork", "type": "fork", "entryId": prompt["entryId"]}));
+        let reply = self.next("fork", |r| r["type"] == "response" && r["id"] == "fork");
+        assert_eq!(reply["success"], true, "{reply}");
     }
 
     /// How the next call of a tool ends: whether it failed, and its texts.
@@ -1229,9 +1270,7 @@ fn a_long_skill_comes_in_parts() {
         .collect();
     lines.insert(600, "é".repeat(30_000));
     let body = lines.join("\n");
-    let dir = project.root.mkdir("project/.pi/skills/long");
-    let written = format!("---\nname: long\ndescription: Long.\n---\n\n{body}\n");
-    fs::write(dir.join("SKILL.md"), written).unwrap();
+    project.add_skill("long", &body);
 
     let mut pi = project.pi();
     pi.prompt("go");
@@ -1331,4 +1370,297 @@ fn the_installed_copy_wins(name: &str) {
     let text = format!("---\nname: {name}\ndescription: Mine.\n---\n\nMy own way.\n");
     fs::write(&own, text).unwrap();
     given(&own);
+}
+
+/// In the first message of a request that follows a compaction.
+const COMPACTED: &str = "compacted into the following summary";
+
+/// A project whose pi compacts, with these conversations. The summary names no
+/// skill, so that a name can come only from the extension. After a compaction,
+/// the reply behind the first message that pi kept is the first of `after`.
+fn compacting(conversations: Vec<Conversation>, after: Vec<Reply>) -> Project {
+    // What pi keeps has one reply of the model.
+    let after = [vec![Reply::Text("kept")], after].concat();
+    let summary = || [Reply::Text("Some work was done.")];
+    let mut all = vec![
+        conversation("<conversation>", summary()),
+        // Of a turn that pi cuts within.
+        conversation("# Conversation", summary()),
+        conversation(COMPACTED, after),
+    ];
+    all.extend(conversations);
+    let project = Project::new(all);
+    project.compact_beyond(16_384);
+    project
+}
+
+/// The messages behind the summary, each with its role and text.
+fn behind_summary(request: &Value) -> Vec<(&str, String)> {
+    let messages = request["messages"].as_array().unwrap().iter();
+    let messages = messages.map(|message| (message["role"].as_str().unwrap(), content(message)));
+    let mut messages = messages.filter(|(role, _)| !["system", "developer"].contains(role));
+    let (_, summary) = messages.next().unwrap();
+    assert!(summary.contains(COMPACTED), "{summary}");
+    messages.collect()
+}
+
+/// The parameters for `Skill` that a message lists, in order.
+fn named(message: &(&str, String)) -> Vec<Value> {
+    let (role, text) = message;
+    assert_eq!(*role, "user", "{text}");
+    let parameters = text.lines().filter_map(|line| {
+        let (number, parameters) = line.split_once(". ")?;
+        number.parse::<u32>().ok()?;
+        serde_json::from_str(parameters).ok()
+    });
+    parameters.collect()
+}
+
+/// The request for a prompt that follows a compaction. Between the reply that
+/// pi kept and the prompt, it has only the message that names `skills`.
+fn assert_names(request: &Value, prompt: &str, skills: &[Value]) {
+    let messages = behind_summary(request);
+    let roles: Vec<&str> = messages.iter().map(|(role, _)| *role).collect();
+    assert_eq!(roles, ["assistant", "user", "user"], "{messages:?}");
+    assert_eq!(named(&messages[1]), skills, "{messages:?}");
+    assert_eq!(messages[2].1, prompt);
+}
+
+/// Compacts, prompts, and checks which skills the next request names.
+fn assert_compaction_names(project: &Project, pi: &mut Pi, skills: &[Value]) {
+    let before = project.models.requests(COMPACTED).len();
+    pi.request("compact");
+    pi.work_on("next");
+    assert_names(&project.models.requests(COMPACTED)[before], "next", skills);
+}
+
+fn outer() -> Value {
+    json!({"skill": "outer", "args": "the-roadmap"})
+}
+
+fn other() -> Value {
+    json!({"skill": "other", "args": "x"})
+}
+
+#[test]
+fn after_a_compaction_a_loaded_skill_is_named() {
+    let project = compacting(
+        vec![conversation(
+            "go",
+            [
+                skill("rdm-revise", json!({"args": " the-review\n"})),
+                skill("rdm-revize", json!({})),
+                skill("rdm-land", json!({})),
+                Reply::Text("done"),
+            ],
+        )],
+        vec![
+            Reply::Tool("bash", json!({"command": "true"})),
+            Reply::Text("done"),
+        ],
+    );
+    let mut pi = project.pi();
+    pi.work_on("go");
+    let skills = [
+        json!({"skill": "rdm-revise", "args": "the-review"}),
+        json!({"skill": "rdm-land"}),
+    ];
+    assert_compaction_names(&project, &mut pi, &skills);
+
+    // Later requests have the same message in the same place, and no other.
+    let requests = project.models.requests(COMPACTED);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    let (first, second) = (behind_summary(&requests[0]), behind_summary(&requests[1]));
+    assert_eq!(second[..first.len()], first);
+    let roles: Vec<&str> = second[first.len()..]
+        .iter()
+        .map(|(role, _)| *role)
+        .collect();
+    assert_eq!(roles, ["assistant", "tool"], "{second:?}");
+}
+
+#[test]
+fn after_a_compaction_a_typed_skill_is_named() {
+    let typed = || vec![conversation("the-review", [Reply::Text("done")])];
+    let expanded_by_pi = compacting(typed(), vec![Reply::Text("done")]);
+    let by_the_extension = compacting(typed(), vec![Reply::Text("done")]);
+    // It does so when pi itself would take the skill for Codex.
+    fs::remove_dir_all(by_the_extension.root.join("project/.pi")).unwrap();
+    by_the_extension.install_for_user();
+    emit(&by_the_extension.root, "codex", "project");
+
+    for project in [expanded_by_pi, by_the_extension] {
+        let mut pi = project.pi();
+        pi.work_on("/skill:rdm-revise the-review");
+        let skills = [json!({"skill": "rdm-revise", "args": "the-review"})];
+        assert_compaction_names(&project, &mut pi, &skills);
+    }
+}
+
+/// The skill `long` alone fills the room that pi leaves, so that pi compacts
+/// as soon as its first part was loaded.
+fn add_long_skill(project: &Project) {
+    project.add_skill("long", &"Go on in the way described here.\n".repeat(3000));
+    project.compact_beyond(118_000);
+}
+
+/// The request after a compaction within a turn. No prompt stands in it, and
+/// its last message, behind the result of the tool, names `skills`.
+fn assert_names_within_a_turn(project: &Project, skills: &[Value]) {
+    let request = &project.models.requests(COMPACTED)[0];
+    let messages = behind_summary(request);
+    let roles: Vec<&str> = messages.iter().map(|(role, _)| *role).collect();
+    assert_eq!(roles, ["assistant", "tool", "user"]);
+    assert_eq!(named(&messages[2]), skills, "{}", messages[2].1);
+}
+
+#[test]
+fn a_compaction_within_a_turn_names_the_nested_skills() {
+    let nested = json!({"args": "the-phase"});
+    let start = conversation("the-roadmap", [skill("long", nested)]);
+    let project = compacting(vec![start], vec![Reply::Text("done")]);
+    project.add_skill("outer", "Load the skill `long`.");
+    add_long_skill(&project);
+    project.pi().work_on("/skill:outer the-roadmap");
+    let long = json!({"skill": "long", "args": "the-phase"});
+    assert_names_within_a_turn(&project, &[outer(), long]);
+}
+
+#[test]
+fn a_role_names_its_skills_after_a_compaction() {
+    let work = skill("long", json!({"args": "the-item"}));
+    let project = compacting(
+        vec![
+            calls_agent("implement it", "."),
+            conversation("implement it", [work]),
+        ],
+        vec![Reply::Text("It is done.")],
+    );
+    add_long_skill(&project);
+    assert_eq!(project.pi().role_result(), "It is done.");
+    let long = json!({"skill": "long", "args": "the-item"});
+    assert_names_within_a_turn(&project, &[long]);
+}
+
+/// A pi with the skill `outer`, whose command runs until there is a file
+/// `go-on`, or until the project is gone.
+fn at_work() -> (Project, Pi) {
+    let command = "while [ -e .pi ] && [ ! -e go-on ]; do sleep 0.1; done";
+    let start = runs("the-roadmap", command, Reply::Text("done"));
+    let project = compacting(vec![start], vec![Reply::Text("done")]);
+    project.add_skill("outer", "Run the command.");
+    project.add_skill("other", "Do something else.");
+    let mut pi = project.pi();
+    pi.prompt("/skill:outer the-roadmap");
+    pi.next("the start of the command", |r| {
+        r["type"] == "tool_execution_start"
+    });
+    (project, pi)
+}
+
+#[test]
+fn a_steered_skill_joins_the_running_ones() {
+    let (project, mut pi) = at_work();
+    pi.send(json!({"id": "steer", "type": "steer", "message": "/skill:other x"}));
+    pi.next("steer", |r| r["type"] == "response" && r["id"] == "steer");
+    fs::write(project.root.join("project/go-on"), "").unwrap();
+    pi.settled();
+    assert_compaction_names(&project, &mut pi, &[outer(), other()]);
+}
+
+#[test]
+fn an_aborted_skill_is_not_named() {
+    let (project, mut pi) = at_work();
+    pi.send(json!({"type": "abort"}));
+    pi.settled();
+    pi.work_on("/skill:other x");
+    assert_compaction_names(&project, &mut pi, &[other()]);
+}
+
+#[test]
+fn a_compaction_without_skills_adds_nothing() {
+    let start = conversation("go", [Reply::Text("done")]);
+    let project = compacting(vec![start], vec![Reply::Text("done")]);
+    let mut pi = project.pi();
+    pi.work_on("go");
+    pi.request("compact");
+    pi.work_on("next");
+    let requests = project.models.requests(COMPACTED);
+    let messages = behind_summary(&requests[0]);
+    let expected = [("assistant", "done"), ("user", "next")];
+    assert_eq!(messages, expected.map(|(role, text)| (role, text.into())));
+}
+
+#[test]
+fn only_the_skills_in_use_are_named() {
+    let load = |name, args| skill(name, json!({"args": args}));
+    let start = conversation(
+        "the-roadmap",
+        [
+            load("inner", "A"),
+            load("other", "x"),
+            load("inner", "B"),
+            Reply::Text("done"),
+        ],
+    );
+    let after = vec![load("outer", "the-roadmap"), Reply::Text("done")];
+    let project = compacting(vec![start], after);
+    for name in ["outer", "inner", "other"] {
+        project.add_skill(name, "Do it.");
+    }
+    let mut pi = project.pi();
+    pi.work_on("/skill:outer the-roadmap");
+    let inner = json!({"skill": "inner", "args": "B"});
+    assert_compaction_names(&project, &mut pi, &[outer(), inner.clone()]);
+    // By now only `outer` was loaded again.
+    assert_compaction_names(&project, &mut pi, &[outer(), inner]);
+    pi.work_on("/skill:other x");
+    assert_compaction_names(&project, &mut pi, &[other()]);
+}
+
+#[test]
+fn a_resumed_session_still_names_its_skills() {
+    let load = skill("rdm-revise", json!({"args": "the-review"}));
+    let start = conversation("go", [load, Reply::Text("done")]);
+    let project = compacting(vec![start], vec![Reply::Text("done")]);
+    let mut pi = project.pi();
+    pi.work_on("go");
+    pi.request("compact");
+    drop(pi);
+    assert!(project.models.requests(COMPACTED).is_empty());
+
+    // pi notes the change of the tools in the session, before the prompt.
+    let resumed = ["--continue", "--exclude-tools", "write"];
+    Project::rpc(project.command().args(resumed)).work_on("next");
+    let skills = [json!({"skill": "rdm-revise", "args": "the-review"})];
+    assert_names(&project.models.requests(COMPACTED)[0], "next", &skills);
+}
+
+#[test]
+fn a_fork_names_the_skills_of_its_own_past() {
+    let load = skill("rdm-revise", json!({"args": "the-review"}));
+    let start = conversation("go", [load, Reply::Text("done")]);
+    let project = compacting(vec![start], vec![Reply::Text("done")]);
+    let mut pi = project.pi();
+    for prompt in ["go", "more"] {
+        pi.work_on(prompt);
+    }
+    pi.request("compact");
+    pi.work_on("next");
+
+    pi.fork_before("next");
+    pi.work_on("instead");
+    let skills = [json!({"skill": "rdm-revise", "args": "the-review"})];
+    let requests = project.models.requests(COMPACTED);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_names(&requests[1], "instead", &skills);
+
+    // Before the compaction, the instructions are still there.
+    pi.fork_before("more");
+    pi.work_on("instead");
+    let requests = project.models.requests("go");
+    let messages = requests.last().unwrap()["messages"].as_array().unwrap();
+    let prompts = messages.iter().filter(|message| message["role"] == "user");
+    let prompts: Vec<String> = prompts.map(content).collect();
+    assert_eq!(prompts, ["go", "instead"]);
 }

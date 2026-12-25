@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {AGENT_VARIABLE} from './agent.mjs';
 import {registerAgent} from './child.mjs';
+import {restoreSkills} from './compaction.mjs';
 import {createAgentTool} from './role.mjs';
 import {registerSkills} from './skills.mjs';
 import {createWorkflowTool} from './workflow.mjs';
@@ -33,6 +34,9 @@ export default function rdm(pi) {
   delete process.env.CLAUDE_SESSION_ID;
   if (shared.registered || (shared.agent && shared.agent.extension !== SELF)) return;
   shared.registered = true;
+  // For those that have the tool `Skill`: this has to match where
+  // `registerSkills` is called, here and in `registerAgent`.
+  if (!shared.agent || shared.agent.role) restoreSkills(pi);
   if (shared.agent) {
     registerAgent(pi, shared.agent);
     return;

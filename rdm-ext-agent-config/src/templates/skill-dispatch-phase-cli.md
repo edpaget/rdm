@@ -192,7 +192,22 @@ the same way, from a variable `reply`.
 Resolve `<rdmBin>`, `<proj-flag>`, `<item>`, the mode flags and the plan-revise budget. A missing target is
 a stop, not a guess: say so and return without invoking anything.
 
-Then open this unit's run entry, before step 2's resume reads, so they fall inside the unit window:
+{{pi}}**When this skill was loaded again after a compaction,** the entry may be there already.
+
+1. The run is the `--run` value, else the id that the summary kept, else the newest run in `<rdmBin> run list
+   --roadmap <slug><proj-flag> --format json` (task mode: `--task <slug>`) with `status: open`, the driver
+   `dispatch-phase` and this phase as its last unit. A `unit` is a stem, not a number. `ownsRun` is `true` without
+   `--run`, as always.
+2. Read the last entry of this phase in the `units` of `<rdmBin> run show <runId><proj-flag> --format json`:
+
+| Entry | Do |
+|---|---|
+| None, or no run was found | It was never opened: run the commands below, without `run record` when you found a run, and go on at step 2 |
+| It has no end | It is this unit's: skip the commands below, and go on at step 2 |
+| It ended `waiting` | The user was asked. Go on as step 7 says for when they have answered, from step 2 |
+| It ended otherwise | This dispatch is over: do none of its work. Go to step 16 with that outcome (`plan-only-vetted` is a `reviewed` that completes nothing) and the item's status |
+
+{{/}}Then open this unit's run entry, before step 2's resume reads, so they fall inside the unit window:
 
 ```bash
 # only when no --run was given (ownsRun = true):
@@ -244,9 +259,9 @@ that is still `submitted` and holds open comments is **not** one: that is the no
 plan approval (step 7) and the terminal write, and step 15 resolves those comments. It never sends a
 resumed run to triage.
 
-{{pi}}**A new session runs steps 3 and 4 first, whichever of these cases holds.** The steps named below use the
-checkout and the profiles that step 4 records, and only this session's own step 4 has recorded them. Both
-steps can be repeated: they find the existing worktree and pin it again.
+{{pi}}**A new session, and one that was compacted, runs steps 3 and 4 first, whichever of these cases holds.** The
+steps named below use the checkout and the profiles that step 4 records. A new session has not recorded them
+yet, and a compacted one has lost them. Both steps can be repeated: they find the existing worktree and pin it again.
 
 {{/}}- An open review **of the change**, and a plan that supersedes the one it implements → resume step 13's
   re-plan route: at that plan's review while it is not `approved`, at its implementation when it is and no

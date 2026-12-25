@@ -108,7 +108,7 @@ On pi a script that ended early starts anew.
 ## On pi
 
 - **When the tools fail, no phase is parked.** The dispatch ends as [`stopped`](dispatch.md#when-the-tools-fail), and the run stops with `tool-failure`. The phase keeps its status, and the same command goes on later.
-- **pi summarizes a long session,** and the text of the skill is lost from it then. The skill has the driver load it again and read from [the record of the run](../plan-data/run-file.md) with which arguments it was started, how many phases were dispatched and how each ended. So `--max-phases` still holds, and no second run is opened.
+- **pi summarizes a long session,** and the text of the skill is lost from it then. rdm's extension [names the skills to load again](pi.md#after-a-compaction), with their arguments. The driver reads from [the record of the run](../plan-data/run-file.md) how many phases were dispatched and how each ended. So `--max-phases` still holds, and no second run is opened.
 
 ## The summary
 

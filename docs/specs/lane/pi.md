@@ -32,6 +32,25 @@ That holds when a person types `/skill:<name>`, when a skill starts another one,
 
 If another extension has a tool with one of these names, pi does not start. One of the two has to be removed.
 
+## After a compaction
+
+pi summarizes a session that gets long, and the instructions of the skills are lost in that. Each request to the model that follows then has one more message. It names the skills that were in use, with their arguments, in the order in which they were entered, and says to load them again before anything else. It stands behind what pi kept of the conversation. The session does not store it, and it is right in a resumed or forked session too. If no skill was in use, nothing is added.
+
+Sessions of a person have this, and so do the agents that `Agent` starts.
+
+| What happened before the compaction | Effect on the skills in use |
+|---|---|
+| A person typed `/skill:<name>` | It is the only one |
+| A person typed it while the model was at work | It is added |
+| `Skill` gave the first part of a skill | It is added |
+| A skill in use was entered again with the same arguments | None |
+| A skill in use was entered again with other arguments | It and those entered after it are dropped, and it is added |
+| `Skill` failed | None |
+
+Nothing tells when a skill has ended. The message therefore says to leave out one whose work has ended, and one whose instructions are still there in full.
+
+The message does not say where the work stood. That is read from rdm, which has the plan, the reviews, the status and [the record of the run](../plan-data/run-file.md).
+
 ## What pi does not get
 
 - **[Costs](run-costs.md).** They are counted from the files of Claude Code. A run that was driven from pi [is listed without any](roadmap-costs.md#runs-that-cannot-be-joined).

@@ -35,7 +35,7 @@ sequenceDiagram
 
 It is called with `<roadmap> <phase>` or `--task <task>`. The skill `rdm-do` calls it for a person, and [autopilot](autopilot.md) for each phase of a roadmap.
 
-Before the first step the driver reads which plans and reviews of the item there are. If a run was interrupted, it goes on from there: with an approved plan it writes no second one, and first works through the reviews that still ask for changes. On pi it [takes up more](#when-the-tools-fail) of what a stopped run left.
+Before the first step the driver reads which plans and reviews of the item there are. If a run was interrupted, it goes on from there: with an approved plan it writes no second one, and first works through the reviews that still ask for changes. On pi it [takes up more](#when-the-tools-fail) of what a stopped run left. There it also goes on [after a compaction](pi.md#after-a-compaction), in the same run record unless that had ended to wait for a person.
 
 Then it does this:
 

@@ -105,7 +105,11 @@ export function registerSkills(pi) {
       if (bytes(texts.join('')) > INLINE_BYTES) {
         throw new Error(`the arguments for the skill '${name}' are too long: write them to a file, and give its path`);
       }
-      return {content: texts.map(text => ({type: 'text', text})), details: {file, part, parts: parts.length}};
+      return {
+        content: texts.map(text => ({type: 'text', text})),
+        // pi stores these with the session. `compaction.mjs` reads them there.
+        details: {skill: name, args, file, part, parts: parts.length},
+      };
     },
   });
 

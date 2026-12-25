@@ -65,7 +65,11 @@ first resolve with rdm's own error. Forwarded unchanged to `rdm-dispatch-phase`.
 
 ## What to do
 
-1. **Parse `$ARGUMENTS`** and pick the flow (phase, task, or discovery — see above). In discovery, ask
+{{pi}}**When this skill was loaded again after a compaction,** choose no target again. If rdm's extension names
+`rdm-dispatch-phase` too, load that skill with the arguments named there, and go on with item 4 when it ends.
+Otherwise begin at item 1.
+
+{{/}}1. **Parse `$ARGUMENTS`** and pick the flow (phase, task, or discovery — see above). In discovery, ask
    the user which item to work on before going any further.
 2. **Show the target** so the user can see what is about to run:
    - phase: if no phase was given, `rdm phase list --roadmap <slug> {proj_flag}` and take the first
