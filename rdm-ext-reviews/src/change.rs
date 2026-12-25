@@ -432,8 +432,10 @@ impl ChangeSource for MemoryChangeSource {
 /// # Errors
 ///
 /// Returns [`CoreError::InvalidChangeRevisionInput`] when the source adapter rejects
-/// an unresolved revision operand. The Git adapter rejects option-shaped `rev`,
-/// `base_override`, or `default_branch` values when that operand is used.
+/// an unresolved revision operand: `rev`, `base_override`, or `default_branch`
+/// when that operand is used. The Git adapter rejects option-shaped ones, and
+/// [`CallerSource`](rdm_extkit::source::CallerSource) also the expressions a
+/// client of a server may not use.
 ///
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
@@ -556,8 +558,8 @@ pub fn resolve_change_target(
 /// [`CoreError::InvalidStoredChangeRevision`] when the head or `followed_head`
 /// is not 40 lowercase ASCII hex characters,
 /// [`CoreError::InvalidChangeRevisionInput`] when the source adapter rejects an
-/// option-shaped operand, or whatever error the [`SourceRepo`] itself
-/// reports when it cannot be queried.
+/// operand, as for [`resolve_change_target`], or whatever error the
+/// [`SourceRepo`] itself reports when it cannot be queried.
 ///
 /// # Examples
 ///

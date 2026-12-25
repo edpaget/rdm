@@ -18,7 +18,8 @@ use crate::present::{visible, visible_lines};
 #[derive(Debug)]
 pub enum Error {
     /// An `rdm_core` error: a project that does not exist, a config value
-    /// that does not validate, a source repository that cannot be read.
+    /// that does not validate, a source repository that cannot be read, a
+    /// revision written in a way the caller may not use.
     Core(rdm_core::error::Error),
     /// No source repository to read code from.
     NoSourceRepo {
@@ -26,8 +27,8 @@ pub enum Error {
         reason: String,
     },
     /// A revision the source repository does not hold, or that nothing leads
-    /// to. [`From`] makes a repository that could not be asked a
-    /// [`Core`](Self::Core) instead.
+    /// to. [`From`] makes a repository that could not be asked, or refuses the
+    /// expression, a [`Core`](Self::Core) instead.
     Revision(RevisionError),
     /// A range whose base is to be found from a default branch the source
     /// repository does not have.

@@ -757,9 +757,9 @@ and `stash~1` is one that a branch holds. So:
   a client may have written it.
 
 An operation that has to keep working on such a commit at the command line, as a
-review of a rebased change does, may do this only when
-[`adapter.access`](#the-call-context) is in the context, as the built-in
-extensions do ([the policy](rest-api.md#policy)).
+review of a rebased change does, may hold revisions to these rules only when
+[`adapter.access`](#the-call-context) is in the context, and read any commit
+without it, as the built-in extensions do ([the policy](rest-api.md#policy)).
 
 **Local operations.** An operation whose hints set `local` acts on the
 machine the adapter runs on: it writes files outside the plan repo,

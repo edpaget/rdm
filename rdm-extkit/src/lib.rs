@@ -234,7 +234,8 @@ impl Kit {
     /// Why a revision of the source repository is not read, as this extension
     /// reports it: `<ns>.revision-missing` (`not-found`) or
     /// `<ns>.revision-unreachable` (`refused`), and a repository that could
-    /// not be asked as [`core`](Self::core) reports it.
+    /// not be asked, or that refuses the expression, as [`core`](Self::core)
+    /// reports it.
     #[must_use]
     pub fn revision(self, err: RevisionError) -> ExtensionError {
         let message = err.to_string();

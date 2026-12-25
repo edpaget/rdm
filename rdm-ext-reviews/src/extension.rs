@@ -47,7 +47,7 @@ use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
     strings, with_contributed,
 };
-use rdm_extkit::source::{CallerSource, is_remote, refuse_unreachable};
+use rdm_extkit::source::{CallerSource, attached, is_remote, refuse_unreachable};
 use rdm_host::adapter::printed_format;
 use rdm_host::semver::VersionReq;
 use rdm_host::{
@@ -1024,11 +1024,7 @@ fn core(err: impl Into<crate::Error>) -> ExtensionError {
 /// review in or place a comment in, or why there is none (as the caller found
 /// it).
 fn change_source(host: &dyn Host) -> Result<CallerSource<'_>, ExtensionError> {
-    match anchor_source(host) {
-        Ok(Some(_)) => Ok(CallerSource::new(host)),
-        Ok(None) => Err(KIT.invalid_input("no source repository is attached to this call")),
-        Err(reason) => Err(KIT.invalid_input(reason)),
-    }
+    attached(host).map_err(|reason| KIT.invalid_input(reason))
 }
 
 /// Refuses to look into the commits a `change/` review of `target` is of when

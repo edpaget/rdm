@@ -18,7 +18,8 @@ use rdm_host::{ErrorClass, ExtensionError};
 #[derive(Debug)]
 pub enum Error {
     /// An `rdm_core` error: a document, project or configuration that
-    /// cannot be read, a source repository that fails.
+    /// cannot be read, a source repository that fails, a source revision
+    /// written in a way the caller may not use.
     Core(rdm_core::error::Error),
     /// An `rdm backlinks` reference named the source repository
     /// (`rdm:src…`/`src…`) in a form that is not a backlinks target: a path

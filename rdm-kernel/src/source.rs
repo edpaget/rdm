@@ -216,7 +216,9 @@ pub fn listing_dir(dir: &str) -> Option<&str> {
 /// (or, for [`Self::read_at`] and [`Self::list_at`], whichever
 /// [`SourceEntry`] or [`SourceListing`] miss occurred), and
 /// [`Err`] is reserved for a genuine tool failure (git missing, the path not
-/// being a repository) or unsafe revision input.
+/// being a repository) or a revision refused for how it is written: one that
+/// could be taken for an option, or an expression the implementation does not
+/// take from its caller.
 /// Production adapters reject option-shaped operands before spawning and peel
 /// revisions to commits for file/diff reads; missing/noncommit objects are benign
 /// misses. Identity syntax alone does not prove that an object is a commit.
@@ -252,8 +254,8 @@ pub trait SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all, or
-    /// [`crate::error::Error::InvalidRevisionInput`] for option-shaped
-    /// input, before any subprocess.
+    /// [`crate::error::Error::InvalidRevisionInput`] for a `rev` that
+    /// [`Self::rev_parse`] refuses, before any subprocess.
     ///
     /// # Examples
     ///
@@ -299,8 +301,8 @@ pub trait SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried or the listing
-    /// cannot be read, or [`crate::error::Error::InvalidRevisionInput`] for
-    /// option-shaped input, before any subprocess.
+    /// cannot be read, or [`crate::error::Error::InvalidRevisionInput`] for a
+    /// `rev` that [`Self::rev_parse`] refuses, before any subprocess.
     ///
     /// # Examples
     ///
@@ -367,8 +369,9 @@ pub trait SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`crate::error::Error::InvalidRevisionInput`]
-    /// for option-shaped input, before any subprocess.
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for a
+    /// `base` or `head` that [`Self::rev_parse`] refuses, before any
+    /// subprocess.
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>>;
 
     /// The human-readable place this repository was read from, for an
@@ -440,8 +443,8 @@ pub trait ChangeSource: SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for
-    /// option-shaped input, before any subprocess.
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for an `a`
+    /// or `b` that [`SourceRepo::rev_parse`] refuses, before any subprocess.
     fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>>;
 
     /// The currently checked-out branch name, or `None` on a detached HEAD.
@@ -458,14 +461,15 @@ pub trait ChangeSource: SourceRepo {
     /// A repository also holds commits that are not, and `rev_parse` resolves
     /// them: what `git stash` set aside, uncommitted work included, and what
     /// a rebase or a deleted branch left behind. A consumer that shows a
-    /// repository to others asks this of a revision they name before it reads
-    /// anything there. `false` for a commit the repository does not have.
+    /// repository to others asks this of the commit a revision of theirs starts
+    /// from, before it walks from there or reads anything. `false` for a commit
+    /// the repository does not have.
     ///
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for
-    /// option-shaped input, before any subprocess.
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for a
+    /// `commit` that [`SourceRepo::rev_parse`] refuses, before any subprocess.
     fn is_reachable(&self, commit: &str) -> Result<bool>;
 }
 

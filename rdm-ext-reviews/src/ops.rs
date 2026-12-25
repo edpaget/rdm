@@ -2185,9 +2185,10 @@ pub fn is_commit_shaped(rev: &str) -> bool {
 ///
 /// # Errors
 ///
-/// A candidate's own resolution failure (git failed in a checkout). When
-/// `sha` resolves nowhere, the inner `Err` is the refusal naming every
-/// place looked, by role and path, and what happened there.
+/// A candidate's own resolution failure (git failed in a checkout, or the
+/// candidate refuses how `sha` is written). When `sha` resolves nowhere, the
+/// inner `Err` is the refusal naming every place looked, by role and path, and
+/// what happened there.
 pub fn resolve_applied_commit(
     target: &ReviewTarget,
     sha: &str,

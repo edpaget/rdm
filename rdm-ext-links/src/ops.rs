@@ -1175,8 +1175,9 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 ///   nothing and the path is a directory or a submodule there.
 /// - [`crate::error::Error::SourceHeadingNotFound`] when a heading query
 ///   finds nothing and the file has no such heading there.
-/// - Any error `source` itself returns (the repository is unreadable), and
-///   the store errors [`backlinks`] documents.
+/// - Any error `source` itself returns (the repository is unreadable, or it
+///   refuses how the queried revision is written), and the store errors
+///   [`backlinks`] documents.
 pub fn code_annotations(
     kinds: &KindRegistry,
     store: &impl Store,
@@ -1238,7 +1239,8 @@ fn resolve_source_rev(source: &impl SourceRepo, rev: &str) -> Result<String> {
 ///   [`backlinks`].
 /// - [`crate::error::Error::SourceRevisionNotFound`] when the queried
 ///   revision does not resolve in `source`.
-/// - Any error `source` itself returns.
+/// - Any error `source` itself returns (the repository is unreadable, or it
+///   refuses how the revision is written).
 pub fn annotation_query(
     source: &impl SourceRepo,
     target: &BacklinkTarget,

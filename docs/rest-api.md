@@ -322,7 +322,11 @@ an answer takes is not evened out.
 | the same | the revisions of the links and review comments they compare with the reference. One that is not there does not refuse the call: its link is not at a commit that was asked for, and where only the text at it could tell whether the link is about the heading or the lines asked for, the link is listed |
 
 A project's source branch that is not there is refused in each operation's own
-words and with its own status, which are the same for a hidden commit.
+words and with its own status, which are the same for a hidden commit. It has to
+be a name: a value that is another expression, such as `main@{upstream}` or
+`main^{commit}`, works at the command line, but a server answers `400`, as if the
+client had written it. The message does not say that the value is the project's
+setting. `rdm project update <project> --source-branch <branch>` changes it.
 
 A client that misses a commit it knows of needs a branch made at it, in the
 source repository. A review of such a commit can still be read, submitted and

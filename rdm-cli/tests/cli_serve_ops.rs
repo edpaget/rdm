@@ -744,21 +744,29 @@ impl Hidden {
 
     /// Pairs of a right and a wrong guess at what the repository hides, which
     /// git tells apart: each right one resolves, and each wrong one to nothing,
-    /// or, where the pattern names one too, to a commit of `main`.
-    fn guesses(&self) -> Vec<(String, String)> {
+    /// or, where the pattern names one too, to a commit of `main`. With each, the
+    /// status the policy has for both: `404` where they start from a name or an
+    /// ID, and `400` for the expressions a client may not use.
+    fn guesses(&self) -> Vec<(String, String, u16)> {
         let gone = self.dangling.as_str();
         let short = &gone[..7];
         let other = (0..16)
             .map(|digit| format!("{}{digit:x}", &gone[..6]))
             .find(|id| self.resolved(id).is_none())
             .unwrap();
-        let mut pairs: Vec<(String, String)> = [
+        let unused = "f".repeat(40);
+        let named = [
             ("stash", "nope"),
             ("stash^3", "stash^4"),
             ("stash~1", "nope~1"),
             ("refs/stash", "refs/nope"),
-            (gone, &"f".repeat(40)),
+            (gone, &unused),
             (short, &other),
+        ];
+        let gone_by = |pattern: &str| format!("{gone}^{{/{pattern}}}");
+        let [hidden, not_hidden] = ["hidd", "hidx"].map(gone_by);
+        let [hidden_or, not_hidden_or] = ["hidd|^more", "hidx|^more"].map(gone_by);
+        let refused = [
             ("stash^{/merger.with.A}", "stash^{/merger.with.B}"),
             (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC),
             // `:/` takes all that follows it for the pattern, what rdm adds to
@@ -769,16 +777,14 @@ impl Hidden {
             ("main..stash", "main..nope"),
             ("stash:a.rs", "nope:a.rs"),
             ("stash^{tree}", "nope^{tree}"),
-        ]
-        .map(|(right, wrong)| (right.to_string(), wrong.to_string()))
-        .into();
-        for (right, wrong) in [("hidd", "hidx"), ("hidd|^more", "hidx|^more")] {
-            pairs.push((
-                format!("{gone}^{{/{right}}}"),
-                format!("{gone}^{{/{wrong}}}"),
-            ));
-        }
-        for (right, wrong) in &pairs {
+            (&hidden, &not_hidden),
+            (&hidden_or, &not_hidden_or),
+        ];
+        let pairs: Vec<_> = (named.iter().map(|pair| (pair, 404)))
+            .chain(refused.iter().map(|pair| (pair, 400)))
+            .map(|(&(right, wrong), status)| (right.to_string(), wrong.to_string(), status))
+            .collect();
+        for (right, wrong, _) in &pairs {
             let hidden = self.resolved(right);
             assert!(hidden.is_some(), "{right} names nothing");
             let public = [("|^more", "main"), ("|code", "v1")]
@@ -879,6 +885,13 @@ fn file_quote(path: &str, quote: &str, line: u32) -> Value {
         "anchor_type": "file-quote", "path": path, "quote": quote, "occurrence": 1,
         "start_line": line, "end_line": line,
     })
+}
+
+/// `PATCH` comment 1 of `review` with `fields`.
+fn patch_comment(served: &Served, review: &str, fields: &Value) -> serve::Response {
+    let path = format!("/projects/p/reviews/{review}/comments/1");
+    let json = [("Content-Type", "application/json")];
+    served.request("PATCH", &path, &json, &fields.to_string())
 }
 
 /// The formats the annotations page answers in.
@@ -1115,16 +1128,7 @@ fn an_applied_commit_has_to_be_reachable() {
 
     let served = Served::start(&fx, &[]);
     let input = |rev: &str| json!({ "project": "p", "review_id": review, "comment": 1, "applied_commit": rev });
-    let patch = |rev: &str| {
-        let path = format!("/projects/p/reviews/{review}/comments/1");
-        let body = json!({ "applied_commit": rev }).to_string();
-        served.request(
-            "PATCH",
-            &path,
-            &[("Content-Type", "application/json")],
-            &body,
-        )
-    };
+    let patch = |rev: &str| patch_comment(&served, review, &json!({ "applied_commit": rev }));
     let applied = || {
         let shown = json!({ "project": "p", "review_id": review });
         answer(&served, "review.show", &shown)["comments"][0]["applied_commit"].clone()
@@ -1152,7 +1156,8 @@ fn an_applied_commit_has_to_be_reachable() {
 
 /// Whether an answer is `404`, `409` or `200` tells as much as a text does: a
 /// client that can tell a right guess from a wrong one reads a hidden commit's
-/// message, or its ID, one letter at a time.
+/// message, or its ID, one letter at a time. Which of them both guesses get is
+/// what the policy says for the way they are written.
 #[test]
 fn an_answer_does_not_tell_a_hidden_commit_from_none() {
     let fx = Fixture::new();
@@ -1160,7 +1165,7 @@ fn an_answer_does_not_tell_a_hidden_commit_from_none() {
     create_plan(&fx);
     let review = review_to_apply(&fx);
     let served = Served::start(&fx, &[]);
-    // Every request that names `rev`, with what it is.
+    // Every request that names `rev`: what it is, and its status and text.
     let ask = |rev: &str| {
         let mut calls = Vec::new();
         for op in ["guidance.list", "guidance.show"] {
@@ -1189,16 +1194,22 @@ fn an_answer_does_not_tell_a_hidden_commit_from_none() {
         calls.push(("review.start", "on", start(rev, "main~1")));
         calls.push(("review.start", "base", start("main", rev)));
         let applied = json!({ "review_id": review, "comment": 1, "applied_commit": rev });
+        calls.push(("review.edit-comment", "applied_commit", applied.clone()));
         calls.push(("review.update", "applied_commit", applied));
-        let mut told: Vec<(String, String)> = calls
+        let mut told: Vec<(String, u16, String)> = calls
             .into_iter()
             .map(|(op, what, mut input)| {
                 input["project"] = json!("p");
                 let resp = served.post(&format!("/ops/{op}"), &input);
-                (format!("{op} {what}"), without(&resp, rev))
+                (format!("{op} {what}"), resp.status, without(&resp, rev))
             })
             .collect();
+        let applied = json!({ "applied_commit": rev });
         for (what, resp) in [
+            (
+                "comment route applied_commit",
+                patch_comment(&served, &review, &applied),
+            ),
             (
                 "tour page base",
                 tour_page(&served, rev, "main", "application/json"),
@@ -1212,21 +1223,129 @@ fn an_answer_does_not_tell_a_hidden_commit_from_none() {
                 annotations(&served, &path, "application/json"),
             ),
         ] {
-            told.push((what.to_string(), without(&resp, rev)));
+            told.push((what.to_string(), resp.status, without(&resp, rev)));
         }
         told
     };
-    let mut differ = Vec::new();
-    for (right, wrong) in hidden.guesses() {
-        for ((what, of_right), (_, of_wrong)) in ask(&right).into_iter().zip(ask(&wrong)) {
-            if of_right != of_wrong {
-                differ.push(format!(
-                    "{what}: {right}: {of_right}\n  {wrong}: {of_wrong}"
+    // The status `what` gives `rev`, which the policy has `status` for.
+    let expected = |what: &str, rev: &str, status: u16| match what {
+        // What is not found is bad input there.
+        _ if what.ends_with("applied_commit") => 400,
+        // `rdm:src@<sha>` takes no name.
+        "link.annotations commit" | "link.backlinks commit"
+            if !rev.chars().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            400
+        }
+        // `change/<rev>` takes no further `/`.
+        "review.start on" if rev.contains('/') => 400,
+        _ => status,
+    };
+    let mut wrongly = Vec::new();
+    for (right, wrong, status) in hidden.guesses() {
+        for ((what, got, of_right), (_, _, of_wrong)) in ask(&right).into_iter().zip(ask(&wrong)) {
+            let status = expected(&what, &right, status);
+            if got != status || of_right != of_wrong {
+                wrongly.push(format!(
+                    "{what}, not {status}: {right}: {of_right}\n  {wrong}: {of_wrong}"
                 ));
             }
         }
     }
-    assert!(differ.is_empty(), "{}\n{}", differ.len(), differ.join("\n"));
+    assert!(
+        wrongly.is_empty(),
+        "{}\n{}",
+        wrongly.len(),
+        wrongly.join("\n")
+    );
+}
+
+/// A review and the guidance it records name a commit without the client's
+/// writing it, so for a hidden one and for one the repository lost since, the
+/// client is told the same too.
+#[test]
+fn a_recorded_commit_that_is_hidden_is_answered_as_a_lost_one() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let source = &hidden.source;
+    git(source, &["checkout", "-b", "lost"]);
+    std::fs::write(source.join("a.rs"), SECRET).unwrap();
+    git(source, &["commit", "--all", "-m", "lost"]);
+    let lost = sha_in(source, "lost");
+    git(source, &["checkout", "main"]);
+    git(source, &["branch", "--delete", "--force", "lost"]);
+    let gone = hidden.dangling.as_str();
+    let mut list = vec!["guidance", "list", "--at", gone, "--project", "p"];
+    list.extend(["--format", "json"]);
+    let guidance = fx.run_ok(&list);
+    // For each commit, a review it is the head of, one it is the base of, and
+    // one that records guidance read at it.
+    let reviews = [gone, &lost].map(|commit| {
+        let read = guidance.replace(gone, commit);
+        [
+            start_review(&fx, "main~1", commit, &[]),
+            start_review(&fx, commit, "main", &[]),
+            start_review(&fx, "main~1", "main", &["--guidance", &read]),
+        ]
+    });
+    let object = format!(".git/objects/{}/{}", &lost[..2], &lost[2..]);
+    std::fs::remove_file(source.join(object)).unwrap();
+    assert_eq!(hidden.resolved(&lost), None);
+
+    let served = Served::start(&fx, &[]);
+    // Every request that is given a place in the reviewed commits, or asks for
+    // the recorded guidance: what it is, and its status and text.
+    let ask = |[head, base, guided]: &[String; 3], commit: &str| {
+        let mut told = Vec::new();
+        for (side, id) in [("head", head), ("base", base)] {
+            let whole = json!({ "project": "p", "review_id": id, "body": "On all of it." });
+            answer(&served, "review.comment", &whole);
+            let quote = json!({ "body": "x", "path": "a.rs", "quote": "one()" });
+            let intended = json!({ "body": "x", "intended_path": "a.rs" });
+            let anchor = file_quote("a.rs", "one()", 2);
+            let anchored = json!({ "body": "x", "anchor": anchor });
+            let moved = json!({ "comment": 1, "anchor": anchor });
+            for (op, what, fields) in [
+                ("review.comment", "quote", &quote),
+                ("review.comment", "intended_path", &intended),
+                ("review.add-comment", "anchor", &anchored),
+                ("review.add-comment", "intended_path", &intended),
+                ("review.edit-comment", "anchor", &moved),
+            ] {
+                let mut input = fields.clone();
+                input["project"] = json!("p");
+                input["review_id"] = json!(id);
+                let resp = served.post(&format!("/ops/{op}"), &input);
+                told.push((format!("{op} {what} {side}"), id, resp));
+            }
+            let route = format!("/projects/p/reviews/{id}/comments");
+            for (what, fields) in [("anchor", &anchored), ("intended_path", &intended)] {
+                let resp = served.post(&route, fields);
+                told.push((format!("comments route {what} {side}"), id, resp));
+            }
+            let resp = patch_comment(&served, id, &json!({ "anchor": anchor }));
+            told.push((format!("comment route anchor {side}"), id, resp));
+        }
+        for op in ["guidance.list", "guidance.show"] {
+            let input = json!({ "project": "p", "at_review": guided });
+            let resp = served.post(&format!("/ops/{op}"), &input);
+            told.push((format!("{op} at_review"), guided, resp));
+        }
+        told.into_iter()
+            .map(|(what, id, resp)| {
+                let text = without(&resp, commit).replace(id.as_str(), "REVIEW");
+                (what, resp.status, text)
+            })
+            .collect::<Vec<_>>()
+    };
+    let [of_hidden, of_lost] = &reviews;
+    for ((what, status, of_hidden), (_, _, of_lost)) in
+        ask(of_hidden, gone).into_iter().zip(ask(of_lost, &lost))
+    {
+        assert_eq!(status, 404, "{what}: {of_hidden}");
+        assert_eq!(of_hidden, of_lost, "{what}");
+    }
 }
 
 /// Creates task `slug`, whose body links `target`, as a client.
@@ -1322,18 +1441,25 @@ fn the_command_line_tells_what_a_hidden_commit_holds() {
     }
 }
 
+/// A review of the commit the deleted branch left, started at the command line
+/// with a comment on the heading that only hidden commits have: its id.
+fn review_of_hidden_notes(fx: &Fixture, hidden: &Hidden) -> String {
+    create_plan(fx);
+    let review = start_review(fx, "main~1", &hidden.dangling, &[]);
+    let mut comment = vec!["review", "comment", &review, "--body", "Not yet."];
+    comment.extend(["--path", "notes.md", "--quote", "## Merger with Acme"]);
+    comment.extend(["--no-edit", "--project", "p"]);
+    fx.run_ok(&comment);
+    review
+}
+
 /// The review is of a commit that was rebased away, and what it says is on
 /// record. The client chooses the heading it asks for.
 #[test]
 fn a_queried_heading_does_not_probe_a_reviewed_hidden_commit() {
     let fx = Fixture::new();
     let hidden = Hidden::new(&fx);
-    create_plan(&fx);
-    let review = start_review(&fx, "main~1", &hidden.dangling, &[]);
-    let mut comment = vec!["review", "comment", &review, "--body", "Not yet."];
-    comment.extend(["--path", "notes.md", "--quote", "## Merger with Acme"]);
-    comment.extend(["--no-edit", "--project", "p"]);
-    fx.run_ok(&comment);
+    let review = review_of_hidden_notes(&fx, &hidden);
     let served = Served::start(&fx, &[]);
     let mut wrong = Vec::new();
     for op in ["link.annotations", "link.backlinks"] {
@@ -1347,6 +1473,47 @@ fn a_queried_heading_does_not_probe_a_reviewed_hidden_commit() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a review of a change that was rebased away says is on record, its quotes
+/// too. A client can add none to it, so it is still told where they stand.
+#[test]
+fn a_review_of_a_hidden_commit_tells_a_client_where_its_comments_stand() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    let review = review_of_hidden_notes(&fx, &hidden);
+    let served = Served::start(&fx, &[]);
+    let located = |what: &str, shown: &Value| {
+        let shown = shown.as_array().map_or(shown, |list| &list[0]);
+        assert_eq!(shown["id"], review.as_str(), "{what}: {shown}");
+        let comment = &shown["comments"][0];
+        let resolution = &comment["resolution"];
+        // Drifted, as the source's `HEAD` has no such line.
+        assert_eq!(resolution["state"], "drifted", "{what}: {shown}");
+        assert_eq!(resolution["quote"], "## Merger with Acme", "{what}");
+        let start = SECRET_NOTES.find("## Merger").unwrap();
+        assert_eq!(resolution["range_start"], start, "{what}: {shown}");
+        assert_eq!(comment["target"]["unverified"], false, "{what}: {shown}");
+    };
+    let project = json!({ "project": "p" });
+    let one = json!({ "project": "p", "review_id": review });
+    located("show", &answer(&served, "review.show", &one));
+    located("list", &answer(&served, "review.list", &project));
+    let mut submit = one;
+    submit["verdict"] = json!("request-changes");
+    submit["body"] = json!("No.");
+    located("submit", &answer(&served, "review.submit", &submit));
+    located("requests", &answer(&served, "review.requests", &project));
+    let on_task = json!({ "project": "p", "on": "task/t" });
+    let on_task = answer(&served, "review.on-document", &on_task);
+    located("on-document", &on_task);
+
+    let query = json!({ "path": "notes.md" });
+    let asked = json!({ "project": "p", "query": query });
+    let found = answer(&served, "review.annotations", &asked);
+    let target = &found["parts"][0]["target"];
+    assert_eq!(target["level"], "range", "{found}");
+    assert_eq!(target["unverified"], false, "{found}");
 }
 
 /// A client may set the branch that an operation starts from when its call
@@ -1366,7 +1533,9 @@ fn a_project_s_source_branch_does_not_probe_a_hidden_commit() {
     let ask = |branch: &str| {
         let update = json!({ "name": "p", "source_branch": branch });
         answer(&served, "project.update", &update);
-        [
+        let page = "/x/citations/projects/p/tour?head=ahead";
+        let page = ("tour page", served.get(page, "application/json"));
+        let calls = [
             ("tour.show", json!({ "project": "p" })),
             (
                 "review.start",
@@ -1374,24 +1543,33 @@ fn a_project_s_source_branch_does_not_probe_a_hidden_commit() {
                     "project": "p", "on": "change/ahead", "implements": "plan/pl", "author": "me",
                 }),
             ),
+            ("guidance.list", json!({ "project": "p" })),
             ("guidance.show", json!({ "project": "p" })),
-        ]
-        .map(|(op, input)| (op, served.post(&format!("/ops/{op}"), &input)))
+        ];
+        let answers = calls.map(|(op, input)| (op, served.post(&format!("/ops/{op}"), &input)));
+        std::iter::once(page).chain(answers)
     };
-    let mut differ = Vec::new();
-    for (right, wrong) in [
-        ("stash", "nope"),
-        ("stash^{/merger.with.A}", "stash^{/merger.with.B}"),
-        (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC),
+    let mut wrongly = Vec::new();
+    // A branch that is not there has each operation's own status, and an
+    // expression, which is no branch, `400`.
+    for (right, wrong, statuses) in [
+        ("stash", "nope", [409, 409, 400, 404, 404]),
+        ("stash^{/merger.with.A}", "stash^{/merger.with.B}", [400; 5]),
+        (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC, [400; 5]),
+        ("main@{0}", "nope@{0}", [400; 5]),
     ] {
-        for ((op, of_right), (_, of_wrong)) in ask(right).into_iter().zip(ask(wrong)) {
+        let asked = ask(right).zip(ask(wrong)).zip(statuses);
+        for (((op, of_right), (_, of_wrong)), status) in asked {
+            let got = of_right.status;
             let [of_right, of_wrong] = [without(&of_right, right), without(&of_wrong, wrong)];
-            if of_right != of_wrong {
-                differ.push(format!("{op}: {right}: {of_right}\n  {wrong}: {of_wrong}"));
+            if got != status || of_right != of_wrong {
+                wrongly.push(format!(
+                    "{op}, not {status}: {right}: {of_right}\n  {wrong}: {of_wrong}"
+                ));
             }
         }
     }
-    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
     for (op, resp) in ask("main") {
         assert_eq!(resp.status, 200, "{op}: {}", resp.body);
     }

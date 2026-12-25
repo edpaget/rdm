@@ -349,10 +349,10 @@ pub trait Host {
     /// stash resolves like any other commit. It asks it of the commit an
     /// expression starts from, not of what the expression resolves to, and
     /// answers for one that nothing leads to as for one that is not there, since
-    /// a difference tells the client what the commit holds. One that has to read
-    /// such a commit at the command line does so only when the call answers
-    /// somebody else, which [`ACCESS_CONTEXT`](crate::adapter::ACCESS_CONTEXT)
-    /// in its context says.
+    /// a difference tells the client what the commit holds. An operation that has
+    /// to read such a commit at the command line makes this check only when the
+    /// call answers somebody else, which
+    /// [`ACCESS_CONTEXT`](crate::adapter::ACCESS_CONTEXT) in its context says.
     ///
     /// # Errors
     ///

@@ -31,7 +31,8 @@ pub enum RevisionRole {
 #[derive(Debug)]
 pub enum Error {
     /// An `rdm_core` error: a config value that does not validate, a source
-    /// repository that cannot be read.
+    /// repository that cannot be read, a revision written in a way the caller
+    /// may not use.
     Core(rdm_core::error::Error),
     /// No source repository to read guidance from.
     NoSourceRepo {
