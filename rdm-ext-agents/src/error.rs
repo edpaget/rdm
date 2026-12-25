@@ -2,7 +2,7 @@
 //! an extension's error.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
@@ -129,10 +129,13 @@ pub enum Error {
         /// Why not.
         reason: String,
     },
-    /// A program a launch needs is not on `PATH`.
+    /// A program a launch needs is not on `PATH`, or, when it is given by its
+    /// absolute path, is no executable file there.
     ProgramMissing {
-        /// The program.
+        /// The program, by its name or its absolute path.
         program: String,
+        /// Why there is none, as what follows the program in a sentence.
+        fault: String,
     },
     /// The caller is not in a tmux window.
     OutsideTmux {
@@ -426,10 +429,14 @@ impl fmt::Display for Error {
                      exists and that you can enter, with a path in UTF-8"
                 )
             }
-            Error::ProgramMissing { program } => write!(
-                f,
-                "`{program}` was not found on PATH: install it, or add its directory to PATH"
-            ),
+            Error::ProgramMissing { program, fault } => {
+                write!(f, "`{program}` {fault}: ")?;
+                f.write_str(if Path::new(program).is_absolute() {
+                    "correct the path, or put an executable file there"
+                } else {
+                    "install it, or add its directory to PATH"
+                })
+            }
             Error::OutsideTmux { agent, places } => {
                 f.write_str(
                     "this is not a tmux window, so nothing was started: run `rdm agent launch` \
@@ -680,6 +687,7 @@ mod tests {
     fn a_refusal_keeps_its_message_and_class_under_its_own_code() {
         let err = Error::ProgramMissing {
             program: "tmux".to_string(),
+            fault: "was not found on PATH".to_string(),
         };
         let message = err.to_string();
         let ext = err.into_extension_error();

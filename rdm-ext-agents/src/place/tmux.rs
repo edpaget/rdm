@@ -86,6 +86,7 @@ impl Tmux {
     fn program(&self) -> Result<PathBuf> {
         crate::path::find("tmux", self.path.as_deref()).ok_or_else(|| Error::ProgramMissing {
             program: "tmux".to_string(),
+            fault: crate::path::fault("tmux"),
         })
     }
 
@@ -756,7 +757,7 @@ mod tests {
         };
         assert!(matches!(
             check(Some("/s,1,0")),
-            Err(Error::ProgramMissing { program }) if program == "tmux"
+            Err(Error::ProgramMissing { program, .. }) if program == "tmux"
         ));
         let program = dir.path().join("tmux");
         std::fs::write(&program, "").unwrap();

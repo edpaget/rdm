@@ -196,8 +196,8 @@ after it opened, rdm closes what it opened. If it cannot, the message names the
 window that may still be open, so that you can close it.
 
 In your editor, rdm does not look for the agent, because the editor starts it.
-There a launch starts nothing if the command is not configured, is not
-installed or fails; the message then holds what the command printed.
+There a launch starts nothing if the command is not configured, cannot be run
+or fails; if it fails, the message holds what it printed.
 
 ### When a start is not certain
 

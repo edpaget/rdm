@@ -217,7 +217,8 @@ impl<'a> Sessions<'a> {
     /// Of the place:
     ///
     /// - [`Error::ProgramMissing`] when the program that starts the session, or
-    ///   one the place needs, is not on `PATH`;
+    ///   one the place needs, is not on `PATH`, or is given by an absolute path
+    ///   where no executable file is;
     /// - [`Error::OutsideTmux`] when the place is tmux and the caller is not in
     ///   a tmux window;
     /// - [`Error::UnreadableTmuxVariable`] when the place is tmux and `TMUX`
@@ -273,8 +274,13 @@ impl<'a> Sessions<'a> {
             None => Vec::new(),
         };
         let handle = place.check(agent, &id)?;
-        let program = crate::path::find(&program, self.environment.path.as_deref())
-            .ok_or(Error::ProgramMissing { program })?;
+        let program =
+            crate::path::find(&program, self.environment.path.as_deref()).ok_or_else(|| {
+                Error::ProgramMissing {
+                    fault: crate::path::fault(&program),
+                    program,
+                }
+            })?;
         let mut record = Record {
             version: RECORD_VERSION,
             id,
@@ -1515,7 +1521,7 @@ mod tests {
         std::fs::remove_file(fx.dir.path().join("agent")).unwrap();
         assert!(matches!(
             fx.launch(&plain()),
-            Err(Error::ProgramMissing { program }) if program == "agent"
+            Err(Error::ProgramMissing { program, .. }) if program == "agent"
         ));
         assert!(fx.calls().is_empty() && fx.recorded().is_empty());
     }

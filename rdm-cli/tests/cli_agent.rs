@@ -2069,6 +2069,47 @@ fn stopping_an_editor_session_says_the_editor_owns_it() {
         "only the launch runs a command"
     );
 }
+/// A program by its absolute path, first missing and then not executable,
+/// with what rdm is to say of each.
+fn unusable_programs(user: &User) -> [(String, &'static str); 2] {
+    let plain = user.directory("plain");
+    std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+    [
+        (user.directory("nosuch"), "does not exist"),
+        (plain, "is not an executable file"),
+    ]
+}
+
+#[test]
+fn an_editor_command_by_absolute_path_that_cannot_run_is_not_looked_for_on_path() {
+    let user = User::new();
+    for (program, fault) in unusable_programs(&user) {
+        user.configure(&format!("[agents]\neditor_command = [\"{program}\"]\n"));
+        let said = refusal_of(user.launch_in_editor("fix it", &[]));
+        assert!(said.contains(&format!("`{program}` {fault}")), "{said}");
+        assert!(!said.contains("PATH"), "{said}");
+        user.assert_editor_untouched();
+    }
+}
+
+#[test]
+fn a_focus_command_by_absolute_path_that_cannot_run_is_not_looked_for_on_path() {
+    let user = User::new();
+    user.editor("");
+    for (program, fault) in unusable_programs(&user) {
+        user.configure(&format!(
+            "[agents]\neditor_command = [\"ed\"]\neditor_focus_command = [\"{program}\"]\n"
+        ));
+        let launched = json_of(user.launch_in_editor("fix it", &[]));
+        let registered = user.register(&["--", &program]);
+        for session in [&launched["session"], &registered] {
+            let said = refusal_of(user.agent(&["focus", id_of(session)]));
+            assert!(said.contains(&format!("`{program}` {fault}")), "{said}");
+            assert!(!said.contains("PATH"), "{said}");
+        }
+    }
+}
+
 
 #[test]
 fn unregister_takes_only_an_editor_session_off_the_list() {

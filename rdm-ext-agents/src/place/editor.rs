@@ -205,7 +205,7 @@ impl Place for Editor {
             reason,
         };
         let program = crate::path::find(name, self.environment.path.as_deref())
-            .ok_or_else(|| failed(format!("`{name}` was not found on PATH")))?;
+            .ok_or_else(|| failed(format!("`{name}` {}", crate::path::fault(name))))?;
         let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
         let run = program::run(&Invocation {
             program: &program,

@@ -1,4 +1,4 @@
-//! The search for a program on `PATH`.
+//! The search for a program, by its name on `PATH` or by its absolute path.
 //!
 //! The crate keeps its own. The one in `rdm-cli` (`rdm bootstrap`) is private
 //! to that adapter, which no extension may depend on, and takes any regular
@@ -6,6 +6,7 @@
 //! open a window for it that vanishes and report success.
 
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,21 @@ pub(crate) fn find(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
         .map(|dir| dir.join(name))
         .find(|candidate| is_executable_file(candidate))
         .and_then(|found| std::path::absolute(found).ok())
+}
+
+/// Why [`find`] has no program called `name`, as what follows the name in a
+/// sentence. An absolute path was never looked for on `PATH`, so its fault is
+/// that of the file.
+pub(crate) fn fault(name: &str) -> String {
+    let file = Path::new(name);
+    if !file.is_absolute() {
+        return "was not found on PATH".to_string();
+    }
+    match file.metadata() {
+        Ok(_) => "is not an executable file".to_string(),
+        Err(err) if err.kind() == ErrorKind::NotFound => "does not exist".to_string(),
+        Err(err) => format!("cannot be looked at: {err}"),
+    }
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -67,5 +83,20 @@ mod tests {
         assert_eq!(find(name, None), None);
         std::fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
         assert_eq!(find(name, None), Some(program.clone()));
+    }
+
+    #[test]
+    fn the_fault_of_an_absolute_path_is_that_of_the_file() {
+        assert_eq!(fault("agent"), "was not found on PATH");
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("editor");
+        let name = program.to_str().unwrap();
+        assert_eq!(fault(name), "does not exist");
+        file(&program, 0o644);
+        assert_eq!(fault(name), "is not an executable file");
+        // The way there goes through a file, so it cannot be looked at.
+        let below = program.join("ed");
+        let said = fault(below.to_str().unwrap());
+        assert!(said.starts_with("cannot be looked at: "), "{said}");
     }
 }
