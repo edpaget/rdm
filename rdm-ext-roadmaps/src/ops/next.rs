@@ -129,7 +129,7 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
         }
     }
 
-    // Lowest-numbered actionable phase. docs/autonomous-loop.md#the-loop-driver:
+    // Lowest-numbered actionable phase. docs/specs/lane/autopilot.md#the-next-phase:
     // a parked phase is stepped over, but named, so that the caller decides
     // whether later work may start.
     let mut parked = Vec::new();

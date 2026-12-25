@@ -344,7 +344,7 @@ pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
 /// The skills of [`generate_skills`] that [`generate_pi_skills`] leaves out,
 /// because they are not written for pi, or work with workflow scripts that it
 /// does not get.
-// docs/pi-support.md#installing: these are the withheld skills. An emission
+// docs/specs/lane/pi.md#skills: these are the withheld skills. An emission
 // names them and leaves an older copy of one alone.
 pub const PI_WITHHELD_SKILLS: [&str; 2] = ["rdm-backlog", "rdm-document"];
 

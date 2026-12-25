@@ -1552,7 +1552,7 @@ struct ItemReview {
 /// leaves one behind, and the next save writes the same findings again. No
 /// anchor is resolved, so no source repository is needed.
 ///
-/// docs/change-reviews.md#gating-comments---gating---rechecked: this is where
+/// docs/specs/review/gating-comments.md#listing: this is where
 /// a draft is left out, and where the reviews of superseded plans are kept.
 ///
 /// `item` is compared as `plan.list` compares it
