@@ -2792,10 +2792,17 @@ fn the_sections_without_room_for_their_names_are_counted() {
     let heading = |n: usize| format!("{}{n:05}", "x".repeat(400));
     let (documents, each) = (30, 1_000);
     let path = |n: usize| format!("docs/{n:02}.md");
+    // The last document has no heading, and too many changes with too long a
+    // name for what is left of any room.
+    let above = format!("docs/{}.md", "z".repeat(1_000));
+    let lines = |line: &str| format!("{line}\nsame\n").repeat(3_000);
     let repo = (0..documents).fold(Tour::new(&[], &[]).repo, |repo, document| {
         let sections = (0..each).map(|n| format!("# {}\n", heading(document * each + n)));
         repo.with_file(HEAD, &path(document), &sections.collect::<String>())
     });
+    let repo = repo
+        .with_file(BASE, &above, &lines("old"))
+        .with_file(HEAD, &above, &lines("new"));
     let tour = Tour::of(repo);
     let Answer { output, warnings } = tour.answer(json!({}));
     let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
@@ -2817,6 +2824,7 @@ fn the_sections_without_room_for_their_names_are_counted() {
     assert!((1..named.len()).contains(&detailed), "{detailed}");
     let all: Vec<String> = (0..documents * each)
         .map(|n| format!("{}#{}", path(n / each), heading(n)))
+        .chain([above])
         .collect();
     assert!(named.iter().eq(&all[..named.len()]));
     let [rest] = &shown.omitted.unlisted[..] else {
@@ -3077,6 +3085,73 @@ fn a_cited_document_over_a_mebibyte_is_not_read() {
         assert!(shown.contains(said), "{shown}");
         assert!(!shown.contains("Too many headings"), "{shown}");
     }
+}
+
+#[test]
+fn a_document_over_a_mebibyte_on_one_side_is_not_read_on_either() {
+    let long = format!("# Long\n\n{}\n", "x".repeat(MIB));
+    let short = "# Long\n\nx\n";
+    let citing = |document: &str| format!("// docs/{document}.md#long\nfn a() {{ 1 }}\n");
+    let [shrinks, grows] = ["shrinks", "grows"].map(citing);
+    let tour = Tour::new(
+        &[
+            ("docs/grows.md", short),
+            ("docs/shrinks.md", &long),
+            ("grows.rs", &grows),
+            ("shrinks.rs", &shrinks),
+        ],
+        &[
+            ("docs/grows.md", &long),
+            ("docs/shrinks.md", short),
+            ("grows.rs", &grows.replace('1', "2")),
+            ("shrinks.rs", &shrinks.replace('1', "2")),
+        ],
+    );
+    let output = tour.show();
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    assert_eq!(
+        not_analysed(&shown),
+        ["grows.md", "shrinks.md"].map(|name| (name.to_string(), Reason::TooLarge, 2, true))
+    );
+    assert_eq!(
+        stops(&output),
+        [
+            "docs/grows.md#long not-read",
+            "  function a: -2-2, +2-2",
+            "docs/shrinks.md#long not-read",
+            "  function a: -2-2, +2-2",
+        ]
+    );
+    let unread = |document| json!({ "document": document, "reason": "too-large", "citations": 1 });
+    assert_eq!(
+        output["not_explained"]["unread"],
+        json!([unread("docs/grows.md"), unread("docs/shrinks.md")])
+    );
+}
+
+/// It is looked up last, when the code of the head is searched.
+#[test]
+fn a_document_without_room_that_only_unchanged_code_cites_is_counted() {
+    let headings = no_room();
+    let files = |text| {
+        [
+            ("docs/big.md", &headings[..]),
+            ("calm.rs", "// docs/big.md#a\nfn a() {}\n"),
+            ("other.txt", text),
+        ]
+    };
+    let tour = Tour::new(&files("1\n"), &files("2\n"));
+    let Answer { output, warnings } = tour.answer(json!({}));
+    assert_eq!(output["omitted"]["documents"], 1);
+    assert_eq!(
+        output["not_explained"]["unread"],
+        json!([{ "document": "docs/big.md", "reason": "too-many-headings", "citations": 1 }])
+    );
+    let said = "Too many headings to hold: 1 document is not read.";
+    assert!(
+        warnings.iter().any(|warning| warning == said),
+        "{warnings:?}"
+    );
 }
 
 #[test]
