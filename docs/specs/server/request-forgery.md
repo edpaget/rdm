@@ -20,7 +20,7 @@ a cross-site POST is refused unless its body is JSON: its Sec-Fetch-Site is `cro
 While the server listens on a loopback address, which is the default, it answers only for these hosts, on any port:
 
 - `localhost`, `127.0.0.1` and the other addresses of the machine to itself;
-- each `--allowed-host <host>`. `RDM_SERVER_ALLOWED_HOSTS` can have a list with commas instead, and any flag replaces it.
+- each `--allowed-host <host>`. `RDM_SERVER_ALLOWED_HOSTS` can have a list with commas instead, and any flag replaces it. No configuration file can add one.
 
 This stops a page whose name was made to lead to this machine. Every request has to name its host, also one to `/healthz`.
 

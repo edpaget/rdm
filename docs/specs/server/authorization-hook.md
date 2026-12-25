@@ -52,7 +52,9 @@ The question is a `POST` with a JSON object:
 
 The hook runs on the same machine, because it is sent secrets: its address begins with `http://` and has `localhost` or a loopback address. The server does not follow a redirect, and does not use a proxy from the environment.
 
-If the address itself has a secret, put it into a [variable or the user's configuration](../plan-data/configuration.md#keys). Others on the machine can see the arguments of a program.
+To ask a service on another machine, let the hook do it.
+
+If the address itself has a secret, put it into a [variable or the user's configuration](../plan-data/configuration.md#keys). Others on the machine can see the arguments of a program. rdm shows the address without its path and query.
 
 ## The answer
 

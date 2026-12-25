@@ -35,7 +35,7 @@ The page shows the same, and links each commit to the document as it was then.
 | Deleted it | No `path`. The document itself is then 404, and its history is still there |
 | Left it in a form that cannot be read | `problem` with the reason. It has no link to the document |
 
-A merge is an entry when it differs from all its parents. What is not committed is no entry: `uncommitted` says that there is something.
+A merge is an entry when it differs from all its parents. A file that was renamed is a new document: its history begins there. What is not committed is no entry: `uncommitted` says that there is something.
 
 ## Pages
 

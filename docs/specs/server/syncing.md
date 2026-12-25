@@ -15,6 +15,7 @@ The examples ask a server that was started with `rdm serve --allow-sync`.
 
 - **Who may:** requests with the level [`sync`](access-levels.md#the-levels). Without access settings that is every request.
 - **With whose rights:** git runs as the user of the server, with that user's keys and stored passwords. It cannot ask for anything. If a remote needs a password, or has a host key that is not known yet, run `rdm remote fetch` once at a shell, as that user.
+- **Give a remote an address without a password.** rdm leaves it out of what it prints, but while git runs, other users of the machine can see it in the list of processes. A credential helper of git can keep it instead.
 - **Whoever can push to the remote** can change the plan repo, and is trusted like somebody at the shell. A pull can bring another `rdm.toml` or a project with a local [`source.repo`](operation-policy.md#source-repositories). It cannot change access settings, remotes, or which extensions run.
 
 ## Operations

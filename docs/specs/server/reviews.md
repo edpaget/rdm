@@ -15,7 +15,7 @@ The addresses of reviews and their comments. [Review lifecycle](../review/review
 | `POST` | `/projects/{project}/reviews/{review_id}/comments` | write | Adds a comment to a draft |
 | `PATCH` | `/projects/{project}/reviews/{review_id}/comments/{comment_id}` | write | Changes a comment |
 
-A new review takes `target`, which is required, and optionally `author` and `summary`. The author is `api` when none is given. `target` is a roadmap, phase, task or plan, such as `task/fix-login`.
+A new review takes `target`, which is required, and optionally `author` and `summary`. The author is what the client writes, also where [access settings](access-settings.md) name the user, and `api` when it writes none. `target` is a roadmap, phase, task or plan, such as `task/fix-login`.
 
 ```console
 $ review=$(curl -s -X POST http://127.0.0.1:8400/projects/demo/reviews -H 'Content-Type: application/json' -d '{"target": "task/fix-login", "author": "sam"}' | jq -r .id)
