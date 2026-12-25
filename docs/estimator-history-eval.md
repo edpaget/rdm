@@ -678,16 +678,25 @@ no decision, and nothing has been compared with it yet.
   baseline. The rater of a real dispatch also has the context Claude Code
   loads, such as the project's `CLAUDE.md`.
 
-- **The judgment prompts were read against one half of dev three times**, so
-  they fit it to some degree. The other half shows by how much, but does not
-  prevent it. Both halves are two projects of one operator.
+- **Each judgment prompt was chosen among three versions on one half of dev**,
+  so its figures there are flattered. On the other half the combined differences
+  are no smaller, but [those on rdm are below
+  0](#the-chosen-versions-on-dev). Both halves are two projects of one operator.
 - **What a body or a plan claims is taken as stated.** The rater cannot look
   whether the coupling it names is all there is.
-- **The judgment prompts may have learned project A's work.** What they gained
-  on dev came mostly from A, and [did not show in the other
-  projects](#on-the-held-out-items).
-- **Size was not validated** beyond the [effort and size](#effort-and-size)
-  figures.
+- **The implementation prompt may have learned project A's work.** What it
+  gained on dev came mostly from A. On the [held-out
+  items](#on-the-held-out-items) the difference is 0.0886 for A, but -0.0456 for
+  `rdm/effort` and -0.0543 for B. The planning prompt shows no such pattern: its
+  small gain there is about the same for all three (0.0284, 0.0315 and 0.0313).
+- **Size was not validated.** The [effort and size](#effort-and-size) figures
+  only describe it, and none for size is recorded here.
+- **The frozen candidate module has no automated test.** The study's runs
+  exercised both builders of `judgment-prompt.mjs`, the implementation one with
+  an object only. Its branch for a string was compared by hand only: the same
+  plan and reviews gave the same prompt in both forms. The module is not
+  shipped. It must not be edited, because the
+  [ledger](#the-held-out-set-and-its-ledger) names its hash.
 
 ## Scoring a candidate
 
@@ -1090,7 +1099,7 @@ Both weigh the same four things, in this order:
 4. **Coupling**: how many places have to change together or stay in agreement.
 
 They say outright that size never raises the rating: not the length of the
-text, nor the number of steps, files or criteria. Every level has examples of
+text, nor the number of steps, files or lines. Every level has examples of
 the kind of work, in general terms. The implementation prompt also reads the
 reviews as evidence: several remarks of substance raise the level.
 
@@ -1181,14 +1190,15 @@ Implementation, 267 items, 66 with rework:
 
 - **Version 1** put about two thirds of the items in `moderate`, and most of
   the rework with them.
-- **Version 2** says that `moderate` is no safe middle. For planning it raises
+- **Version 2** says more plainly than version 1 that `moderate` is no safe
+  middle, and names the work that is `easy` instead. For planning it raises
   work that changes what others rely on, however well the new behaviour is
   described. For implementation it raises what the tests do not run, such as
   builds, installation, instructions and the tests themselves, and it asks for
   two or more remarks of substance before the reviews count.
-- **Version 3** treats a decision that the text names itself as half made, and
-  rates work `hard` whose faults show only on another machine or in a later
-  run.
+- **Version 3** for planning treats a decision that the text names itself as
+  half made. For implementation it rates work `hard` whose faults show only on
+  another machine, in a later run or to another user.
 
 The rule for the choice was fixed before the first version: among the versions
 whose difference is negative on neither tuning project, the highest combined
@@ -1209,11 +1219,11 @@ alone. Differences below about 0.05 between versions are noise.
 | implementation | all | 440 | 104 | 0.7222 [0.6592, 0.7792] | 0.0994 [0.0373, 0.1644] | 0.0160 | 0.1238 |
 
 The working half's figures are flattered by the choice, the check half's are
-not. The combined difference is no smaller on the check half, so there is no
-sign that the prompts were fitted to the items they were written from. On rdm
-alone it is: there both chosen versions are above the baseline on the working
-half and below it on the check half, which has 5 items with rework for
-planning and 10 for implementation.
+not. The combined difference is no smaller on the check half, so the combined
+figures show no sign that the prompts were fitted to the items they were
+written from. On rdm alone the difference is smaller: there both chosen
+versions are above the baseline on the working half and below it on the check
+half, which has 5 items with rework for planning and 10 for implementation.
 
 By stratum, on all of dev:
 
@@ -1283,18 +1293,20 @@ a stratum is reported with its score and no interval.
 
 The minimum detectable difference is 0.1251 for planning and 0.1391 for
 implementation. So this does not show that the prompts are no better, only that
-nothing showed them to be better.
+the held-out items did not show them to be better.
 
 What the figures suggest:
 
-- **Planning gained little anywhere.** The difference was 0.03 on dev and is
-  0.03 here. If that is the true size, this study could not have shown it. An
-  item's body may simply say little about how its planning will go.
-- **Implementation kept half of its gain**: 0.10 on dev and 0.05 here. The rest
-  is project A again (0.09). On rdm and on the held-out project the difference
-  is below 0, though neither can be told from 0. The prompt was tuned on two
-  projects, and the larger one gave most of the reworked items, so it probably
-  learned some of what goes wrong there and not in general.
+- **Planning gained little**, and here about the same everywhere. The combined
+  difference was 0.03 on dev and is 0.03 here, as it is in each stratum and in
+  the held-out project. If that is the true size, this study would most likely
+  not have shown it. An item's body may simply say little about how its
+  planning will go.
+- **Implementation kept half of its gain**: 0.10 on dev and 0.05 here. What is
+  left comes from project A again (0.09). On rdm and on the held-out project
+  the difference is below 0, though neither can be told from 0. The prompt was
+  tuned on two projects, and the larger one gave most of the reworked items, so
+  it may have learned some of what goes wrong there and not in general.
 - **Neither prompt ranks well by itself.** The combined AUC here is 0.60 and
   0.62. The interval for planning includes 0.5; the one for implementation lies
   just above it.
