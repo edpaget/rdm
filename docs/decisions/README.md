@@ -55,6 +55,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Access settings are the owner's](access-settings-are-the-owners.md) | The plan repo's `rdm.toml` cannot set who may use the server |
 | [Cloudflare tokens are not verified](cloudflare-tokens-are-not-verified.md) | rdm reads the user from the token, and leaves checking it to `cloudflared` |
 | [An unclear user has no access](an-unclear-user-has-no-access.md) | A request is refused when its user cannot be read |
+| [Hidden commits are answered as missing](hidden-commits-are-answered-as-missing.md) | For a client of the server, a commit that no branch or tag leads to does not exist |
 
 ## Review and the autonomous lane
 

@@ -701,7 +701,7 @@ impl Extension for LinksExtension {
                         entries.iter().map(|entry| entry.document.label()),
                     ));
                 }
-                // docs/rest-api.md#policy
+                // docs/specs/server/source-revisions.md#where-a-revision-is-read
                 // Each revision the answer depends on is resolved in the
                 // caller's source: the one asked about here, and below those of
                 // the links and comments it is compared with, which a client may
@@ -809,7 +809,7 @@ impl Extension for LinksExtension {
                     };
                     return Ok(json!({ "target": label, "source_note": note }));
                 }
-                // docs/rest-api.md#policy
+                // docs/specs/server/source-revisions.md#where-a-revision-is-read
                 // Each revision the answer depends on is resolved in the
                 // caller's source: the one asked about here, and below those of
                 // the links and comments it is compared with, which a client may

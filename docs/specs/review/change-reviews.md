@@ -21,6 +21,8 @@ Implements: rdm:plan/lock
 
 `rdm review start --on change/<revision>` takes `HEAD`, a commit, or another revision that has no `/` in it. rdm looks it up in [the source repository](source-repository.md) and stores the full commit, the `head`. So the review stays with that commit when the branch moves on. For a branch with a `/` in its name, give its commit.
 
+The commit may also be one that no branch or tag leads to, as after a rebase. That holds at the command line only: a client of the server [cannot start such a review](../server/source-revisions.md#reviews-of-such-a-commit).
+
 A change is no document, and `rdm:change/<sha>` is no link. [`rdm:src@<sha>`](../plan-data/links.md) links to the commit.
 
 The branch that is checked out is stored too, and used to say [whether the code has changed since](drift.md#which-revision-it-is-compared-with).

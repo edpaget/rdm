@@ -63,7 +63,7 @@ Each answer but that to `DELETE` has the whole review, also after a change of on
 
 ## Follow-ups
 
-A [review of a change](../review/change-reviews.md) cannot be started here: it needs a base and a plan, which this address does not take. Use `rdm review start`, or the operation [`review.start`](operations.md). The same holds for marking a comment as [gating](../review/gating-comments.md). Everything else works here for such a review too.
+A [review of a change](../review/change-reviews.md) cannot be started here: it needs a base and a plan, which this address does not take. Use `rdm review start`, or the operation [`review.start`](operations.md). The same holds for marking a comment as [gating](../review/gating-comments.md). Everything else works here for such a review too, except that a comment gets no place in a commit that [nothing leads to](source-revisions.md#reviews-of-such-a-commit).
 
 A [follow-up](../review/follow-ups.md) has the id of the review before it in `follows`, and the gating comments that it checked again in `rechecked`. `guidance` has the revision and the paths of the [guidance](../review/guidance-documents.md) that a review was judged by. What a review does not have is not in the answer.
 
@@ -81,5 +81,7 @@ A [follow-up](../review/follow-ups.md) has the id of the review before it in `fo
 | 400 | `comment doc out of scope: …`, `'doc' can only be set on a roadmap review …` | The phase is not in the roadmap, or the target is no roadmap |
 | 400 | `invalid comment id '<text>' …` | It is no number |
 | 400 | `review '<review>' cannot be submitted without a verdict …`, `refusing to replace the review's non-empty summary …` | `verdict` is missing, or `summary` is blank although there is one |
+| 400 | `` `applied_commit` '<text>' does not resolve to a commit … `` | The commit is not there, or no branch or tag of the source repository leads to it |
+| 404 | `` the revision `<sha>` is not in the history of … `` | `anchor` or `intended_path` in a review whose head or base [nothing leads to](source-revisions.md#reviews-of-such-a-commit) |
 | 409 | `review '<review>' is not a draft …`, `… has not been submitted …`, `… has <n> open comment(s) …`, `… cannot move from … to …` | The [state](../review/review-lifecycle.md#refusals) of the review does not allow it |
 | 422 | ``… missing field `target` …`` | `target`, `body` or `state` is missing |

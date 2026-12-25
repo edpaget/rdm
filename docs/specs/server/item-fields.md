@@ -78,7 +78,7 @@ Every change belongs to [the changeset of the server](staging.md#what-happens-to
 
 ## Which source repository is read
 
-Some answers need the project's source repository, such as [annotations](annotations.md), the [tour](tour.md) and reviews of a change. The server reads [`source.repo`](../review/source-repository.md#where-rdm-looks) of the project, if it is a local directory. It never uses the directory it was started in, and knows no worktrees.
+Some answers need the project's source repository, such as [annotations](annotations.md), the [tour](tour.md) and reviews of a change. The server reads [`source.repo`](../review/source-repository.md#where-rdm-looks) of the project, if it is a local directory. It never uses the directory it was started in, and knows no worktrees. [Source revisions](source-revisions.md) says which commits it reads for a client.
 
 ## Refusals
 

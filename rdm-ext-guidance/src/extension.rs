@@ -171,7 +171,7 @@ struct SelectionInput {
 }
 
 /// The project's source repository, or why there is none to read.
-// docs/rest-api.md#policy
+// docs/specs/server/source-revisions.md#where-a-revision-is-read
 // Every revision a selection reads is resolved in it, so the rule for who is
 // told of which commit holds for one a review recorded too, as `review.start`
 // records any commit its guidance names, and for the project's default branch.

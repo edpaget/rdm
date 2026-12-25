@@ -35,7 +35,18 @@ Reading at a revision, which can be anything that git understands:
 
 A revision that does not exist is no error: the result is `null`, or says so.
 
-**Ask `host/repo-reachable` before showing a revision that a request named.** Otherwise a server shows a stash, or a commit that was taken back, to everybody who knows its id.
+## Revisions that a request names
+
+A client of a server may call your operation, and a repository holds commits that were not meant to be shared, such as a stash. The built-in operations [answer as if these did not exist](../server/source-revisions.md). The host does not do it for you. An operation that reads a revision a client may have written does the same with these steps:
+
+1. **Take only a simple form:** a name or an id with nothing but `~`, `^` and digits after it. A name has no `:`, `..` or `@{` in it. Refuse any other expression before you ask the repository. `stash^{/text}` finds a commit by its message, so whether there is a result tells what the message says.
+2. **Check the start.** Resolve the name or the id without its steps, and ask `host/repo-reachable` about that commit. `stash~1` can be a commit that a branch has, so a check of the result comes too late.
+3. **Answer as for a revision that is not there,** in the same words, when nothing leads to the start.
+4. **Only then walk the steps,** from the id of the start.
+
+This holds for a revision in the input, and also for one that a document or the configuration records, since a client may have written it.
+
+An operation that has to work on such commits at the command line can leave the steps out there. It does so only when the call context has no [`adapter.access`](call-context.md#calls-for-somebody-else).
 
 ## Worktrees
 

@@ -108,7 +108,7 @@ The command prints the message and exits with 1. An extension that calls the ope
 |---|---|---|
 | `guidance.project-not-found` | `project not found: <project> …` | The plan repo has no such project |
 | `guidance.no-source-repo` | `guidance is read from the project's source repository, and there is none to read: …` | [No source repository](source-repository.md#refusals) was found |
-| `guidance.revision-missing` | `` … `<rev>` is not in <dir> … `` | The source repository does not have the revision. The message says which one it is |
+| `guidance.revision-missing` | `` … `<rev>` is not in <dir> … `` | The source repository does not have the revision. The message says which one it is. Over the server also when [nothing leads to the commit](../server/source-revisions.md#what-a-client-may-name), as when the review of `--at-review` recorded one that was rebased away. At the command line such a commit is read |
 | `guidance.range-unavailable` | `` the files changed between `base` and `head` cannot be listed here … `` | A range where files cannot be compared, such as over HTTP |
 | `guidance.invalid-document` | `the project's guidance is invalid: …` | A file [breaks a rule](guidance-documents.md#refusals) for guidance documents |
 | `guidance.invalid-location` | `` `guidance.documents` is `<pattern>`, which is not a valid glob … `` | The key has a malformed pattern |

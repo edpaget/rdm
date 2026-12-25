@@ -20,7 +20,7 @@ A checkout belongs to `source.repo`:
 - when that is a local directory, if both are the same repository. A worktree of it belongs to it, and a clone does not;
 - when it is an address, if `git remote get-url origin` prints the same one. A `/` or `.git` at the end makes no difference, but `git@…` and `https://…` are different. Where `url.<base>.insteadOf` is configured, git prints the address that it uses instead, and that one is compared.
 
-The server and its web pages read `source.repo` as a local directory, and nothing else.
+The server and its web pages read `source.repo` as a local directory, and nothing else. There [some commits are not shown](../server/source-revisions.md).
 
 `rdm link check` is stricter: it reads the checkout it runs in when that belongs to `source.repo`, and otherwise [skips what it cannot check](../plan-data/link-resolution.md#checking). [Why the two differ](../../decisions/change-reviews-read-the-configured-source.md) is a decision.
 

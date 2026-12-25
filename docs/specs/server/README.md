@@ -22,6 +22,7 @@
 | [Search](search.md) | Searching a project |
 | [Annotations](annotations.md) | What the plan repo says about a place in the source code |
 | [Tour](tour.md) | A change of the source code, explained by the documents it cites |
+| [Source revisions](source-revisions.md) | Which commits of a source repository a client can see |
 | [Documents](documents.md) | Documents of every kind, at addresses of one form |
 | [Document history](document-history.md) | The commits that changed a document |
 

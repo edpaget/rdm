@@ -1,5 +1,5 @@
 //! The source repository an operation reads, and which of its revisions it
-//! reads for whom (docs/rest-api.md#policy).
+//! reads for whom (docs/specs/server/source-revisions.md#what-a-client-may-name).
 //!
 //! A repository also holds commits that no branch or tag leads to: stashes,
 //! and what a rebase or a deleted branch left behind. For a caller other than
@@ -165,14 +165,14 @@ pub fn location(source: &impl SourceRepo) -> String {
 ///
 /// Its context tells: an adapter that serves others sets [`ACCESS_CONTEXT`] on
 /// every call.
-// docs/extension-host.md#the-call-context
+// docs/specs/extensions/call-context.md#calls-for-somebody-else
 // That the entry is there is the signal, whatever it holds, so a malformed one
 // counts too. The host cannot tell an adapter that forgot it from one that has
 // no caller but this machine's user: the command line, `rdm op call` and a
 // library that calls the host directly set nothing, and holding back without
 // the entry would break them.
 //
-// docs/guidance/threat-model.md#trust-1--plan-repo-writers-are-trusted
+// docs/standards/threat-model.md#trust-1--plan-repo-writers-are-trusted
 // A client of `rdm serve` is a network client here, even one that may write
 // through it, and not one of the plan-repo writers that section trusts. So a
 // revision it could have written into a document is no more trusted than one it
@@ -228,7 +228,7 @@ impl<'a> CallerSource<'a> {
 
     /// The commit a remote caller's `rev` names, or `None` when there is none
     /// that something leads to.
-    // docs/rest-api.md#policy
+    // docs/specs/server/source-revisions.md#what-a-client-may-name
     // The two steps of the rule: what the text may be, then where it starts.
     // Why the start was not found is not kept, so that no caller can tell.
     fn commit(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {

@@ -1030,7 +1030,7 @@ fn change_source(host: &dyn Host) -> Result<CallerSource<'_>, ExtensionError> {
 /// Refuses to look into the commits a `change/` review of `target` is of when
 /// the call answers somebody else and one of them is not there or nothing leads
 /// to it. A plan item's review reads no source.
-// docs/rest-api.md#policy
+// docs/specs/server/source-revisions.md#reviews-of-such-a-commit
 // Every operation given a place in the reviewed source calls this before it
 // looks there or stores the place: what is said of a quote or a path that the
 // client chose tells it what the commit holds. The check of `review.start` is
@@ -1120,7 +1120,7 @@ fn applied_commit_in(
             "the caller attached no plan repository location".to_string(),
         ),
     };
-    // docs/rest-api.md#policy
+    // docs/specs/server/source-revisions.md#refusals
     // A hidden source commit is a miss like any other here, so the plan repo is
     // tried after both and one refusal answers both.
     let caller_source = CallerSource::new(host);
@@ -1158,7 +1158,7 @@ fn applied_commit_in(
 
 /// What a `change/` review's anchors read: the workspace's source role, or
 /// why there is none.
-// docs/change-reviews.md#the-target
+// docs/specs/server/source-revisions.md#reviews-of-such-a-commit
 // Not the caller's view of it, so that a review of a rebased change still shows
 // where its comments stand. What is read is where a quote on record stands in a
 // commit on record: a client can add none to a commit it is not told of
@@ -1489,7 +1489,7 @@ impl Extension for ReviewsExtension {
                     &on,
                 )
                 .map_err(core)?;
-                // docs/rest-api.md#policy
+                // docs/specs/server/source-revisions.md#where-a-revision-is-read
                 // Before anything is resolved, as the review it starts tells the
                 // commits' IDs. A follow-up's base is an ancestor of the head.
                 if let ReviewTarget::Change { head, .. } = &parsed {

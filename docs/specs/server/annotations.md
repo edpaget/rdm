@@ -39,7 +39,8 @@ $ curl -s 'http://127.0.0.1:8400/projects/demo/annotations?target=src/src/login.
 |---|---|---|
 | 400 | `target query parameter is required: …` | It is missing or empty |
 | 400 | `invalid backlinks target '<target>': …` | It is no place in source code, or is written wrongly |
+| 400 | `invalid change revision "<rev>": …` | The revision has [a form that a client may not use](source-revisions.md#what-a-client-may-name) |
 | 400 | `'<path>' is a directory …` | It is a directory or a submodule |
-| 404 | `'<rev>' does not name a commit in the source repository …` | The revision is unknown there |
+| 404 | `'<rev>' does not name a commit in the source repository …` | The revision is not there, or no branch or tag leads to it. So a link to a commit that was rebased away gets this answer |
 | 404 | `'<path>' does not exist at <sha> …`, `'<path>' has no heading '#<heading>' …` | [Nothing was found](../plan-data/code-annotations.md#empty-or-refused), and there is no such file or heading |
 | 404 | `project not found: <project> …` | There is none |

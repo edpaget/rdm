@@ -46,6 +46,12 @@ $ rdm op call acme.words --context acme.depth=2 --input '{"project": "demo", "ta
 - **For a command** it is `RDM_REVIEW_AUTHOR` if that is set, and otherwise the name of the user on the computer.
 - **For the server** it is the user that its access control names. Without access control, it is what the request says in the header `X-Rdm-Actor`, which anybody can write there.
 
+## Calls for somebody else
+
+That `adapter.access` is there, whatever its value, says that the call answers somebody other than the user of the machine. The built-in operations then hold back [commits of a source repository that nothing leads to](../server/source-revisions.md). Without the entry only the tour and the citation operations do, and they say that the commit is there. An operation of yours can [do the same](repository-requests.md#revisions-that-a-request-names).
+
+The server sets the entry on every call, and a command does not. Whoever calls operations for others in another way, such as with `rdm op call` in a service, has to set it on every call, with `--context adapter.access=read`.
+
 ## Entries of a page
 
 The server sets these for a `GET` [route](routes.md) that answers in HTML. A page can so say what waits for a commit, although an extension cannot call `repo.status`.
