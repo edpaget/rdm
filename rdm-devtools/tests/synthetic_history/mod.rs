@@ -7,6 +7,11 @@
 //! `tests/fixtures/estimate-history/dispatch-index.jsonl`, whose units are
 //! those of [`runs`].
 
+#![allow(
+    dead_code,
+    reason = "each test binary that includes this uses a part of it"
+)]
+
 use std::path::Path;
 
 use rdm_core::document::Document;
@@ -92,6 +97,80 @@ pub fn build() -> History {
     h.day("2026-10-30");
     runs(&mut h);
     h.commit("08:00");
+    History {
+        dir: h.dir,
+        commits: h.commits,
+    }
+}
+
+/// A finished task of [`build_tasks`].
+pub struct Job<'a> {
+    /// Its slug.
+    pub slug: String,
+    /// What it asks for.
+    pub body: &'a str,
+    /// Whether its plan was sent back once.
+    pub replanned: bool,
+    /// Whether its change was sent back once.
+    pub reworked: bool,
+}
+
+/// Builds a repo in which `jobs` were all worked on at the same time, so that
+/// many of them take few commits. They belong to the `effort` era.
+pub fn build_tasks(jobs: &[Job<'_>]) -> History {
+    let mut h = Builder::new();
+    h.day("2026-10-05");
+    let plan_of = |job: &Job<'_>| format!("{}-plan", job.slug);
+    let items: Vec<ItemRef> = jobs
+        .iter()
+        .map(|job| {
+            let title = job.slug.replace('-', " ");
+            h.write_task(&job.slug, &title, job.body, TaskStatus::Open)
+        })
+        .collect();
+    h.commit("08:00");
+    let status_of_all = |h: &mut Builder, status: &str, clock: &str| {
+        let today = h.date();
+        for item in &items {
+            h.edit(item, Some((status, today)), None);
+        }
+        h.commit(clock);
+    };
+    status_of_all(&mut h, "in-progress", "08:30");
+    for (job, item) in jobs.iter().zip(&items) {
+        let text = format!("Do it by hand: {}", job.body);
+        h.write_plan(&plan_of(job), item, None, PlanStatus::Approved, &text);
+    }
+    h.commit("08:45");
+    for job in jobs {
+        let plan = plan_of(job);
+        let (back, fine) = (Verdict::RequestChanges, Verdict::Approve);
+        for (of, kind, first, second, sent_back) in [
+            (
+                Reviewed::Plan(&plan),
+                "plan",
+                "09:00",
+                "09:30",
+                job.replanned,
+            ),
+            (
+                Reviewed::Change(&plan),
+                "code",
+                "11:30",
+                "12:30",
+                job.reworked,
+            ),
+        ] {
+            if sent_back {
+                let id = format!("{}-{kind}-1", job.slug);
+                h.review(&id, &of, back, "Not yet.", &["Look again."], first);
+            }
+            let id = format!("{}-{kind}-2", job.slug);
+            h.review(&id, &of, fine, "That will do.", &[], second);
+        }
+    }
+    status_of_all(&mut h, "needs-review", "11:00");
+    status_of_all(&mut h, "done", "13:00");
     History {
         dir: h.dir,
         commits: h.commits,
@@ -913,6 +992,18 @@ impl Builder {
         body: &str,
         clock: &str,
     ) {
+        self.write_plan(slug, item, supersedes, status, body);
+        self.commit(clock);
+    }
+
+    fn write_plan(
+        &mut self,
+        slug: &str,
+        item: &ItemRef,
+        supersedes: Option<&str>,
+        status: PlanStatus,
+        body: &str,
+    ) {
         let plan = Plan {
             project: PROJECT.to_owned(),
             plan: slug.to_owned(),
@@ -925,7 +1016,6 @@ impl Builder {
         };
         rdm_ext_plans::io::write_plan(&mut self.store, PROJECT, slug, &document(plan, body))
             .expect("plan");
-        self.commit(clock);
     }
 
     /// Writes a review submitted at `clock`. It lands with the next commit:

@@ -37,6 +37,12 @@
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--tier-era-start TIME] [--effort-era-start TIME]
 //!                                   [--concurrency N] [--out PATH]
+//! rdm-measure fit-estimator [--plan-repo NAME=DIR]... [--corpus PATH]... --projects PATH
+//!                           (--scorer URL --scorer-model MODEL [--max-input-chars N]
+//!                            [--memory-cmd CMD] --cache PATH | --scores PATH)
+//!                           [--registry DIR] [--target planning|implementation]...
+//!                           [--seed N] [--compare-recorded] --out PATH [--report PATH]
+//!                           [--out-of-fold PATH]
 //! rdm-measure estimate-eval select --corpus PATH... --projects PATH [--out PATH]
 //! rdm-measure estimate-eval prompts --corpus PATH... --projects PATH [--registry DIR]
 //!                                   --split dev|heldout
@@ -135,9 +141,10 @@ use rdm_devtools::measure::args::{
     self, comma_split, flag_value, int_at_least_two, parse_or_exit, positive_int,
 };
 use rdm_devtools::measure::estimate_history::{
-    corpus as est_corpus, dispatch_index as est_index, holdout as est_holdout, miner as est_miner,
-    prompt as est_prompt, rate as est_rate, report as est_report, score as est_score,
-    study as est_study, target::Target,
+    corpus as est_corpus, dispatch_index as est_index, forms as est_forms, holdout as est_holdout,
+    local_scorer as est_local, memory as est_memory, miner as est_miner, prompt as est_prompt,
+    rate as est_rate, refit as est_refit, report as est_report, score as est_score,
+    scorer as est_scorer, scores as est_scores, study as est_study, target::Target,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -206,6 +213,13 @@ enum Cmd {
     /// `prompts` (no spend), `rate` (COST: runs --rater-cmd per prompt),
     /// `score` (pure).
     EstimateEval(EstimateEvalArgs),
+    /// Fit the estimator's formula on the history of plan repos: a model on
+    /// this machine scores each item, and a regression finds how the scores
+    /// add up to the rework there was. Writes the coefficients and a report.
+    /// It exits 1 when no target has enough items, and 3 when failed calls
+    /// stopped it; the same command goes on from there. Spends nothing. See
+    /// docs/guides/refit-estimator.md.
+    FitEstimator(FitEstimatorArgs),
     /// Drive SlopCodeBench from the pinned manifest in bench/scbench/.
     /// COST WARNING: `scbench run` without --dry-run runs paid Claude Code
     /// agents in Docker (arms x seeds x problems x checkpoints).
@@ -609,6 +623,119 @@ struct EstScoreArgs {
     /// Output format.
     #[arg(long, value_enum, default_value = "json")]
     format: JsonOrMarkdown,
+}
+
+/// A model on this machine that gives scores.
+#[derive(clap::Args)]
+struct EstScorerArgs {
+    /// The address of the Ollama server on this machine that has the scorer,
+    /// such as http://127.0.0.1:11500. Any other address is refused.
+    #[arg(long, value_name = "URL", value_parser = flag_value, requires = "scorer_model")]
+    scorer: Option<String>,
+    /// The scorer's model. One that runs remotely is refused.
+    #[arg(long, value_name = "MODEL", value_parser = flag_value, requires = "scorer")]
+    scorer_model: Option<String>,
+    /// Show the scorer at most so many characters of a text, not counting the
+    /// line that says how much is missing (default: 45000).
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    max_input_chars: Option<u64>,
+    /// Measure the peak memory of the scorer with this shell command, which
+    /// prints a number of bytes (default: macOS's footprint, and nothing on
+    /// another system).
+    #[arg(long, value_name = "CMD", value_parser = flag_value, requires = "scorer")]
+    memory_cmd: Option<String>,
+}
+
+impl EstScorerArgs {
+    /// Checks the address and the model's name; `None` when neither is given.
+    fn address(&self) -> Result<Option<est_local::ScorerAddress>, String> {
+        match (&self.scorer, &self.scorer_model) {
+            (Some(url), Some(model)) => est_local::ScorerAddress::new(url, model)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            _ => Ok(None),
+        }
+    }
+
+    fn max_input_chars(&self) -> Result<usize, String> {
+        self.max_input_chars
+            .map_or(Ok(est_scorer::MAX_INPUT_CHARS), count)
+    }
+
+    /// Asks the server about the model, without sending it any text.
+    fn connect(&self, address: est_local::ScorerAddress) -> Result<est_scores::Scorer, String> {
+        let port = address.port();
+        let model = est_local::LocalModel::connect(address, est_local::TIMEOUT)
+            .map_err(|e| e.to_string())?;
+        let form = est_forms::form_of(model.capabilities()).ok_or_else(|| {
+            format!(
+                "{} neither writes text nor decides, so it cannot give scores",
+                model.name()
+            )
+        })?;
+        Ok(est_scores::Scorer::Local {
+            scorer: Box::new(model.scorer(form, self.max_input_chars()?)),
+            gauge: est_memory::Gauge::new(self.memory_cmd.clone(), port),
+        })
+    }
+}
+
+#[derive(clap::Args)]
+#[command(group = clap::ArgGroup::new("history").required(true).multiple(true).args(["plan_repo", "corpus"]))]
+#[command(group = clap::ArgGroup::new("answers").required(true).args(["scorer", "scores"]))]
+struct FitEstimatorArgs {
+    /// A plan repo to mine, and a name for it; repeatable. It is mined with
+    /// the settings that `mine-estimate-corpus` has by default.
+    #[arg(long, value_name = "NAME=DIR", value_parser = flag_value)]
+    plan_repo: Vec<String>,
+    /// Corpus JSONL from `mine-estimate-corpus`; repeatable.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    corpus: Vec<String>,
+    /// A local JSON object that maps each project's name to the label it has
+    /// in every output, or <plan repo's name>/<project> where two plan repos
+    /// have a project of the same name. A project without a label is not
+    /// read. `rdm` needs none.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    projects: String,
+    /// The directory of the committed study files, whose heldout-projects.json
+    /// says which projects are not fitted on (default:
+    /// <checkout>/tests/fixtures/estimate-history).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    registry: Option<String>,
+    #[command(flatten)]
+    scorer: EstScorerArgs,
+    /// The scores JSONL. Each score is appended at once, and one that it holds
+    /// is not asked for again.
+    #[arg(long, value_name = "PATH", value_parser = flag_value, required_unless_present = "scores", conflicts_with = "scores")]
+    cache: Option<String>,
+    // docs/guides/refit-estimator.md#what-you-need: scores made elsewhere are
+    // for corpora only, so that the text of a plan repo goes to nobody but the
+    // scorer on this machine.
+    /// Take the scores from this file, such as one from `estimate-eval scores`,
+    /// and ask nobody.
+    #[arg(long, value_name = "PATH", value_parser = flag_value, conflicts_with_all = ["plan_repo", "scorer_model", "max_input_chars", "compare_recorded"])]
+    scores: Option<String>,
+    /// Only this target; repeatable (default: both).
+    #[arg(long, value_enum)]
+    target: Vec<Target>,
+    /// The seed that sorts the roadmaps into folds.
+    #[arg(long, value_name = "N", default_value = "1")]
+    seed: u64,
+    /// Compare the formula with the difficulty that held-out items carried, for
+    /// the projects that heldout-projects.json does not name. It decides
+    /// nothing.
+    #[arg(long)]
+    compare_recorded: bool,
+    /// Write the coefficients here.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: String,
+    /// Write the report, in Markdown, here instead of stdout.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    report: Option<String>,
+    /// Write each fitted item's level by a formula that was fitted without its
+    /// roadmap, as ratings for `estimate-eval score`. It names items.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out_of_fold: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -1622,6 +1749,82 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Mines and reads what `fit-estimator` was given.
+fn fit_history(a: &FitEstimatorArgs) -> Result<est_refit::History, String> {
+    let labels =
+        est_study::Labels::load(std::path::Path::new(&a.projects)).map_err(|e| e.to_string())?;
+    let mut names = std::collections::BTreeSet::new();
+    let mut sources = Vec::new();
+    for repo in &a.plan_repo {
+        let (name, dir) = repo
+            .split_once('=')
+            .filter(|(name, dir)| !name.is_empty() && !dir.is_empty())
+            .ok_or_else(|| format!("--plan-repo {repo:?} is not <name>=<dir>"))?;
+        if !names.insert(name) {
+            return Err(format!("two plan repos are called {name:?}"));
+        }
+        let store = plan_repo(Some(dir))?;
+        sources.push(est_refit::Source::mined(&store, name, &labels)?);
+    }
+    if !a.corpus.is_empty() {
+        let paths: Vec<PathBuf> = a.corpus.iter().map(PathBuf::from).collect();
+        sources.push(est_refit::Source::corpora(&paths, &labels)?);
+    }
+    let registry = a
+        .registry
+        .as_ref()
+        .map_or_else(est_study::default_registry, PathBuf::from);
+    est_refit::History::new(sources, &registry)
+}
+
+fn fit_estimator_cmd(a: &FitEstimatorArgs) -> Result<ExitCode, String> {
+    // Before any plan is read.
+    let address = a.scorer.address()?;
+    let history = fit_history(a)?;
+    let connect = || match &address {
+        Some(address) => a.scorer.connect(address.clone()),
+        None => Err("--scorer is missing".to_owned()),
+    };
+    let answers = match (&a.scores, &a.cache) {
+        (Some(scores), _) => {
+            est_refit::Answers::File(est_scores::Cache::load(std::path::Path::new(scores))?)
+        }
+        (None, Some(cache)) => est_refit::Answers::Scorer {
+            make: &connect,
+            options: est_scores::ScoreOptions {
+                cache: PathBuf::from(cache),
+                repeats: 1,
+                concurrency: 1,
+                max_calls: None,
+                max_consecutive_failures: 8,
+            },
+        },
+        (None, None) => return Err("--cache is missing".to_owned()),
+    };
+    let options = est_refit::Options {
+        targets: Target::chosen(&a.target),
+        seed: a.seed,
+        compare_recorded: a.compare_recorded,
+    };
+    let done = match est_refit::refit(&history, &answers, &options, &mut std::io::stderr())? {
+        est_refit::Outcome::Stopped(why) => {
+            err(&why);
+            return Ok(ExitCode::from(refuter_agreement::dispatch::EXIT_STOPPED));
+        }
+        est_refit::Outcome::Done(done) => done,
+    };
+    emit(a.report.as_deref(), &done.report.render())?;
+    let Some(coefficients) = &done.coefficients else {
+        return Err("no target could be fitted; the report says why".to_owned());
+    };
+    if let Some(path) = &a.out_of_fold {
+        emit(Some(path), &est_corpus::to_jsonl(&done.out_of_fold)?)?;
+    }
+    let text = coefficients.render().map_err(|e| e.to_string())?;
+    emit(Some(&a.out), &text)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn scbench_image_cmd(a: &ScbenchImageArgs) -> Result<ExitCode, String> {
     let bench = checkout_root().join("bench/scbench");
     let (common, uv) = match &a.command {
@@ -1791,6 +1994,7 @@ fn main() -> ExitCode {
         Cmd::IndexDispatch(a) => index_dispatch_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::EstimateEval(a) => estimate_eval_cmd(a),
+        Cmd::FitEstimator(a) => fit_estimator_cmd(a),
         Cmd::Scbench(a) => scbench_cmd(a),
         Cmd::TaskPage(a) => task_page_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::HistoryIndex(a) => history_index_cmd(a).map(|()| ExitCode::SUCCESS),

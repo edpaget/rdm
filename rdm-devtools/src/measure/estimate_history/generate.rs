@@ -234,7 +234,14 @@ impl RequestForm for Generate {
 /// with one that is not a whole number from 1 to 5, is no answer and is never
 /// mended.
 pub fn read_scores(written: &str) -> Result<Scores, String> {
-    let scores: Scores = serde_json::from_str(written.trim()).map_err(|e| e.to_string())?;
+    // serde's own message may repeat what the model wrote about the text.
+    let no_scores = |e: serde_json::Error| {
+        format!(
+            "the answer is not JSON with the five numbers from 1 to 5 (character {})",
+            e.column()
+        )
+    };
+    let scores: Scores = serde_json::from_str(written.trim()).map_err(no_scores)?;
     match scores.all().iter().find(|s| !s.is_whole()) {
         Some(score) => Err(format!("{} is not a whole number", score.get())),
         None => Ok(scores),

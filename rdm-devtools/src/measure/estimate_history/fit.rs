@@ -22,6 +22,8 @@
 //! The result is a function of the items and the seed alone: they are sorted
 //! first, the folds come from a hash, and nothing reads a clock.
 
+pub mod report;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

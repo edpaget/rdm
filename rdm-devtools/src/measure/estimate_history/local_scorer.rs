@@ -222,6 +222,13 @@ impl ScorerAddress {
             model: model.to_owned(),
         })
     }
+
+    /// The port that the server listens on.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        // The scheme is `http`, whose port is the default.
+        self.url.port_or_known_default().unwrap_or(80)
+    }
 }
 
 /// The fields by which Ollama says that a model runs elsewhere.

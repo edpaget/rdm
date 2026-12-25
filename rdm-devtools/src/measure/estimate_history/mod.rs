@@ -32,6 +32,9 @@
 //!   scores of an item into its difficulty. [`scorer`] says what the model is
 //!   asked, [`local_scorer`] asks one on this machine, and [`forms`] chooses
 //!   the form of the request: [`generate`] or [`decide`].
+//!   [`scores`] keeps the answers, and [`memory`] measures the server.
+//!   `rdm-measure fit-estimator` does all of it for the history of plan repos
+//!   ([`refit`]). COST: only a scorer that is a command can spend.
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
@@ -45,13 +48,16 @@ pub mod formula;
 pub mod generate;
 pub mod holdout;
 pub mod local_scorer;
+pub mod memory;
 pub mod miner;
 pub mod outcome;
 pub mod prompt;
 pub mod rate;
+pub mod refit;
 pub mod report;
 pub mod score;
 pub mod scorer;
+pub mod scores;
 pub mod stats;
 pub mod study;
 pub mod target;

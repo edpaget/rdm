@@ -273,7 +273,7 @@ fn key(item: &CorpusItem) -> (&str, &str) {
 
 /// What is resampled as a whole with `item`: its roadmap, or the task itself.
 // docs/estimator-history-eval.md#bootstrap
-fn unit(item: &CorpusItem) -> &str {
+pub(super) fn unit(item: &CorpusItem) -> &str {
     if item.id.starts_with("phase/") {
         item.id
             .rsplit_once('/')

@@ -427,6 +427,12 @@ impl Labels {
         Ok(Self(labels))
     }
 
+    /// The label of `project`, if it has one.
+    #[must_use]
+    pub fn get(&self, project: &str) -> Option<&str> {
+        self.0.get(project).map(String::as_str)
+    }
+
     /// The label of `project`.
     ///
     /// # Errors
@@ -538,12 +544,17 @@ fn describe(p: Option<&SelectedProject>) -> String {
     )
 }
 
-/// Checks that the selection committed at `path` is `computed`.
-fn check_selection(path: &Path, computed: &Selection) -> Result<(), StudyError> {
+/// Reads the selection committed at `path`.
+fn read_selection(path: &Path) -> Result<Selection, StudyError> {
     if !path.exists() {
         return Err(StudyError::NoSelection(path.to_owned()));
     }
-    let committed: Selection = read_json("selection of held-out projects", path)?;
+    read_json("selection of held-out projects", path)
+}
+
+/// Checks that the selection committed at `path` is `computed`.
+fn check_selection(path: &Path, computed: &Selection) -> Result<(), StudyError> {
+    let committed = read_selection(path)?;
     if committed == *computed {
         return Ok(());
     }
@@ -634,6 +645,44 @@ impl Study {
         let selection = select(&items, &labels)?;
         check_selection(&registry.join(SELECTION_FILE), &selection)?;
         Self::new(items, labels, &selection)
+    }
+
+    /// The study of `items` whose projects are named by their labels, to fit a
+    /// formula on. They may be more or fewer than those the selection in
+    /// `registry` was made of, so it is not checked against them. A project it
+    /// does not name tunes. The labels of those are given beside the study.
+    ///
+    /// # Errors
+    ///
+    /// [`StudyError::NoSelection`] when there is no committed selection, and
+    /// [`StudyError::File`] when it cannot be read or is no selection.
+    // docs/estimator-history-eval.md#project-groups: what is held out from the
+    // tuning of a prompt is held out from a fit too.
+    pub fn of_labels(
+        items: Vec<CorpusItem>,
+        registry: &Path,
+    ) -> Result<(Self, BTreeSet<String>), StudyError> {
+        let selection = read_selection(&registry.join(SELECTION_FILE))?;
+        let labels: BTreeSet<&String> = items.iter().map(|i| &i.project).collect();
+        let named: BTreeMap<&str, Group> = selection
+            .projects
+            .iter()
+            .map(|p| (p.label.as_str(), p.group))
+            .collect();
+        let group = |label: &str| named.get(label).copied().unwrap_or(Group::Tuning);
+        let groups = labels.iter().map(|l| ((*l).clone(), group(l))).collect();
+        let is_new = |label: &&&String| !named.contains_key(label.as_str());
+        let new = labels.iter().filter(is_new).map(|l| (*l).clone()).collect();
+        let labels = labels
+            .iter()
+            .map(|l| ((*l).clone(), (*l).clone()))
+            .collect();
+        let study = Self {
+            items,
+            labels: Labels(labels),
+            groups,
+        };
+        Ok((study, new))
     }
 
     fn new(

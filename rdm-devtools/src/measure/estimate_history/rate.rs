@@ -155,40 +155,65 @@ pub struct Answer {
     pub cost_usd: Option<f64>,
 }
 
-/// Reads a rater's stdout.
-///
-/// Accepts a `claude -p --output-format json` envelope — its structured
-/// output with a `difficulty`, else the `result` string (bare JSON, fenced or
-/// in prose) — or bare JSON / prose holding a JSON object. The models, the
-/// tokens and the cost are the envelope's.
+/// What a command answered, whatever it was asked.
+pub(super) struct Said {
+    /// The JSON of its answer; `None` when there is none.
+    pub(super) answer: Option<Value>,
+    /// The models that answered.
+    pub(super) models: Vec<String>,
+    /// What the call used.
+    pub(super) usage: Usage,
+    /// What it cost.
+    pub(super) cost_usd: Option<f64>,
+}
+
+impl Said {
+    /// Reads a command's stdout: a `claude -p --output-format json` envelope,
+    /// with its structured output if that is an `answer` and else with its
+    /// `result` string (bare JSON, fenced or in prose), or bare JSON / prose
+    /// holding a JSON object. The models, the tokens and the cost are the
+    /// envelope's.
+    pub(super) fn read(stdout: &str, answer: &dyn Fn(&Value) -> bool) -> Self {
+        let trimmed = stdout.trim();
+        let body = serde_json::from_str::<Value>(trimmed)
+            .ok()
+            .or_else(|| try_parse_embedded_json(trimmed));
+        let envelope = body.as_ref().filter(|b| is_envelope(b));
+        Self {
+            answer: match (envelope, &body) {
+                (Some(e), _) => structured_payload(e, answer),
+                (None, body) => body.clone(),
+            },
+            models: envelope
+                .and_then(|e| e.get("modelUsage")?.as_object())
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default(),
+            usage: envelope.map(Usage::of).unwrap_or_default(),
+            cost_usd: envelope.and_then(|e| e.get("total_cost_usd")?.as_f64()),
+        }
+    }
+}
+
+/// Reads a rater's stdout: a `claude -p --output-format json` envelope, whose
+/// structured output is taken if it has a `difficulty` and else its `result`,
+/// or bare JSON.
 #[must_use]
 pub fn parse_rater_output(stdout: &str) -> Answer {
-    let trimmed = stdout.trim();
-    let body = serde_json::from_str::<Value>(trimmed)
-        .ok()
-        .or_else(|| try_parse_embedded_json(trimmed));
-    let envelope = body.as_ref().filter(|b| is_envelope(b));
-    let answer = match (envelope, &body) {
-        (Some(e), _) => structured_payload(e, &|v| v.get("difficulty").is_some()),
-        (None, body) => body.clone(),
-    };
-    let (size, size_error) = match answer.as_ref().map_or(Ok(None), size_of) {
+    let said = Said::read(stdout, &|v| v.get("difficulty").is_some());
+    let answer = said.answer.as_ref();
+    let (size, size_error) = match answer.map_or(Ok(None), size_of) {
         Ok(size) => (size, None),
         Err(e) => (None, Some(e)),
     };
     Answer {
         difficulty: answer
-            .as_ref()
             .ok_or_else(|| "no JSON answer in the rater output".to_owned())
             .and_then(difficulty_of),
         size,
         size_error,
-        models: envelope
-            .and_then(|e| e.get("modelUsage")?.as_object())
-            .map(|m| m.keys().cloned().collect())
-            .unwrap_or_default(),
-        usage: envelope.map(Usage::of).unwrap_or_default(),
-        cost_usd: envelope.and_then(|e| e.get("total_cost_usd")?.as_f64()),
+        models: said.models,
+        usage: said.usage,
+        cost_usd: said.cost_usd,
     }
 }
 
@@ -253,39 +278,58 @@ pub struct RateOptions {
     pub dry_run: bool,
 }
 
-fn rate_one(opts: &RateOptions, prompt: &PromptRecord, repeat: usize) -> Result<Rating, String> {
-    // The prompt lives in one temp dir and the rater runs in another, empty
+/// What a shell `command` printed for the `prompt` on its stdin, or why it
+/// failed, and the seconds it took. It runs blind: in an empty directory, and
+/// without the variables that name a plan repo.
+///
+/// # Errors
+///
+/// When the command could not be run at all, or the run was interrupted.
+pub(super) fn blind_call(
+    command: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<(Result<String, String>, f64), String> {
+    // The prompt lives in one temp dir and the command runs in another, empty
     // one, so its cwd holds nothing to read.
     let input = tempfile::tempdir().map_err(|e| format!("cannot create a temp dir: {e}"))?;
     let cwd = tempfile::tempdir().map_err(|e| format!("cannot create a temp dir: {e}"))?;
     let prompt_file: PathBuf = input.path().join("prompt.txt");
-    std::fs::write(&prompt_file, &prompt.prompt)
+    std::fs::write(&prompt_file, prompt)
         .map_err(|e| format!("cannot write the prompt file: {e}"))?;
     let mut spec = ProcessSpec::new("sh")
-        .args([
-            "-c",
-            r#"sh -c "$1" < "$2""#,
-            "rdm-measure-rater",
-            &opts.rater_cmd,
-        ])
+        .args(["-c", r#"sh -c "$1" < "$2""#, "rdm-measure-rater", command])
         .arg(&prompt_file)
         .cwd(cwd.path())
-        .timeout(opts.timeout);
+        .timeout(timeout);
     for key in STRIPPED_ENV {
         spec = spec.env_remove(key);
     }
     let started = Instant::now();
-    let answer = match run_bounded(&spec, Hooks::new()) {
-        Ok(out) => parse_rater_output(&String::from_utf8_lossy(&out.stdout)),
+    let printed = match run_bounded(&spec, Hooks::new()) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Err(e @ (RunError::Interrupted(_) | RunError::Signals(_) | RunError::Spawn(_))) => {
             return Err(format!("the rater command could not run: {e}"));
         }
+        Err(e) => Err(format!("the rater command failed: {e}")),
+    };
+    Ok((printed, millis(started.elapsed())))
+}
+
+/// `elapsed` in seconds, to the millisecond.
+pub(super) fn millis(elapsed: Duration) -> f64 {
+    (elapsed.as_secs_f64() * 1000.0).round() / 1000.0
+}
+
+fn rate_one(opts: &RateOptions, prompt: &PromptRecord, repeat: usize) -> Result<Rating, String> {
+    let (printed, seconds) = blind_call(&opts.rater_cmd, &prompt.prompt, opts.timeout)?;
+    let answer = match printed {
+        Ok(stdout) => parse_rater_output(&stdout),
         Err(e) => Answer {
-            difficulty: Err(format!("the rater command failed: {e}")),
+            difficulty: Err(e),
             ..parse_rater_output("")
         },
     };
-    let seconds = (started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
     let (difficulty, error) = match answer.difficulty {
         Ok(d) => (Some(d), None),
         Err(e) => (None, Some(e)),
@@ -371,7 +415,7 @@ fn in_order(prompts: &[PromptRecord], made: Vec<Rating>) -> Vec<Rating> {
 
 /// Replaces `path` by a file with `text` in one step, so that a crash leaves
 /// the old one.
-fn replace_file(path: &Path, text: &str) -> Result<(), String> {
+pub(super) fn replace_file(path: &Path, text: &str) -> Result<(), String> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
@@ -383,7 +427,7 @@ fn replace_file(path: &Path, text: &str) -> Result<(), String> {
         file.persist(path)?;
         Ok(())
     };
-    write().map_err(|e| format!("cannot write --out {}: {e}", path.display()))
+    write().map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// The dry run's line on what the pending calls would take.

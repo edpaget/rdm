@@ -25,5 +25,6 @@ How to do a task, step by step. What a command accepts and what always holds is 
 | [SlopCodeBench](scbench-benchmark.md) | Running the maintainability benchmark |
 | [Benchmarking the refuter](refuter-benchmark.md) | Comparing two settings of the refuter on findings from past reviews |
 | [Comparing refuter models](refuter-corpus.md) | Comparing models on findings a person checked, and adding to them |
+| [Fitting the estimator's formula](refit-estimator.md) | Fitting a formula on your plan history, over the scores of a model on your own machine |
 
 Four are older than the limit of 1,000 words in [`DOC-2`](../standards/documentation.md#doc-2--a-document-has-at-most-1000-words) and exceed it: the server, the web sandbox, the Emacs package and SlopCodeBench.

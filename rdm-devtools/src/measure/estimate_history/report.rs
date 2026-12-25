@@ -318,11 +318,11 @@ pub fn render_json(report: &Report) -> Result<String, String> {
 
 const NONE: &str = "n/a";
 
-fn number(v: Option<f64>) -> String {
+pub(super) fn number(v: Option<f64>) -> String {
     v.map_or_else(|| NONE.to_owned(), |x| format!("{x:.4}"))
 }
 
-fn figure(f: Option<Figure>) -> String {
+pub(super) fn figure(f: Option<Figure>) -> String {
     match f {
         Some(Figure {
             value: Some(value),
@@ -336,7 +336,7 @@ fn figure(f: Option<Figure>) -> String {
     }
 }
 
-fn table(out: &mut String, header: &[&str], rows: impl Iterator<Item = Vec<String>>) {
+pub(super) fn table(out: &mut String, header: &[&str], rows: impl Iterator<Item = Vec<String>>) {
     let _ = writeln!(out, "| {} |", header.join(" | "));
     let _ = writeln!(out, "|{}", "---|".repeat(header.len()));
     for row in rows {
