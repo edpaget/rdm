@@ -1,6 +1,6 @@
 # The shared layer
 
-Extensions do not depend on each other. What several of them have to agree on is therefore below all of them, in `rdm-core`. Two smaller libraries hold what the built-in extensions, and what the makers of web pages, have in common.
+Extensions [do not depend on each other](../../decisions/extensions-do-not-depend-on-each-other.md). What several of them have to agree on is therefore below all of them, in `rdm-core`. Two smaller libraries hold what the built-in extensions, and what the makers of web pages, have in common.
 
 The rule for what may be added is in [Layering](../../standards/layering.md#what-each-layer-holds).
 
@@ -51,4 +51,4 @@ What it does by calling operations, a program can do too.
 
 - **What one feature decides or refuses** is in the extension of that feature, with its own error codes.
 - **A program that is an extension** links none of these libraries. It has the [messages of the protocol](../extensions/protocol.md), and what it has to agree on with others is in [the specs of plan data](../plan-data/README.md).
-- **Configuration has no part for extensions.** `rdm.toml` has fixed keys, and an extension cannot declare one.
+- **Configuration has no part for extensions.** `rdm.toml` has fixed keys, and an extension [cannot declare one](../../decisions/problems-are-warnings-on-the-result.md).

@@ -20,6 +20,31 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Commit links are source links](commit-links-are-source-links.md) | A commit is linked as `rdm:src@<sha>`, and has no link name of its own |
 | [Annotations of any revision](annotations-of-any-revision.md) | A path without a revision finds annotations of every revision, and lines are never translated |
 
+## Extensions
+
+| Record | Decision |
+|---|---|
+| [The kernel knows no feature](the-kernel-knows-no-feature.md) | The kernel knows documents, links and changesets, and no task, status or review |
+| [One extension API](one-extension-api.md) | Built-in extensions and programs use one API, and the built-in ones get no shortcut |
+| [Extensions do not depend on each other](extensions-do-not-depend-on-each-other.md) | One extension reaches another through the host. What two have to agree on lies below both |
+| [Links are read in bulk](edges-are-read-in-bulk.md) | The kernel gives all links of a project at once. Following them is left to extensions |
+| [Writes are checked twice](writes-are-checked-twice.md) | A write is checked for each document, and again as a whole changeset |
+| [A check changes nothing](a-check-changes-nothing.md) | An extension that checks a write can refuse it, and not change it |
+| [Unknown values keep their text](unknown-values-keep-their-text.md) | A value without a schema is kept as it was written |
+| [References are full links](references-are-full-links.md) | Fields that name a document hold `rdm:` links. Short names are still read |
+| [Tags belong to the kernel](tags-belong-to-the-kernel.md) | Tags are the one thing with a meaning that the kernel knows |
+| [An override travels in the context](an-override-travels-in-the-context.md) | The reason to pass the gate is part of the call's context, and not an input of each operation |
+| [A missing extension refuses everything](a-missing-extension-refuses-everything.md) | A plan repo whose required extension is missing is not even read |
+| [The kernel reads source repositories](the-kernel-reads-source-repositories.md) | The kernel reads source repositories, and never writes them |
+| [Trust is by path](trust-is-by-path.md) | A program is trusted by its path, and not by its content |
+| [Extensions may render their output](extensions-may-render-their-output.md) | rdm prints a result from its schema, unless the extension says how |
+| [Extension, not plugin](extension-not-plugin.md) | It is called an extension, because "plugin" and "hook" mean something else already |
+| [Undeclared keys move to the end](undeclared-keys-move-to-the-end.md) | Keys that rdm does not know follow those that it does |
+| [Extension HTML is not cleaned](extension-html-is-not-cleaned.md) | HTML of a trusted extension goes into the page as it is |
+| [The API has its own version](the-api-has-its-own-version.md) | The extension API is versioned apart from rdm |
+| [Problems are warnings on the result](problems-are-warnings-on-the-result.md) | An operation reports a problem that it worked around beside its result |
+| [One call at a time](one-call-at-a-time-per-program.md) | Requests to a server take turns with the process of an extension |
+
 ## Review and the autonomous lane
 
 | Record | Decision |
