@@ -217,6 +217,13 @@ pub struct Entry {
     pub rater_models: Vec<String>,
     /// How often each item was rated.
     pub repeats: usize,
+    /// The seconds that a rating took, on average.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds_per_item: Option<f64>,
+    /// The highest peak memory of a local scorer, in bytes; `None` where it
+    /// was not measured at every rating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_memory_bytes: Option<u64>,
     /// What it was compared with; `None` for a baseline.
     pub baseline_definition_sha256: Option<String>,
     /// The strata of the tuning projects.
@@ -234,7 +241,7 @@ pub struct Entry {
 }
 
 /// The hash of what makes a side's ratings: its estimator module and its rater
-/// command. The command itself can hold a local path, so the ledger leaves it
+/// command, or for a formula its coefficients file and its scorer. The command itself can hold a local path, so the ledger leaves it
 /// out.
 ///
 /// # Errors
@@ -579,6 +586,8 @@ impl Sealed {
                 estimator_lib_sha256: self.side.estimator_lib_sha256.clone(),
                 rater_models: self.side.models.iter().cloned().collect(),
                 repeats: self.side.repeats,
+                seconds_per_item: self.side.seconds_per_item(t.tuning.target).map(round4),
+                peak_memory_bytes: self.side.peak_memory_bytes(t.tuning.target),
                 baseline_definition_sha256: theirs.clone(),
                 strata: stats
                     .strata
@@ -762,6 +771,8 @@ mod tests {
             estimator_lib_sha256: "lib".to_owned(),
             rater_models: vec!["a-model".to_owned()],
             repeats: 3,
+            seconds_per_item: None,
+            peak_memory_bytes: None,
             baseline_definition_sha256: None,
             strata: Vec::new(),
             combined: combined.clone(),

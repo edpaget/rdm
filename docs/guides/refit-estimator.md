@@ -2,7 +2,7 @@
 
 An estimate can come from a small model on your own machine. The model gives an item five scores from 1 to 5: ambiguity, subtlety, verification, coupling and size. A formula turns the first four into a difficulty. `rdm-measure fit-estimator` finds its weights from finished phases and tasks: which scores went with rework in review.
 
-The fit spends nothing. Its result is a coefficients file and a report. No command of `rdm` reads the file.
+The fit spends nothing. Its result is a coefficients file and a report. No command of `rdm` reads the file. [Judging a formula](judge-a-formula.md) says how it is decided whether one is better than the estimator in use.
 
 ## What you need
 
@@ -21,7 +21,7 @@ target/debug/rdm-measure mine-estimate-corpus --root <plan repo> --project orcha
   --tier-era-start <time> --effort-era-start <time> --exclusions <file> --out orchard.jsonl
 ```
 
-`--scores` takes scores made elsewhere, for example [with a hosted model](../estimator-history-eval.md#scoring-a-candidate). It works with corpora only, because the text of a plan repo goes to nobody but the model on your machine.
+`--scores` takes scores made elsewhere, for example [with a hosted model](judge-a-formula.md#3-fit-the-reference). It works with corpora only, because the text of a plan repo goes to nobody but the model on your machine.
 
 ## Starting the server
 

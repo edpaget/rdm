@@ -51,6 +51,17 @@
 //! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD --out PATH [--repeats N]
 //!                                [--concurrency N] [--max-calls N]
 //!                                [--max-consecutive-failures N] [--dry-run]
+//! rdm-measure estimate-eval scores --corpus PATH... --projects PATH [--registry DIR]
+//!                                  --split dev|heldout
+//!                                  [--target planning|implementation]...
+//!                                  (--scorer URL --scorer-model MODEL [--memory-cmd CMD]
+//!                                   | --scorer-cmd CMD [--concurrency N])
+//!                                  [--max-input-chars N] --cache PATH [--repeats N]
+//!                                  [--longest N] [--max-calls N]
+//!                                  [--max-consecutive-failures N] [--dry-run]
+//! rdm-measure estimate-eval apply-formula --corpus PATH... --projects PATH
+//!                                  [--registry DIR] --split dev|heldout
+//!                                  --coefficients PATH --scores PATH --out PATH
 //! rdm-measure estimate-eval score --corpus PATH... --projects PATH [--registry DIR]
 //!                                 --ratings PATH [--baseline PATH]
 //!                                 [--target planning|implementation]...
@@ -105,6 +116,10 @@
 //! call. `--dry-run` says how many, and `--max-calls` limits them. The same
 //! command resumes a run that was cut short, and makes no finished call again.
 //!
+//! COST WARNING: `estimate-eval scores` with `--scorer-cmd` does the same with
+//! that command, once for each item, target and repeat. With `--scorer` it asks
+//! a model on this machine and spends nothing.
+//!
 //! COST WARNING: `scbench run` without `--dry-run` runs paid Claude Code
 //! agents in Docker (arms x seeds x problems x checkpoints). So does
 //! `scbench ladder` without `--dry-run`, over every manifest arm; its
@@ -141,10 +156,11 @@ use rdm_devtools::measure::args::{
     self, comma_split, flag_value, int_at_least_two, parse_or_exit, positive_int,
 };
 use rdm_devtools::measure::estimate_history::{
-    corpus as est_corpus, dispatch_index as est_index, forms as est_forms, holdout as est_holdout,
-    local_scorer as est_local, memory as est_memory, miner as est_miner, prompt as est_prompt,
-    rate as est_rate, refit as est_refit, report as est_report, score as est_score,
-    scorer as est_scorer, scores as est_scores, study as est_study, target::Target,
+    apply as est_apply, corpus as est_corpus, dispatch_index as est_index, forms as est_forms,
+    formula as est_formula, holdout as est_holdout, local_scorer as est_local,
+    memory as est_memory, miner as est_miner, prompt as est_prompt, rate as est_rate,
+    refit as est_refit, report as est_report, score as est_score, scorer as est_scorer,
+    scores as est_scores, study as est_study, target::Target,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -474,6 +490,16 @@ enum EstimateEvalCmd {
     /// WARNING: with a `claude -p` rater command each is one paid call. The
     /// same command resumes a run; it exits 3 when failed calls stopped it.
     Rate(EstRateArgs),
+    /// Let a scorer give each item of one split five scores from 1 to 5, and
+    /// keep them in --cache. COST WARNING: with --scorer-cmd each is one call of
+    /// that command, and with `claude -p` a paid one; --scorer spends nothing.
+    /// The same command resumes a run; it exits 3 when failed calls stopped it.
+    Scores(EstScoresArgs),
+    /// Rate the items of one split with a fitted formula over scores that
+    /// `estimate-eval scores` or `fit-estimator` made, for `estimate-eval
+    /// score`. Prints the counts, the seconds an item and the peak memory. Asks
+    /// nobody.
+    ApplyFormula(EstApplyArgs),
     /// Score the ratings of the dev split for planning and implementation
     /// apart: the AUC against rework per project and era and combined, with
     /// intervals, and with --baseline the paired difference. No spend.
@@ -678,6 +704,67 @@ impl EstScorerArgs {
             gauge: est_memory::Gauge::new(self.memory_cmd.clone(), port),
         })
     }
+}
+
+#[derive(clap::Args)]
+#[command(group = clap::ArgGroup::new("who").required(true).args(["scorer", "scorer_cmd"]))]
+struct EstScoresArgs {
+    #[command(flatten)]
+    study: EstStudyArgs,
+    /// Which items to score.
+    #[arg(long, value_enum)]
+    split: est_study::Split,
+    /// Only for this target; repeatable (default: both).
+    #[arg(long, value_enum)]
+    target: Vec<Target>,
+    #[command(flatten)]
+    scorer: EstScorerArgs,
+    /// Ask this shell command instead of a model on this machine. The prompt
+    /// arrives on its stdin, and it runs blind, as a --rater-cmd does.
+    #[arg(long, value_name = "CMD", value_parser = flag_value)]
+    scorer_cmd: Option<String>,
+    /// The scores JSONL. Each answer is appended at once, and one that it holds
+    /// is not asked for again.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    cache: String,
+    /// How often each item is scored.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "1")]
+    repeats: u64,
+    /// Score only the N longest texts of each target.
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    longest: Option<u64>,
+    /// Parallel calls of --scorer-cmd (default: 4). A model on this machine
+    /// gets one at a time.
+    #[arg(long, value_name = "N", value_parser = positive_int, requires = "scorer_cmd")]
+    concurrency: Option<u64>,
+    /// The most calls to make now (default: all that are pending).
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    max_calls: Option<u64>,
+    /// Start no new call after so many failed ones in a row, and exit 3.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "8")]
+    max_consecutive_failures: u64,
+    /// Send no text: print the calls planned, done and pending, and what the
+    /// pending ones would take, going by the ones in --cache.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(clap::Args)]
+struct EstApplyArgs {
+    #[command(flatten)]
+    study: EstStudyArgs,
+    /// Which items to rate.
+    #[arg(long, value_enum)]
+    split: est_study::Split,
+    /// The coefficients from `fit-estimator`. They name the scorer.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    coefficients: String,
+    /// The scores JSONL that has that scorer's answers.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    scores: String,
+    /// Write the ratings JSONL here. It names items.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: String,
 }
 
 #[derive(clap::Args)]
@@ -1694,6 +1781,77 @@ fn estimate_score(s: &EstScoreArgs) -> Result<String, String> {
     render(&(&scored).into())
 }
 
+fn estimate_scores(s: &EstScoresArgs) -> Result<ExitCode, String> {
+    let address = s.scorer.address()?;
+    let study = s.study.load()?;
+    let scorer = match (address, &s.scorer_cmd) {
+        (Some(address), _) => s.scorer.connect(address)?,
+        (None, Some(command)) => est_scores::Scorer::Command {
+            command: command.clone(),
+            max_input_chars: s.scorer.max_input_chars()?,
+            timeout: est_rate::RATER_TIMEOUT,
+        },
+        (None, None) => return Err("--scorer is missing".to_owned()),
+    };
+    let id = scorer.id();
+    let mut jobs = est_scores::jobs(
+        &study,
+        s.split,
+        &Target::chosen(&s.target),
+        scorer.form(),
+        id.max_input_chars,
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(n) = s.longest {
+        jobs = est_scores::longest(jobs, count(n)?);
+    }
+    let options = est_scores::ScoreOptions {
+        cache: PathBuf::from(&s.cache),
+        repeats: count(s.repeats)?,
+        concurrency: match s.scorer_cmd {
+            Some(_) => count(s.concurrency.unwrap_or(4))?,
+            None => 1,
+        },
+        max_calls: s.max_calls.map(count).transpose()?,
+        max_consecutive_failures: count(s.max_consecutive_failures)?,
+    };
+    if s.dry_run {
+        out(&est_scores::dry_run(&id, &jobs, &options)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let run = est_scores::score(&scorer, &jobs, &options, &mut std::io::stderr())?;
+    let figures =
+        est_scores::Figures::of(&run.cache, &id.definition_sha256, &jobs, options.repeats);
+    out(&format!(
+        "calls made: {}, of which {} failed; taken from the scores file: {}; peak memory: {}",
+        run.calls,
+        run.failed,
+        run.cached,
+        figures.peak()
+    ));
+    if let Some(why) = &run.stopped {
+        err(why);
+    }
+    Ok(ExitCode::from(run.exit_code()))
+}
+
+fn estimate_apply(a: &EstApplyArgs) -> Result<(), String> {
+    let study = a.study.load()?;
+    let text = fs::read_to_string(&a.coefficients)
+        .map_err(|e| format!("cannot read the coefficients {}: {e}", a.coefficients))?;
+    let coefficients = est_formula::Coefficients::parse(&text)
+        .map_err(|e| format!("cannot use the coefficients {}: {e}", a.coefficients))?;
+    let applied = est_apply::apply(
+        &study,
+        a.split,
+        &coefficients,
+        &est_scorer::sha256(&text),
+        &est_scores::Cache::load(std::path::Path::new(&a.scores))?,
+    )?;
+    emit(Some(&a.out), &est_corpus::to_jsonl(&applied.ratings)?)?;
+    emit(None, &applied.summary())
+}
+
 fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
     match &a.command {
         EstimateEvalCmd::Select(s) => {
@@ -1744,6 +1902,8 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<ExitCode, String> {
             )?;
             return Ok(ExitCode::from(code));
         }
+        EstimateEvalCmd::Scores(s) => return estimate_scores(s),
+        EstimateEvalCmd::ApplyFormula(a) => estimate_apply(a)?,
         EstimateEvalCmd::Score(s) => emit(None, &estimate_score(s)?)?,
     }
     Ok(ExitCode::SUCCESS)

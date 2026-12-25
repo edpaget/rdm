@@ -143,6 +143,18 @@ impl Cache {
             .filter(|r| r.scores.is_some())
     }
 
+    /// How often this scorer was asked the same: the largest repeat it gave
+    /// scores for.
+    #[must_use]
+    pub fn repeats(&self, definition: &str) -> usize {
+        self.records
+            .values()
+            .filter(|r| r.definition_sha256 == definition && r.scores.is_some())
+            .map(|r| r.repeat)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The scorer of this file, when it holds the scores of only one. The
     /// model of a command is the one that answered.
     ///
@@ -394,6 +406,22 @@ pub fn jobs<'a>(
     Ok(jobs)
 }
 
+/// The `n` longest inputs of each target, longest first, by their length before
+/// anything is left out.
+#[must_use]
+pub fn longest(mut jobs: Vec<Job<'_>>, n: usize) -> Vec<Job<'_>> {
+    // No input is as long as that.
+    const WHOLE: usize = 1 << 40;
+    jobs.sort_by_cached_key(|j| std::cmp::Reverse(j.input.shown(WHOLE).text.chars().count()));
+    let mut taken: BTreeMap<Target, usize> = BTreeMap::new();
+    jobs.retain(|j| {
+        let taken = taken.entry(j.target).or_default();
+        *taken += 1;
+        *taken <= n
+    });
+    jobs
+}
+
 /// How to score.
 #[derive(Debug, Clone)]
 pub struct ScoreOptions {
@@ -517,7 +545,6 @@ fn projection(done: &[&Record], pending: usize, opts: &ScoreOptions) -> String {
     let total = |f: &dyn Fn(&Record) -> f64| {
         done.iter().map(|r| f(r)).sum::<f64>() / done.len() as f64 * pending as f64
     };
-    let input = |u: Usage| u.input + u.cache_read + u.cache_write;
     let cost = if done.iter().all(|r| r.cost_usd.is_some()) {
         format!("${:.2}", total(&|r| r.cost_usd.unwrap_or(0.0)))
     } else {
@@ -526,7 +553,7 @@ fn projection(done: &[&Record], pending: usize, opts: &ScoreOptions) -> String {
     format!(
         "{pending} pending would take, by {} finished: {} input tokens (cached ones included), {} output tokens, {cost}, {:.1} minutes",
         done.len(),
-        to_locale_en_us(total(&|r| input(r.usage) as f64).round()),
+        to_locale_en_us(total(&|r| r.usage.all_input() as f64).round()),
         to_locale_en_us(total(&|r| r.usage.output as f64).round()),
         total(&|r| r.seconds) / opts.concurrency.max(1) as f64 / 60.0
     )

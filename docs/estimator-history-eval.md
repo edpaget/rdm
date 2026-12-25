@@ -587,9 +587,14 @@ is no result. The ledger is committed, so a line has aggregates only: the date,
 the candidate and its role, the target, the models and repeats, the figures of
 each stratum of the tuning projects, of those combined and of the held-out
 projects combined, the strata without an AUC, the untested conditions and the
-decision. `definitionSha256` is the hash of the estimator module's hash and the
-rater command. The command itself is left out, because it can hold a local
-path.
+decision. It also has the seconds of one rating on average (`secondsPerItem`),
+and for a local scorer whose memory was measured at every rating the highest
+peak (`peakMemoryBytes`). Older lines lack both. `definitionSha256` is the hash
+of the estimator module's hash and the rater command. The command itself is
+left out, because it can hold a local path. For a
+[formula](guides/judge-a-formula.md) it is the hash of the coefficients file's
+hash and the scorer's definition: its model, weights, wording, settings and
+limit.
 
 `judgment-prompt` was judged on 2026-12-25, for both targets, and [neither was
 adopted](#the-decision). So the baseline in place is still today's
@@ -700,7 +705,9 @@ no decision, and nothing has been compared with it yet.
 
 ## Scoring a candidate
 
-A *candidate* is a module that imports nothing and exports the functions below.
+A *candidate* is a module that imports nothing and exports the functions below,
+or a formula over the scores of a model, for which [Judging a
+formula](guides/judge-a-formula.md) has the steps.
 `judgment-prompt.mjs` is [one](#judgment-prompts). `--estimator-lib` takes its
 absolute path.
 
@@ -851,6 +858,7 @@ Real corpora, indexes, ratings and exclusions are kept in
 | `study/halves.json` | which half of dev each item is in, for the [judgment prompts](#judgment-prompts) |
 | `study/names.json` | the names that those prompts were searched for |
 | `study/planning-v*`, `study/implementation-v*` | the versions of those prompts, with their built prompts, ratings, logs and tails |
+| `study/formula/` | the [formulas](guides/judge-a-formula.md): scores, coefficients, reports and ratings; those with `heldout` in the name are not for anchors |
 | `study/judgment-heldout-*` | the held-out run of the candidate `judgment-prompt`: prompts, ratings, log and score; not for anchors |
 
 - It is outside git, and must stay there: the files quote private plan repos.

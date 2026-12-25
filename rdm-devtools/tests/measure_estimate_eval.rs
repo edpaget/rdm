@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use measure_support::{fails, json, ok, run, run_with, stderr, stdout};
+use rdm_devtools::fake_scorer::{FakeModel, FakeScorer, Reply};
 use rdm_devtools::measure::DEFAULT_HOST_TIMEOUT;
 use rdm_devtools::measure::estimate_history::corpus::{
     CorpusItem, PlanAbsent, PlanRound, to_jsonl,
@@ -1768,6 +1769,7 @@ fn a_held_out_run_is_entered_in_the_ledger() {
     ));
     let mut entry = entries[3].clone();
     let date = entry["date"].take();
+    assert!(entry["secondsPerItem"].take().is_number());
     assert!(
         date.as_str().is_some_and(|d| d.len() == "2026-01-02".len()),
         "{date}"
@@ -1796,6 +1798,7 @@ fn a_held_out_run_is_entered_in_the_ledger() {
             "estimatorLibSha256": lib,
             "raterModels": ["model-of-other"],
             "repeats": 3,
+            "secondsPerItem": null,
             "baselineDefinitionSha256": entries[0]["definitionSha256"],
             "strata": [
                 stratum("A/effort", 16, point(1.0), point(0.5), point(1.0)),
@@ -2230,4 +2233,179 @@ fn an_adopted_candidate_is_the_next_baseline() {
     let args = ["--baseline", s(&other), "--target", "planning"];
     ok(&files.score_held_out("measured", &uneven, &args));
     assert_eq!(rater.calls().len(), calls);
+}
+
+/// A coefficients file for the scorer whose answers are in `scores`: an item
+/// is `hard` when its scores say so, and else `easy`.
+fn coefficients(files: &Files, name: &str, scores: &Path) -> PathBuf {
+    let lines = std::fs::read_to_string(scores).expect("scores");
+    let scorer = &json(lines.lines().next().expect("a line"))["definition"];
+    let formula = value!({
+        "cuts": [-9.0, 0.0, 0.0],
+        "fit": {"items": 60, "rework": 30, "seed": 1, "strength": 0.1, "withoutRework": 30},
+        "weights": {"ambiguity": 1.0, "coupling": 1.0, "subtlety": 1.0, "verification": -1.0},
+    });
+    let file = value!({
+        "effort": "medium",
+        "format": 1,
+        "scorer": scorer,
+        "targets": {"planning": formula, "implementation": formula},
+    });
+    files.write(name, &file.to_string())
+}
+
+/// The arguments for the model `m:4b` of `server`, whose memory is said to be
+/// `peak`.
+fn local<'a>(url: &'a str, peak: &'a str) -> [&'a str; 6] {
+    [
+        "--scorer",
+        url,
+        "--scorer-model",
+        "m:4b",
+        "--memory-cmd",
+        peak,
+    ]
+}
+
+#[test]
+fn a_formula_is_entered_with_its_time_and_memory() {
+    let mut items = sealed_study_items();
+    mark_all(&mut items, &["formula"], |_, _, i| right(i));
+    let files = Files::study(&items);
+    files.register();
+    let rater = Rater::new();
+    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    ok(&files.score_held_out("baseline", &baseline, &[]));
+
+    let server = FakeScorer::start(FakeModel::local("m:4b"), |text| {
+        Reply::Scores(if text.contains("<formula=hard>") {
+            [5.0, 4.0, 2.0, 4.0, 3.0]
+        } else {
+            [2.0, 2.0, 4.0, 1.0, 3.0]
+        })
+    });
+    let command = r#"if grep -q "<formula=hard>"; then n=5; v=1; else n=1; v=5; fi
+        echo "{\"type\":\"result\",\"modelUsage\":{\"hosted\":{}},\"result\":\"{\\\"ambiguity\\\":$n,\\\"subtlety\\\":$n,\\\"verification\\\":$v,\\\"coupling\\\":$n,\\\"size\\\":2}\"}""#;
+    let url = server.url();
+    let ratings = |name: &str, scorer: &[&str]| {
+        let scores = files.path(&format!("{name}-scores.jsonl"));
+        let split = ["--split", "heldout"];
+        let args = ["--repeats", "3", "--cache", s(&scores)];
+        ok(&files.study_eval("scores", &[&split, &args[..], scorer].concat()));
+        let formula = coefficients(&files, &format!("{name}.json"), &scores);
+        let out = files.path(&format!("{name}-ratings.jsonl"));
+        let args = ["--coefficients", s(&formula), "--scores", s(&scores)];
+        let args = [&split, &args[..], &["--out", s(&out)]].concat();
+        let said = ok(&files.study_eval("apply-formula", &args));
+        assert!(said.contains("0 rating(s) missing"), "{said}");
+        (out, said)
+    };
+    let (hosted, said) = ratings("hosted", &["--scorer-cmd", command]);
+    assert!(said.contains("peak memory not measured"), "{said}");
+    let (ours, said) = ratings("ours", &local(&url, "echo 7700000000"));
+    assert!(said.contains("peak memory 7,700,000,000 bytes"), "{said}");
+    assert!(!server.is_loaded());
+
+    // The reference first: a candidate that is adopted takes the place of the
+    // baseline, and the reference could not be compared with it any more.
+    let args = ["--baseline", s(&baseline)];
+    ok(&files.score_held_out("measured", &hosted, &args));
+    ok(&files.score_held_out("local", &ours, &args));
+    assert_eq!(
+        files.ledger()[2..],
+        [
+            "measured planning -",
+            "measured implementation -",
+            "local planning adopt",
+            "local implementation adopt",
+        ]
+    );
+    let entries = jsonl(&files.ledger_text());
+    for entry in &entries[2..] {
+        assert_eq!(
+            entry["baselineDefinitionSha256"],
+            entries[0]["definitionSha256"]
+        );
+        assert_eq!(entry["combined"]["difference"], point(0.5));
+        assert!(entry["secondsPerItem"].is_number(), "{entry}");
+    }
+    for entry in &entries[2..4] {
+        assert_eq!(entry["raterModels"], value!(["hosted"]));
+        assert_eq!(entry.get("peakMemoryBytes"), None);
+    }
+    for entry in &entries[4..] {
+        assert_eq!(entry["raterModels"], value!(["m:4b"]));
+        assert_eq!(entry["peakMemoryBytes"], 7_700_000_000_u64);
+    }
+}
+
+#[test]
+fn a_formula_passes_the_size_on_and_finds_a_shortened_text() {
+    let mut items = study_items();
+    for (n, item) in items.iter_mut().enumerate() {
+        let size = ["<small>", "<middling>", "<huge>"][n % 3];
+        item.pre_dispatch_body = format!("Body {n} {size}");
+        item.plan.as_mut().expect("a plan").body = format!("Plan {n} {size}");
+    }
+    let dev = |i: &CorpusItem| ["rdm", "orchard"].contains(&&*i.project) && i.split == "dev";
+    let count = items.iter().filter(|i| dev(i)).count();
+    let long = items.iter_mut().find(|i| dev(i)).expect("a dev item");
+    long.plan.as_mut().expect("a plan").body = "<huge> ".repeat(5_000);
+    let files = Files::study(&items);
+    let server = FakeScorer::start(FakeModel::decides("m:4b"), |text| {
+        if text.len() > 25_000 {
+            return Reply::Status(413, "text and schema must not exceed 64 KiB".to_owned());
+        }
+        let size = match text {
+            t if t.contains("<small>") => 1.0,
+            t if t.contains("<middling>") => 2.5,
+            _ => 5.0,
+        };
+        Reply::Scores([4.2, 3.9, 1.8, 4.4, size])
+    });
+    let (url, cache) = (server.url(), files.path("scores.jsonl"));
+    let scorer = local(&url, "echo 1");
+    let args = [&scorer[..], &["--split", "dev", "--cache", s(&cache)]].concat();
+
+    let plan = ok(&files.study_eval("scores", &[&args[..], &["--dry-run"]].concat()));
+    let said = format!("planned {} call(s), done 0", 2 * count);
+    assert!(plan.contains(&said), "{plan}");
+    assert_eq!(server.texts(), [""; 0]);
+
+    // The long plan is sent twice, and only the second time taken.
+    ok(&files.study_eval("scores", &[&args[..], &["--longest", "1"]].concat()));
+    assert_eq!(server.texts().len(), 3);
+    ok(&files.study_eval("scores", &args));
+    assert_eq!(server.texts().len(), 2 * count + 1);
+
+    let formula = coefficients(&files, "formula.json", &cache);
+    let out = files.path("ratings.jsonl");
+    let args = ["--coefficients", s(&formula), "--scores", s(&cache)];
+    let args = [&["--split", "dev", "--out", s(&out)], &args[..]].concat();
+    let said = ok(&files.study_eval("apply-formula", &args));
+    assert!(
+        said.contains("implementation: ")
+            && said.contains("0 rating(s) missing, 1 answer(s) to a shortened text"),
+        "{said}"
+    );
+    let ratings = jsonl(&std::fs::read_to_string(&out).expect("ratings"));
+    assert_eq!(ratings.len(), 2 * count);
+    let mut sizes = std::collections::BTreeSet::new();
+    for rating in &ratings {
+        assert_eq!(rating["difficulty"], "hard");
+        if rating["targets"] == value!(["planning"]) {
+            assert_eq!(rating.get("size"), None);
+        } else {
+            sizes.insert(rating["size"].as_u64());
+        }
+    }
+    assert_eq!(sizes, [Some(1), Some(3), Some(5)].into());
+
+    // Scores of another scorer are not taken for its.
+    let other = std::fs::read_to_string(&formula).expect("coefficients");
+    let id = json(&other)["scorer"]["definitionSha256"].clone();
+    let other = other.replace(id.as_str().expect("a hash"), "another");
+    files.write("formula.json", &other);
+    let e = refused(&files.study_eval("apply-formula", &args));
+    assert!(e.contains("no answer of the scorer"), "{e}");
 }

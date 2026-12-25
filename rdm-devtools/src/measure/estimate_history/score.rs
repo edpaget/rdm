@@ -168,6 +168,35 @@ impl Side {
         repeats - self.of(target, item).iter().filter(graded).count()
     }
 
+    fn rated(&self, target: Target) -> impl Iterator<Item = &Rating> {
+        let ours = self
+            .ratings
+            .iter()
+            .filter(move |((of, ..), _)| *of == target);
+        ours.flat_map(|(_, ratings)| ratings)
+            .filter(|r| r.difficulty.is_some())
+    }
+
+    /// The seconds that a rating for `target` took, on average.
+    #[must_use]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a count of ratings is far below 2^52"
+    )]
+    pub fn seconds_per_item(&self, target: Target) -> Option<f64> {
+        let count = self.rated(target).count();
+        let seconds: f64 = self.rated(target).map(|r| r.seconds).sum();
+        (count > 0).then(|| seconds / count as f64)
+    }
+
+    /// The highest peak memory at the ratings for `target`, in bytes; `None`
+    /// when it is not known for one of them, which may have had the highest.
+    #[must_use]
+    pub fn peak_memory_bytes(&self, target: Target) -> Option<u64> {
+        let peaks: Option<Vec<u64>> = self.rated(target).map(|r| r.peak_memory_bytes).collect();
+        peaks?.into_iter().max()
+    }
+
     fn sizes(&self, target: Target, item: &CorpusItem) -> Vec<f64> {
         let given = self.of(target, item).iter().filter_map(|r| r.size);
         given.map(f64::from).collect()

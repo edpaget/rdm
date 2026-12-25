@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rdm_kernel::store::VersionedStore;
 
+use super::apply::FormulaRating;
 use super::corpus::CorpusItem;
 use super::fit::report::{Recorded, Report, Scored, Section};
 use super::fit::{Census, FitItem, Fitted, Observed, OutOfFold, fit};
@@ -18,7 +19,7 @@ use super::forms::form_with;
 use super::formula::{Coefficients, FORMAT, RATED_AT, ScorerId, Scores, TargetFormula};
 use super::local_scorer::RequestForm;
 use super::miner::{EraBounds, MineOptions, mine};
-use super::rate::{Rating, Usage};
+use super::rate::Rating;
 use super::score::{difficulty_ordinal, unit};
 use super::scorer::sha256;
 use super::scores::{Cache, Figures, Job, Run, ScoreOptions, Scorer, jobs, score};
@@ -481,8 +482,9 @@ fn ratings(
     cache: &Cache,
 ) -> Result<Vec<Rating>, String> {
     let text = coefficients.render().map_err(|e| e.to_string())?;
-    let estimator_lib_sha256 = sha256(&text);
+    let coefficients_sha256 = sha256(&text);
     let id = &coefficients.scorer;
+    let rater = format!("out of fold, {} {}", id.model, id.definition_sha256);
     let mut ratings = Vec::new();
     for (target, fitted) in fits {
         let levels: BTreeMap<(&str, &str), String> = fitted
@@ -493,27 +495,19 @@ fn ratings(
         for job in wanted.iter().filter(|j| j.target == *target) {
             let item = job.item;
             let level = levels.get(&(item.project.as_str(), item.id.as_str()));
-            let record = cache.scored(&id.definition_sha256, &job.prompt_sha256, 1);
-            let (Some(level), Some(record)) = (level, record) else {
-                continue;
-            };
-            ratings.push(Rating {
-                project: history.names[&item.project].clone(),
-                id: item.id.clone(),
-                targets: vec![*target],
-                prompt_sha256: job.prompt_sha256.clone(),
-                estimator_lib_sha256: estimator_lib_sha256.clone(),
-                rater: format!("out of fold, {} {}", id.model, id.definition_sha256),
-                repeat: 1,
-                difficulty: Some(level.clone()),
-                size: None,
-                size_error: None,
-                error: None,
-                models: record.models.clone(),
-                usage: Usage::default(),
-                cost_usd: None,
-                seconds: record.seconds,
-            });
+            let Some(level) = level else { continue };
+            ratings.push(
+                FormulaRating {
+                    project: &history.names[&item.project],
+                    job,
+                    repeat: 1,
+                    record: cache.scored(&id.definition_sha256, &job.prompt_sha256, 1),
+                    level: Some(level.clone()),
+                    coefficients_sha256: &coefficients_sha256,
+                    rater: &rater,
+                }
+                .line(),
+            );
         }
     }
     Ok(ratings)

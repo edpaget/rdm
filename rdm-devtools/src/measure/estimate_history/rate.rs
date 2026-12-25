@@ -80,7 +80,7 @@ impl Usage {
     }
 
     /// Every input token, cached or not.
-    fn all_input(self) -> u64 {
+    pub(super) fn all_input(self) -> u64 {
         self.input + self.cache_read + self.cache_write
     }
 }
@@ -122,6 +122,10 @@ pub struct Rating {
     pub cost_usd: Option<f64>,
     /// How long it took.
     pub seconds: f64,
+    /// The peak memory of the model's server by then, in bytes, where it was
+    /// measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_memory_bytes: Option<u64>,
 }
 
 /// What identifies a call: project, id, prompt and repeat.
@@ -350,6 +354,7 @@ fn rate_one(opts: &RateOptions, prompt: &PromptRecord, repeat: usize) -> Result<
         usage: answer.usage,
         cost_usd: answer.cost_usd,
         seconds,
+        peak_memory_bytes: None,
     })
 }
 

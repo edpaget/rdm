@@ -34,11 +34,16 @@
 //!   the form of the request: [`generate`] or [`decide`].
 //!   [`scores`] keeps the answers, and [`memory`] measures the server.
 //!   `rdm-measure fit-estimator` does all of it for the history of plan repos
-//!   ([`refit`]). COST: only a scorer that is a command can spend.
+//!   ([`refit`]).
+//! - `estimate-eval scores` gives the items of one split their [`scores`], and
+//!   `estimate-eval apply-formula` turns those into ratings by a fitted formula
+//!   ([`mod@apply`]), which `estimate-eval score` reads like any others. COST:
+//!   `scores` spends with `--scorer-cmd`.
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
 
+pub mod apply;
 pub mod corpus;
 pub mod decide;
 pub mod dispatch_index;
