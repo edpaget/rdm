@@ -4,7 +4,8 @@
 //!
 //! The crate owns tasks' logic: the task operations ([`ops`]: create,
 //! update with its transition stamping, close reasons, merge, the fold of a
-//! consolidated task, and the list filter), their refusals ([`Error`]), and their
+//! consolidated task, and the list filter), the filing of a deviation once
+//! for each of its fingerprints ([`filing`]), their refusals ([`Error`]), and their
 //! JSON ([`json`]) and the views of their output ([`display`]).
 //!
 //! It offers the task commands as host operations — `task.list`,
@@ -58,6 +59,7 @@
 pub mod display;
 pub mod error;
 mod extension;
+pub mod filing;
 pub mod io;
 pub mod json;
 pub mod kind;

@@ -1,0 +1,30 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create next-again --no-edit --format human --fingerprint RULE-1:src/lexer.rs:Lexer::next --project test
+status: 0
+--- stdout
+Created task 'next-again' in project 'test'.
+
+Earlier tasks that are done:
+
+came-back (done): RULE-1:src/lexer.rs:Lexer::next
+
+Next: rdm task show next-again --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task create lexer --no-edit --format human --fingerprint RULE-1:src/lexer.rs:Lexer::next --fingerprint RULE-2:src/lexer.rs:Lexer::peek --fingerprint RULE-1:src/lexer.rs:Lexer::new --fingerprint RULE-2:docs/lexer.md:Tokens --project test
+status: 0
+--- stdout
+No task created in project 'test'. These tasks carry a given fingerprint:
+
+accepted (wont-fix): RULE-2:src/lexer.rs:Lexer::peek
+accepted (wont-fix): RULE-2:docs/lexer.md:Tokens
+next-again (open): RULE-1:src/lexer.rs:Lexer::next
+
+Known: RULE-1:src/lexer.rs:Lexer::next
+Known: RULE-2:src/lexer.rs:Lexer::peek
+Known: RULE-2:docs/lexer.md:Tokens
+Unknown: RULE-1:src/lexer.rs:Lexer::new
+--- stderr
+--- end

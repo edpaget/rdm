@@ -88,6 +88,37 @@ A fingerprint is known when a task of the project that is not `done` carries it.
 
 `rdm task list --status all --format json` gives the `status` of each task, and its `fingerprints` if it has any.
 
+### Filing a deviation once
+
+`rdm task create --fingerprint <key>` creates a task only when none of the given fingerprints is known. The flag can be repeated, and a fingerprint given twice counts once. The task that is created carries all of them.
+
+```console
+$ rdm task create store-io --title "Store errors are lost" --fingerprint "RULE-1:src/store.rs:Store::commit" --no-edit
+Created task 'store-io' in project 'demo'.
+…
+$ rdm task create store-errors --fingerprint "RULE-1:src/store.rs:Store::commit" --fingerprint "RULE-1:src/store.rs:Store::fmt" --no-edit
+No task created in project 'demo'. These tasks carry a given fingerprint:
+
+store-io (open): RULE-1:src/store.rs:Store::commit
+
+Known: RULE-1:src/store.rs:Store::commit
+Unknown: RULE-1:src/store.rs:Store::fmt
+```
+
+- **When one is known, nothing is written,** and the exit status is 0. Each task that makes one known is reported with those it carries. The unknown ones are named, and added to no task.
+- **When only `done` tasks carry one, a task is created,** and the `done` ones are named as earlier tasks.
+- **Fingerprints are looked up before the slug is checked,** so the same command run again succeeds again.
+- **Every task of the project is read.** One that cannot be read fails the command, since it could be the one that carries the fingerprint.
+
+With `--format json`, `outcome` says what happened:
+
+| `outcome` | Other keys |
+|---|---|
+| `created` | Those of the new task, as `rdm task show` gives them, and `earlier`: the `done` tasks |
+| `exists` | `project`, `tasks`, `known` and `unknown` |
+
+An entry of `earlier` or `tasks` has `slug`, `ref`, `title`, `status` and `fingerprints`, which holds only the given ones. Without `--fingerprint` the output is the task alone.
+
 ### When a task with fingerprints changes
 
 - **`rdm task update` keeps the list,** whatever else it changes.
@@ -95,3 +126,10 @@ A fingerprint is known when a task of the project that is not `done` carries it.
 - **A source that was already `wont-fix` keeps its list,** so what was dismissed stays dismissed when the survivor is `done`.
 - **A source that was `done` loses its list,** since the merge makes it `wont-fix`. What it fixed stays unknown.
 - **`rdm promote` lets the deviations be proposed again.** With `--roadmap-slug` it removes the task and its fingerprints, and with `--into` it makes the task `done`.
+
+## Refusals
+
+| Message | Cause | Exit status |
+|---|---|---|
+| `a fingerprint is empty — give the text that identifies the deviation, or leave out --fingerprint` | A `--fingerprint` is empty or only spaces. Nothing is written | 1 |
+| `'<task>' already exists — choose a different name` | The slug is taken, for example by the `done` task, and no given fingerprint is known | 1 |

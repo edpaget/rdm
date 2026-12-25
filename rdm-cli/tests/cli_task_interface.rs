@@ -1,6 +1,7 @@
 //! What the generated `rdm task` commands keep of their interface that clap
 //! introspection cannot show: where the project comes from, which command
-//! reads a piped body, and the adapter's own `--override-gate`.
+//! reads a piped body, the adapter's own `--override-gate`, and what
+//! `--fingerprint` creates, finds and reports.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -197,4 +198,131 @@ fn override_gate_reaches_the_gate_and_needs_status_reviewed() {
     assert_eq!(shown["status"], "reviewed");
     assert_eq!(shown["gate_override"]["reason"], "reviewed by hand");
     assert_eq!(shown["gate_override"]["actor"], "tester");
+}
+
+/// `rdm task create <slug> --project fbm --no-edit` with a `--fingerprint`
+/// for each of `fingerprints`, asserting success: its stdout and stderr.
+fn file(dir: &TempDir, slug: &str, fingerprints: &[&str]) -> (String, String) {
+    let mut args = vec!["task", "create", slug, "--project", "fbm", "--no-edit"];
+    for fingerprint in fingerprints {
+        args.extend(["--fingerprint", fingerprint]);
+    }
+    let out = rdm(dir).args(&args).output().unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    let (stdout, stderr) = (text(out.stdout), text(out.stderr));
+    assert!(out.status.success(), "rdm {}: {stderr}", args.join(" "));
+    (stdout, stderr)
+}
+
+/// The slugs of every task of project `fbm`, whatever its status.
+fn every_slug(dir: &TempDir) -> Vec<String> {
+    json(
+        dir,
+        &["task", "list", "--status", "all", "--project", "fbm"],
+    )
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|task| task["slug"].as_str().unwrap().to_string())
+    .collect()
+}
+
+const COMMIT: &str = "RULE-1:src/store.rs:Store::commit";
+const GET: &str = "RULE-1:src/map.rs:Map<K, V>::get";
+const FMT: &str = "RULE-1:src/store.rs:Store::fmt";
+
+#[test]
+fn a_created_task_carries_every_given_fingerprint() {
+    let dir = repo();
+    let (stdout, stderr) = file(&dir, "store-io", &[COMMIT, GET]);
+    assert!(stdout.contains("Created task 'store-io'"), "{stdout}");
+    assert!(stderr.contains("staged in this session"), "{stderr}");
+
+    let show = ["task", "show", "store-io", "--project", "fbm"];
+    let shown = ok(&dir, &show);
+    for fingerprint in [COMMIT, GET] {
+        let row = format!("Fingerprint: {fingerprint}");
+        assert!(shown.lines().any(|line| line == row), "{shown}");
+    }
+    let expected = serde_json::json!([COMMIT, GET]);
+    assert_eq!(json(&dir, &show)["fingerprints"], expected);
+    let listed = json(&dir, &["task", "list", "--project", "fbm"]);
+    assert_eq!(listed[0]["fingerprints"], expected, "{listed}");
+}
+
+#[test]
+fn a_known_fingerprint_creates_no_task() {
+    let dir = repo();
+    file(&dir, "store-io", &[COMMIT, GET]);
+
+    let (stdout, stderr) = file(&dir, "again", &[COMMIT, FMT]);
+    for line in [
+        format!("store-io (open): {COMMIT}"),
+        format!("Known: {COMMIT}"),
+        format!("Unknown: {FMT}"),
+    ] {
+        assert!(stdout.lines().any(|l| l == line), "{line}\n{stdout}");
+    }
+    assert_eq!(stderr, "", "nothing was staged");
+    assert_eq!(every_slug(&dir), ["store-io"]);
+}
+
+#[test]
+fn a_dismissed_deviation_is_not_filed_again() {
+    let dir = repo();
+    file(&dir, "store-io", &[COMMIT]);
+    ok(
+        &dir,
+        &[
+            "task",
+            "update",
+            "store-io",
+            "--status",
+            "wont-fix",
+            "--reason",
+            "accepted",
+            "--no-edit",
+            "--project",
+            "fbm",
+        ],
+    );
+    let (stdout, _) = file(&dir, "again", &[COMMIT]);
+    assert!(
+        stdout.contains(&format!("\nstore-io (wont-fix): {COMMIT}\n")),
+        "{stdout}"
+    );
+    assert_eq!(every_slug(&dir), ["store-io"]);
+}
+
+#[test]
+fn a_deviation_that_came_back_is_filed_once_more() {
+    let dir = repo();
+    file(&dir, "store-io", &[COMMIT]);
+    ok(
+        &dir,
+        &[
+            "task",
+            "update",
+            "store-io",
+            "--status",
+            "done",
+            "--no-edit",
+            "--project",
+            "fbm",
+        ],
+    );
+    let (stdout, _) = file(&dir, "store-io-2", &[COMMIT]);
+    assert!(stdout.contains("Created task 'store-io-2'"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("\nstore-io (done): {COMMIT}\n")),
+        "{stdout}"
+    );
+
+    let (stdout, _) = file(&dir, "store-io-3", &[COMMIT]);
+    assert!(
+        stdout.contains(&format!("\nstore-io-2 (open): {COMMIT}\n")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("store-io ("), "{stdout}");
+    assert_eq!(every_slug(&dir), ["store-io", "store-io-2"]);
 }

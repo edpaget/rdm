@@ -1,4 +1,4 @@
-//! The tasks extension's errors: a missing task and the refusals of merging tasks, plus every `rdm_core` error the task logic passes on.
+//! The tasks extension's errors: a missing task and the refusals of merging and filing tasks, plus every `rdm_core` error the task logic passes on.
 //!
 //! [`Error::Core`] is transparent: it prints as the core error prints and
 //! hands on the core error's own source, so an error chain reads exactly as
@@ -29,6 +29,9 @@ pub enum Error {
     TaskMergeIntoSelf(String),
     /// A task merge was requested with no source tasks to fold in.
     TaskMergeNoSources,
+    /// A task was to be filed with a fingerprint that is empty or only
+    /// whitespace.
+    BlankFingerprint,
     /// A `task update --start-commit` targeted a task that already has a
     /// recorded `started_head`. The field is write-once: the new value is
     /// rejected and the existing one — what `review source` uses — is left
@@ -60,6 +63,10 @@ impl fmt::Display for Error {
                     "no source tasks to merge — pass at least one --from <slug>"
                 )
             }
+            Error::BlankFingerprint => f.write_str(
+                "a fingerprint is empty — give the text that identifies the deviation, or leave \
+                 out --fingerprint",
+            ),
             Error::StartHeadAlreadyRecorded { existing } => write!(
                 f,
                 "started_head is already recorded as '{existing}' and is write-once — the new \
@@ -115,7 +122,9 @@ impl Error {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
             Error::TaskNotFound(_) => ErrorClass::NotFound,
-            Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources => ErrorClass::InvalidInput,
+            Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources | Error::BlankFingerprint => {
+                ErrorClass::InvalidInput
+            }
             Error::StartHeadAlreadyRecorded { .. } => ErrorClass::Conflict,
         }
     }
@@ -168,11 +177,10 @@ mod tests {
         );
     }
 
-    /// Every refusal that moved here from `rdm_core::error::Error` keeps the
-    /// text and the class `rdm_extkit::class_of` gave it there, and the code
-    /// `tasks.<variant>` the `tasks` kit gave it.
+    /// Every refusal has its text, its class, and the code
+    /// `tasks.<variant>` the `tasks` kit gives it.
     #[test]
-    fn every_moved_refusal_keeps_its_text_code_and_class() {
+    fn every_refusal_has_its_text_code_and_class() {
         let cases = [
             (
                 Error::TaskNotFound("x".to_string()),
@@ -199,6 +207,12 @@ mod tests {
                 "started_head is already recorded as 'abc' and is write-once — the new value was not written; that recorded value is what `review source` uses",
                 "tasks.start-head-already-recorded",
                 ErrorClass::Conflict,
+            ),
+            (
+                Error::BlankFingerprint,
+                "a fingerprint is empty — give the text that identifies the deviation, or leave out --fingerprint",
+                "tasks.blank-fingerprint",
+                ErrorClass::InvalidInput,
             ),
         ];
         for (err, message, code, class) in cases {

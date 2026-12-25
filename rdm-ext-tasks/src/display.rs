@@ -186,25 +186,83 @@ pub mod view {
         ))
     }
 
-    /// `task.create`: what was created, and how to show it.
+    /// A task that carries some of the fingerprints `task.create` was given.
+    #[derive(Deserialize)]
+    struct Carrier {
+        slug: String,
+        status: String,
+        fingerprints: Vec<String>,
+    }
+
+    /// A line for each fingerprint of each of `carriers`.
+    fn carried(carriers: &[Carrier]) -> Vec<String> {
+        carriers
+            .iter()
+            .flat_map(|task| {
+                task.fingerprints
+                    .iter()
+                    .map(move |key| format!("{} ({}): {key}", task.slug, task.status))
+            })
+            .collect()
+    }
+
+    /// `task.create`: what was created, and how to show it; or, when a given
+    /// fingerprint was known, the tasks that carry one and which are known.
     ///
     /// # Errors
     ///
-    /// The decode error, when `output` is not a task.
+    /// The decode error, when `output` is neither a task nor the report of
+    /// one that was not created.
     pub fn create(output: &Value) -> Result<View, serde_json::Error> {
-        let task: Shown = serde_json::from_value(output.clone())?;
+        if output["outcome"] == "exists" {
+            return exists(output);
+        }
+        #[derive(Deserialize)]
+        struct Created {
+            #[serde(flatten)]
+            task: Shown,
+            #[serde(default)]
+            earlier: Vec<Carrier>,
+        }
+        let Created { task, earlier } = serde_json::from_value(output.clone())?;
+        let mut view = View::new().paragraph(format!(
+            "Created task '{}' in project '{}'.",
+            task.slug, task.project
+        ));
+        if !earlier.is_empty() {
+            view = view
+                .paragraph("Earlier tasks that are done:")
+                .list(carried(&earlier));
+        }
+        Ok(view.hint(
+            format!("show it with `rdm task show {}`", task.slug),
+            Some(NextStep {
+                op: "task.show".to_string(),
+                input: json!({ "project": task.project, "slug": task.slug }),
+            }),
+        ))
+    }
+
+    /// [`create`], when a given fingerprint was known.
+    fn exists(output: &Value) -> Result<View, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct Exists {
+            project: String,
+            tasks: Vec<Carrier>,
+            known: Vec<String>,
+            unknown: Vec<String>,
+        }
+        let report: Exists = serde_json::from_value(output.clone())?;
+        // One row each: a path or a symbol can hold a comma.
+        let known = report.known.into_iter().map(|key| ("Known", key));
+        let unknown = report.unknown.into_iter().map(|key| ("Unknown", key));
         Ok(View::new()
             .paragraph(format!(
-                "Created task '{}' in project '{}'.",
-                task.slug, task.project
+                "No task created in project '{}'. These tasks carry a given fingerprint:",
+                report.project
             ))
-            .hint(
-                format!("show it with `rdm task show {}`", task.slug),
-                Some(NextStep {
-                    op: "task.show".to_string(),
-                    input: json!({ "project": task.project, "slug": task.slug }),
-                }),
-            ))
+            .list(carried(&report.tasks))
+            .fields(known.chain(unknown)))
     }
 
     /// `task.update`: the task's status and priority after the write.
@@ -362,6 +420,54 @@ pub mod view {
                  abcdef01  2026-01-03 00:00  (unparseable)  break\n\
                  fedcba98  2026-01-04 00:00  (removed)      drop\n"
             );
+        }
+
+        /// `create` of a filed task names the `done` tasks that carried a
+        /// fingerprint, with a line for each one they have.
+        #[test]
+        fn create_names_the_earlier_tasks() {
+            let earlier = json!([{
+                "slug": "old", "ref": "task/old", "title": "Old", "status": "done",
+                "fingerprints": ["k, 1", "k2"]
+            }]);
+            let filed = |earlier: Value| {
+                create(&task(json!({ "outcome": "created", "earlier": earlier })))
+                    .unwrap()
+                    .text(&NoSpell)
+            };
+            assert_eq!(
+                filed(earlier),
+                "Created task 'fix' in project 'p'.\n\nEarlier tasks that are done:\n\n\
+                 old (done): k, 1\nold (done): k2\n\n\
+                 Hint: show it with `rdm task show fix`\n"
+            );
+            assert_eq!(
+                filed(json!([])),
+                "Created task 'fix' in project 'p'.\n\nHint: show it with `rdm task show fix`\n"
+            );
+        }
+
+        #[test]
+        fn create_says_that_no_task_was_created_and_which_carry_a_fingerprint() {
+            let exists = |unknown: Value| {
+                create(&json!({
+                    "outcome": "exists", "project": "p",
+                    "tasks": [
+                        { "slug": "a", "ref": "task/a", "title": "A", "status": "open",
+                          "fingerprints": ["k1"] },
+                        { "slug": "b", "ref": "task/b", "title": "B", "status": "wont-fix",
+                          "fingerprints": ["k1", "k2"] }
+                    ],
+                    "known": ["k1", "k2"], "unknown": unknown
+                }))
+                .unwrap()
+                .text(&NoSpell)
+            };
+            const CARRIERS: &str = "No task created in project 'p'. These tasks carry a given \
+                 fingerprint:\n\na (open): k1\nb (wont-fix): k1\nb (wont-fix): k2\n\n\
+                 Known: k1\nKnown: k2\n";
+            assert_eq!(exists(json!([])), CARRIERS);
+            assert_eq!(exists(json!(["k3"])), format!("{CARRIERS}Unknown: k3\n"));
         }
 
         #[test]

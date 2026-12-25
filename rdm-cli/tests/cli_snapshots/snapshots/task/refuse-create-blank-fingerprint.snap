@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create blank --no-edit --format human --fingerprint RULE-1:src/lexer.rs:Lexer::new --fingerprint   --project test
+status: 1
+--- stdout
+--- stderr
+error: a fingerprint is empty — give the text that identifies the deviation, or leave out --fingerprint
+--- end

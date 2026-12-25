@@ -1,10 +1,12 @@
 //! Task JSON: what `rdm task show`/`rdm task list --format json` print
-//! ([`TaskJson`], [`TaskSummaryJson`]) and the record `task.get` and
+//! ([`TaskJson`], [`TaskSummaryJson`]), what `rdm task create --fingerprint`
+//! prints ([`FilingJson`]) and the record `task.get` and
 //! `task.records` return to other extensions ([`TaskRecordJson`]).
 //!
 //! The plan back-reference a task embeds, [`PlanRefJson`], stays in
 //! `rdm_core::json`, because phase output embeds it too.
 
+use crate::filing::{Carrier, Filing};
 use crate::model::{Task, TaskStatus};
 use jiff::civil::Date;
 use rdm_core::document::Document;
@@ -164,6 +166,85 @@ pub fn task_summary_to_json(slug: &str, doc: &Document<Task>) -> TaskSummaryJson
         created: fm.created,
         tags: fm.tags.clone(),
         fingerprints: fm.fingerprints.clone(),
+    }
+}
+
+/// What `task create --fingerprint` prints: whether a task was created, under
+/// `outcome` (`created` or `exists`), and which tasks carry the fingerprints.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "outcome", rename_all = "kebab-case")]
+pub enum FilingJson {
+    /// A task was created: its own keys, as `task show` prints them.
+    Created {
+        /// The new task.
+        #[serde(flatten)]
+        task: Box<TaskJson>,
+        /// The `done` tasks that carry one of the fingerprints.
+        earlier: Vec<CarrierJson>,
+    },
+    /// No task was created, because at least one fingerprint is known.
+    Exists {
+        /// The project that was searched.
+        project: String,
+        /// The tasks that carry one of the fingerprints and are not `done`.
+        tasks: Vec<CarrierJson>,
+        /// The given fingerprints that one of them carries.
+        known: Vec<String>,
+        /// The other given fingerprints.
+        unknown: Vec<String>,
+    },
+}
+
+/// A task that carries some of the given fingerprints.
+#[derive(Debug, Clone, Serialize)]
+pub struct CarrierJson {
+    /// Task slug.
+    pub slug: String,
+    /// The item reference (`task/<slug>`).
+    #[serde(rename = "ref")]
+    pub item_ref: String,
+    /// Human-readable title.
+    pub title: String,
+    /// Current status.
+    pub status: TaskStatus,
+    /// The given fingerprints it carries.
+    pub fingerprints: Vec<String>,
+}
+
+impl From<&Carrier> for CarrierJson {
+    fn from(carrier: &Carrier) -> CarrierJson {
+        let item = ItemRef::Task {
+            slug: carrier.slug.clone(),
+        };
+        CarrierJson {
+            slug: carrier.slug.clone(),
+            item_ref: refs(&ReviewTarget::Item(item)).0,
+            title: carrier.title.clone(),
+            status: carrier.status,
+            fingerprints: carrier.fingerprints.clone(),
+        }
+    }
+}
+
+/// What filing task `slug` in `project` did.
+#[must_use]
+pub fn filing_to_json(project: &str, slug: &str, filing: &Filing) -> FilingJson {
+    let tasks = |carriers: &[Carrier]| carriers.iter().map(CarrierJson::from).collect();
+    match filing {
+        Filing::Created { doc, earlier } => FilingJson::Created {
+            task: Box::new(task_to_json(slug, doc, None)),
+            earlier: tasks(earlier),
+        },
+        Filing::Exists {
+            carriers,
+            known,
+            unknown,
+        } => FilingJson::Exists {
+            project: project.to_string(),
+            tasks: tasks(carriers),
+            known: known.clone(),
+            unknown: unknown.clone(),
+        },
     }
 }
 

@@ -2067,7 +2067,8 @@ mod tests {
     }
 
     /// The interface every `rdm task` command had as a derived command, which
-    /// the generated ones keep: see [`interface_of`].
+    /// the generated ones keep: see [`interface_of`]. `--fingerprint` is the
+    /// one flag no derived command had.
     #[cfg(feature = "ext-tasks")]
     const TASK_INTERFACE: &[(&str, &[&str])] = &[
         (
@@ -2075,6 +2076,7 @@ mod tests {
             &[
                 "#1 required takes 1",
                 "--body takes 1",
+                "--fingerprint takes 1 repeatable",
                 "--no-edit",
                 "--no-plan-review",
                 "--priority takes 1 default medium one of low|medium|high|critical",

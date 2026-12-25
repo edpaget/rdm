@@ -1,6 +1,7 @@
 //! The `tasks` extension: the task commands as host operations over
 //! [`crate::ops`].
 
+use crate::filing::{Filing, file_task};
 use crate::json;
 use crate::model::TaskStatus;
 use crate::ops::{CreateTask, TaskFilter, TaskStatusFilter};
@@ -100,6 +101,50 @@ fn task_schema() -> Value {
             }
         }
     })
+}
+
+/// What `task.create` returns: the task, or the report of filing one by its
+/// fingerprints ([`json::FilingJson`]).
+///
+/// The supported keywords cannot say that a schema has alternatives, so it
+/// names the keys of every form and requires none.
+fn created_schema() -> Value {
+    let tasks = || {
+        json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["slug", "ref", "title", "status", "fingerprints"],
+                "properties": {
+                    "slug": string(),
+                    "ref": string(),
+                    "title": string(),
+                    "status": { "enum": STATUSES },
+                    "fingerprints": strings()
+                }
+            }
+        })
+    };
+    let mut schema = with_contributed(task_schema());
+    schema
+        .as_object_mut()
+        .expect("the task schema is an object literal")
+        .remove("required");
+    schema["description"] = json!(
+        "Without fingerprints, the task as task.show returns it. With them, `outcome` says \
+         whether a task was created. `created`: the task, and `earlier`. `exists`: nothing was \
+         written, and `project`, `tasks`, `known` and `unknown` are the only other keys"
+    );
+    let properties = &mut schema["properties"];
+    properties["outcome"] = json!({ "enum": ["created", "exists"] });
+    properties["earlier"] = described(tasks(), "The `done` tasks that carry a given fingerprint");
+    properties["tasks"] = described(
+        tasks(),
+        "The tasks that carry a given fingerprint and are not `done`, each with those it carries",
+    );
+    properties["known"] = described(strings(), "The given fingerprints one of `tasks` carries");
+    properties["unknown"] = described(strings(), "The other given fingerprints");
+    schema
 }
 
 /// A task's record (`task.get`, `task.records`): [`task_schema`] with the
@@ -363,13 +408,27 @@ fn operations() -> Vec<OperationSpec> {
                         "description": "Priority level"
                     },
                     "tags": described(strings(), "Comma-separated tags"),
+                    "fingerprints": described(
+                        strings(),
+                        "Text that identifies a deviation the task stands for, so that it is \
+                         filed once. Repeatable; a comma is part of the text. No task is created \
+                         when one that is not `done` carries any of them already: the command \
+                         then reports that task"
+                    ),
                     "body": described(string(), BODY_HELP)
                 }
             }),
-            output: with_contributed(task_schema()),
+            output: created_schema(),
             mutates: true,
             hints: command(&["slug"])
                 .body("body", BodyInput::Editor)
+                .flag(
+                    "fingerprints",
+                    FlagHint::default()
+                        .long("fingerprint")
+                        .comma_separated(false)
+                        .value_name("KEY"),
+                )
                 .adapter_flag(AdapterFlag::ignored(
                     "no-plan-review",
                     Some(
@@ -610,6 +669,8 @@ struct CreateInput {
     title: Option<String>,
     priority: Option<String>,
     tags: Option<Vec<String>>,
+    #[serde(default)]
+    fingerprints: Vec<String>,
     body: Option<String>,
 }
 
@@ -930,22 +991,30 @@ impl Extension for TasksExtension {
                     title,
                     priority,
                     tags,
+                    fingerprints,
                     body,
                 } = KIT.input(raw)?;
                 let priority = KIT.parse::<Priority>(priority)?.unwrap_or(Priority::Medium);
                 let title = title.as_deref().unwrap_or(&slug);
-                let doc = crate::ops::create_task(
-                    &mut store,
-                    CreateTask {
-                        project: &project,
-                        slug: &slug,
-                        title,
-                        priority,
-                        tags,
-                        body: body.as_deref(),
-                    },
-                )
-                .map_err(crate::Error::into_extension_error)?;
+                let request = CreateTask {
+                    project: &project,
+                    slug: &slug,
+                    title,
+                    priority,
+                    tags,
+                    body: body.as_deref(),
+                };
+                if !fingerprints.is_empty() {
+                    let filing = file_task(&mut store, request, fingerprints)
+                        .map_err(crate::Error::into_extension_error)?;
+                    let output = KIT.output(json::filing_to_json(&project, &slug, &filing))?;
+                    return match filing {
+                        Filing::Created { .. } => shown_task(&store, &project, &slug, output),
+                        Filing::Exists { .. } => Ok(output),
+                    };
+                }
+                let doc = crate::ops::create_task(&mut store, request)
+                    .map_err(crate::Error::into_extension_error)?;
                 let created = KIT.output(json::task_to_json(&slug, &doc, None))?;
                 shown_task(&store, &project, &slug, created)
             }

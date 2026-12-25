@@ -20,6 +20,13 @@ write_rows! {
         "project": "fbm", "slug": "new-task", "title": "New Task", "priority": "high",
         "tags": ["core", "ui"], "body": "A new task linking [plain](rdm:task/plain-task)."
     },
+    task_create_with_fingerprints(output): [
+        "task", "create", "new-task", "--body", "", "--fingerprint", "R-1:src/a.rs:Map<K, V>::get",
+        "--fingerprint", "R-1:src/b.rs:", "--no-edit", "--project", "fbm"
+    ] => "task.create" {
+        "project": "fbm", "slug": "new-task", "body": "",
+        "fingerprints": ["R-1:src/a.rs:Map<K, V>::get", "R-1:src/b.rs:"]
+    },
 }
 
 write_rows! {

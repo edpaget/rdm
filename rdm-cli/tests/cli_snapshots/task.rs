@@ -275,6 +275,85 @@ fn create() {
     SUITE.check(&cases);
 }
 
+/// Two tasks with a fingerprint each, one done and one dismissed; only the
+/// cases that name them write them.
+const FILED: &[(&str, &str)] = &[
+    (
+        "{plan}/projects/test/tasks/came-back.md",
+        "---
+project: test
+title: Came back
+status: done
+priority: low
+created: 2026-01-01
+fingerprints:
+- RULE-1:src/lexer.rs:Lexer::next
+completed: 2026-01-05
+---
+",
+    ),
+    (
+        "{plan}/projects/test/tasks/accepted.md",
+        "---
+project: test
+title: Accepted
+status: wont-fix
+priority: low
+created: 2026-01-01
+fingerprints:
+- RULE-2:src/lexer.rs:Lexer::peek
+- RULE-2:docs/lexer.md:Tokens
+completed: 2026-01-05
+---
+",
+    ),
+];
+
+/// `task create <slug>` with one `--fingerprint` for each of `fingerprints`.
+fn file(slug: &str, fingerprints: &[&str], format: &str) -> Step {
+    let mut args = vec!["task", "create", slug, "--no-edit", "--format", format];
+    for fingerprint in fingerprints {
+        args.extend(["--fingerprint", fingerprint]);
+    }
+    outside(&args)
+}
+
+#[test]
+fn create_with_fingerprints() {
+    const NEXT: &str = "RULE-1:src/lexer.rs:Lexer::next";
+    const NEW: &str = "RULE-1:src/lexer.rs:Lexer::new";
+    const PEEK: &str = "RULE-2:src/lexer.rs:Lexer::peek";
+    const TOKENS: &str = "RULE-2:docs/lexer.md:Tokens";
+    let mut cases = Vec::new();
+    for format in ["human", "json"] {
+        // A create that names the done task, then the same command again.
+        let mut filed = Case::new(
+            &format!("create-fingerprint.{format}"),
+            vec![
+                file("next-again", &[NEXT, NEW], format),
+                file("next-again", &[NEXT, NEW], format),
+            ],
+        );
+        let mut two = Case::new(
+            &format!("create-fingerprint-two-carriers.{format}"),
+            vec![
+                file("next-again", &[NEXT], format),
+                file("lexer", &[NEXT, PEEK, NEW, TOKENS], format),
+            ],
+        );
+        for (path, text) in FILED {
+            filed = filed.after(write(path, text));
+            two = two.after(write(path, text));
+        }
+        cases.extend([filed, two]);
+    }
+    cases.push(Case::new(
+        "refuse-create-blank-fingerprint",
+        vec![file("blank", &[NEW, " "], "human")],
+    ));
+    SUITE.check(&cases);
+}
+
 #[test]
 fn list() {
     let mut cases = formats("list", &["task", "list"], ALL_FORMATS);

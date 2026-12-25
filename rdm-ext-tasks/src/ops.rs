@@ -213,6 +213,21 @@ impl Default for CreateTask<'_> {
 /// [`CoreError::Io`] if file creation fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
 pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Document<Task>> {
+    create_task_with(store, req, None)
+}
+
+/// [`create_task`], with the fingerprints the task carries. It does not look
+/// whether another task carries one: [`file_task`](crate::filing::file_task)
+/// does.
+///
+/// # Errors
+///
+/// As [`create_task`].
+pub(crate) fn create_task_with(
+    store: &mut impl Store,
+    req: CreateTask<'_>,
+    fingerprints: Option<Vec<String>>,
+) -> Result<Document<Task>> {
     let CreateTask {
         project,
         slug,
@@ -238,7 +253,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
             priority,
             created: jiff::ZonedDateTime::now().date(),
             tags,
-            fingerprints: None,
+            fingerprints,
             completed: None,
             commit: None,
             review_sha: None,
