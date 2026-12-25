@@ -803,6 +803,8 @@ fn synthetic_score() -> PathBuf {
 #[test]
 fn mining_the_synthetic_history_gives_the_checked_in_corpus() {
     let (corpus, summary) = mine_the_synthetic_history();
+    let none = serde_json::json!({"count": 0, "positions": []});
+    assert_eq!(summary["unmatchedExclusions"], none);
     // Written out, so that a regenerated corpus cannot quietly lose a case.
     let project = synthetic_history::PROJECT;
     assert_eq!(

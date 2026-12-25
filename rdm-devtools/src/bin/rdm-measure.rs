@@ -402,7 +402,7 @@ struct MineEstimateArgs {
     exclude_window: Vec<String>,
     /// A JSON list of what to exclude: {from, to, reason, citation} for the
     /// items dispatched in a window of time, {project, item, reason} for one
-    /// item.
+    /// item. The summary on stderr tells which entries matched nothing.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     exclusions: Option<String>,
     /// When the `tier` era begins (RFC 3339; default: when rdm's own source

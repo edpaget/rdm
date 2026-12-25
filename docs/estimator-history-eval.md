@@ -82,7 +82,8 @@ Stderr gets a JSON summary of counts: per project and era the items mined,
 those with any rework or park (a burden above zero) and those with tokens; per
 project the splits, the sources of the implementation start, the plans recorded
 and the reasons for the others, the stages observed, and the exclusions. It
-names no item.
+also tells which [exclusions matched
+nothing](#exclusions-that-match-nothing). It names no item.
 
 ## When implementation began
 
@@ -99,6 +100,11 @@ known, each chosen so that it is not too late:
 
 It is `null` for an item whose plan was never approved and that the index does
 not cover.
+
+The index knows only recorded runs. If an item was first implemented outside
+one and later reworked in a recorded run, its start is the rework's, which is
+too late: the record can then hold a plan and reviews that no estimate made
+before the implementation could have seen.
 
 **Plan.** Of the item's plans approved by then, `plan` holds the one approved
 last: its slug, when it was approved, and its text at the last revision
@@ -285,6 +291,17 @@ An item whose record is not wanted, such as one whose text names another
 project's work, is left out whole by an entry `{ project, item, reason }` in
 the same file, and counted as `excluded-item`. Mined text is never edited
 instead.
+
+### Exclusions that match nothing
+
+An entry with a misspelt id, or one whose phase was renamed, would leave its
+item in the corpus without a word. So the summary on stderr has
+`unmatchedExclusions`: the `count` and the `positions` of the entries that
+matched nothing in this run. Those are the items that none of the mined
+projects has (finished or not), and the windows in which no item that could be
+mined was dispatched. Entries are counted from 1 in the order of the file, with
+the `--exclude-window` ones after them. An entry for a project the run does not
+mine is among them.
 
 ## Stated gaps
 

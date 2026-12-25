@@ -59,6 +59,24 @@ pub enum Exclusion {
     Item(ExcludedItem),
 }
 
+impl Exclusion {
+    /// Whether it leaves out item `id` of `project`, dispatched at `at`.
+    fn covers(&self, project: &str, id: &str, at: Timestamp) -> bool {
+        match self {
+            Self::Window(w) => at >= w.from && at < w.to,
+            Self::Item(x) => x.project == project && x.item == id,
+        }
+    }
+
+    /// The bucket the items it leaves out are counted in.
+    fn bucket(&self) -> &'static str {
+        match self {
+            Self::Window(_) => "exclusion-window",
+            Self::Item(_) => "excluded-item",
+        }
+    }
+}
+
 /// One item to leave out of the corpus whole.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -227,6 +245,10 @@ pub struct MineResult {
     pub items: Vec<CorpusItem>,
     /// Excluded items, by project and id.
     pub excluded: Vec<Excluded>,
+    /// The exclusions that matched nothing, by their position in
+    /// [`MineOptions::exclusions`] from 1: a window in which no item that
+    /// could be mined was dispatched, or an item none of the projects has.
+    pub unmatched_exclusions: Vec<usize>,
 }
 
 /// The JSON summary printed after mining: counts only, so that it can be
@@ -236,8 +258,21 @@ pub struct MineResult {
 pub struct MineSummary {
     /// Always [`INSTRUMENT`].
     pub instrument: &'static str,
+    /// The exclusions that matched nothing.
+    pub unmatched_exclusions: UnmatchedExclusions,
     /// The counts of each project mined.
     pub projects: BTreeMap<String, ProjectSummary>,
+}
+
+/// The exclusions that matched nothing. An entry is told by its position,
+/// because the item it holds must not be named.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmatchedExclusions {
+    /// How many there are.
+    pub count: usize,
+    /// [`MineResult::unmatched_exclusions`].
+    pub positions: Vec<usize>,
 }
 
 /// The counts of one mined project.
@@ -317,6 +352,10 @@ impl MineResult {
         }
         MineSummary {
             instrument: INSTRUMENT,
+            unmatched_exclusions: UnmatchedExclusions {
+                count: self.unmatched_exclusions.len(),
+                positions: self.unmatched_exclusions.clone(),
+            },
             projects,
         }
     }
@@ -376,12 +415,7 @@ impl Candidate {
 const TERMINAL_STATUSES: [&str; 2] = ["reviewed", "done"];
 
 /// Places one candidate in its history, or says why it cannot be placed.
-fn place(
-    c: &Candidate,
-    snapshots: &[Snapshot],
-    project: &str,
-    exclusions: &[Exclusion],
-) -> Result<(usize, usize), &'static str> {
+fn place(c: &Candidate, snapshots: &[Snapshot]) -> Result<(usize, usize), &'static str> {
     let dispatch = snapshots
         .iter()
         .position(|s| s.status.as_deref().is_some_and(|st| st != c.start_status()))
@@ -407,18 +441,6 @@ fn place(
         .is_some_and(|st| TERMINAL_STATUSES.contains(&st))
     {
         return Err("collapsed-dispatch");
-    }
-    let at = snapshots[dispatch].committed_at;
-    // docs/estimator-history-eval.md#excluded-items: a named item is left out
-    // as a whole record, and only one that would have been mined counts.
-    for exclusion in exclusions {
-        match exclusion {
-            Exclusion::Window(w) if at >= w.from && at < w.to => return Err("exclusion-window"),
-            Exclusion::Item(x) if x.project == project && x.item == c.id => {
-                return Err("excluded-item");
-            }
-            _ => {}
-        }
     }
     Ok((pre, dispatch))
 }
@@ -608,24 +630,41 @@ pub fn mine(
         projects: opts.projects.iter().cloned().collect(),
         items: Vec::new(),
         excluded: Vec::new(),
+        unmatched_exclusions: Vec::new(),
     };
     let index: BTreeMap<UnitKey, &DispatchRecord> =
         opts.index.iter().map(|r| (r.key(), r)).collect();
+    let mut matched = BTreeSet::new();
     for project in &result.projects {
-        let (items, excluded) = mine_project(store, project, &index, opts)?;
-        result.items.extend(items);
-        result.excluded.extend(excluded);
+        let mined = mine_project(store, project, &index, opts)?;
+        result.items.extend(mined.items);
+        result.excluded.extend(mined.excluded);
+        matched.extend(mined.matched);
     }
+    result.unmatched_exclusions = (1..=opts.exclusions.len())
+        .filter(|position| !matched.contains(position))
+        .collect();
     Ok(result)
 }
 
-/// One project's corpus records and excluded items, each by id.
+/// What one project gives a [`MineResult`].
+struct Mined {
+    /// Its corpus records, by id.
+    items: Vec<CorpusItem>,
+    /// Its excluded items, by id.
+    excluded: Vec<Excluded>,
+    /// The positions, from 1, of the exclusions that matched one of its
+    /// items.
+    matched: BTreeSet<usize>,
+}
+
+/// Mines one project.
 fn mine_project(
     store: &(impl VersionedStore + Sync),
     project: &str,
     index: &BTreeMap<UnitKey, &DispatchRecord>,
     opts: &MineOptions<'_>,
-) -> Result<(Vec<CorpusItem>, Vec<Excluded>), String> {
+) -> Result<Mined, String> {
     let er = |what: &str| {
         let what = what.to_owned();
         move |err: rdm_ext_roadmaps::Error| format!("{what}: {err}")
@@ -668,6 +707,8 @@ fn mine_project(
         reason: reason.to_owned(),
     };
     let mut candidates = Vec::new();
+    // Every phase and task, whatever its status.
+    let mut ids = BTreeSet::new();
     let mut joined = BTreeMap::new();
     for (slug, phases) in &roadmaps {
         // A session is read again for each roadmap that ran in it, so only for
@@ -687,6 +728,7 @@ fn mine_project(
         }
         for (stem, doc) in phases {
             let id = format!("phase/{slug}/{stem}");
+            ids.insert(id.clone());
             match doc.frontmatter.status {
                 PhaseStatus::Done => {}
                 PhaseStatus::WontFix => {
@@ -711,6 +753,7 @@ fn mine_project(
         .map_err(|err| format!("listing tasks: {err}"))?
     {
         let id = format!("task/{slug}");
+        ids.insert(id.clone());
         match doc.frontmatter.status {
             TaskStatus::Done => {}
             TaskStatus::WontFix => {
@@ -733,15 +776,37 @@ fn mine_project(
     let histories = run_pool(candidates.len(), opts.concurrency, &|i| {
         candidates[i].history(store, project)
     })?;
+    // docs/estimator-history-eval.md#exclusions-that-match-nothing: an entry
+    // may name an item that is left out for another reason or not finished.
+    let mut matched: BTreeSet<usize> = (1..)
+        .zip(&opts.exclusions)
+        .filter(|(_, x)| {
+            matches!(x, Exclusion::Item(x) if x.project == project && ids.contains(&x.item))
+        })
+        .map(|(position, _)| position)
+        .collect();
     let mut placed = Vec::new();
     for (c, snapshots) in candidates.iter().zip(&histories) {
-        let at = match place(c, snapshots, project, &opts.exclusions) {
+        let at = match place(c, snapshots) {
             Ok(at) => at,
             Err(reason) => {
                 excluded.push(exclude(c.id.clone(), reason));
                 continue;
             }
         };
+        let dispatched_at = snapshots[at.1].committed_at;
+        // docs/estimator-history-eval.md#excluded-items: a named item is left
+        // out as a whole record, and only one that would have been mined
+        // counts.
+        let covering: Vec<(usize, &Exclusion)> = (1..)
+            .zip(&opts.exclusions)
+            .filter(|(_, x)| x.covers(project, &c.id, dispatched_at))
+            .collect();
+        matched.extend(covering.iter().map(|(position, _)| position));
+        if let Some((_, first)) = covering.first() {
+            excluded.push(exclude(c.id.clone(), first.bucket()));
+            continue;
+        }
         let plans = plans
             .implementing(&c.item)
             .map_err(|err| format!("listing plans for {}: {err}", c.id))?;
@@ -752,12 +817,7 @@ fn mine_project(
             .first()
             .and_then(|(r, u)| index.get(&unit_key(project, &r.id, &u.unit, u.attempt)))
             .copied();
-        let start = implementation_start(
-            first_unit,
-            !plans.is_empty(),
-            &reviews,
-            snapshots[at.1].committed_at,
-        );
+        let start = implementation_start(first_unit, !plans.is_empty(), &reviews, dispatched_at);
         placed.push(Placed {
             candidate: c,
             snapshots,
@@ -787,7 +847,11 @@ fn mine_project(
     items.extend(placed.iter().map(|p| build(&cx, p)));
     items.sort_by(|a, b| a.id.cmp(&b.id));
     excluded.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok((items, excluded))
+    Ok(Mined {
+        items,
+        excluded,
+        matched,
+    })
 }
 
 #[cfg(test)]
@@ -1398,6 +1462,7 @@ mod tests {
             got,
             json!({
                 "instrument": INSTRUMENT,
+                "unmatchedExclusions": {"count": 0, "positions": []},
                 "projects": {
                     "empty": {
                         "eras": {},
@@ -1751,6 +1816,34 @@ mod tests {
     }
 
     #[test]
+    fn of_two_plans_approved_before_the_implementation_the_later_is_quoted() {
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let start = "2026-11-02T08:00:00Z";
+        let stem = phase_through(&mut s, "p", ("core", "b"), start, &CLEAN);
+        // Named so that the order of the slugs is not that of the approvals.
+        for (plan, body, committed, review, approved) in [
+            ("v2-old", "abandoned", "08:30", "rev-1", "08:40"),
+            ("v1-new", "followed", "08:50", "rev-2", "09:00"),
+        ] {
+            let on_the_day = |time: &str| format!("2026-11-02T{time}:00Z");
+            commit_plan(&mut s, plan, &stem, body, &on_the_day(committed));
+            let review = (review, &*on_the_day(approved));
+            write_review(&mut s, review, plan, false, Approve);
+        }
+        write_units(&mut s, "p", vec![unit(&stem, 1, "2026-11-02T08:20:00Z")]);
+        let implementer = Some("2026-11-02T09:10:00Z");
+        let o = MineOptions {
+            index: vec![indexed("p", &stem, 1, 5, implementer)],
+            ..opts()
+        };
+        let plan = the_item(&s, &o, &stem).plan.unwrap();
+        assert_eq!(
+            (plan.slug.as_str(), plan.body.trim(), plan.approved_at),
+            ("v1-new", "followed", at("2026-11-02T09:00:00Z"))
+        );
+    }
+
+    #[test]
     fn a_plan_that_cannot_be_quoted_says_why() {
         let mut s = store_at(at("2026-11-01T00:00:00Z"));
         let start = "2026-11-02T08:00:00Z";
@@ -1960,6 +2053,50 @@ mod tests {
 
         // An entry is a whole window or a whole item.
         assert!(load(json!([{"project": "p", "reason": "which?"}])).is_err());
+    }
+
+    #[test]
+    fn an_exclusion_that_matches_nothing_is_reported_by_its_position() {
+        let mut s = store_at(at("2026-11-01T00:00:00Z"));
+        let when = "2026-11-02T00:00:00Z";
+        let named = phase_through(&mut s, "p", ("named", "b"), when, &CLEAN);
+        let dropped = phase_through(&mut s, "p", ("dropped", "b"), when, &["wont-fix"]);
+        let later = phase_through(&mut s, "p", ("later", "b"), when, &[]);
+        let item = |project: &str, stem: &str| {
+            Exclusion::Item(ExcludedItem {
+                project: project.to_owned(),
+                item: format!("phase/r/{stem}"),
+                reason: "not ours to keep".to_owned(),
+            })
+        };
+        let window = |flag: &str| Exclusion::Window(parse_window_flag(flag).unwrap());
+        let o = MineOptions {
+            exclusions: vec![
+                item("p", "secret-typo"),
+                item("p", &named),
+                // Its item is left out already, by the entry before it.
+                window("2026-11-02T00:00:00Z..2026-11-03T00:00:00Z"),
+                window("2026-10-02T00:00:00Z..2026-10-03T00:00:00Z"),
+                // These name an item, though neither would have been mined.
+                item("p", &dropped),
+                item("p", &later),
+                // The item is there, but in a project that is not mined.
+                item("q", &named),
+            ],
+            ..opts()
+        };
+        let r = mine(&s, &o).unwrap();
+        assert!(r.items.is_empty());
+        let summary = serde_json::to_value(r.summary()).unwrap();
+        assert_eq!(
+            summary["unmatchedExclusions"],
+            json!({"count": 3, "positions": [1, 4, 7]})
+        );
+        assert_eq!(
+            summary["projects"]["p"]["excluded"],
+            json!({"excluded-item": 1, "wont-fix": 1})
+        );
+        assert!(!summary.to_string().contains("secret"), "{summary}");
     }
 
     #[test]

@@ -561,6 +561,29 @@ mod tests {
     }
 
     #[test]
+    fn a_planless_items_review_from_before_its_dispatch_is_no_code_review() {
+        let mut s = store();
+        review(&mut s, task("chore"), 2, Some(Verdict::RequestChanges));
+        let reviews = rdm_ext_reviews::io::list_reviews(&s, "p").unwrap();
+        let submitted = reviews[0].1.frontmatter.submitted.unwrap();
+        let item = task("chore");
+        let implementation = |dispatched_at: Timestamp| {
+            stage_outcomes(
+                &ItemReviews::of(&item, &[], &reviews),
+                &Transitions::default(),
+                &[],
+                dispatched_at,
+                Some(dispatched_at),
+            )
+            .1
+        };
+        let second = jiff::SignedDuration::from_secs(1);
+        assert_eq!(implementation(submitted + second), StageOutcome::default());
+        let reviewed = implementation(submitted - second);
+        assert_eq!((reviewed.observed, reviewed.blocking_findings), (true, 2));
+    }
+
+    #[test]
     fn superseded_plans_are_counted() {
         let mut s = store();
         let plan = |s: &mut MemoryStore, slug: &str, supersedes: Option<&str>| {
