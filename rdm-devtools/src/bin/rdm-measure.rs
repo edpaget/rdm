@@ -32,7 +32,7 @@
 //!     --rdm-bin PATH [--rdm-root DIR] [--work-dir DIR]
 //! rdm-measure mine-estimate-corpus [--root DIR] [--project P] [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
-//!                                   [--out PATH]
+//!                                   [--concurrency N] [--out PATH]
 //! rdm-measure estimate-eval prompts [--corpus PATH] [--split heldout|dev|all]
 //!                                   [--estimator-lib PATH] [--out PATH]
 //! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD [--out PATH]
@@ -367,6 +367,9 @@ struct MineEstimateArgs {
     /// (the checked-in one is tests/fixtures/estimate-history/exclusions.json).
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     exclusions: Option<String>,
+    /// How many item histories to read at once; it changes no result.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "6")]
+    concurrency: u64,
     /// Write the corpus JSONL here instead of stdout.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     out: Option<String>,
@@ -1314,6 +1317,7 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
             tokens: source
                 .as_ref()
                 .map(|s| s as &dyn rdm_transcript::transcript::TranscriptSource),
+            concurrency: count(a.concurrency)?,
         },
     )?;
     emit(a.out.as_deref(), &est_corpus::to_jsonl(&result.items)?)?;

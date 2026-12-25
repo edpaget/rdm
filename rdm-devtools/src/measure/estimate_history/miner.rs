@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::ops;
+use rdm_ext_plans::io::PlansByItem;
 use rdm_ext_plans::model::Plan;
 use rdm_ext_reviews::model::Review;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use super::corpus::{CorpusItem, Outcome, split_of};
 use super::outcome::{Snapshot, review_outcome, run_outcome, status_transitions};
 use super::score::burden;
+use crate::measure::refuter_agreement::dispatch::run_pool;
 
 /// The `instrument` value of the mining summary.
 pub const INSTRUMENT: &str = "rdm-measure mine-estimate-corpus";
@@ -127,6 +129,8 @@ pub struct MineOptions<'a> {
     pub exclusions: Vec<ExclusionWindow>,
     /// When set, join run records to transcripts for token counts.
     pub tokens: Option<&'a dyn TranscriptSource>,
+    /// How many histories are read at once. It changes no result.
+    pub concurrency: usize,
 }
 
 /// An item left out of the corpus, and why.
@@ -187,15 +191,51 @@ impl MineResult {
     }
 }
 
-/// One item to mine: its reference, id, final status and reduced history.
+/// One item to mine: its reference, id and final status.
 struct Candidate {
     item: ItemRef,
     id: String,
-    kind: &'static str,
     title: String,
     final_status: String,
-    snapshots: Vec<Snapshot>,
-    start_status: &'static str,
+}
+
+impl Candidate {
+    fn new(item: ItemRef, id: String, title: &str, final_status: &impl ToString) -> Self {
+        Self {
+            item,
+            id,
+            title: title.to_owned(),
+            final_status: final_status.to_string(),
+        }
+    }
+
+    /// The status the item had before it was dispatched.
+    fn start_status(&self) -> &'static str {
+        match self.item {
+            ItemRef::Task { .. } => "open",
+            _ => "not-started",
+        }
+    }
+
+    /// The item's reduced history, oldest first.
+    fn history(&self, store: &impl VersionedStore, project: &str) -> Result<Vec<Snapshot>, String> {
+        let at = self.item.doc_ref();
+        let read = match self.item {
+            ItemRef::Task { .. } => {
+                ops::history::history::<Task>(crate::kinds(), store, project, &at).map(|h| {
+                    h.iter()
+                        .map(|e| Snapshot::from_entry(e, task_view))
+                        .collect()
+                })
+            }
+            _ => ops::history::history::<Phase>(crate::kinds(), store, project, &at).map(|h| {
+                h.iter()
+                    .map(|e| Snapshot::from_entry(e, phase_view))
+                    .collect()
+            }),
+        };
+        read.map_err(|err| format!("reading the history of {}: {err}", self.id))
+    }
 }
 
 /// Statuses that end the in-flight part of an item's life. When the first
@@ -204,14 +244,17 @@ struct Candidate {
 /// invisible, and the dispatch time is really the completion time.
 const TERMINAL_STATUSES: [&str; 2] = ["reviewed", "done"];
 
-/// Places one candidate, or says why it cannot be placed.
-fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize), &'static str> {
-    let dispatch = c
-        .snapshots
+/// Places one candidate in its history, or says why it cannot be placed.
+fn place(
+    c: &Candidate,
+    snapshots: &[Snapshot],
+    exclusions: &[ExclusionWindow],
+) -> Result<(usize, usize), &'static str> {
+    let dispatch = snapshots
         .iter()
-        .position(|s| s.status.as_deref().is_some_and(|st| st != c.start_status))
+        .position(|s| s.status.as_deref().is_some_and(|st| st != c.start_status()))
         .ok_or("never-dispatched")?;
-    let pre = c.snapshots[..dispatch]
+    let pre = snapshots[..dispatch]
         .iter()
         .rposition(|s| s.status.is_some())
         .ok_or(if dispatch == 0 {
@@ -219,21 +262,21 @@ fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize)
         } else {
             "pre-dispatch-unparseable"
         })?;
-    if c.snapshots[pre]
+    if snapshots[pre]
         .body
         .as_deref()
         .is_none_or(|b| b.trim().is_empty())
     {
         return Err("empty-pre-dispatch-body");
     }
-    if c.snapshots[dispatch]
+    if snapshots[dispatch]
         .status
         .as_deref()
         .is_some_and(|st| TERMINAL_STATUSES.contains(&st))
     {
         return Err("collapsed-dispatch");
     }
-    let at = c.snapshots[dispatch].committed_at;
+    let at = snapshots[dispatch].committed_at;
     if exclusions.iter().any(|w| at >= w.from && at < w.to) {
         return Err("exclusion-window");
     }
@@ -242,15 +285,15 @@ fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize)
 
 fn build(
     c: &Candidate,
-    pre: usize,
-    dispatch: usize,
+    snapshots: &[Snapshot],
+    (pre, dispatch): (usize, usize),
     plans: &[(String, Document<Plan>)],
     reviews: &[(String, Document<Review>)],
     runs: &[Run],
     tokens: Option<u64>,
 ) -> CorpusItem {
-    let d = &c.snapshots[dispatch];
-    let (review_bounces, parks) = status_transitions(&c.snapshots, dispatch);
+    let d = &snapshots[dispatch];
+    let (review_bounces, parks) = status_transitions(snapshots, dispatch);
     let mut outcome = Outcome {
         review_bounces,
         parks,
@@ -261,13 +304,13 @@ fn build(
     run_outcome(&c.item, runs, &mut outcome);
     CorpusItem {
         id: c.id.clone(),
-        kind: c.kind.to_owned(),
+        kind: c.item.kind().to_string(),
         title: c.title.clone(),
         dispatch_sha: d.sha.clone(),
         dispatched_at: format!("{:.0}", d.committed_at),
         era: era_of(d.committed_at).to_owned(),
         split: split_of(&c.id).to_owned(),
-        pre_dispatch_body: c.snapshots[pre].body.clone().unwrap_or_default(),
+        pre_dispatch_body: snapshots[pre].body.clone().unwrap_or_default(),
         recorded_difficulty: d.difficulty.clone(),
         final_status: c.final_status.clone(),
         burden: burden(&outcome),
@@ -295,12 +338,11 @@ fn task_view(t: &rdm_ext_tasks::model::Task) -> (String, Option<String>, String)
 /// # Errors
 ///
 /// When plan data cannot be read through rdm-core.
-pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineResult, String> {
+pub fn mine(
+    store: &(impl VersionedStore + Sync),
+    opts: &MineOptions<'_>,
+) -> Result<MineResult, String> {
     let project = opts.project.as_str();
-    let e = |what: &str| {
-        let what = what.to_owned();
-        move |err: rdm_core::error::Error| format!("{what}: {err}")
-    };
     let er = |what: &str| {
         let what = what.to_owned();
         move |err: rdm_ext_roadmaps::Error| format!("{what}: {err}")
@@ -316,6 +358,8 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         .into_iter()
         .map(|(_, d)| d.frontmatter)
         .collect();
+    let plans = PlansByItem::read(crate::kinds(), store, project)
+        .map_err(|err| format!("listing plans: {err}"))?;
 
     let mut roadmaps: Vec<(String, PhaseList)> = Vec::new();
     for r in rdm_ext_roadmaps::io::list_roadmaps(store, project).map_err(er("listing roadmaps"))? {
@@ -368,21 +412,12 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
                 roadmap: slug.clone(),
                 stem: stem.clone(),
             };
-            let history =
-                ops::history::history::<Phase>(crate::kinds(), store, project, &item.doc_ref())
-                    .map_err(e(&format!("reading the history of {id}")))?;
-            candidates.push(Candidate {
+            candidates.push(Candidate::new(
                 item,
                 id,
-                kind: "phase",
-                title: doc.frontmatter.title.clone(),
-                final_status: doc.frontmatter.status.to_string(),
-                snapshots: history
-                    .iter()
-                    .map(|h| Snapshot::from_entry(h, phase_view))
-                    .collect(),
-                start_status: "not-started",
-            });
+                &doc.frontmatter.title,
+                &doc.frontmatter.status,
+            ));
         }
     }
     for (slug, doc) in rdm_ext_tasks::io::list_tasks(store, project)
@@ -401,29 +436,25 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
             _ => continue,
         }
         let item = ItemRef::Task { slug: slug.clone() };
-        let history =
-            ops::history::history::<Task>(crate::kinds(), store, project, &item.doc_ref())
-                .map_err(e(&format!("reading the history of {id}")))?;
-        candidates.push(Candidate {
+        candidates.push(Candidate::new(
             item,
             id,
-            kind: "task",
-            title: doc.frontmatter.title.clone(),
-            final_status: doc.frontmatter.status.to_string(),
-            snapshots: history
-                .iter()
-                .map(|h| Snapshot::from_entry(h, task_view))
-                .collect(),
-            start_status: "open",
-        });
+            &doc.frontmatter.title,
+            &doc.frontmatter.status,
+        ));
     }
 
-    for c in &candidates {
-        match place(c, &opts.exclusions) {
-            Ok((pre, dispatch)) => {
-                let plans =
-                    rdm_ext_plans::io::plans_implementing(crate::kinds(), store, project, &c.item)
-                        .map_err(|err| format!("listing plans for {}: {err}", c.id))?;
+    // Each history waits for a git process of its own that walks the whole
+    // plan repo, which is nearly all the time mining takes.
+    let histories = run_pool(candidates.len(), opts.concurrency, &|i| {
+        candidates[i].history(store, project)
+    })?;
+    for (c, snapshots) in candidates.iter().zip(&histories) {
+        match place(c, snapshots, &opts.exclusions) {
+            Ok(at) => {
+                let plans = plans
+                    .implementing(&c.item)
+                    .map_err(|err| format!("listing plans for {}: {err}", c.id))?;
                 let tokens = match &c.item {
                     ItemRef::Phase { roadmap, stem } => {
                         phase_tokens.get(roadmap).and_then(|m| m.get(stem)).copied()
@@ -432,7 +463,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
                 };
                 result
                     .items
-                    .push(build(c, pre, dispatch, &plans, &reviews, &runs, tokens));
+                    .push(build(c, snapshots, at, plans, &reviews, &runs, tokens));
             }
             Err(reason) => result.excluded.push(Excluded {
                 id: c.id.clone(),
@@ -551,6 +582,7 @@ mod tests {
             project: "p".to_owned(),
             exclusions: Vec::new(),
             tokens: None,
+            concurrency: 1,
         }
     }
 
@@ -606,6 +638,37 @@ mod tests {
         assert_eq!(it.outcome.parks, 1);
         assert_eq!(it.burden, 3);
         assert_eq!(it.outcome.verify_failures, None);
+    }
+
+    #[test]
+    fn concurrency_changes_no_result() {
+        let mut s = store_at("2026-10-01T00:00:00Z".parse().unwrap());
+        for i in 0..12 {
+            let stem = phase(&mut s, &format!("p{i}"), &format!("body {i}"));
+            status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
+            for _ in 0..i % 3 {
+                status(&mut s, &stem, PhaseStatus::NeedsReview, BodyUpdate::Keep);
+                status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
+            }
+            let end = if i % 4 == 3 {
+                PhaseStatus::WontFix
+            } else {
+                PhaseStatus::Done
+            };
+            status(&mut s, &stem, end, BodyUpdate::Keep);
+        }
+        let one = mine(&s, &opts()).unwrap();
+        assert_eq!((one.items.len(), one.excluded.len()), (9, 3));
+        for it in &one.items {
+            let i: u32 = it.title[1..].parse().unwrap();
+            assert_eq!(it.pre_dispatch_body.trim(), format!("body {i}"));
+            assert_eq!(it.outcome.review_bounces, i % 3);
+        }
+        let six = MineOptions {
+            concurrency: 6,
+            ..opts()
+        };
+        assert_eq!(mine(&s, &six).unwrap(), one);
     }
 
     #[test]

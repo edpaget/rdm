@@ -1,9 +1,12 @@
 //! The plan kind's readers and writer: a plan file read as, and written
 //! from, its typed view ([`Plan`]).
 
+use std::collections::BTreeMap;
+
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::{parse_stored, parse_stored_at};
+use rdm_core::item_ref::{ItemRef, canonical_item_ref};
 use rdm_core::vocabulary::ACTIVE;
 use rdm_core::vocabulary::PLAN;
 use rdm_kernel::store::{Store, VersionedStore};
@@ -63,43 +66,64 @@ pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
     Ok(plans)
 }
 
-/// Lists the plans implementing `target`, slug-sorted, folding phase
-/// numbers through the phase kind of `kinds`.
+/// Every plan of a project by the item it implements, read once: what a
+/// reader of many items' plans asks instead of listing the plans per item.
 ///
-/// Both the caller's `target` and each plan's stored `implements` are
-/// folded by [`rdm_core::item_ref::canonical_item_ref`] first, so
-/// `phase/auth/2` and `phase/auth/phase-2-ship` name the same item here
-/// exactly as they do for `rdm backlinks`. `phase show` and `task show`
-/// list this back-reference through the plans extension's `plan.list`;
-/// this reader remains for the repository's measurement tooling.
-///
-/// Returns an empty vec (never an `Io` error) when the project has no
-/// `plans/` directory yet.
-///
-/// # Errors
-///
-/// Same as [`list_plans`], plus any genuine store failure while folding a
-/// numeric phase stem.
-pub fn plans_implementing(
-    kinds: &rdm_kernel::kind::KindRegistry,
-    store: &impl Store,
-    project: &str,
-    target: &rdm_core::item_ref::ItemRef,
-) -> Result<Vec<(String, Document<Plan>)>> {
-    let wanted = rdm_core::item_ref::canonical_item_ref(kinds, store, project, target)?;
-    let mut kept = Vec::new();
-    for (slug, doc) in list_plans(store, project)? {
-        let actual = rdm_core::item_ref::canonical_item_ref(
+/// Both each plan's stored `implements` and the item asked for are folded by
+/// [`rdm_core::item_ref::canonical_item_ref`], through the phase kind of the
+/// registry, so `phase/auth/2` and `phase/auth/phase-2-ship` name the same
+/// item here exactly as they do for `rdm backlinks`. `phase show` and
+/// `task show` list this back-reference through the plans extension's
+/// `plan.list`; this reader is for the repository's measurement tooling.
+pub struct PlansByItem<'a, S> {
+    kinds: &'a rdm_kernel::kind::KindRegistry,
+    store: &'a S,
+    project: &'a str,
+    /// By the label of the folded item; the plans of each are slug-sorted.
+    plans: BTreeMap<String, Vec<(String, Document<Plan>)>>,
+}
+
+impl<'a, S: Store> PlansByItem<'a, S> {
+    /// Reads every plan of `project`. A project with no `plans/` directory
+    /// yet has none.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`list_plans`], plus any genuine store failure while folding a
+    /// numeric phase stem.
+    pub fn read(
+        kinds: &'a rdm_kernel::kind::KindRegistry,
+        store: &'a S,
+        project: &'a str,
+    ) -> Result<Self> {
+        let mut by_item = Self {
             kinds,
             store,
             project,
-            &doc.frontmatter.implements,
-        )?;
-        if actual == wanted {
-            kept.push((slug, doc));
+            plans: BTreeMap::new(),
+        };
+        for (slug, doc) in list_plans(store, project)? {
+            let key = by_item.key(&doc.frontmatter.implements)?;
+            by_item.plans.entry(key).or_default().push((slug, doc));
         }
+        Ok(by_item)
     }
-    Ok(kept)
+
+    /// The plans implementing `target`, slug-sorted; empty when it has none.
+    ///
+    /// # Errors
+    ///
+    /// Any genuine store failure while folding a numeric phase stem.
+    pub fn implementing(&self, target: &ItemRef) -> Result<&[(String, Document<Plan>)]> {
+        Ok(self
+            .plans
+            .get(&self.key(target)?)
+            .map_or(&[], Vec::as_slice))
+    }
+
+    fn key(&self, item: &ItemRef) -> Result<String> {
+        Ok(canonical_item_ref(self.kinds, self.store, self.project, item)?.label())
+    }
 }
 
 /// Loads a plan document with its body read at a specific git revision.
@@ -151,7 +175,6 @@ pub fn write_plan(
 mod tests {
     use super::*;
     use crate::model::PlanStatus;
-    use rdm_core::item_ref::ItemRef;
     use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
     use rdm_kernel::store::MemoryStore;
 
@@ -300,7 +323,7 @@ Details.
     }
 
     /// The plan kind's typed-view readers: [`list_plans`] and
-    /// [`plans_implementing`], over plans written as typed views.
+    /// [`PlansByItem`], over plans written as typed views.
     /// The `test` project with roadmap `auth` (phase 2 `phase-2-ship`),
     /// the item a plan below implements.
     fn store_with_phase() -> MemoryStore {
@@ -403,62 +426,48 @@ Details.
         assert_eq!(slugs, ["aa-first", "mm-middle", "zz-last"]);
     }
 
-    #[test]
-    fn plans_implementing_matches_across_numeric_and_canonical_stems() {
-        let mut store = store_with_phase();
-        // Stored in the numeric form...
-        create(
-            &mut store,
-            "impl-numeric",
-            ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "2".to_string(),
-            },
-        )
-        .unwrap();
-        // ...and via the canonical form.
-        create(
-            &mut store,
-            "impl-canonical",
-            ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-2-ship".to_string(),
-            },
-        )
-        .unwrap();
-        // A plan on an unrelated item must not match.
-        create(&mut store, "impl-login", task_ref()).unwrap();
+    /// The slugs of the plans implementing `item`, as listed.
+    fn implementing(store: &MemoryStore, item: &ItemRef) -> Vec<String> {
+        PlansByItem::read(crate::test_kinds(), store, "test")
+            .unwrap()
+            .implementing(item)
+            .unwrap()
+            .iter()
+            .map(|(slug, _)| slug.clone())
+            .collect()
+    }
 
-        for query in ["2", "phase-2-ship"] {
-            let found = plans_implementing(
-                crate::test_kinds(),
-                &store,
-                "test",
-                &ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: query.to_string(),
-                },
-            )
-            .unwrap();
-            let slugs: Vec<String> = found.into_iter().map(|(s, _)| s).collect();
-            assert_eq!(slugs, ["impl-canonical", "impl-numeric"], "query {query}");
+    fn auth_phase(stem: &str) -> ItemRef {
+        ItemRef::Phase {
+            roadmap: "auth".to_string(),
+            stem: stem.to_string(),
         }
     }
 
     #[test]
-    fn plans_implementing_is_empty_for_an_unimplemented_item() {
+    fn plans_by_item_matches_across_numeric_and_canonical_stems() {
+        let mut store = store_with_phase();
+        // Stored in the numeric form...
+        create(&mut store, "impl-numeric", auth_phase("2")).unwrap();
+        // ...and via the canonical form.
+        create(&mut store, "impl-canonical", auth_phase("phase-2-ship")).unwrap();
+        // A plan on an unrelated item must not match.
+        create(&mut store, "impl-login", task_ref()).unwrap();
+
+        for query in ["2", "phase-2-ship"] {
+            assert_eq!(
+                implementing(&store, &auth_phase(query)),
+                ["impl-canonical", "impl-numeric"],
+                "query {query}"
+            );
+        }
+        assert_eq!(implementing(&store, &task_ref()), ["impl-login"]);
+    }
+
+    #[test]
+    fn plans_by_item_is_empty_for_an_unimplemented_item() {
         let mut store = store_with_phase();
         create(&mut store, "impl-login", task_ref()).unwrap();
-        let found = plans_implementing(
-            crate::test_kinds(),
-            &store,
-            "test",
-            &ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-2-ship".to_string(),
-            },
-        )
-        .unwrap();
-        assert!(found.is_empty());
+        assert!(implementing(&store, &auth_phase("phase-2-ship")).is_empty());
     }
 }

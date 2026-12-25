@@ -919,7 +919,7 @@ independently revertible. The operator has committed to the whole sequence
    exists only with the feature. The `plan` kind's declaration and typed
    view (`kind::PLAN_KIND`, `model::{Plan, PlanStatus}`, `io::{load_plan,
    load_plan_at, write_plan}`) and two readers of it with no policy,
-   `io::list_plans` and `io::plans_implementing` (the latter read only by
+   `io::list_plans` and `io::PlansByItem` (the latter read only by
    the repository's measurement tooling), moved to `rdm-ext-plans` too. The numeric-phase folding they
    share is the phase rule `item_ref::canonical_item_ref`; the `plans`
    rows of phase and task output stay with those kinds. Review-start

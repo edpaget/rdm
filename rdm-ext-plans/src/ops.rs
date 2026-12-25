@@ -190,7 +190,7 @@ fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<
 ///
 /// `filter.implements` is compared against the plan's own `implements` with
 /// both sides folded by [`canonical_item_ref`] (as
-/// [`crate::io::plans_implementing`] folds them), so the numeric and
+/// [`crate::io::PlansByItem`] folds them), so the numeric and
 /// canonical phase forms match each other.
 ///
 /// # Errors

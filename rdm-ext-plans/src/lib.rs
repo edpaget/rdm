@@ -12,7 +12,7 @@
 //! frontmatter [`model::Plan`] and its [`model::PlanStatus`], the readers
 //! and writer [`io::load_plan`], [`io::load_plan_at`], [`io::write_plan`]
 //! and [`io::list_plans`], the back-reference reader
-//! [`io::plans_implementing`], and the error [`Error::PlanNotFound`] those
+//! [`io::PlansByItem`], and the error [`Error::PlanNotFound`] those
 //! readers raise. A registry knows the kind only once this extension is on
 //! its host: `rdm_core::vocabulary::base_registry()` alone does not. Every
 //! other extension reads plans through this crate's `plan.*`
