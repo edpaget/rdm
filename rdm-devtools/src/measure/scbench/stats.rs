@@ -60,13 +60,18 @@ impl SplitMix64 {
     }
 }
 
-/// The RNG seed of statistic `key`: the first 8 bytes, little-endian, of
-/// `sha256(SEED_PREFIX + key)`.
-pub fn seed_for(key: &str) -> u64 {
-    let digest = Sha256::digest(format!("{SEED_PREFIX}{key}").as_bytes());
+/// The RNG seed `text` stands for: the first 8 bytes, little-endian, of its
+/// sha256.
+pub fn keyed_seed(text: &str) -> u64 {
+    let digest = Sha256::digest(text.as_bytes());
     let mut first = [0u8; 8];
     first.copy_from_slice(&digest[..8]);
     u64::from_le_bytes(first)
+}
+
+/// The RNG seed of statistic `key`: [`keyed_seed`] of `SEED_PREFIX + key`.
+pub fn seed_for(key: &str) -> u64 {
+    keyed_seed(&format!("{SEED_PREFIX}{key}"))
 }
 
 /// The arithmetic mean of `xs` (in order); `None` when empty.
@@ -170,6 +175,11 @@ mod tests {
         let a: Vec<u64> = (0..4).map(|_| a.next_u64()).collect();
         let b: Vec<u64> = (0..4).map(|_| b.next_u64()).collect();
         assert!(a.iter().zip(&b).all(|(x, y)| x != y), "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn the_seed_of_a_key_is_the_one_past_reports_drew_from() {
+        assert_eq!(seed_for("arm/a/m"), 0x08f4_b00d_e142_6702);
     }
 
     #[test]

@@ -44,8 +44,6 @@
 
 use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
-
 use super::paired::{
     Z80, Z975, cluster_resample, kish_n_eff, mcnemar_exact, mdd_paired, percentile_interval,
     std_dev,
@@ -56,7 +54,7 @@ use super::replay::{
 };
 use crate::measure::jsjson::{JsValue, obj};
 use crate::measure::jsnum::to_locale_en_us;
-use crate::measure::scbench::stats::SplitMix64;
+use crate::measure::scbench::stats::{SplitMix64, keyed_seed};
 
 /// The labels file's `instrument`.
 pub const LABELS_INSTRUMENT: &str = super::labels::INSTRUMENT;
@@ -514,13 +512,10 @@ fn stat(name: &str, s: &Sums) -> Option<f64> {
     v.filter(|x| x.is_finite())
 }
 
-/// The bootstrap RNG seed of `key` under `seed`: the first 8 bytes,
-/// little-endian, of `sha256("rdm-refuter-replay\0{seed}\0{key}")`.
+/// The bootstrap RNG seed of `key` under `seed`: [`keyed_seed`] of
+/// `"rdm-refuter-replay\0{seed}\0{key}"`.
 pub fn bootstrap_seed(seed: u64, key: &str) -> u64 {
-    let digest = Sha256::digest(format!("rdm-refuter-replay\0{seed}\0{key}").as_bytes());
-    let mut first = [0u8; 8];
-    first.copy_from_slice(&digest[..8]);
-    u64::from_le_bytes(first)
+    keyed_seed(&format!("rdm-refuter-replay\0{seed}\0{key}"))
 }
 
 /// Every statistic of [`STATS`] over `rows`, with intervals from `bootstrap`
@@ -1919,6 +1914,11 @@ pub const LIMITS: [&str; 7] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bootstrap_seed_is_the_one_past_reports_drew_from() {
+        assert_eq!(bootstrap_seed(7, "code/all"), 0xd85a_d1f8_b7bc_4341);
+    }
 
     fn cell(decision: Option<bool>, tokens: f64) -> ArmCell {
         ArmCell {
