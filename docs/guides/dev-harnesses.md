@@ -44,20 +44,20 @@ These are for tests of rdm and are no part of what it promises its users. No spe
 
 ## Which checks run where
 
-The commit hook is `hk.pkl`. The verify column is this repository's own [verify command](../specs/review/verify-gate.md), which runs once for each phase or task. Landing runs its checks again on the rebased branch.
+The commit hook is `hk.pkl`. The verify column is this repository's own [verify command](../specs/review/verify-gate.md), which runs once for each phase or task. [Landing](../specs/review/landing.md) has no list of its own: the lander runs the checks that `ci.yml` names, on the rebased branch.
 
-| Check | Commit | Verify | Landing | CI (`ci.yml`) |
-|---|---|---|---|---|
-| `cargo fmt --check` | Yes | Yes | Yes | Yes |
-| Clippy, warnings denied | Workspace, all targets | Without `--all-targets`, so not test code | Workspace, all targets | Workspace, all targets |
-| Tests | Every crate except `rdm-cli` and `rdm-devtools` | Full suite | Full suite | Full suite |
-| Doctests | No | No | Yes | Yes |
-| `shellcheck`, `shfmt` | Staged scripts | All scripts | Not in its list | All scripts |
-| Feature-matrix `cargo check` | No | Yes | Not in its list | Yes |
-| Feature-matrix tests, release build | No | No | Not in its list | Yes |
-| `cargo deny check` | No | Yes | Not in its list | Yes |
+| Check | Commit | Verify | Landing and CI (`ci.yml`) |
+|---|---|---|---|
+| `cargo fmt --check` | Yes | Yes | Yes |
+| Clippy, warnings denied | Workspace, all targets | Without `--all-targets`, so not test code | Workspace, all targets |
+| Tests | Every crate except `rdm-cli` and `rdm-devtools` | Full suite | Full suite |
+| Doctests | No | No | Yes |
+| `shellcheck`, `shfmt` | Staged scripts | All scripts | All scripts |
+| Feature-matrix `cargo check` | No | Yes | Yes |
+| Feature-matrix tests, release build | No | No | Yes |
+| `cargo deny check` | No | Yes | Yes |
 
-A check of the commit hook runs only when a file it covers is staged. CI runs its column as the jobs `lint` (formatting, clippy, the shell checks, the feature matrix and `cargo deny check`), `test` (the full suite and the doctests) and `release-build`, side by side. The Emacs package has a job of its own, `emacs`.
+A check of the commit hook runs only when a file it covers is staged. CI runs the last column as the jobs `lint` (formatting, clippy, the shell checks, the feature matrix and `cargo deny check`), `test` (the full suite and the doctests) and `release-build`, side by side. The Emacs package has a job of its own, `emacs`.
 
 The slow checks are [kept out of the hook on purpose](../decisions/slow-checks-stay-out-of-the-commit-hook.md).
 
