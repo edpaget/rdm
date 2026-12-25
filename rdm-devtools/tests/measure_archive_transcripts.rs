@@ -71,8 +71,19 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn archive(from: &Path, to: &Path, extra: &[&str]) -> Output {
-    Command::new(measure_bin())
-        .args(["archive-transcripts", "--from", s(from), "--to", s(to)])
+    archive_by(Command::new(measure_bin()), from, to, extra)
+}
+
+/// [`archive`] under a umask that takes no permission away, so that only the
+/// command itself can.
+fn archive_with_open_umask(from: &Path, to: &Path, extra: &[&str]) -> Output {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "umask 000 && exec \"$0\" \"$@\"", measure_bin()]);
+    archive_by(cmd, from, to, extra)
+}
+
+fn archive_by(mut cmd: Command, from: &Path, to: &Path, extra: &[&str]) -> Output {
+    cmd.args(["archive-transcripts", "--from", s(from), "--to", s(to)])
         .args(extra)
         .env("HOME", from)
         .stdin(Stdio::null())
@@ -269,6 +280,93 @@ fn only_a_source_that_extends_the_archived_bytes_replaces_them() {
         e.contains("filesCopied=0 filesUpdated=2 kept=8 keptDiffering=3"),
         "{e}"
     );
+}
+
+fn mode(path: &Path) -> u32 {
+    let meta = std::fs::symlink_metadata(path).expect("meta");
+    meta.permissions().mode() & 0o777
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+/// The mode of `dir` and of everything under it, by relative path.
+fn modes(dir: &Path) -> BTreeMap<String, u32> {
+    fn walk(base: &Path, path: &Path, out: &mut BTreeMap<String, u32>) {
+        let rel = path.strip_prefix(base).expect("under base");
+        out.insert(rel.to_string_lossy().into_owned(), mode(path));
+        if path.is_dir() {
+            for e in std::fs::read_dir(path).expect("read dir") {
+                walk(base, &e.expect("entry").path(), out);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+#[test]
+fn only_the_owner_can_read_what_a_first_archive_writes() {
+    let (tmp, from, _) = roots();
+    run_session(&from, "-p-one", "s-a", "/src/one");
+    write(&from.join("-p-one/s-main.jsonl"), "{}\n");
+    for rel in files(&from).keys() {
+        set_mode(&from.join(rel), 0o644);
+    }
+    // The root is not there yet, nor is the directory above it.
+    let above = tmp.path().join("backups");
+    ok(&archive_with_open_umask(
+        &from,
+        &above.join("archive"),
+        &["--all-sessions"],
+    ));
+    let written = files(&above);
+    assert_eq!(written.len(), 5);
+    for (rel, mode) in modes(&above) {
+        let want = if written.contains_key(&rel) {
+            0o600
+        } else {
+            0o700
+        };
+        assert_eq!(mode, want, "{rel:?} is {mode:o}");
+    }
+}
+
+#[test]
+fn an_update_closes_the_file_it_replaces_and_changes_no_other_mode() {
+    let (_tmp, from, to) = roots();
+    run_session(&from, "-p-one", "s-a", "/src/one");
+    let grown = ["-p-one/s-a.jsonl", "-p-one/s-a/tool-results/t.txt"];
+    for rel in grown {
+        set_mode(&from.join(rel), 0o644);
+    }
+    ok(&archive_with_open_umask(&from, &to, &[]));
+    // As an archive made by hand may be: one of the two that grow is open.
+    let kept = "-p-one/s-a/workflows/wf_1.json";
+    let directory = "-p-one/s-a/tool-results";
+    set_mode(&to.join(grown[0]), 0o600);
+    set_mode(&to.join(grown[1]), 0o644);
+    set_mode(&to.join(kept), 0o640);
+    set_mode(&to.join(directory), 0o755);
+    let mut want = modes(&to);
+
+    for rel in grown {
+        let text = std::fs::read_to_string(from.join(rel)).expect("read");
+        write(&from.join(rel), &format!("{text}more\n"));
+    }
+    write(&from.join(directory).join("new.txt"), "new\n");
+    let out = archive_with_open_umask(&from, &to, &[]);
+    ok(&out);
+    assert!(
+        stderr(&out).contains("filesCopied=1 filesUpdated=2 kept=2"),
+        "{}",
+        stderr(&out)
+    );
+    want.insert(grown[1].to_owned(), 0o600);
+    want.insert(format!("{directory}/new.txt"), 0o600);
+    assert_eq!(modes(&to), want);
 }
 
 /// `-p-one` with one session of each shape a session without Workflow runs

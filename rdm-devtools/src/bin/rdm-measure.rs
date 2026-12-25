@@ -166,6 +166,7 @@ enum Cmd {
     /// every session) from a projects root into an archive root, keeping the
     /// project-slug layout so the archive is a valid --root. An archived file
     /// is never removed, and is replaced only by a source that extends it.
+    /// On Unix, only the owner can read what it writes.
     ArchiveTranscripts(ArchiveArgs),
     /// Replay the adjudicated corpus through its recorded prompts on model
     /// tiers and score FN/FP separately. COST WARNING: a run with --tiers and

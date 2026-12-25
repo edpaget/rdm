@@ -25,6 +25,11 @@
 //! grown one is compared with the archived bytes while it is staged, so what
 //! was compared is what is published, and is then renamed over them.
 //!
+//! **Only the owner can read what it writes.** A transcript holds whatever its
+//! session read, so on Unix every file is staged with mode 0600, whatever the
+//! source and the umask allow, and every directory is created with 0700. The
+//! mode of anything already in the archive is left as it is.
+//!
 //! **Exclusion.** `--exclude-project-slug` prefixes drop matching project
 //! directories (their `--worktrees-` slugs share the prefix) before they are
 //! opened, and drop a session in a kept project when any of its runs records
@@ -209,6 +214,25 @@ fn copy_same_prefix(
     }
 }
 
+/// Creates directory `dir`, and any missing one above it, open to its owner
+/// only. One that exists keeps its mode.
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Creates file `path`, which must not exist, open to its owner only.
+fn create_private_file(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
 /// Creates the file `dest` is staged in, dropping one an earlier pass left.
 fn create_partial(dest: &Path) -> Result<(PathBuf, fs::File), String> {
     let mut partial = dest.as_os_str().to_owned();
@@ -219,7 +243,10 @@ fn create_partial(dest: &Path) -> Result<(PathBuf, fs::File), String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(err_at("cannot remove stale", &partial, &e)),
     }
-    let file = fs::File::create_new(&partial).map_err(|e| err_at("cannot create", &partial, &e))?;
+    // docs/bench/refuter-precision-corpus.md#who-can-read-the-archive: the
+    // staged file becomes the archived one, so its mode is set as it is
+    // created, before it holds anything.
+    let file = create_private_file(&partial).map_err(|e| err_at("cannot create", &partial, &e))?;
     Ok((partial, file))
 }
 
@@ -289,7 +316,7 @@ fn archive_file(src: &Path, dest: &Path, summary: &mut ArchiveSummary) -> Result
         Err(e) => return Err(err_at("cannot inspect", dest, &e)),
     }
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| err_at("cannot create", parent, &e))?;
+        create_private_dir(parent).map_err(|e| err_at("cannot create", parent, &e))?;
     }
     let mut input = fs::File::open(src).map_err(|e| err_at("cannot read", src, &e))?;
     let (partial, mut output) = create_partial(dest)?;
@@ -332,8 +359,14 @@ fn copy_tree(src: &Path, dest: &Path, summary: &mut ArchiveSummary) -> Result<()
 ///
 /// # Errors
 ///
-/// When the roots are the same or nested, a root or a kept project directory
-/// cannot be read, or a file cannot be copied.
+/// - The roots are the same or nested.
+/// - `opts.from`, or a project directory under it that is kept, cannot be
+///   read, or `opts.to` cannot be resolved or created.
+/// - With `opts.all_sessions` and `opts.exclude`, the main transcript of a
+///   session without runs exists but cannot be read to tell where the session
+///   worked.
+/// - A file or directory of an archived session cannot be read, or cannot be
+///   written to the archive.
 pub fn archive(opts: &ArchiveOptions) -> Result<ArchiveSummary, String> {
     let from = opts
         .from
@@ -347,7 +380,7 @@ pub fn archive(opts: &ArchiveOptions) -> Result<ArchiveSummary, String> {
             opts.from.display()
         ));
     }
-    fs::create_dir_all(&to).map_err(|e| err_at("cannot create --to", &opts.to, &e))?;
+    create_private_dir(&to).map_err(|e| err_at("cannot create --to", &opts.to, &e))?;
     let filter = SlugFilter {
         include: Vec::new(),
         exclude: opts.exclude.clone(),
@@ -428,4 +461,24 @@ pub fn summary_line(s: &ArchiveSummary) -> String {
         s.excluded_sessions,
         s.skipped_symlinks
     )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn a_file_is_owner_only_from_the_moment_it_is_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("s1.jsonl");
+        // One that an earlier pass left is not written into.
+        let stale = dir.path().join(format!("s1.jsonl{PARTIAL_SUFFIX}"));
+        fs::write(&stale, "stale").unwrap();
+        fs::set_permissions(&stale, fs::Permissions::from_mode(0o644)).unwrap();
+        let (partial, file) = create_partial(&dest).unwrap();
+        assert_eq!(partial, stale);
+        let meta = file.metadata().unwrap();
+        assert_eq!((meta.permissions().mode() & 0o777, meta.len()), (0o600, 0));
+    }
 }

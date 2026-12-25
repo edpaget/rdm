@@ -61,6 +61,16 @@ byte-identical corpus.
 With `--all-sessions` it also archives the sessions that hold no Workflow run.
 This corpus does not need them.
 
+## Who can read the archive
+
+A transcript holds whatever its session read, so on Unix the archive command
+lets only the owner read what it writes: every file it copies or brings up to
+date gets mode 0600, whatever the mode of the source or of the archived file,
+and every directory it creates gets 0700. It does not change the mode of
+anything else, so files and directories that were in the archive before keep
+theirs. To close an archive filled by an earlier version or by hand, run
+`chmod -R go-rwx ~/rdm-transcript-archive` once.
+
 ## Exclusion
 
 A Claude Code project slug is the working directory with every character that
