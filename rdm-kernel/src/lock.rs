@@ -15,9 +15,8 @@
 //!   ([`SyncError::Busy`](crate::SyncError::Busy)). It comes before the tree
 //!   lock, and whoever only writes, commits or discards never takes it. The
 //!   agent launcher (`rdm-ext-agents`) holds one in the user's state
-//!   directory while it starts or ends a session, so that two launches with
-//!   one label start one session. It guards no store and meets none of the
-//!   other locks.
+//!   directory while it changes its records of sessions, so that one label
+//!   names one session. It guards no store and meets none of the other locks.
 //! - [`AdvisoryLock`] is a best-effort, age-bounded lock file. Its one
 //!   caller is the scoped-commit path, around read-HEAD → build-tree →
 //!   update-ref, against another program's commits: rdm's own are already

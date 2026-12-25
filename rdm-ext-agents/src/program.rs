@@ -1,5 +1,7 @@
-//! Running an agent's program for its answer: a start in the background, a
-//! listing, a stop. This is the crate's one caller of [`rdm_process::run`].
+//! Running a program for its answer: an agent's, for a start in the
+//! background, a listing or a stop, or the user's editor command, which opens
+//! or shows a session. This is the crate's one caller of
+//! [`rdm_process::run`].
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
@@ -12,7 +14,8 @@ use rdm_process::{Bounds, End, Ends, Run};
 use crate::Error;
 use crate::agent::Store;
 
-/// One run of an agent's program, without a shell and without a terminal.
+/// One run of an agent's program or of an editor command, without a shell and
+/// without a terminal.
 pub(crate) struct Invocation<'a> {
     /// The program's path.
     pub program: &'a Path,

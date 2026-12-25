@@ -602,20 +602,20 @@ would answer for other sessions, so `list` gives the state `unknown` and
 `focus` and `stop` refuse; the message names the variable. Run the command
 again with the value the session was launched with.
 
+Set `CLAUDE_CONFIG_DIR` to a full path. rdm takes a relative value from the
+directory you run rdm in, whatever `--dir` says, so the same value names another
+configuration when you run rdm elsewhere. A `claude` command that rdm prints for
+you to run, such as `claude attach`, needs that same directory then.
+
 In your editor, the editor starts the agent, so the environment is what the
 editor gives it.
-
-Set it to a full path. rdm takes a relative value from the directory you run
-rdm in, whatever `--dir` says, so the same value names another configuration
-when you run rdm elsewhere. A `claude` command that rdm prints for you to run,
-such as `claude attach`, needs that same directory then.
 
 ## Where the state lives
 
 What rdm knows of the sessions is kept on this machine, in no plan repo:
 `$XDG_STATE_HOME/rdm/agents`, or `~/.local/state/rdm/agents` when that variable
 is not set. There is one JSON file for each session, which only you can read,
-and a file `lock` that keeps two launches apart.
+and a file `lock` that lets one command at a time change them.
 
 A session's file holds its id, agent, place, directory, name, label, the time
 it was launched or registered, and what finds it again: the path of its tmux

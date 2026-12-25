@@ -92,7 +92,7 @@ impl StateDirectory {
         &self.dir
     }
 
-    /// Takes the lock that keeps two launches, or a launch and a stop, apart,
+    /// Takes the lock that lets one command at a time change the records,
     /// waiting up to `wait` for another holder.
     ///
     /// # Errors

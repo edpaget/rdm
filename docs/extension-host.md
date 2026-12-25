@@ -1498,8 +1498,8 @@ compositions behind its local operations (`worktree.add`, `worktree.list`,
 `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`), which
 the `rdm worktree` and `rdm verify run` commands run; its other
 operations read git only through the host's workspace ports.
-`rdm-ext-agents` also depends on `rdm-process`, to run an agent's program with
-a time limit. Its local operations run `tmux`, `claude` and the editor commands
+`rdm-ext-agents` also depends on `rdm-process`, to run an agent's program or an
+editor command with a time limit. Its local operations run `tmux`, `claude` and the editor commands
 the user configured, and start `codex` and `pi` in a tmux window. They keep their
 records in the user's state directory and read the `[agents]` table of the global
 configuration. Of the plan repo, `agent.launch` reads `rdm.toml` through the
