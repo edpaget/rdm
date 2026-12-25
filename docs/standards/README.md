@@ -42,7 +42,7 @@ Print the ones that apply to what you are about to change:
 | [Documentation](documentation.md) | The kinds of document, and how each is written | `DOC-1` to `DOC-7` |
 | [Spec pages](spec-pages.md) | How a page of a spec is laid out | `DOC-8` to `DOC-10` |
 | [Generated files](generated-files.md) | Which command regenerates what | `GEN-1` |
-| [Workflows and skills](workflows.md) | Which of the two to write, and what a shipped file may assume | `LANE-1`, `LANE-2`, `LANE-3` |
+| [Workflows and skills](workflows.md) | Which of the two to write, what a shipped file may assume, and how a script is called | `LANE-1` to `LANE-4` |
 | [What gets built](shipping.md) | Nothing for this repository alone | `PRINCIPLE-16` |
 
 ## What a reviewer accepts

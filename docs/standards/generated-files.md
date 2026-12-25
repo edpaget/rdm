@@ -16,7 +16,7 @@ Run every row whose source changed, from the top down. An edit to `review.mjs` c
 | `.claude/workflows/lib/{review,plan-review}.mjs` | `scripts/gen-workflow-review.sh` | The two review workflows, with their embedded and plugin copies |
 | `.claude/workflows/lib/{estimate,backlog,document}.mjs` | `scripts/gen-workflow-{estimate,backlog,document}.sh` | The workflow of that name, with its embedded and plugin copies |
 | The spec prose (`//\|` lines) and `AUTHORING` in `review.mjs` | `scripts/gen-skill-review.sh`, once for each `--mode` (`code`, `plan`, `roadmap`) and `--target` (`shipped`, `local`) | The marked blocks of the skill templates and of the local skills |
-| `rdm-ext-agent-config/src/templates/codex/`, and the modules the Codex runtime packages: `lib/{review,plan-review,estimate}.mjs`, `scripts/rdm-codex.mjs`, `scripts/lib/codex-{process,runtime,runtime-estimate,runtime-state}.mjs` | `sh scripts/gen-codex-skills.sh` | `.agents/skills/` and the `codex-runtime` templates |
+| `rdm-ext-agent-config/src/templates/codex/`, and the modules the Codex runtime packages: `lib/{review,plan-review,estimate}.mjs`, `scripts/rdm-codex.mjs`, `scripts/lib/codex-{process,runtime,runtime-estimate,runtime-state}.mjs` | `sh scripts/gen-codex-skills.sh && rm -r .agents/rdm-runtime` | `.agents/skills/` and the `codex-runtime` templates |
 | Any template the plugin ships | `env -u RDM_ROOT -u RDM_PROJECT cargo run -q --bin rdm -- agent-config claude --plugin --out plugins/rdm` | `plugins/rdm/` |
 | Anything `rdm agent-config claude --skills` emits | `cargo test -p rdm-ext-agent-config regenerate_raw_skills_baseline -- --ignored` | The raw-skills baseline |
 | CLI output | `cargo insta test -p rdm-cli --test cli_snapshots --review` | The snapshots |

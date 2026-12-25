@@ -45,6 +45,53 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Refuters stay on the strongest model](refuters-stay-on-the-strongest-model.md) | Refuters are not moved to a cheaper model |
 | [Refuter precision by replay](refuter-precision-by-replay.md) | Refuter quality is measured by replaying recorded findings, whose data is never committed and whose reports change no default |
 | [Token cost basis](token-cost-basis.md) | Token cost is counted from transcripts, once for each request, in four classes |
+| [Drivers are skills](drivers-are-skills.md) | What drives a roadmap or one item is a skill, not a workflow script |
+| [The driver runs in the main session](the-driver-runs-in-the-main-session.md) | The driver of an item is started with `Skill`. An agent could not start the reviews |
+| [A run drives one roadmap](a-run-drives-one-roadmap.md) | An unattended run works on the roadmap it was given and on no other |
+| [A parked phase ends the run](a-parked-phase-ends-the-run.md) | A run stops at the first phase that needs a person |
+| [Park instead of asking](park-instead-of-asking.md) | An unattended run records what it cannot decide and stops. It does not wait for an answer |
+| [Rework is bounded by progress](rework-is-bounded-by-progress.md) | Fixing goes on while each round brings something new, and not for a set number of rounds |
+| [Late rounds hold back less](late-rounds-hold-back-less.md) | After two rounds of fixes only serious findings hold the work back |
+| [Triage reads the item's own reviews](triage-reads-the-items-own-reviews.md) | A dispatch works through the reviews of its own item, not those of the project |
+| [The engine decides on a re-review](the-engine-decides-on-a-re-review.md) | A rule in the review script says what is reviewed again. The driver does not judge it |
+| [Comments of an approval are worked on](comments-of-an-approval-are-worked.md) | The implementer gets the comments that an approving plan review left open |
+| [Shared logic is copied into scripts](shared-logic-is-copied-into-scripts.md) | Workflow scripts hold copies of shared logic, made by a generator, because they can load no other file |
+| [The binary and the project are arguments](binary-and-project-are-arguments.md) | A workflow script gets both when it is started, not when it is written out |
+| [The binary defaults to `PATH`](the-binary-defaults-to-path.md) | A script without a binary runs `rdm`, and does not look whether it exists |
+| [Reproductions use a throwaway worktree](reproductions-use-a-throwaway-worktree.md) | A refuter runs code in a worktree that rdm makes, not in one that the host isolates |
+| [Reproductions are asked for](reproductions-are-asked-for.md) | A review runs the change's code only when the caller says whose it is |
+| [Effort comes from agent definitions](effort-comes-from-agent-definitions.md) | A planner or implementer gets its effort from a definition that rdm ships |
+| [Scripts keep their prefix](engine-names-keep-their-prefix.md) | A workflow script is called `rdm-wf-…`, in the plugin too |
+| [Plugin skills drop the prefix](plugin-skills-drop-the-prefix.md) | The plugin's skills are `rdm:roadmap`, not `rdm:rdm-roadmap` |
+
+## Models and cost
+
+| Record | Decision |
+|---|---|
+| [Tiers stand for a model and an effort](tiers-map-to-model-and-effort.md) | A tier stands for a model together with an effort, on each host |
+| [Nothing defaults to `frontier`](nothing-defaults-to-frontier.md) | No step starts at the highest tier unless someone asks for it |
+| [Escalation needs an outside signal](escalation-needs-an-outside-signal.md) | A step escalates on a count of failed rounds, not on an agent's own opinion |
+| [Effort rises before the tier](effort-rises-before-the-tier.md) | Escalation raises the effort first, and then the tier |
+| [The refuter matches the implementer](the-refuter-matches-the-implementer.md) | The refuter's tier is at least that of the implementer |
+| [A second provider is opt-in](a-second-provider-is-opt-in.md) | Reviewers of a second provider run only when a model is named for them |
+| [Presets change no tier](presets-change-no-tier.md) | A preset changes what a tier stands for, not the tier of a step |
+| [Runs join spend by time](runs-join-spend-by-time.md) | Spend is joined to a phase by when it was worked on |
+| [Unplaced spend is shown](unplaced-spend-is-shown.md) | Spend that belongs nowhere is listed. It is not spread, and not left out |
+
+## Hosts and installing
+
+| Record | Decision |
+|---|---|
+| [The plugin tree is checked in](the-plugin-tree-is-checked-in.md) | The plugin is committed as files, and a test compares it with the generator, but for the version |
+| [This repository does not install its plugin](this-repository-does-not-install-its-plugin.md) | rdm is developed with its local lane |
+| [The plugin ships static agents](the-plugin-ships-static-agents.md) | Definitions for models of one's own come from `rdm agent-config`, not from the plugin |
+| [Codex runs have their own session](codex-runs-have-their-own-session.md) | Each Codex run stages and commits in a session of its own |
+| [Uncertain writes are not repeated](uncertain-writes-are-not-repeated.md) | A Codex run reports a write whose result is unknown, and does not make it again |
+| [Claude's session comes before pi's](claudes-session-comes-before-pis.md) | When the session variables of both are set, those of Claude Code decide |
+| [pi runs Claude's scripts](pi-runs-claudes-scripts.md) | pi runs the same workflow scripts as Claude Code |
+| [A wrong setting fails the call](a-wrong-setting-fails-the-call.md) | In pi, a wrong model, effort, option or time limit fails the whole call |
+| [Roles have no time limit](roles-have-no-time-limit.md) | In pi, the agents of a workflow have a time limit, and planners and implementers none |
+| [A role gets no added trust](a-role-gets-no-added-trust.md) | rdm gives an agent in pi no trust that the user did not give |
 
 ## Testing and tooling
 
