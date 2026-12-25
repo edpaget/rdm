@@ -2069,29 +2069,6 @@ fn focus_of_an_editor_session_says_why_it_failed() {
     assert_eq!(user.records().len(), 2);
 }
 
-#[test]
-fn stopping_an_editor_session_says_the_editor_owns_it() {
-    let user = User::new();
-    user.configure(EDITOR);
-    user.editor("");
-    let launched = json_of(user.launch_in_editor("fix it", &[]));
-    let registered = user.register(&["--", "ed"]);
-    for session in [&launched["session"], &registered] {
-        let id = id_of(session);
-        let said = refusal_of(user.agent(&["stop", id]));
-        assert!(said.contains("belongs to the editor"), "{said}");
-        assert!(
-            said.contains(&format!("rdm agent unregister {id}")),
-            "{said}"
-        );
-    }
-    assert_eq!(user.records().len(), 2);
-    assert_eq!(
-        user.editor_calls().len(),
-        1,
-        "only the launch runs a command"
-    );
-}
 /// A program by its absolute path, first missing and then not executable,
 /// with what rdm is to say of each.
 fn unusable_programs(user: &User) -> [(String, &'static str); 2] {
@@ -2133,6 +2110,29 @@ fn a_focus_command_by_absolute_path_that_cannot_run_is_not_looked_for_on_path() 
     }
 }
 
+#[test]
+fn stopping_an_editor_session_says_the_editor_owns_it() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    let launched = json_of(user.launch_in_editor("fix it", &[]));
+    let registered = user.register(&["--", "ed"]);
+    for session in [&launched["session"], &registered] {
+        let id = id_of(session);
+        let said = refusal_of(user.agent(&["stop", id]));
+        assert!(said.contains("belongs to the editor"), "{said}");
+        assert!(
+            said.contains(&format!("rdm agent unregister {id}")),
+            "{said}"
+        );
+    }
+    assert_eq!(user.records().len(), 2);
+    assert_eq!(
+        user.editor_calls().len(),
+        1,
+        "only the launch runs a command"
+    );
+}
 
 #[test]
 fn unregister_takes_only_an_editor_session_off_the_list() {
