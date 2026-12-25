@@ -16,6 +16,7 @@ The runtime takes a review through the [stages](review-pipeline.md#the-stages) u
 
 - It stores no review, sets no status and never lands anything. `reportOnly` in the result is `true`, except for an estimate that was applied.
 - Each review of a change is a full one. There are no [re-reviews](re-reviews.md), no [late reviews](outcomes.md#late-reviews) and no settled findings, and no [second provider](review-pipeline.md#a-second-providers-reviewers).
+- An [old violation](old-violations.md) comes back as an observation, without a command that files it.
 - Of documents it reviews only a plan in a file.
 - What a reviewer of a change is told contains the text of the item and the whole diff.
 - **A change can come out `reviewed` though its criteria were not judged**: when `ac` is not among the reviewers, or when the table has a criterion twice. The script would say `escalated`. Leave out `reviewers`, and look at `acTable` before you rely on the outcome.

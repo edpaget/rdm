@@ -7,7 +7,7 @@ A finding is one thing a [reviewer](reviewers.md) says about the change or the d
 | `kind` | What it says | Evidence in the review of a change | Evidence in the review of a document |
 |---|---|---|---|
 | `defect` | Something does not work, or cannot | `reproduction` | `places`, two or more passages that cannot all hold; or `missing`, with the step that relies on it in `places` |
-| `violation` | A written rule of the project is broken | `rule`, with `path` and `quote` of the changed lines | `rule`, with the step in `places` |
+| `violation` | A written rule of the project is broken | `rule`, with `path`, `quote` and `symbol` of the code that breaks it: changed lines, or [others in a file the change touches](old-violations.md) | `rule`, with the step in `places` |
 | `structural` | Code is put in the wrong place, or there twice | `problem`, and two or more `places` | The same |
 | `observation` | Anything else worth recording | None | None |
 

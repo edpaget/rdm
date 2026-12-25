@@ -30,6 +30,7 @@ rdm comes with skills and workflow scripts with which a coding agent does planne
 | [Judging criteria](criteria.md) | The table that says whether each acceptance criterion holds |
 | [Verdicts](verdicts.md) | How each finding is checked, and what the check can say |
 | [Outcomes](outcomes.md) | What holds the work back, and when a person has to decide |
+| [Old violations](old-violations.md) | What becomes of a rule that a touched file broke before the change |
 | [Reproductions](reproductions.md) | When the code under review is run, and where |
 | [Re-reviews](re-reviews.md) | What is reviewed again after more commits |
 | [Recorded reviews](recorded-reviews.md) | The commands that store a review in the plan repo |

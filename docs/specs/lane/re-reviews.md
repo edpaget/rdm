@@ -28,6 +28,7 @@ A follow-up is recorded as [one](../review/follow-ups.md), with the review it fo
 - **One reviewer runs,** [`follow-up`](reviewers.md#reviewers-of-a-change), with its double if there is [a second provider](review-pipeline.md#a-second-providers-reviewers). It reads the last review, looks whether the fixes do what the replies say, and whether the new commits break something.
 - **What they did not touch is out of scope.** A new defect there is recorded, and holds nothing back. A fix that a reply claims, and that is missing or different, is in scope.
 - **There is no table of criteria,** and none is asked for.
+- **[Old violations](old-violations.md) are not looked for.** A broken rule is new when any commit of the item broke it, also one that the last review covered.
 - **The rules are those of the last review.** The guidance is read [as it was then](../review/guidance-selection.md#which-revision-is-read), since the change may have edited it.
 
 ## Earlier findings

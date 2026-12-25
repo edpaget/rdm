@@ -313,6 +313,38 @@ fn code_review_takes_the_kind_of_a_rule_from_the_guidance_at_the_base() {
     }
 }
 
+/// The Codex lane files no task, so a broken rule that is older than the change
+/// comes back as a remark, with nothing to run.
+#[test]
+fn code_review_offers_no_command_for_an_old_violation() {
+    let fixture = Fixture::new();
+    let violation = json!({"id":"broken","kind":"violation","concern":"tests","what_fails":"it does what the rule forbids","location":"a.js:1",
+        "path":"a.js","quote":"a","symbol":"","rule":{"source":"docs/layers.md","anchor":"L-1","text":"Never."}});
+    let result = bridge::invoke(
+        RUNTIME,
+        "reviewCode",
+        json!([fixture.ctx(), fixture.spec(), deps(), {}]),
+        |name, args| {
+            if name == "rdm" {
+                return Ok(json!({"documents":[{"path":"docs/layers.md","kind":"architecture","title":"T"}]}));
+            }
+            match args[1]["label"].as_str().unwrap() {
+                "find:code:tests" => Ok(json!({"findings":[violation]})),
+                "refute:code:reading" => Ok(verdict("pre-existing")),
+                _ => reply(name, args),
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(result["outcome"], "reviewed", "{result}");
+    let finding = &result["survivors"][0];
+    assert_eq!(finding["disposition"], "observation", "{result}");
+    assert_eq!(finding["claimedKind"], "violation", "{result}");
+    for field in ["fileCommand", "notFiled"] {
+        assert!(finding.get(field).is_none(), "{field}: {finding}");
+    }
+}
+
 #[test]
 fn plan_review_pins_content_and_detects_drift() {
     let fixture = Fixture::new();

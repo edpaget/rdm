@@ -17,6 +17,8 @@ Each finding has a disposition, which says what became of it:
 | `not-reproduced` | A claim that does not hold. A new one about a [criterion](criteria.md#what-a-failed-criterion-does) is an `observation` instead | No. Its comment is stored closed |
 | `wont-fixed` | A finding on a document that says the same as a task closed `wont-fix`, from the list that the caller gave in [`wontFixedTexts`](plan-review-engine.md#rules-and-earlier-reviews) | No. The same |
 
+A broken rule that is `pre-existing` comes with [a command that files it as a task](old-violations.md).
+
 Two kinds of confirmed defects are never `out-of-scope`: a [criterion that failed](criteria.md#what-a-failed-criterion-does), and one that an earlier review confirmed.
 
 ## What follows

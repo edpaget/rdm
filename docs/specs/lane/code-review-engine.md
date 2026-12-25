@@ -25,6 +25,7 @@ None of these is required. The script cannot look them up itself, so what is lef
 | Argument | Meaning | Without it |
 |---|---|---|
 | `rules` | The project's rules, as a list of `path`, `kind` and `trust_model`: the entries of `documents` in `rdm guidance list --stage review --at <base> --format json` | No broken rule [holds the work back](outcomes.md#what-holds-the-work-back). [Security](reviewers.md#security) is reviewed, and the result says that nobody told whether there is a trust model |
+| `knownDeviations` | The tasks of the project, as [`rdm task list --status all --format json` prints them](old-violations.md#known-deviations) | An [old violation](old-violations.md) that is on record is reported again, with a command that creates nothing |
 | `settled` | What was decided on this item before, as [the links that `rdm review settled` prints](re-reviews.md#what-is-handed-over) | A finding that was turned down before can hold the work back again |
 | `prior` | The last review of the change, an object with [these keys](re-reviews.md#what-is-handed-over) | The whole change is reviewed, and no earlier finding is checked again |
 | `prior.gating` | The comments that held earlier reviews back | No earlier finding is checked again |
@@ -46,7 +47,7 @@ For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last
 | `reason` | For `escalated`, `[code]` and what a person has to decide. Otherwise empty |
 | `source` | The commits that were reviewed: `item`, `path`, `base`, `head`, `branch`, `noCode`. `null` when an argument for them is missing or wrong |
 | `acTable` | The table of [criteria](criteria.md#what-a-failed-criterion-does), or `null` |
-| `findings` | The [findings](finding.md) that hold, with `disposition` and what the refuter said. What holds the work back is first |
+| `findings` | The [findings](finding.md) that hold, with `disposition` and what the refuter said. What holds the work back is first. An [old violation](old-violations.md#what-a-finding-gets) has `fingerprint`, and `fileCommand` or `notFiled` |
 | `reviewConsolidation`, `reviewCoverage` | [What was merged, and who ran](#coverage-and-merging) |
 | `reReview` | [Which review was needed](re-reviews.md#which-review-is-needed). This and the next are there with `prior` alone |
 | `fixRounds` | [How many fix rounds](outcomes.md#late-reviews) came before, or `null` |
@@ -108,6 +109,8 @@ These end the script with an error, before a result:
 | `review-refute-fix: pass either { task } or { roadmap, phase }, not both …` | Two items were named |
 | `review-refute-fix: worktreeId must be 1 to 64 lowercase letters, digits and "-" …` | The name has another form |
 | `review-refute-fix: worktreeId requires { roadmap, phase } or { task } …` | It was given without an item |
+| `review-refute-fix: knownDeviations must be the array that "rdm task list --status all --format json" prints …` | It is no list, or an entry lacks its `slug` or `status`, or has `fingerprints` that are no list of text |
+| `review-refute-fix: knownDeviations requires { roadmap, phase } or { task } …` | It was given without an item |
 | `review-refute-fix: persist requires { roadmap, phase } or { task } …` | The same for `persist` |
 | `invalid persist option` | `persist` is something else than `true`, `false` or an object. This and the next come after the review, which is lost |
 | `source-bound persistence cannot target a different artifact` | `persist.on` is not the reviewed commit |

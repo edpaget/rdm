@@ -23,12 +23,13 @@ The caller runs the commands for what a script has to know, and passes on their 
 | Script | Argument | From |
 |---|---|---|
 | `rdm-wf-review-refute-fix` | `source`, `base`, `expectedHead`, `expectedBranch` | [`rdm review source`](code-review-engine.md#arguments) |
+| `rdm-wf-review-refute-fix` | `knownDeviations` | [`rdm task list`](old-violations.md#known-deviations) |
 | `rdm-wf-plan-review` | `phases`, for a whole roadmap | [`rdm roadmap show`](plan-review-engine.md#arguments) |
 | `rdm-wf-estimate` | `phaseList` | `rdm phase list --format json` |
 | `rdm-wf-backlog` | `report` | `rdm backlog report --format json` |
 | `rdm-wf-document` | `roadmapMeta` | `rdm roadmap show --format json` |
 
-Without `phases` the document of the roadmap is reviewed alone. Without one of the others no agent is started, and the result names the command that prints what is missing.
+Without `phases` the document of the roadmap is reviewed alone. Without `knownDeviations` a review goes on. Without one of the others no agent is started, and the result names the command that prints what is missing.
 
 An agent that has to read a document gets the command for it and runs it itself. The text of a phase, a task, a plan or a diff is therefore no part of the arguments.
 

@@ -64,6 +64,14 @@ The finding and checking mechanics (step 2 below) are performed deterministicall
    ```
 
    Each entry of `documents` goes into the workflow's `rules` argument as `{ path, kind, trust_model }`, with the values as printed. A broken rule holds the work back only when its document is in this list with kind `architecture`. Security is reviewed only when an entry has `trust_model: true`. If the command fails, say so and omit the key: broken rules are then recorded as advice, and security is reviewed. Never pass `[]` for a failed read: an empty list says that the project states no trust model.
+
+   And read which deviations from the rules the project has recorded:
+
+   ```bash
+   rdm task list --status all --project <PROJECT> --format json
+   ```
+
+   Of each entry that has `fingerprints`, its `slug`, `status` and `fingerprints` go into the workflow's `knownDeviations` argument. If the command fails, say so and omit the key: known deviations then come back with a command too, which creates nothing.
 4. **Settle who wrote the change.** To confirm a defect, a refuter runs its reproduction, and with it the change's own code, on this machine with your user's rights and **without a sandbox**. That is allowed only when **every commit of the range was written by someone who can push to the project's source repository, or by an agent working for one**. Only the user can say so:
 
    - `--run-reproductions`, or the user having said it in this conversation, is a yes.
@@ -87,9 +95,9 @@ Invoke the `rdm:rdm-wf-review-refute-fix` Workflow tool to find and check — **
 
 ```
 Workflow: rdm:rdm-wf-review-refute-fix
-args: { mode: "code", roadmap: "<slug>", phase: "<stem-or-number>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind, trust_model } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
+args: { mode: "code", roadmap: "<slug>", phase: "<stem-or-number>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind, trust_model } of every document read in step 1 — OMIT when the read failed>], knownDeviations: [<{ slug, status, fingerprints } of every task with fingerprints read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
 # or, for a task:
-args: { mode: "code", task: "<slug>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind, trust_model } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
+args: { mode: "code", task: "<slug>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind, trust_model } of every document read in step 1 — OMIT when the read failed>], knownDeviations: [<{ slug, status, fingerprints } of every task with fingerprints read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
 ```
 
 Pass `args` as a JSON object, never a stringified value. `findModel`/`findEffort`, `verifyModel`/`verifyEffort` and `consolidateModel`/`consolidateEffort` are the `model` and `effort` fields of the three profiles resolved in step 1. Each is independently optional — an omitted model makes that judgment agent inherit the session model, an omitted effort its effort — and an effort the engine does not accept is refused before any agent runs.
@@ -123,6 +131,7 @@ Always pass `gate: false` (or omit `gate`) — this skill owns the gate (step 5 
 Present a single structured report from the workflow's result:
 - The acceptance criteria, from the returned `acTable`: each with its `verdict` (`demonstrated`, `failed` or `not-demonstrable`) and its `command`, and for a `not-demonstrable` one the proposed `rewrite`.
 - Surviving `findings` grouped by `disposition` (`confirmed` → `could-not-run` → `let-through` → `out-of-scope` → `advisory` → `observation`), each with its kind, file:line, what the refuter `found`, and recommendation — cite the location as a pinned `rdm:src/<path>@<sha>#Lline` link, using the head SHA captured in step 1, when one is available so a reader can click through instead of a bare `file:line`.
+- Each broken rule that was there before the change, with its rule and its place: the `fileCommand` that files it as a task, whole and in a code block so that the operator can run it, or the reason in `notFiled`.
 - For each `could-not-run` defect, its reproduction (command, expected, observed) and the reason. When the reproductions were withheld, say that nobody checked these claims, and that `--run-reproductions` runs them when the change was written by the project's own writers.
 - The `outcome` (**reviewed**, **rework**, or **escalated**), the one rule that decided it, and `summary`.
 - `reviewCoverage.trustModel.note`, when there is one: that security was not reviewed and what changes that, or that the review was not told.
@@ -194,16 +203,23 @@ only a checked claim holds the work back:
 | Kind | What the reviewer shows | Once confirmed |
 |---|---|---|
 | `defect` | a reproduction of wrong behaviour: a command, the expected result, the observed one | holds the work back |
-| `violation` | a rule the project has written, and the hunk of the diff that breaks it | holds the work back when the rule's document is of kind `architecture`; otherwise advisory |
+| `violation` | a rule the project has written, and the code that breaks it, in a file the change touches | holds the work back when the change broke it and the rule's document is of kind `architecture`; advisory when that is of another kind. One that was there before is filed as a task |
 | `structural` | every place in the code that proves one of four problems: duplicated logic, a dependency in the wrong direction, a second mechanism for something that already has one, a bypassed boundary | holds the work back |
 | `observation` | nothing more | is never checked and never holds the work back |
 
 A reproduction that only reads text shows staleness or wording, not behaviour,
-so its finding is an observation. A broken rule or a structural problem counts
-only when the change introduces it. A claim without the evidence its kind asks
-for becomes an observation that records what it claimed to be. In a late review a
-confirmed defect or structural problem holds the work back only when it is serious
-(see § Verdict).
+so its finding is an observation. A structural problem counts only when the change
+introduces it. A claim without the evidence its kind asks for becomes an
+observation that records what it claimed to be. In a late review a confirmed defect
+or structural problem holds the work back only when it is serious (see § Verdict).
+
+**Old violations.** Except in a follow-up, the reviewers read each file that the
+change touches and a rule document covers as a whole, and report every broken rule in
+it. A rule reaches as far as its document says: when that limits it to new and changed
+code, text or documents, it holds in the lines that the change added or edited, and
+not in the rest of a file it touched. A breach that was there before the change is an
+observation with a command that files it as a task, or with the reason why there is
+none.
 
 **Code reviewers** (`mode: 'code'`):
 
@@ -428,7 +444,7 @@ Each finding is reported as:
   premise: <document>#<anchor> — only when a premise of the project's guidance removes this finding's basis
   repeats: rdm:review/<id>#c<n> — only when this finding repeats a comment already settled on this item
   reproduction (defect): <command>, <expected>, <observed>
-  rule (violation): <document>#<anchor> and the rule's text; path and quote are the hunk of the diff that breaks it, and symbol is the named item that encloses it, or "" when there is none
+  rule (violation): <document>#<anchor> and the rule's text; path and quote are the code that breaks it, and symbol is the named item that encloses it, or "" when there is none
   problem and places (structural): one of the four problems, and the path and quote of every place that proves it
 ```
 
@@ -477,7 +493,7 @@ checked, however many there are:
 | `confirmed` | every claim | the refuter saw the failure, or the rule and the places say what the finding says |
 | `not-reproduced` | every claim | it did not; `found` says what it saw instead |
 | `not-behavioral` | defect | the reproduction only reads text |
-| `pre-existing` | violation, structural | true, and there before the change |
+| `pre-existing` | violation, structural | true, and there before the change; for a violation, before the whole change of the item |
 | `could-not-run` | defect | the reproduction was not run: a missing tool, a timeout, no worktree, or a command the refuter refused |
 
 **Running is opt-in.** The refuters run the change's own code on this machine
@@ -526,6 +542,8 @@ holds the work back.
 
 **Laundering guard.** Being documented, known or deferred is no ground for
 `not-reproduced`: a recorded deferral is evidence that the problem is real.
+A limit that the rule's own document sets is one, because it is part of the rule: a
+rule for new and changed code is not broken in a line the change left as it was.
 
 **A premise downgrades, it never refutes.** When a premise of the project's
 guidance removes a finding's basis, for example because the only attacker is
@@ -644,9 +662,14 @@ Report first, then act. A finding's `disposition` says how to handle it:
   change, or whose only adequate fix reaches outside what the plan changed. Always
   **file** it as future work; never skip it and never fix it inline in this
   dispatch. Being out of scope is not a verdict on whether the finding is real.
+- **An old violation** — a finding with `fileCommand` or `notFiled`: a refuter
+  confirmed that the code breaks a rule, and that it did before this change. Show the
+  command, or the reason why there is none. Do not fix the code here, whatever the
+  size, and do not file it in another way: the operator runs the commands. Record it
+  as `skipped`, for this reason.
 - **`advisory`** — a confirmed breach of a rule that is not of kind
-  `architecture` — and **`observation`**, which nobody checked. Neither holds the
-  work back. Incorporate the ones that improve the change where doing so is **not
+  `architecture` — and any other **`observation`**, which nobody checked. Neither
+  holds the work back. Incorporate the ones that improve the change where doing so is **not
   major**. "Major" means anything that would alter the approach, widen scope, or
   touch code outside the diff under review — that is follow-up material, not an
   in-flight edit. For each one you do not incorporate: **file** it as a task if it

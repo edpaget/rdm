@@ -9,11 +9,11 @@ An agent that made none of the claims, the refuter, checks each [finding](findin
 | `confirmed` | Any claim | The refuter saw the failure, or read the rule and the passages and agrees |
 | `not-reproduced` | Any claim | The claim does not hold. `found` says what is there instead |
 | `not-behavioral` | A defect of a change | The reproduction only reads text, and so shows no behaviour |
-| `pre-existing` | A broken rule or structural problem of a change | True, and there before the change |
+| `pre-existing` | A broken rule or structural problem of a change | True, and there before the change. A broken rule can stand in a line the change left as it was |
 | `declared` | A document that relies on something missing | It is missing, and the document or its item [says what will bring it](finding.md#kinds) |
 | `could-not-run` | A defect of a change, or any claim about a document | The refuter could not run the reproduction or must not, or could not read what the claim cites |
 
-That a problem is known, documented or put off is no ground for `not-reproduced`. [Outcomes](outcomes.md#what-holds-the-work-back) says what follows from each verdict.
+That a problem is known, documented or put off is no ground for `not-reproduced`. That the rule's own document [does not reach the place](old-violations.md#how-far-a-rule-reaches) is one. [Outcomes](outcomes.md#what-holds-the-work-back) says what follows from each verdict.
 
 ## Fields
 
@@ -54,7 +54,7 @@ There is no limit to the number of claims that are checked. Findings that need t
 | Review of | One refuter for | How it works |
 |---|---|---|
 | A change | The defects of one file. One that names no file has a refuter to itself | It runs their reproductions, one after the other, in [the review's worktree](reproductions.md#the-worktree) |
-| A change | All broken rules and structural problems | It reads, and compares with the commit before the change |
+| A change | All broken rules and structural problems | It reads, and compares with the commit before the change. In a follow-up it compares broken rules with [the one before the whole change of the item](old-violations.md#what-is-looked-for) |
 | A document | All claims | It reads, and runs nothing of the project |
 
 A reply is usable when it has exactly one verdict for each finding of the call, and when these hold too:

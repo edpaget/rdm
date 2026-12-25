@@ -60,6 +60,11 @@ After the text of the finding there can be, among others:
 | `Re-check of:`, `Fails as before` | The earlier records of the finding, as links, and that nothing changed |
 | `Correction of:` | The finding that a narrower claim came from |
 | `Not acted on:` | Why it was closed at once |
+| `Fingerprint:` | The [fingerprint](old-violations.md#what-a-finding-gets) of an old violation |
+| `Not filed:` | Why there is no command for it |
+| `File with:` | That the rest of the comment is [the command](old-violations.md#the-command) that files it |
+
+The last three stand at the end. A line in the text of an agent that begins like one of them gets a space in front, so only the script can write one.
 
 ## Anchors
 

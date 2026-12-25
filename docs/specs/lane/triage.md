@@ -26,7 +26,8 @@ What a comment of an agent asks for is in [its `disposition`](outcomes.md#what-h
 |---|---|
 | `confirmed` | It is fixed, or gets a new plan |
 | `could-not-run` | The implementer looks into it, or it is closed as not checked. The next review checks it again |
-| `advisory`, `observation`, `correction` | It is fixed if that is small and makes the change better, or else filed as a task or closed. One round in a dispatch may be for these alone |
+| `observation` with a line `File with:` or `Not filed:` | [An old violation](#old-violations): it is filed or closed, and never fixed here |
+| `advisory`, any other `observation`, `correction` | It is fixed if that is small and makes the change better, or else filed as a task or closed. One round in a dispatch may be for these alone |
 | `out-of-scope` | It is closed as work for later, and may become a task |
 | `let-through` | It becomes a task |
 | `gate` | A person answers it. Until then the item stays parked |
@@ -37,6 +38,15 @@ Four kinds need a closer look:
 - **A finding with a premise or a repeat** (`Premise:`, `Repeats:`) is closed when the text or comment it names says so. If not, it is an ordinary observation.
 - **A finding without a trust model** (`No trust model:`) is closed with that reason, and no task is filed for it.
 - **A comment without its place** is read as one about the whole document or change. The reply says that the place was lost.
+
+### Old violations
+
+A comment on [an old violation](old-violations.md) leads to no change of the code, and starts no round:
+
+- **With `File with:`** the driver runs the command that follows, if it is an `rdm task create` of the binary in use. The comment is closed with a reply that names the task, whether it was created now or was there.
+- **With `Not filed:`** it is closed with the known task, or the reason in the line, as the reply.
+
+When a finished task has the name already, the driver adds `-2` to it. Any other failure of the command goes into the reply, and does not park the item.
 
 ## Replies
 
@@ -59,7 +69,7 @@ After two [fix rounds](outcomes.md#late-reviews) the text of the review has a li
 
 - A `confirmed` comment is fixed as before. It is serious, or it would not hold the work back.
 - A `let-through` one becomes a task. It is closed with a reply that names the task and says that the finding was confirmed.
-- An `advisory`, `observation` or `correction` becomes a task or is closed. No code is changed for one, even when something else is fixed in the same round.
+- An `advisory`, `observation` or `correction` becomes a task or is closed, an [old violation](#old-violations) as always. No code is changed for one, even when something else is fixed in the same round.
 
 ## Before `reviewed`
 

@@ -35,6 +35,8 @@ When the caller names the phases of a roadmap in [`phases`](plan-review-engine.m
 
 No reviewer has the rules of a project built in. They come from the project's [guidance documents](../review/guidance-documents.md), which can be for some reviewers alone. `follow-up` cannot be named in one, and reads all that apply to the change, whoever they are for. So do the refuters.
 
+A reviewer of a change looks for broken rules [in the whole of each file the change touches](old-violations.md#what-is-looked-for), except in a follow-up. Everything else it looks for in the change alone.
+
 ## Choosing them
 
 `reviewers`, an argument of [both](code-review-engine.md#arguments) [scripts](plan-review-engine.md#arguments), names the ones to run.
