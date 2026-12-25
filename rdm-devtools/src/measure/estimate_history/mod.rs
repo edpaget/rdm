@@ -29,7 +29,8 @@
 //!   registered candidate: it enters the result in a committed ledger and
 //!   decides by a fixed rule whether the candidate is adopted ([`holdout`]).
 //! - [`fit`] fits a small monotonic [`formula`] that turns a scorer model's
-//!   scores of an item into its difficulty.
+//!   scores of an item into its difficulty. [`scorer`] says what the model is
+//!   asked, and [`local_scorer`] asks one on this machine.
 //!
 //! See `docs/estimator-history-eval.md` for the definitions, the stated
 //! gaps and the baseline of the current prompt.
@@ -39,12 +40,14 @@ pub mod dispatch_index;
 pub mod fit;
 pub mod formula;
 pub mod holdout;
+pub mod local_scorer;
 pub mod miner;
 pub mod outcome;
 pub mod prompt;
 pub mod rate;
 pub mod report;
 pub mod score;
+pub mod scorer;
 pub mod stats;
 pub mod study;
 pub mod target;

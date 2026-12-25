@@ -68,7 +68,7 @@ These are the rdm crates that each crate is built with. The crates that only its
 |---|---|---|
 | `rdm-cli` | `rdm-core`, `rdm-host`, `rdm-kernel`, `rdm-store-fs` | `rdm-ext-agent-config`, `rdm-ext-agents`, `rdm-ext-citations`, `rdm-ext-gates`, `rdm-ext-guidance`, `rdm-ext-links`, `rdm-ext-models`, `rdm-ext-plans`, `rdm-ext-projects`, `rdm-ext-reviews`, `rdm-ext-roadmaps`, `rdm-ext-runs`, `rdm-ext-search`, `rdm-ext-tasks`, `rdm-ext-web`, `rdm-ext-worktrees`, `rdm-git`, `rdm-server`, `rdm-store-git` |
 | `rdm-core` | `rdm-kernel` | none |
-| `rdm-devtools` | `rdm-core`, `rdm-ext-models`, `rdm-ext-plans`, `rdm-ext-reviews`, `rdm-ext-roadmaps`, `rdm-ext-runs`, `rdm-ext-tasks`, `rdm-ext-worktrees`, `rdm-host`, `rdm-kernel`, `rdm-store-fs`, `rdm-store-git`, `rdm-transcript` | none |
+| `rdm-devtools` | `rdm-core`, `rdm-ext-models`, `rdm-ext-plans`, `rdm-ext-reviews`, `rdm-ext-roadmaps`, `rdm-ext-runs`, `rdm-ext-tasks`, `rdm-ext-worktrees`, `rdm-host`, `rdm-kernel`, `rdm-server`, `rdm-store-fs`, `rdm-store-git`, `rdm-transcript` | none |
 | `rdm-ext-agent-config` | `rdm-core`, `rdm-extkit`, `rdm-host` | none |
 | `rdm-ext-agents` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-kernel`, `rdm-process` | none |
 | `rdm-ext-citations` | `rdm-core`, `rdm-extkit`, `rdm-host`, `rdm-kernel` | none |

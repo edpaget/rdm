@@ -12,7 +12,8 @@
 //! behind the `rdm-measure` binary; and [`codex_coexistence`], the opt-in live
 //! Codex coexistence smoke flow behind `rdm-smoke codex-coexistence`; and
 //! [`ext_fixture`], the extension transport's conformance fixture behind the
-//! `rdm-devtools-ext-fixture` binary.
+//! `rdm-devtools-ext-fixture` binary; and [`fake_scorer`], a stand-in for the
+//! local model server that the estimator's scorer asks, for tests.
 
 #![warn(missing_docs)]
 
@@ -23,6 +24,7 @@ compile_error!(
 
 pub mod codex_coexistence;
 pub mod ext_fixture;
+pub mod fake_scorer;
 #[cfg(test)]
 #[path = "../../rdm-git/src/git_test_support.rs"]
 mod git_test_support;

@@ -41,9 +41,12 @@ rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 rdm-ext-worktrees = { path = "../rdm-ext-worktrees" }
 rdm-host = { path = "../rdm-host" }
 rdm-kernel = { path = "../rdm-kernel" }
+# Its rule for reaching a service on this machine.
+rdm-server = { path = "../rdm-server" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-store-git = { path = "../rdm-store-git" }
 rdm-transcript = { path = "../rdm-transcript" }
+reqwest = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
@@ -51,6 +54,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 signal-hook = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true }
 toml = { workspace = true }
 tree-sitter = { workspace = true }
 tree-sitter-python = { workspace = true }

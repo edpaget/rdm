@@ -38,6 +38,8 @@ pub mod hook;
 /// The extension host the server is given, and handlers read plan items
 /// through.
 pub mod host;
+/// Reaching a service on this machine, and none but that.
+pub mod loopback;
 /// RFC 9457 Problem Details for HTTP APIs.
 pub mod problem;
 /// Axum router construction.

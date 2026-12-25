@@ -18,16 +18,16 @@
 //! [`AccessPolicy::Hook`]: crate::access::AccessPolicy::Hook
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 use std::time::Duration;
 
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use rdm_host::adapter::AccessLevel;
-use reqwest::{Client, Url, redirect};
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 
 use crate::access::{Denied, is_reserved, json_object, user_name};
+use crate::loopback::{self, InvalidAddress};
 
 /// The longest answer read, in bytes.
 const MAX_ANSWER: usize = 4 * 1024;
@@ -192,6 +192,18 @@ impl fmt::Display for InvalidHook {
 
 impl std::error::Error for InvalidHook {}
 
+impl From<InvalidAddress> for InvalidHook {
+    fn from(why: InvalidAddress) -> Self {
+        match why {
+            InvalidAddress::NotAUrl => InvalidHook::NotAUrl,
+            InvalidAddress::NotHttp => InvalidHook::NotHttp,
+            InvalidAddress::NotLoopback => InvalidHook::NotLoopback,
+            InvalidAddress::UserInfo => InvalidHook::UserInfo,
+            InvalidAddress::Fragment => InvalidHook::Fragment,
+        }
+    }
+}
+
 /// Why the hook gave no answer the server can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookFailure {
@@ -278,22 +290,7 @@ impl AuthorizationHook {
         headers: Vec<ForwardedHeader>,
         timeout: Duration,
     ) -> Result<AuthorizationHook, InvalidHook> {
-        let url = Url::parse(url).map_err(|_| InvalidHook::NotAUrl)?;
-        let host = url.host_str().ok_or(InvalidHook::NotAUrl)?;
-        if url.scheme() != "http" {
-            return Err(InvalidHook::NotHttp);
-        }
-        let address = host.trim_start_matches('[').trim_end_matches(']');
-        let loopback = address.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        if host != LOCALHOST && !loopback {
-            return Err(InvalidHook::NotLoopback);
-        }
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(InvalidHook::UserInfo);
-        }
-        if url.fragment().is_some() {
-            return Err(InvalidHook::Fragment);
-        }
+        let url = loopback::address(url)?;
         if headers.is_empty() {
             return Err(InvalidHook::NoHeaders);
         }
@@ -302,19 +299,8 @@ impl AuthorizationHook {
                 return Err(InvalidHook::Repeated(header.clone()));
             }
         }
-        // Port 0 stands for the URL's own.
-        let here = [
-            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
-        ];
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .resolve_to_addrs(LOCALHOST, &here)
+        let client = loopback::client()
             .timeout(timeout)
-            // One kept from before the hook restarted would refuse a request
-            // for nothing.
-            .pool_max_idle_per_host(0)
             .build()
             .map_err(|_| InvalidHook::NoClient)?;
         Ok(AuthorizationHook {
@@ -405,9 +391,6 @@ impl AuthorizationHook {
         answered(&body)
     }
 }
-
-/// The name a hook on this machine may go by.
-const LOCALHOST: &str = "localhost";
 
 /// The user `body`, an answer of status `200`, names, when it allows the
 /// request.
