@@ -440,17 +440,30 @@ effect is `n/a` when there is no SE or it is zero.
 - **Infrastructure parks.** A harness or API failure could be recorded as
   `blocked`. Such parks inflate the burden and cannot be told from real ones.
   The bug behind them is still open, so no window can be drawn.
+- **The search for held-out items in a prompt finds names only**, and not
+  those that are ordinary words. See [A prompt that names a held-out
+  item](#a-prompt-that-names-a-held-out-item).
 - **Difficulty is often recorded after dispatch.** Many historical phases
   were estimated late or in bulk, so the reference rho (recorded difficulty
   vs burden) covers only the rated items that had a difficulty at dispatch.
 
 ## Scoring a candidate
 
+A *candidate* is a copy of `estimate.mjs` that exports:
+
+- `buildEstimatorPrompt(body)`: the prompt for an item's body.
+- `buildImplementationEstimatorPrompt({ plan, reviews })`, optional: the prompt
+  of the implementation target. `plan` is the text of the approved plan, and
+  `reviews` the [rounds](#when-implementation-began) of its reviews, oldest
+  first, each `{ verdict, summary, comments }`. Without it, as today, both
+  targets get the prompt for the body.
+
 ```sh
-# 1. Prompts (no spend). Defaults: the held-out split, the current
-#    estimate.mjs. A candidate is a copy with an edited buildEstimatorPrompt.
+# 1. Prompts (no spend). Without --estimator-lib: the current estimate.mjs.
 cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval prompts \
   --corpus ~/rdm-bench/estimator/corpus.jsonl \
+  --corpus ~/rdm-bench/estimator/corpus-other-projects.jsonl \
+  --projects ~/rdm-bench/estimator/study/projects.json --split dev \
   --estimator-lib /path/to/candidate-estimate.mjs --out prompts.jsonl
 
 # 2. Rate (COST: one rater call per prompt). The prompt arrives on stdin; the
@@ -469,6 +482,20 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval score \
 `--corpus` has no default, so that nobody scores the
 [synthetic corpus](#the-synthetic-fixtures) by mistake.
 
+`prompts` builds the prompts of one split, and `--split` has no default either:
+`dev` is the dev items of the tuning projects, and `heldout` their held-out
+items with every item of the held-out projects. Nothing else is rated. Each
+line has the `targets` its rating is for. A prompt that is the same for both
+targets is one line, so it is rated once. `--target` builds the prompts of one
+target only.
+
+It refuses to run when `heldout-projects.json` in `--registry` (default
+`tests/fixtures/estimate-history`) is missing or is not what the
+[rule](#project-groups) gives for these corpora. Stderr has a JSON summary of
+counts: the prompts and what they were built from for each target, the items
+left out by reason, and the search for [names of held-out
+items](#a-prompt-that-names-a-held-out-item).
+
 `rate` reads the `difficulty` from a `claude -p --output-format json`
 envelope (the last `StructuredOutput` input, else the `result` text) or from
 bare JSON. A failed call or an answer outside the four ratings is recorded as
@@ -482,6 +509,22 @@ the burden over the same rated items; and the misrated tails —
 nearest-rank 75th percentile and above zero) and **overrated** (rated `hard`,
 burden zero, no parks or escalations). The tails are the anchor material for
 the planned new prompt.
+
+### A prompt that names a held-out item
+
+An example taken from a held-out item would let a prompt remember the answer.
+So `prompts` refuses, for either split and before anything is spent, a module
+whose own text names one. It builds the module's prompts with an empty body,
+plan and list of reviews, and searches them, ignoring case, for each held-out
+item's:
+
+- stem, and the stem without its `phase-N-`, as a whole word;
+- title.
+
+A stem that has no hyphen without its `phase-N-`, and a title of one word, are
+ordinary words, so they are not searched for. `leakSearch` in the summary says how many there were of each.
+An example that names no item, or tells of one in other words, is not found
+either: take examples from the dev split only.
 
 ## Where the real data is
 

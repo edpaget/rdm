@@ -15,8 +15,8 @@
 //! - `estimate-eval select` sorts the corpora's projects into those a prompt is
 //!   tuned on and those held out ([`study`]), by the rework each [`target`]
 //!   counts.
-//! - `estimate-eval prompts` builds each item's prompt with the estimator
-//!   module's own `buildEstimatorPrompt` ([`prompt`]); it spends nothing.
+//! - `estimate-eval prompts` builds the prompts of one split with the estimator
+//!   module's own functions ([`prompt`]); it spends nothing.
 //! - `estimate-eval rate` pipes each prompt into a rater command the caller
 //!   names, blind to the plan repo ([`rate`]). COST: this is the only step
 //!   that can spend, and only with an explicit `--rater-cmd`.

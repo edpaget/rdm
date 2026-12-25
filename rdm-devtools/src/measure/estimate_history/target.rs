@@ -10,7 +10,9 @@ use crate::measure::refuter_agreement::dispatch::EFFORTS;
 pub const UNKNOWN_EFFORT: &str = "unknown";
 
 /// What a rating is held against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, clap::ValueEnum,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Target {
     /// The rework of the item's plan.
@@ -22,6 +24,14 @@ pub enum Target {
 impl Target {
     /// Both, in the order every output gives them.
     pub const ALL: [Self; 2] = [Self::Planning, Self::Implementation];
+
+    /// The targets of a command that was given `given`: those, or all when it
+    /// was given none.
+    #[must_use]
+    pub fn chosen(given: &[Self]) -> Vec<Self> {
+        let chosen = |t: &Self| given.is_empty() || given.contains(t);
+        Self::ALL.into_iter().filter(chosen).collect()
+    }
 
     /// `planning` or `implementation`.
     #[must_use]

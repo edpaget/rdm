@@ -38,8 +38,10 @@
 //!                                   [--tier-era-start TIME] [--effort-era-start TIME]
 //!                                   [--concurrency N] [--out PATH]
 //! rdm-measure estimate-eval select --corpus PATH... --projects PATH [--out PATH]
-//! rdm-measure estimate-eval prompts --corpus PATH [--split heldout|dev|all]
-//!                                   [--estimator-lib PATH] [--out PATH]
+//! rdm-measure estimate-eval prompts --corpus PATH... --projects PATH [--registry DIR]
+//!                                   --split dev|heldout
+//!                                   [--target planning|implementation]...
+//!                                   [--estimator-lib PATH] [--host-timeout-secs N] [--out PATH]
 //! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD [--out PATH]
 //!                                [--concurrency N]
 //! rdm-measure estimate-eval score --corpus PATH --ratings PATH
@@ -127,7 +129,7 @@ use rdm_devtools::measure::args::{
 };
 use rdm_devtools::measure::estimate_history::{
     corpus as est_corpus, dispatch_index as est_index, miner as est_miner, prompt as est_prompt,
-    rate as est_rate, report as est_report, score as est_score, study as est_study,
+    rate as est_rate, report as est_report, score as est_score, study as est_study, target::Target,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -431,13 +433,6 @@ struct EstimateEvalArgs {
 }
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
-enum SplitArg {
-    Heldout,
-    Dev,
-    All,
-}
-
-#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 enum JsonOrMarkdown {
     Json,
     Markdown,
@@ -449,8 +444,8 @@ enum EstimateEvalCmd {
     /// are held out whole and those left out, by a rule on their counts.
     /// Its output is committed as heldout-projects.json. Spends nothing.
     Select(EstSelectArgs),
-    /// Build each corpus item's estimator prompt with the estimator module's
-    /// own buildEstimatorPrompt (needs Node). Spends nothing.
+    /// Build the estimator prompts of one split with the estimator module's own
+    /// functions (needs Node). Spends nothing.
     Prompts(EstPromptsArgs),
     /// Pipe each prompt into --rater-cmd, blind (empty cwd, no RDM_ROOT /
     /// RDM_PROJECT), and record the difficulty it answers. COST WARNING: a
@@ -463,6 +458,8 @@ enum EstimateEvalCmd {
 
 #[derive(clap::Args)]
 struct EstCorporaArgs {
+    // docs/estimator-history-eval.md#scoring-a-candidate: no default, or the
+    // synthetic corpus could be scored by mistake.
     /// Corpus JSONL from `mine-estimate-corpus`; repeatable. An item may occur
     /// in them once.
     #[arg(long, value_name = "PATH", value_parser = flag_value, required = true)]
@@ -489,15 +486,37 @@ struct EstSelectArgs {
 }
 
 #[derive(clap::Args)]
+struct EstStudyArgs {
+    #[command(flatten)]
+    corpora: EstCorporaArgs,
+    /// The directory of the committed study files (default:
+    /// <checkout>/tests/fixtures/estimate-history).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    registry: Option<String>,
+}
+
+impl EstStudyArgs {
+    fn load(&self) -> Result<est_study::Study, String> {
+        let registry = self
+            .registry
+            .as_ref()
+            .map_or_else(est_study::default_registry, PathBuf::from);
+        let projects = std::path::Path::new(&self.corpora.projects);
+        est_study::Study::load(&self.corpora.corpora(), projects, &registry)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(clap::Args)]
 struct EstPromptsArgs {
-    // docs/estimator-history-eval.md#scoring-a-candidate: no default, here
-    // and for `score`, or the synthetic corpus could be scored by mistake.
-    /// Corpus JSONL from `mine-estimate-corpus`.
-    #[arg(long, value_name = "PATH", value_parser = flag_value)]
-    corpus: String,
-    /// Which split to emit.
-    #[arg(long, value_enum, default_value = "heldout")]
-    split: SplitArg,
+    #[command(flatten)]
+    study: EstStudyArgs,
+    /// Which items to build prompts for.
+    #[arg(long, value_enum)]
+    split: est_study::Split,
+    /// Only for this target; repeatable (default: both).
+    #[arg(long, value_enum)]
+    target: Vec<Target>,
     /// The estimator module (default: <checkout>/.claude/workflows/lib/estimate.mjs).
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     estimator_lib: Option<String>,
@@ -1458,7 +1477,7 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
             emit(s.out.as_deref(), &(json + "\n"))
         }
         EstimateEvalCmd::Prompts(p) => {
-            let corpus = est_corpus::load_corpus(std::path::Path::new(&p.corpus))?;
+            let study = p.study.load()?;
             let lib = p
                 .estimator_lib
                 .as_ref()
@@ -1469,19 +1488,18 @@ fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
                 .host_timeout_secs
                 .map_or(DEFAULT_HOST_TIMEOUT, Duration::from_secs);
             let mut node = est_prompt::NodeEstimatorPrompt::start(&lib, timeout)?;
-            let split = match p.split {
-                SplitArg::Heldout => est_prompt::Split::Heldout,
-                SplitArg::Dev => est_prompt::Split::Dev,
-                SplitArg::All => est_prompt::Split::All,
-            };
             let prompts = est_prompt::build_prompts(
-                &corpus,
-                split,
+                &study,
+                p.split,
+                &Target::chosen(&p.target),
                 &mut node,
                 &refuter_agreement::corpus::sha256(&lib_text),
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
             node.shutdown()?;
-            emit(p.out.as_deref(), &est_corpus::to_jsonl(&prompts)?)
+            emit(p.out.as_deref(), &est_corpus::to_jsonl(&prompts.records)?)?;
+            err(&serde_json::to_string(&prompts.summary).map_err(|e| e.to_string())?);
+            Ok(())
         }
         EstimateEvalCmd::Rate(r) => {
             let prompts = est_prompt::load_prompts(std::path::Path::new(&r.prompts))?;

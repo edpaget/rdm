@@ -1,5 +1,5 @@
 //! Integration tests for `rdm-measure mine-estimate-corpus` and
-//! `rdm-measure estimate-eval prompts|rate|score`.
+//! `rdm-measure estimate-eval rate|score`.
 
 mod measure_support;
 mod synthetic_history;
@@ -11,13 +11,7 @@ use measure_support::{fails, fixture, golden, json, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
 use rdm_core::ops::{self, BodyUpdate};
-use rdm_devtools::measure::DEFAULT_HOST_TIMEOUT;
-use rdm_devtools::measure::estimate_history::corpus::{
-    CorpusItem, Outcome, PlanAbsent, StageOutcome, load_corpus, to_jsonl,
-};
-use rdm_devtools::measure::estimate_history::prompt::{
-    EstimatorPrompt, NodeEstimatorPrompt, default_estimator_lib,
-};
+use rdm_devtools::measure::estimate_history::corpus::{CorpusItem, Outcome, load_corpus, to_jsonl};
 use rdm_ext_plans::ops::CreatePlan;
 use rdm_ext_reviews::model::Verdict;
 use rdm_ext_roadmaps::model::PhaseStatus;
@@ -555,113 +549,6 @@ fn a_mined_item_takes_its_tokens_from_the_dispatch_index_file() {
     assert!(e.contains("index.jsonl") && e.contains("line 1"), "{e}");
 }
 
-fn two_item_corpus(dir: &Path) -> PathBuf {
-    let item = |id: &str, body: &str| CorpusItem {
-        project: "p".to_owned(),
-        id: id.to_owned(),
-        kind: "task".to_owned(),
-        title: id.to_owned(),
-        dispatch_sha: "abc".to_owned(),
-        dispatched_at: "2026-10-01T00:00:00Z".to_owned(),
-        era: "effort".to_owned(),
-        split: "heldout".to_owned(),
-        pre_dispatch_body: body.to_owned(),
-        recorded_difficulty: None,
-        final_status: "done".to_owned(),
-        outcome: Outcome::default(),
-        burden: 0,
-        dispatch_units: 0,
-        dispatch_units_with_tokens: 0,
-        planner: None,
-        implementer: None,
-        implementation_start: None,
-        plan: None,
-        plan_absent: Some(PlanAbsent::NoPlan),
-        plan_rounds: Vec::new(),
-        planning: StageOutcome::default(),
-        implementation: StageOutcome::default(),
-    };
-    let path = dir.join("corpus.jsonl");
-    std::fs::write(
-        &path,
-        to_jsonl(&[
-            item("task/a", "Rename one flag."),
-            item("task/b", "Rewrite the storage layer."),
-        ])
-        .expect("jsonl"),
-    )
-    .expect("write corpus");
-    path
-}
-
-#[test]
-fn prompts_come_from_the_estimator_modules_own_builder() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let corpus = two_item_corpus(tmp.path());
-    let out = tmp.path().join("prompts.jsonl");
-    ok(&run(&[
-        "estimate-eval",
-        "prompts",
-        "--corpus",
-        s(&corpus),
-        "--split",
-        "all",
-        "--out",
-        s(&out),
-    ]));
-    let prompts = jsonl(&std::fs::read_to_string(&out).expect("prompts"));
-    assert_eq!(prompts.len(), 2);
-
-    let mut node = NodeEstimatorPrompt::start(&default_estimator_lib(), DEFAULT_HOST_TIMEOUT)
-        .unwrap_or_else(|e| panic!("{e}"));
-    for (p, body) in prompts
-        .iter()
-        .zip(["Rename one flag.", "Rewrite the storage layer."])
-    {
-        assert_eq!(
-            p["prompt"].as_str(),
-            Some(node.build(body).unwrap().as_str())
-        );
-    }
-    node.shutdown().expect("shutdown");
-
-    // A candidate copy with an edited buildEstimatorPrompt changes the hash.
-    let original = std::fs::read_to_string(default_estimator_lib()).expect("estimate.mjs");
-    let edited = original.replacen(
-        "You are a difficulty-estimation agent",
-        "You are a CANDIDATE difficulty-estimation agent",
-        1,
-    );
-    assert_ne!(original, edited);
-    let candidate = tmp.path().join("estimate.mjs");
-    std::fs::write(&candidate, edited).expect("candidate");
-    let out2 = tmp.path().join("prompts2.jsonl");
-    ok(&run(&[
-        "estimate-eval",
-        "prompts",
-        "--corpus",
-        s(&corpus),
-        "--split",
-        "all",
-        "--estimator-lib",
-        s(&candidate),
-        "--out",
-        s(&out2),
-    ]));
-    let prompts2 = jsonl(&std::fs::read_to_string(&out2).expect("prompts"));
-    assert_ne!(prompts[0]["promptSha256"], prompts2[0]["promptSha256"]);
-    assert_ne!(
-        prompts[0]["estimatorLibSha256"],
-        prompts2[0]["estimatorLibSha256"]
-    );
-    assert!(
-        prompts2[0]["prompt"]
-            .as_str()
-            .unwrap()
-            .contains("CANDIDATE")
-    );
-}
-
 /// Writes a fake rater: it records its cwd, the number of entries in it
 /// and `RDM_ROOT`, then answers with a real `claude -p --output-format json`
 /// envelope whose `result` names the difficulty the prompt text spells.
@@ -694,6 +581,8 @@ fn rate_is_blind_ordered_and_never_coerces() {
             serde_json::json!({
                 "project": "p",
                 "id": format!("task/t{i}"),
+                "targets": ["planning", "implementation"],
+                "input": "body",
                 "prompt": a,
                 "promptSha256": format!("sha{i}"),
                 "estimatorLibSha256": "lib",
@@ -854,15 +743,10 @@ fn regenerate_the_synthetic_corpus_and_score() {
 }
 
 #[test]
-fn prompts_and_score_refuse_to_run_without_a_corpus() {
+fn score_refuses_to_run_without_a_corpus() {
     let ratings = fixture("estimate-history/ratings.jsonl");
-    for args in [
-        &["estimate-eval", "prompts"][..],
-        &["estimate-eval", "score", "--ratings", s(&ratings)],
-    ] {
-        let o = run(args);
-        let e = fails(&o);
-        assert!(e.contains("--corpus"), "{e}");
-        assert_eq!(measure_support::stdout(&o), "");
-    }
+    let o = run(&["estimate-eval", "score", "--ratings", s(&ratings)]);
+    let e = fails(&o);
+    assert!(e.contains("--corpus"), "{e}");
+    assert_eq!(measure_support::stdout(&o), "");
 }

@@ -60,12 +60,21 @@ pub enum StudyError {
         /// Each difference.
         differences: Vec<String>,
     },
+    /// The estimator module could not build a prompt.
+    Estimator(String),
+    /// The estimator's own text names a held-out item.
+    NamesHeldOutItem {
+        /// The item.
+        item: String,
+        /// The stem or title found.
+        name: String,
+    },
 }
 
 impl std::fmt::Display for StudyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Corpus(message) => f.write_str(message),
+            Self::Corpus(message) | Self::Estimator(message) => f.write_str(message),
             Self::File {
                 what,
                 path,
@@ -93,6 +102,10 @@ impl std::fmt::Display for StudyError {
                 "{} is not what the rule gives for this corpus: {}",
                 path.display(),
                 differences.join("; ")
+            ),
+            Self::NamesHeldOutItem { item, name } => write!(
+                f,
+                "the estimator's prompt contains {name:?}, the name of the held-out item {item}; take the example out, or its ratings of the held-out items prove nothing"
             ),
         }
     }
@@ -377,11 +390,12 @@ pub enum Place {
 }
 
 /// The two sets of items that may be rated and scored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Split {
-    /// What prompts are tuned on.
+    /// The dev items of the tuning projects, which prompts are tuned on.
     Dev,
-    /// What a finished candidate is judged on, once.
+    /// The held-out items of the tuning projects and every item of the
+    /// held-out projects, which a finished candidate is judged on once.
     Heldout,
 }
 
