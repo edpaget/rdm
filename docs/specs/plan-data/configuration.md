@@ -102,13 +102,13 @@ error: invalid boolean value: maybe — use 'true' or 'false'
 # exit 1
 ```
 
-A key that is nowhere set is shown as `(not set)`, without its default. To remove a key, delete its line in the file. Only `server.quick_filters` can be removed by setting it to `""`.
+A key that is nowhere set is shown as `(not set)`, without its default. To remove a key, delete its line in the file. Setting `server.quick_filters` to `""` has the same effect, but the key then has an empty value and is not `(not set)`.
 
 `rdm config set` writes the whole file anew. Comments, and keys that rdm does not know, are lost.
 
 `rdm config get` and `rdm config list` read `RDM_DEFAULT_PROJECT`, `RDM_DEFAULT_FORMAT`, `RDM_REMOTE_DEFAULT` and `RDM_MIN_RDM_VERSION`, which no other command does. They do not read `RDM_PROJECT` and `RDM_FORMAT`. `rdm info` reports the project and format that apply.
 
-The address in `server.access.hook` can hold a secret, and is shown as `(hidden)`.
+The path and query of `server.access.hook` can hold a secret, and are shown as `(hidden)`. An address that is not a plain `http://<host>` one, such as one with `https` or a password, is hidden whole.
 
 ## Tables that are not keys
 

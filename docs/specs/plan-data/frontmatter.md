@@ -63,7 +63,7 @@ A file in another style keeps its meaning. rdm changes the style the next time i
 
 ## Refusals
 
-Each stops the command, with exit status 1, except `rdm search`. That exits with 0 and says nothing, but finds no tasks when one task cannot be read, no roadmaps or phases when one roadmap cannot, and none of a roadmap's phases when one of them cannot.
+Each stops the command, with exit status 1. Only `rdm search` passes over a task, roadmap or phase. It then exits with 0 and says nothing, but finds no tasks when one task cannot be read, no roadmaps or phases when one roadmap cannot, and none of a roadmap's phases when one of them cannot. A review that cannot be read does stop a search that covers reviews, as each one does without `--type`, `--status` and `--tag`.
 
 | Message | Cause |
 |---|---|
