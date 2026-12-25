@@ -20,9 +20,11 @@ The phases of a roadmap build on each other, so they share the worktree of the r
 
 `rdm worktree add <item>` makes the branch and the worktree, and prints the path. The item has to exist.
 
-- **The new branch starts** at the branch that is checked out where the command runs, or at `HEAD` if there is none. `--base <ref>` names another start.
+- **The new branch starts** at the branch that is checked out where the command runs. If none is, it starts at the `HEAD` of the main checkout, even when the command runs in another worktree. `--base <ref>` names another start. `HEAD` as its `<ref>` is that of the main checkout too.
 - **An existing worktree** of the item is not changed. The command prints its path and a warning, and exits with 0.
-- **An existing branch** of that name is checked out as it is.
+- **An existing local branch** of that name is checked out as it is, whatever `--base` says. One that only a remote has is not used, and a new branch is made.
+
+With a remote branch as `<ref>`, such as `origin/main`, git by default makes that the upstream of the new branch. It matters when [the branch is deleted](#deleting-the-branch).
 
 ```console
 $ cd code
@@ -37,7 +39,7 @@ With `--format json` it prints `path`, `branch`, `item` and `created`, among oth
 
 ## Listing
 
-`rdm worktree list` shows the worktrees that rdm made in this repository. `Dirty` says whether one has uncommitted changes.
+`rdm worktree list` shows the worktrees that rdm made in this repository. `Dirty` says whether `git status` shows a change in it, untracked files included.
 
 `rdm worktree current` says which item the current checkout is for. In a checkout that rdm did not make, it goes by the name of the branch. If that does not tell either, it says so, and exits with 0. With `--format json` it adds the status of the item, or how many phases of the roadmap are done.
 
@@ -52,9 +54,34 @@ Not in an rdm worktree.
 
 ## Removing
 
-`rdm worktree remove <item>` removes the worktree. A path works in place of the item. One with uncommitted changes, untracked files included, is refused without `--force`.
+`rdm worktree remove <item>` removes the worktree. A path works in place of the item. One in which `git status` shows a change is refused without `--force`.
 
-The branch stays, with its commits. `--delete-branch` deletes it too if the `HEAD` of the main checkout has all of them. If not, the worktree is removed, the branch is kept, and the command fails. `--force` deletes the branch all the same.
+What `git status` does not show is removed without a warning: ignored files, and untracked ones too if git is configured to hide them.
+
+## Deleting the branch
+
+The branch stays, with its commits. `--delete-branch` deletes it too, if git finds that its commits are kept elsewhere. git decides this as for `git branch -d`, and looks in one place:
+
+| The branch | Is deleted if its commits are all in |
+|---|---|
+| Has an upstream | The upstream, as this repository knows it from the last fetch or push |
+| Has none, or one that this repository no longer has, as after `git fetch --prune` | The `HEAD` of the main checkout |
+
+So a branch with an upstream can be deleted before it has landed, when all its commits were pushed. It can also be kept after it has landed, when they were not, as after a rebase. `git push -u` gives a branch an upstream. A push without `-u` does not, unless git is configured to.
+
+When the branch is kept, the worktree is removed all the same, and the command fails. The message names `HEAD` even if git looked in the upstream. `--force` skips the comparison. It has to be given the first time, because a second run finds no worktree. `git branch -D <branch>` deletes a branch that was kept.
+
+```console
+$ git init -q --bare ../remote.git && git remote add origin ../remote.git
+$ git push -q -u origin roadmap/auth
+$ git -C ../code__worktrees/roadmap-auth commit -q --allow-empty -m "Design"
+$ git merge -q --ff-only roadmap/auth
+$ rdm worktree remove auth --delete-branch
+error: branch 'roadmap/auth' has commits not merged into HEAD — …
+# exit 1
+$ git branch -D roadmap/auth
+Deleted branch roadmap/auth (was <sha>).
+```
 
 ## Pruning
 
@@ -65,7 +92,7 @@ The branch stays, with its commits. `--delete-branch` deletes it too if the `HEA
 
 The worktree of an item that was archived or deleted stays, and `rdm worktree remove` takes it away.
 
-`--dry-run` shows what would go. Those with uncommitted changes are skipped without `--force`. `--delete-branch` works as above, but a branch that is kept is shown in the table, and is no failure.
+`--dry-run` shows what would go. Those with uncommitted changes are skipped without `--force`. `--delete-branch` goes by [the same comparison](#deleting-the-branch), but a branch that is kept is shown in the table, and is no failure. What git refuses, such as a locked worktree, is shown as `failed`, and the command exits with 0 all the same.
 
 ```console
 $ rdm task update fix-login --status done --no-edit
@@ -92,5 +119,5 @@ task/fix-login  removed, branch kept (branch 'task/fix-login' not merged into HE
 | `no rdm worktree found for '<item>'` | `remove` with an item that has no worktree | 1 |
 | `<path> is not an rdm-managed worktree` | `remove` with the path of a worktree that rdm did not make | 1 |
 | `worktree has uncommitted changes: <dir> …` | `remove` without `--force` | 1 |
-| `branch '<branch>' has commits not merged into HEAD …` | `remove --delete-branch` without `--force`. The worktree is removed already | 1 |
-| `git error: …` | git refused, as for a `--base` that does not exist, or a directory in the way | 1 |
+| `branch '<branch>' has commits not merged into HEAD …` | `remove --delete-branch` without `--force`, and git [kept the branch](#deleting-the-branch). The worktree is removed already | 1 |
+| `git error: …` | git refused, as for a `--base` that does not exist, a directory in the way, or a branch that is checked out elsewhere. A locked worktree is refused with `--force` too. When it is the branch that could not be deleted, the worktree is removed already | 1 |

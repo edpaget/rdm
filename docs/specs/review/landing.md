@@ -94,13 +94,19 @@ In place of `grep`, run the checks of the project. For a phase, use `rdm phase u
 
 Until `rdm commit`, the `done` is a [change of this session](../plan-data/commit-and-discard.md), which other clones do not have and `rdm discard --force` takes back.
 
+## A branch that was pushed
+
+If the branch has an upstream, as after `git push -u`, the last command can exit with 1 and [keep the branch](worktrees.md#deleting-the-branch). git then compares it with the upstream, which after a rebase does not have the new commits unless they were pushed again. The work has landed all the same, and the worktree is removed. `git branch -D <branch>` deletes the branch that is left.
+
+If the branch is not needed on the remote either, run `git push origin --delete <branch>` before the last command. git then compares the branch with the main checkout, finds that it has landed, and deletes it.
+
 ## Aborting
 
-When a step fails, the lander stops:
+When a step fails before the main branch has moved to the work, the lander stops:
 
-- `git rebase --abort` puts the branch back as it was.
+- In a conflict, `git rebase --abort` puts the branch back as it was.
 - The worktree and the commits stay. Nothing is reset, forced or thrown away.
-- The item stays `reviewed`, and the main branch where it was.
+- The item stays `reviewed`, and the main branch has none of its commits.
 - The lander says which step failed, with the files in conflict or the failing check. The [escalation protocol](../../escalation-protocol.md) says how an agent does that.
 
-If the rebase or a fix gave the work new commits, the approval names an older one. An item that is `reviewed` keeps its status. When `reviewed` is written again, [the gate](reviewed-gate.md#which-review-counts) asks for a review of the new `HEAD`, for which a [follow-up](follow-ups.md) of the new commits is enough.
+If the rebase or a fix gave the work new commits, the approval names an older one. An item that is `reviewed` keeps its status. When `reviewed` is written again, [the gate](reviewed-gate.md#which-review-counts) asks for a review of the new `HEAD`. A [follow-up](follow-ups.md) is enough for a fix on top of the approved commits. If a rebase has replaced those, it has to be a full review.
