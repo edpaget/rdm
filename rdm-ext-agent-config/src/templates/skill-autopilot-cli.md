@@ -140,7 +140,8 @@ pi summarizes a long session, and the text of this skill does not survive that. 
 2. Read `<rdmBin> run show <runId><proj-flag> --format json`. Its `args` are the arguments of the run. When the text of this skill is no longer in the context, load it again with `Skill` and those arguments. So the limit and the preset stay as they were.
 3. **Take the counts from its `units`.** Their number is `dispatchCount`. Those that ended `reviewed` are `completed`. Under `--plan-only`, those that ended `plan-only-vetted` are both `completed` and `planOnlySeen`. Without a run record, count from the context.
 4. **If the last unit has no end**, that phase is unfinished: enter `rdm-dispatch-phase` for it again. Its step 2 finds the work on record. `dispatchCount` has it already, so do not count it twice. rdm refuses the `unit-start` of that pass, because the unit is still open. That is expected: do not end the unit, as the message advises, and open no other run. The `unit-end` of that pass ends it.
-5. Otherwise go on with item 1 of the loop.
+5. **If the last unit ended `escalated`**, the run stops here, without the budget check. Read its phase, `S`, with `<rdmBin> phase show S --roadmap <slug><proj-flag> --format json`. When its `status` is `blocked`, the park is written: append `{ stem: S, reason }` to `escalations`, with its `blocked_reason` as the reason, or "no reason recorded" when it has none, set `stopReason: escalated`, and go to step 5, "Print the summary". With any other status the park is still missing, and a `blocked_reason` there is from an earlier one: do the **Park** of the loop, which stops the run too. Its reason is the one the summary of the session kept, or else `"[code] dispatch escalated, reason lost in a compaction"`.
+6. Otherwise go on with item 1 of the loop.
 {{/}}
 ### 5. Print the summary
 
