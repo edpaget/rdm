@@ -13,9 +13,9 @@ use crate::disposition::panel;
 use crate::driver::{Fx, PROJECT, land, persist_args};
 use crate::guidance::{doc, drive_as, reviewed};
 use crate::plan_fixture::{Run, Shell};
-use crate::recheck::{entry, link, review, stored};
+use crate::recheck::{PHASE, entry, link, review, stored};
 use crate::support::{
-    Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, find, merge, observation, run_driver,
+    Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, defect, find, merge, observation, run_driver,
     run_real, strings, violation,
 };
 
@@ -23,6 +23,11 @@ use crate::support::{
 const RULES: &str = "docs/guidance/layers.md";
 /// The fingerprint of [`breach`] without `extra`.
 const FINGERPRINT: &str = "RULE-1:src/store.rs:Store::open";
+/// The fingerprints of breaches in two items with the same last name.
+const BOTH_OPEN: [&str; 2] = [
+    "RULE-1:src/store.rs:Cache::open",
+    "RULE-1:src/store.rs:Store::open",
+];
 /// A comment on the item that the caller lists as settled.
 const SETTLED: &str = "rdm:review/2026-01-01-0900-aaaa#c1";
 
@@ -116,6 +121,17 @@ fn filed(fx: &Fx) -> Result<Vec<Value>, Failure> {
         .collect()
 }
 
+/// The fingerprints of the tasks that carry one, sorted.
+fn filed_fingerprints(fx: &Fx) -> Result<Vec<String>, Failure> {
+    let filed = filed(fx)?;
+    let mut all: Vec<String> = filed
+        .iter()
+        .flat_map(|t| strings(&t["fingerprints"]))
+        .collect();
+    all.sort();
+    Ok(all)
+}
+
 fn bash() -> Run {
     Run::bare().shell(Shell::Bash)
 }
@@ -176,21 +192,32 @@ fn only_a_task_that_is_not_done_makes_a_deviation_known() {
             "wont-fix",
             "done",
         ];
+        let seed = |args: &[&str]| {
+            let project = ["--no-edit", "--project", PROJECT];
+            fx.repo.ok("seed", &[args, &project].concat())
+        };
+        // A task `slug` that stands for a breach in `symbol`.
+        let create = |slug: &str, symbol: &str| {
+            let key = format!("RULE-1:src/store.rs:{symbol}");
+            let create = ["task", "create", slug, "--title", "T"];
+            seed(&[create.as_slice(), &["--fingerprint", &key]].concat())
+        };
+        let set = |slug: &str, status: &str| seed(&["task", "update", slug, "--status", status]);
         let mut found = Vec::new();
         for status in statuses {
             let slug = format!("known-{status}");
-            let key = format!("RULE-1:src/store.rs:{status}");
-            let project = ["--no-edit", "--project", PROJECT];
-            let create = ["task", "create", &slug, "--title", "T", "--fingerprint"];
-            fx.repo.ok(
-                "seed",
-                &[&create, [key.as_str()].as_slice(), &project].concat(),
-            )?;
-            let update = ["task", "update", &slug, "--status", status];
-            fx.repo
-                .ok("seed", &[update.as_slice(), &project].concat())?;
+            create(&slug, status)?;
+            set(&slug, status)?;
             found.push(breach(status, json!({ "symbol": status })));
         }
+        // rdm files a deviation again only while every task for it is `done`.
+        for slug in ["shared-done", "shared-open", "shared-wont-fix"] {
+            create(slug, "shared")?;
+            set(slug, "done")?;
+        }
+        set("shared-open", "open")?;
+        set("shared-wont-fix", "wont-fix")?;
+        found.push(breach("shared", json!({ "symbol": "shared" })));
         let r = old(lib, &fx, found, json!({ "knownDeviations": tasks(&fx)? }))?;
         for status in statuses {
             if status == "done" {
@@ -204,6 +231,16 @@ fn only_a_task_that_is_not_done_makes_a_deviation_known() {
                 "{status}"
             );
         }
+        let shared = finding(&r, "shared")?;
+        let why = shared["notFiled"].as_str().unwrap_or_default();
+        let named = why.strip_prefix("known: ").unwrap_or_default();
+        let mut named: Vec<&str> = named.split(", ").collect();
+        named.sort_unstable();
+        check_eq!(
+            named,
+            ["task/shared-open (open)", "task/shared-wont-fix (wont-fix)"],
+            "every task that makes it known is named, and no other: {shared}"
+        );
         Ok(())
     });
 }
@@ -235,6 +272,48 @@ fn a_follow_up_files_a_breach_that_is_older_than_the_item() {
     });
 }
 
+/// Whether a breach is old depends on the base it is compared with. In a
+/// follow-up that is the base of the item and not that of the range, so the
+/// refuter needs its commit. Both refuters get the item's base for the other
+/// questions they answer; what only the one that reads gets is for this one.
+#[test]
+fn the_refuter_of_a_follow_up_gets_the_base_of_the_item() {
+    run_real(|lib| {
+        let fx = touched()?;
+        let base = &fx.roadmap_pin.base;
+        let prior = json!({ "review": "2026-01-01-0900-aaaa", "verdict": "approve",
+            "head": "1".repeat(40) });
+        for (kind, extra) in [
+            ("first", json!({})),
+            ("follow-up", json!({ "prior": prior })),
+        ] {
+            let found = json!([breach("rule", json!({})), defect("bug", json!({}))]);
+            let found = json!({ "architecture": found, "follow-up": found });
+            let agent = panel(found, json!({}), None);
+            drive_as(lib, arguments(&fx, extra), &agent)?;
+            let refuters = agent.calls_with("refute:code:");
+            let (reads, runs): (Vec<_>, Vec<_>) = refuters
+                .iter()
+                .partition(|c| c.label == "refute:code:reading");
+            check_eq!(
+                (reads.len(), runs.len()),
+                (1, 1),
+                "{kind}: {:?}",
+                agent.labels()
+            );
+            let both: Vec<&str> = runs[0].prompt.lines().collect();
+            let own = reads[0].prompt.lines().filter(|l| !both.contains(l));
+            let own: Vec<&str> = own.filter(|l| l.contains(base.as_str())).collect();
+            check_eq!(
+                own.is_empty(),
+                kind == "first",
+                "{kind}: the item's base is {base}: {own:?}"
+            );
+        }
+        Ok(())
+    });
+}
+
 // --- Running the command --------------------------------------------------------------------
 
 #[test]
@@ -257,12 +336,16 @@ fn running_a_command_files_one_task_once() {
                 );
                 let title = task["title"].as_str().unwrap_or_default();
                 let body = task["body"].as_str().unwrap_or_default();
+                let seen = body.lines().find(|l| l.starts_with("    Seen at:"));
+                let seen = seen.unwrap_or_default();
                 for (text, part) in [
                     (title, "RULE-1"),
                     (title, "src/store.rs"),
                     (body, "Never do that."),
                     (body, "fn open() { direct(); }"),
-                    (body, &fx.roadmap_pin.expected_head),
+                    (seen, &fx.roadmap_pin.expected_head),
+                    (seen, &fx.roadmap_pin.expected_branch),
+                    (seen, PHASE),
                 ] {
                     check!(text.contains(part), "{shell:?}: {part}: {text}");
                 }
@@ -416,19 +499,23 @@ fn two_findings_of_one_review_never_share_a_task() {
         for id in ["one", "two", "one-again"] {
             fx.repo.run_ok(&bash(), &command(&r, id)?)?;
         }
-        let mut filed: Vec<String> = filed(&fx)?
-            .iter()
-            .flat_map(|t| strings(&t["fingerprints"]))
-            .collect();
-        filed.sort();
-        check_eq!(
-            filed,
-            [
-                "RULE-1:src/store.rs:Cache::open",
-                "RULE-1:src/store.rs:Store::open"
-            ],
-            "a task for each place"
-        );
+        check_eq!(filed_fingerprints(&fx)?, BOTH_OPEN, "a task for each place");
+        Ok(())
+    });
+}
+
+/// Reviews that run at the same time, or without a list of the tasks, do not
+/// know which names the others gave.
+#[test]
+fn two_reviews_that_do_not_know_of_each_other_never_share_a_task() {
+    run_real(|lib| {
+        let fx = touched()?;
+        for symbol in ["Store::open", "Cache::open"] {
+            let found = vec![breach("old", json!({ "symbol": symbol }))];
+            let r = old(lib, &fx, found, json!({}))?;
+            fx.repo.run_ok(&bash(), &command(&r, "old")?)?;
+        }
+        check_eq!(filed_fingerprints(&fx)?, BOTH_OPEN, "a task for each place");
         Ok(())
     });
 }
