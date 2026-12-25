@@ -47,7 +47,7 @@ A phase or task can also be moved to `reviewed` by an [extension](../../extensio
 
 ## What is not checked
 
-- **`HEAD` and uncommitted changes,** when there is [no worktree to compare with](reviewed-gate.md#the-worktree). A change made over [HTTP](../../rest-api.md) is such a case.
+- **`HEAD` and uncommitted changes,** when there is [no worktree to compare with](reviewed-gate.md#the-worktree). A change made over [HTTP](../../rest-api.md) is such a case, and so is any change by an rdm that was built without git.
 - **An edit of the file by hand.** The gate acts when rdm writes the status.
 - **A plan repo whose `rdm.toml` cannot be read.** rdm warns, and goes on as if no key was set.
 - **A phase or task that an extension creates as `reviewed`.** The gate looks at changes of a status.

@@ -7,7 +7,7 @@
 
 ## Decision
 
-Reviewed work stays on its branch until someone asks for it to be landed. They run the skill `rdm-land`, start `rdm-autopilot` with `--land`, which is off by default, or [land it by hand](../specs/review/landing.md#landing-by-hand).
+Reviewed work stays on its branch until someone asks for it to be landed. They run the skill `rdm-land`, or [land it by hand](../specs/review/landing.md#landing-by-hand). The other skills leave the main branch alone, `rdm-autopilot` among them.
 
 ## Why
 

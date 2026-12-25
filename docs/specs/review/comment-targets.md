@@ -53,6 +53,8 @@ $ rdm review show $id --format json | jq .anchors_degraded
 | `not-recorded` | The comment does not say |
 | `ineligible` | The path of its anchor is no file at the `head` |
 
+The web pages put it in words, such as `Whole document`, or `Anchor lost: ` with the reason.
+
 ## The degraded-anchor count
 
 `anchors_degraded` in the JSON of a review counts the comments that lost their place: those without an anchor whose `anchor_state` is recorded and is not `whole-document`. The text has it as `Anchors degraded:`, when it is not 0.
@@ -64,7 +66,7 @@ The commits a review names are links in JSON too, beside their ids:
 | Key | Links to |
 |---|---|
 | `head_link`, `base_link` | The `head` and the `base` of a change |
-| `applied_commit_link` | The applied commit of a comment, when it is in the source repository |
+| `applied_commit_link` | The applied commit of a comment, when it is in the source repository. An old review can hold a name such as `HEAD` instead of an id, which gets no link |
 
 [`rdm link check`](../plan-data/link-resolution.md#checking) reports the ones that the source repository does not have.
 

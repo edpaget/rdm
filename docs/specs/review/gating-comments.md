@@ -4,7 +4,7 @@ A gating comment holds a change back until a later review has checked it again. 
 
 ## Marking
 
-`rdm review comment <review> --gating` marks a comment of a [change review](change-reviews.md) when it is written. No command adds or takes off the mark later, and resolving the comment does not either.
+`rdm review comment <review> --gating` marks a comment of a [change review](change-reviews.md) when it is written. No command adds or takes off the mark later, and resolving the comment does not either. `rdm review show` prints `[gating]` beside it.
 
 ```console
 $ cd code__worktrees/task-fix-login

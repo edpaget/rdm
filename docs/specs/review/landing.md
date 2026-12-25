@@ -14,7 +14,7 @@ Reviewed work reaches the main branch by a rebase and a fast-forward, so its his
 
 No rdm command merges a branch into the main one. rdm does not check either that an item was `reviewed` before it is set to `done`, or that `<sha>` is on the main branch. The preconditions below are for the lander to see to.
 
-Nothing lands by itself. [Someone asks for it](../../decisions/landing-is-asked-for.md): with the skill, or with `--land` for a run of `rdm-autopilot`.
+Nothing lands by itself: [someone asks for it](../../decisions/landing-is-asked-for.md). The skills that implement and review leave the work on its branch.
 
 ## Preconditions
 
