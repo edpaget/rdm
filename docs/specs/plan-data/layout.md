@@ -21,7 +21,7 @@ A plan repo keeps each document in a markdown file of its own. The path says wha
         └── <phase>.md
 ```
 
-Every file with the extension `.md` directly in one of these directories is read as a document of that kind. One that has no [frontmatter](frontmatter.md) stops the commands that list the directory. Files with another extension, and files in directories not shown here, are left alone.
+Every file with the extension `.md` directly in `tasks/`, `plans/`, `reviews/` or `runs/` is read as a document of that kind. [Identity and order](phase-identity.md#identity-and-order) says which files are phases. One without readable frontmatter [stops most commands](frontmatter.md#refusals) that list the directory. Other files are ignored.
 
 A directory of `projects/` without a `project.md` is not a project.
 
@@ -45,7 +45,9 @@ error: 'src' is a reserved prefix and cannot be used as a roadmap slug
 
 ## Archived roadmaps
 
-`rdm roadmap archive <slug>` moves the roadmap and its phases to `archive/`, with their names. Every phase has to be `done` or `wont-fix`, unless `--force` is given. `rdm roadmap unarchive <slug>` moves them back, unless a roadmap of that name exists again.
+`rdm roadmap archive <slug>` moves the directory of the roadmap to `archive/`, with everything in it. Every phase has to be `done` or `wont-fix`, unless `--force` is given. `rdm roadmap unarchive <slug>` moves it back, unless a roadmap of that name exists again.
+
+Archiving also takes the roadmap out of the `dependencies` of the others. Unarchiving does not put it back there.
 
 `rdm roadmap list --archived` lists archived roadmaps, and `rdm phase history` shows the history of their phases. `rdm migrate links` rewrites their references too. The other commands do not look in the archive: an archived roadmap cannot be shown, changed or searched for, and [a link to it is broken](link-resolution.md#what-fails-a-check). Plans, reviews and runs that name it can still be listed by its name.
 

@@ -2,8 +2,6 @@
 
 `projects/<project>/roadmaps/<roadmap>/<phase>.md` holds one phase of a roadmap. `rdm phase create <phase> --roadmap <roadmap>` writes it. Its body is free text. [Authoring rules](../../../plugins/rdm/skills/roadmap/SKILL.md#authoring-rules) says what a good one has.
 
-Every `.md` file of a roadmap's directory but `roadmap.md` is a phase.
-
 ## Example
 
 ```markdown projects/demo/roadmaps/auth/tokens.md
@@ -50,7 +48,7 @@ Status: done
 | `blocked_reason` | No | Text | Why it is or was blocked, from `--reason` |
 | `gate_override` | No | A mapping, described below | A recorded bypass of the `reviewed` gate |
 
-Setting `difficulty` also sets `model`: `trivial` and `easy` give `small`, `moderate` gives `medium`, and `hard` gives `large`. A model that somebody chose is kept.
+Setting `difficulty` also sets `model`: `trivial` and `easy` give `small`, `moderate` gives `medium`, and `hard` gives `large`. A model given with `--model` in the same command comes first. A model from before is kept if it is not the one that the previous difficulty gives. If it is the same, rdm cannot tell that somebody chose it, and replaces it.
 
 ## Gate override
 

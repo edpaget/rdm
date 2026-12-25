@@ -1,6 +1,6 @@
 # Repo requirements
 
-A plan repo can say in `rdm.toml` which rdm it needs: the oldest version, and the extensions. An rdm that does not meet this refuses every command on the plan repo, also those that only read, rather than work with files it may misread.
+A plan repo can say in `rdm.toml` which rdm it needs: the oldest version, and the extensions. An rdm that does not meet this refuses to work on the plan repo, even to read it, rather than misread a file.
 
 ## Minimum version
 
@@ -44,13 +44,11 @@ If `rdm.toml` is not valid TOML, a command that writes a roadmap is refused, and
 acme = "^1.2"
 ```
 
-Each entry has the name of an extension, in lower case with `-`, and a range of semantic versions. It is met when the extension is available in such a version. It can be built into rdm, or be an executable that the user [trusts](#trusted-extensions).
+Each entry has the name of an extension and a range of semantic versions. The [extension host](../../extension-host.md#required-extensions) says when it is met, which few commands work while it is not, and what else the table may hold.
 
-While an entry is not met, only `rdm ext`, `--help` and `--version` work. The refusal names each missing extension, its range, and what is wrong.
+A plan repo that turns on [`gates.reviewed`](configuration.md#keys) needs the extension `gates`, also without an entry.
 
 rdm never writes this table, and does not raise the minimum version for it. Release 0.25.0 and older ones do not know the table and work on, so set `min_rdm_version` to a later release beside it.
-
-`required` is the only key allowed under `[extensions]` here. A plan repo cannot say which program is to run on somebody's machine.
 
 ## Trusted extensions
 
@@ -67,13 +65,13 @@ path = "/opt/acme/bin/rdm-ext-acme"
 
 ## Refusals
 
-Each refuses every command on the plan repo, except as said above, and exits with 1.
+Each refuses every command on the plan repo but `rdm --version` and `--help`, and exits with 1. Under the last three, `rdm ext` works too.
 
 | Message | Cause |
 |---|---|
 | `this plan repo requires rdm <version> or newer …` | This rdm is older than `min_rdm_version`. `rdm ext` is refused too |
 | `invalid value '<value>' for 'min_rdm_version' …` | It is no semantic version, or no text |
-| `this plan repo requires extensions this machine does not provide …` | A required extension is not trusted here, cannot run, or has a version outside the range |
+| `this plan repo requires extensions this machine does not provide …` | A required extension is not trusted here, cannot run, or has a version outside the range. Or `gates.reviewed` is on, and this rdm was built without `gates` |
 | `invalid value '<value>' for 'extensions.required.<extension>' …` | The name or the range is malformed |
 | `'extensions.<key>' is not allowed in rdm.toml …` | There is a key other than `required` under `[extensions]` |
 
