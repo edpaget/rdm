@@ -47,7 +47,7 @@ error: 'src' is a reserved prefix and cannot be used as a roadmap slug
 
 `rdm roadmap archive <slug>` moves the roadmap and its phases to `archive/`, with their names. Every phase has to be `done` or `wont-fix`, unless `--force` is given. `rdm roadmap unarchive <slug>` moves them back, unless a roadmap of that name exists again.
 
-`rdm roadmap list --archived` lists archived roadmaps. `rdm migrate links` rewrites their references too. To every other command an archived roadmap does not exist: it cannot be shown, changed or searched for, and [a link to it is broken](link-resolution.md#what-fails-a-check).
+`rdm roadmap list --archived` lists archived roadmaps, and `rdm phase history` shows the history of their phases. `rdm migrate links` rewrites their references too. The other commands do not look in the archive: an archived roadmap cannot be shown, changed or searched for, and [a link to it is broken](link-resolution.md#what-fails-a-check). Plans, reviews and runs that name it can still be listed by its name.
 
 ## Dates
 
