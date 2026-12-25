@@ -243,6 +243,19 @@ impl Project {
             .collect()
     }
 
+    /// The process id of each agent that has started, with its directory under
+    /// `calls`.
+    fn pids(&self) -> Vec<(PathBuf, u32)> {
+        fs::read_dir(self.root.join("calls"))
+            .unwrap()
+            .map(|entry| {
+                let dir = entry.unwrap().path();
+                let pid = dir.file_name().unwrap().to_str().unwrap().parse();
+                (dir, pid.unwrap())
+            })
+            .collect()
+    }
+
     /// The most agents that ran at once.
     fn peak(&self) -> u32 {
         let counts = self.started().into_iter().map(|agent| agent.at_once);
@@ -530,15 +543,7 @@ fn cancel(
         .iter()
         .map(|file| (file.clone(), read_pid(file).unwrap()))
         .collect();
-    pids.extend(
-        fs::read_dir(project.root.join("calls"))
-            .unwrap()
-            .map(|entry| {
-                let dir = entry.unwrap().path();
-                let pid = dir.file_name().unwrap().to_str().unwrap().parse();
-                (dir, pid.unwrap())
-            }),
-    );
+    pids.extend(project.pids());
 
     project.host.invoke(&controller, "abort", vec![]).unwrap();
     let end = project.host.await_call(call);
@@ -618,6 +623,33 @@ fn a_script_that_leaves_an_agent_running_still_returns() {
     project.workflow("leaves", "agent('hangs')\nreturn agent('works')");
     assert_eq!(project.result("leaves", json!({})), "done");
     assert_eq!(project.started().len(), 2);
+}
+
+#[test]
+fn a_tool_failure_of_one_agent_ends_the_others() {
+    let mut project = Project::new(json!([
+        {"when": "hangs", "turns": [[{"hang": true}]]},
+        {"when": "breaks", "turns": [[{"gather": 2}, {"exit": 3}]]},
+    ]));
+    project.workflow(
+        "both",
+        "return parallel(['hangs', 'breaks'].map(label => () => agent(label, {label})))",
+    );
+    // The limit ends the test if nothing else ends the agent that hangs.
+    let reply = project.call("both", json!({}), json!({"agentTimeoutMs": 30_000}));
+    let message = tool_failure(&reply);
+    assert!(message.contains("agent 'breaks'"), "{message}");
+    assert!(message.contains("exit code 3"), "{message}");
+
+    let shown = reply["updates"].as_array().unwrap().last().unwrap();
+    let shown = shown.as_str().unwrap();
+    assert!(shown.contains("agent 'hangs': cancelled"), "{shown}");
+    let pids = project.pids();
+    assert_eq!(pids.len(), 2);
+    for (process, pid) in pids {
+        let gone = gone_within(pid, Duration::from_secs(2));
+        assert!(gone, "{} is alive", process.display());
+    }
 }
 
 #[test]
@@ -897,6 +929,28 @@ fn a_failed_call_keeps_each_agents_stderr() {
     assert!(message.contains("xthe cause"), "{message}");
     assert!(message.len() < 1000, "{message}");
     assert_eq!(reply["details"]["agents"][0]["stderr"], long);
+}
+
+#[test]
+fn a_result_that_cannot_be_written_is_a_tool_failure() {
+    let mut project = Project::new(json!([
+        {"when": "", "turns": [[{"stderr": "a warning"}, {"text": "done"}]]},
+    ]));
+    // The agent needs the temporary directory too, so it goes only afterwards.
+    project.workflow(
+        "run",
+        "const answer = await agent('work', {label: 'worker'})
+         process.env.TMPDIR = args
+         return answer",
+    );
+    let missing = project.root.join("gone");
+    let reply = project.call("run", json!(missing), json!({}));
+    let message = tool_failure(&reply);
+    assert!(message.contains(missing.to_str().unwrap()), "{message}");
+    let agents = reply["details"]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1, "{reply}");
+    assert_eq!(agents[0]["label"], "worker");
+    assert_eq!(agents[0]["stderr"], "a warning");
 }
 
 #[test]
