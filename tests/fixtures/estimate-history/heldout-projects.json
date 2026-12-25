@@ -1,0 +1,69 @@
+{
+  "rule": {
+    "minRework": 5,
+    "minNoRework": 5,
+    "tuningProjects": 2
+  },
+  "projects": [
+    {
+      "label": "A",
+      "group": "tuning",
+      "planning": {
+        "rework": 65,
+        "noRework": 275
+      },
+      "implementation": {
+        "rework": 87,
+        "noRework": 252
+      }
+    },
+    {
+      "label": "rdm",
+      "group": "tuning",
+      "planning": {
+        "rework": 32,
+        "noRework": 217
+      },
+      "implementation": {
+        "rework": 52,
+        "noRework": 196
+      }
+    },
+    {
+      "label": "B",
+      "group": "held-out",
+      "planning": {
+        "rework": 7,
+        "noRework": 32
+      },
+      "implementation": {
+        "rework": 14,
+        "noRework": 25
+      }
+    },
+    {
+      "label": "C",
+      "group": "left-out",
+      "planning": {
+        "rework": 1,
+        "noRework": 22
+      },
+      "implementation": {
+        "rework": 4,
+        "noRework": 19
+      }
+    },
+    {
+      "label": "D",
+      "group": "left-out",
+      "planning": {
+        "rework": 1,
+        "noRework": 10
+      },
+      "implementation": {
+        "rework": 2,
+        "noRework": 9
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+[
+  { "name": "baseline", "role": "baseline" },
+  { "name": "judgment-prompt", "role": "decide" },
+  { "name": "formula-local", "role": "decide" },
+  { "name": "formula-claude", "role": "reference" }
+]

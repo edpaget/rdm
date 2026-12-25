@@ -348,6 +348,31 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval select \
 as in the [Coverage](#coverage) table. Every output has the labels only, and a
 project without one is refused. `rdm` needs none.
 
+For the corpora mined on 2026-12-24 the rule gives these groups, which
+`heldout-projects.json` records. The counts are eligible items with and without
+rework:
+
+| Project | Planning | Implementation | Group |
+|---|---|---|---|
+| rdm | 32 / 217 | 52 / 196 | tuning |
+| A | 65 / 275 | 87 / 252 | tuning, with the most rework |
+| B | 7 / 32 | 14 / 25 | held out |
+| C | 1 / 22 | 4 / 19 | left out |
+| D | 1 / 10 | 2 / 9 | left out |
+
+By split and [stratum](#strata-and-weights):
+
+| Stratum | Planning, dev | Planning, held out | Implementation, dev | Implementation, held out |
+|---|---|---|---|---|
+| A/effort | 52 / 206 | 13 / 69 | 65 / 192 | 22 / 60 |
+| rdm/effort | 13 / 144 | 10 / 46 | 27 / 129 | 8 / 48 |
+| rdm/tier | 6 / 21 | 3 / 6 | 12 / 15 | 5 / 4 |
+| B/effort | none | 7 / 32 | none | 14 / 25 |
+
+No stage was observed in rdm's `pre-tier` era or in B's `tier` era, so neither
+gives a stratum. On held-out `rdm/tier` is too small for an interval of its
+own. It still enters the combined value, with little weight.
+
 ## Statistics
 
 Everything here is computed for one target at a time.
@@ -470,6 +495,47 @@ its difference and interval.
 better. The [minimum detectable difference](#minimum-detectable-effect) is
 printed beside the decision for that reason.
 
+### What the rule can show
+
+The held-out set has enough items to show a large effect only. This was
+simulated before any rating: the whole rule, 3,000 times for each case and
+target, on the real held-out items and their outcomes with invented ratings.
+The two raters' item medians correlate at 0.5, and 20% of the variance of a
+single rating is noise between calls. How often the rule adopts, with 95%
+intervals:
+
+| Candidate | Planning | Implementation |
+|---|---|---|
+| as good as the baseline | 2.9% [2.4, 3.6] | 2.9% [2.3, 3.5] |
+| as good, and both unrelated to the outcome | 2.8% [2.3, 3.5] | 2.3% [1.9, 2.9] |
+| as good, with ratings clustered by roadmap | 3.4% [2.8, 4.1] | 2.8% [2.3, 3.5] |
+| better by 0.10 (AUC 0.75 against 0.65) | 45.6% [43.9, 47.4] | 52.2% [50.4, 54.0] |
+| better by 0.20 | 98.0% [97.5, 98.5] | 98.8% [98.4, 99.2] |
+
+So a candidate that is no better is seldom adopted, and one that is better by
+0.10 is kept out about half the time.
+
+The [minimum detectable difference](#minimum-detectable-effect) depends on how
+far the two sides agree: on average it is 0.161 for planning and 0.149 for
+implementation when their medians correlate at 0.5, and 0.235 and 0.217 when
+they are independent. The real one is known only once a candidate is rated.
+
+The held-out projects are one project of 39 items. Their condition catches a
+gross failure only, and is no evidence that a prompt carries over to other
+projects.
+
+### The candidates
+
+Named before any rating, in `holdout-candidates.json`. Nothing else is scored
+on the held-out set:
+
+| Name | Role | What it is |
+|---|---|---|
+| `baseline` | `baseline` | today's `estimate.mjs` |
+| `judgment-prompt` | `decide` | a new prompt, tuned on dev |
+| `formula-local` | `decide` | a formula fitted on dev, over the answers of a local model |
+| `formula-claude` | `reference` | the same kind of formula, over the answers of a Claude model |
+
 ## The held-out set and its ledger
 
 The held-out set is the held-out items of the tuning projects and every item of
@@ -579,6 +645,24 @@ no decision, and nothing has been compared with it yet.
 - **The search for held-out items in a prompt finds names only**, and not
   those that are ordinary words. See [A prompt that names a held-out
   item](#a-prompt-that-names-a-held-out-item).
+- **A planning stage that was parked or escalated counts as clean** when it had
+  no change request and no superseded plan. There are 20 such items in the
+  tuning projects, 10 in each. `score` prints their number.
+- **Superseded plans are not dated.** One replaced after the implementation
+  began counts as planning rework all the same: the plan did not hold.
+- **An observed implementation without a recorded plan is left out.** There are
+  5 in the tuning projects.
+- **Only a large improvement can be shown.** See [What the rule can
+  show](#what-the-rule-can-show).
+- **The interval of a small group is too narrow.** The interval of the
+  difference in a single stratum, or in the held-out projects, excludes 0 in
+  5.2 to 10.5% of the simulated cases without a difference, instead of 5%,
+  because few roadmaps are resampled. In the [rule](#the-decision-rule) this
+  can only keep a candidate out, by its second and third condition.
+- **The study's rater knows less than a real one.** It runs with `--safe-mode`,
+  so that a candidate rated weeks later meets the same conditions as the
+  baseline. The rater of a real dispatch also has the context Claude Code
+  loads, such as the project's `CLAUDE.md`.
 
 ## Scoring a candidate
 
@@ -602,10 +686,11 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval prompts \
 # 2. Rate (COST: --repeats rater calls per prompt, 3 by default). First with
 #    --dry-run, which calls nobody. The prompt arrives on stdin; the rater runs
 #    in an empty temporary directory with RDM_ROOT/RDM_PROJECT removed. Disable
-#    tools so it cannot look anything up.
+#    tools so it cannot look anything up, and use --safe-mode so that this
+#    machine's instructions, hooks and plugins stay out.
 cargo run -q -p rdm-devtools --bin rdm-measure -- estimate-eval rate \
   --prompts prompts.jsonl --out ratings.jsonl \
-  --rater-cmd 'claude -p --model opus --effort low --output-format json --tools ""'
+  --rater-cmd 'claude -p --model opus --effort low --output-format json --tools "" --safe-mode --no-session-persistence'
 
 # 3. Score on dev (pure, free, repeatable), and compare with the ratings of the
 #    estimator in place.
@@ -745,6 +830,11 @@ the miner writes, make it again and read the diff:
 cargo test -p rdm-devtools --test measure_estimate_history \
   regenerate_the_synthetic_corpus -- --ignored
 ```
+
+The [groups](#project-groups), the [candidates](#the-candidates) and the
+[ledger](#the-held-out-set-and-its-ledger) lie beside them and are not
+invented: `heldout-projects.json`, `holdout-candidates.json` and
+`holdout-ledger.jsonl` hold the counts and results of the real corpora.
 
 ## Baseline
 
