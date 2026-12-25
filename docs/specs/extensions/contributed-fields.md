@@ -87,7 +87,7 @@ error: cannot write `task/fix-login`: its field `acme_estimate`, which extension
 
 - **A value that was wrong before stops nothing.** Somebody may have edited the file, or the schema may have changed. A write that leaves the field alone goes through, and the document is shown with the problem.
 - **A field can always be taken out.** It is never required.
-- **`1.10` is a text** if the schema asks for a `string`, and otherwise a number. A value in quotes is always a text, and an empty one is `null`. The file keeps it as it was written.
+- **`1.10` is a number** if the schema asks for one, and otherwise a text, also when the schema names no `type`. A value in quotes is always a text, and an empty one is `null`. The file keeps it as it was written.
 - **A task that is promoted to a new roadmap** takes its fields along to the phase. They are checked there if the extension declares them for phases too. With `rdm promote --into` they stay behind, with the closed task.
 
 ## Links in a field
