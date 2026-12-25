@@ -1309,6 +1309,30 @@ mod tests {
     }
 
     #[test]
+    fn an_undecided_start_names_the_command_that_clears_its_record() {
+        let editor = Handle::Editor { focus: None };
+        for (handle, clears, does_not) in [
+            (editor, "unregister", "stop"),
+            (completed(), "stop", "unregister"),
+        ] {
+            let fx = Fixture::new();
+            fx.world.borrow_mut().start = Some(Box::new(|| {
+                Err(StartError::Undecided {
+                    handle,
+                    reason: "no answer".to_string(),
+                })
+            }));
+            let said = fx.launch(&plain()).unwrap_err().to_string();
+            let id = &fx.recorded()[0];
+            assert!(
+                said.contains(&format!("`rdm agent {clears} {id}`")),
+                "{said}"
+            );
+            assert!(!said.contains(&format!("rdm agent {does_not}")), "{said}");
+        }
+    }
+
+    #[test]
     fn an_unknown_key_of_the_table_is_told() {
         let mut fx = Fixture::new();
         fx.configure("[agents]\ndefault_agent = \"near\"\ndefault_place = \"here\"\nzeta = 1\n");
