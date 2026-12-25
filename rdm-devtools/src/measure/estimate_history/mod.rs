@@ -9,6 +9,9 @@
 //!   finished items: the body as it was when work began, the difficulty
 //!   recorded at dispatch, and the outcome that followed ([`corpus`],
 //!   [`outcome`]).
+//! - `rdm-measure index-dispatch` joins the run records to archived
+//!   transcripts, one record per dispatch unit with its tokens by role
+//!   ([`dispatch_index`]).
 //! - `estimate-eval prompts` builds each item's prompt with the estimator
 //!   module's own `buildEstimatorPrompt` ([`prompt`]); it spends nothing.
 //! - `estimate-eval rate` pipes each prompt into a rater command the caller
@@ -22,6 +25,7 @@
 //! gaps and the baseline of the current prompt.
 
 pub mod corpus;
+pub mod dispatch_index;
 pub mod miner;
 pub mod outcome;
 pub mod prompt;

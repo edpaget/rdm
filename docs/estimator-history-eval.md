@@ -62,6 +62,108 @@ would bias every per-era rho; it is excluded as `collapsed-dispatch`.
 
 The frozen corpus is `tests/fixtures/estimate-history/corpus.jsonl`.
 
+## The dispatch index
+
+Claude Code deletes its local transcripts after `cleanupPeriodDays` (30 by
+default), and they are the only record of what a dispatch cost by role. Two
+commands keep that record:
+
+```sh
+slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '-'; }
+
+# 1. Copy every session into the archive. Never deletes; see
+#    docs/bench/refuter-precision-corpus.md for what it does with a file it
+#    already holds.
+cargo run -q -p rdm-devtools --bin rdm-measure -- archive-transcripts \
+  --to ~/rdm-transcript-archive --all-sessions \
+  --exclude-project-slug "$(slug "$HOME/Projects/<a project to leave out>")"
+
+# 2. Index what each dispatch unit cost.
+cargo run -q -p rdm-devtools --bin rdm-measure -- index-dispatch \
+  --archive ~/rdm-transcript-archive --project rdm \
+  --out ~/rdm-bench/estimator/dispatch-index.jsonl
+```
+
+Run both weekly, which leaves room for a missed week or two before the 30 days
+are over. To keep transcripts longer at the source, raise `cleanupPeriodDays`
+in `~/.claude/settings.json`. Neither command runs on its own.
+
+The refreshed index, and the indexes and corpora of projects other than rdm,
+live in `~/rdm-bench/estimator/`, outside any git repo. Only rdm's own index is
+checked in, frozen as
+`tests/fixtures/estimate-history/dispatch-index.jsonl` with the corpus that was
+mined with it.
+
+`--project` is repeatable and comma-separated. `--concurrency` (default 4) is
+how many sessions are read at once; each is held in memory whole.
+
+Each line is one dispatch unit: its project, run, unit, item, attempt, outcome,
+start and end; `tokens`; the usage of each role (agents, requests, input,
+output, cache writes and cache reads); the `planner` and `implementer`
+profiles; when the first implementer was launched; and, for each implementer
+the main session launched, its model, effort, `peakContextTokens` (the largest
+input + cache write + cache read of any one request) and whether its context
+was `compacted`. It holds identifiers, counts and timestamps only. Prompts and
+descriptions are read to tell the roles apart, and are never stored.
+
+`tokens` is input + output over every role but `rater`. That is the figure `rdm
+cost report` gives for the unit, except that the report leaves out a Workflow
+agent that ended in an error and the index counts it under its role.
+
+### Matching units to transcripts
+
+A unit is identified by its project, run id, unit and attempt. What a session
+spent belongs to it when the run names that session and the spend falls in the
+unit's `[started, ended)` window: an agent by the main-transcript line that
+launched or returned it, the main session request by request. This is the rule
+of [`rdm cost report`](run-accounting.md#cost-report-joining-runs-to-spend),
+applied to the runs of tasks as well. No label takes part in it.
+
+A rater is the exception, because it runs before the unit starts. It is matched
+by item, from the roadmap its Workflow was given and the phase its label names,
+and goes to that item's first unit that started after it.
+
+A unit that does not match has no record. It is counted on stderr, per project,
+under one reason:
+
+| Reason | Meaning |
+|---|---|
+| `no-session-uuid` | the run names no session |
+| `session-not-archived` | the archive does not hold the session |
+| `unit-incomplete` | the unit has no end, so its window would take in later work |
+| `no-spend-in-window` | the session is archived but nothing was spent in the window, for example because its main transcript is cut short |
+
+So a unit that is in the index had its tokens observed. The same summary counts
+the raters whose item has no indexed unit after them, the agents no line of
+their main transcript launched, and the agents of unknown role.
+
+### Roles
+
+| Role | Agents |
+|---|---|
+| `orchestrator` | the main session |
+| `planner` | an agent whose prompt names a planner or plan reviser, or asks for the implementation plan |
+| `implementer` | an agent whose prompt names an implementer or asks to implement; rework included |
+| `plan-reviewer` | the agents of `rdm-wf-plan-review` |
+| `code-reviewer` | the agents of `rdm-wf-review-refute-fix` |
+| `rater` | the agents of `rdm-wf-estimate` |
+| `other` | everything else |
+
+For a planner or an implementer, the first of these words in the opening 200
+characters of the prompt decides, else the first in the agent's description. An
+agent launched by another agent takes the role of the one the main session
+launched.
+
+A planner's or implementer's model and effort come from the first `plan` or
+`implement` round of the run record (`source: "run-round"`), else from the
+agent's own transcript (`source: "transcript"`). The two spell a model
+differently: a round holds what rdm asked for (`opus`), a transcript what
+answered (`claude-opus-5-6`). Both are kept as recorded.
+
+The transcript format is an undocumented internal of Claude Code and may
+change. The tests write the lines themselves, so only building a real index
+shows that it still reads.
+
 ## Outcome and burden
 
 | Field | Meaning |

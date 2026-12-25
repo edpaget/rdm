@@ -30,6 +30,8 @@
 //!     (--max-calls N | --dry-run | --report [--format markdown|json] [--bootstrap N])
 //!     [--max-consecutive-failures N] [--concurrency N] [--claude-bin PATH]
 //!     --rdm-bin PATH [--rdm-root DIR] [--work-dir DIR]
+//! rdm-measure index-dispatch --archive DIR [--root DIR] [--project P]...
+//!                            [--concurrency N] [--out PATH]
 //! rdm-measure mine-estimate-corpus [--root DIR] [--project P]... [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--tier-era-start TIME] [--effort-era-start TIME]
@@ -122,8 +124,8 @@ use rdm_devtools::measure::args::{
     self, comma_split, flag_value, int_at_least_two, parse_or_exit, positive_int,
 };
 use rdm_devtools::measure::estimate_history::{
-    self, corpus as est_corpus, miner as est_miner, prompt as est_prompt, rate as est_rate,
-    report as est_report, score as est_score,
+    self, corpus as est_corpus, dispatch_index as est_index, miner as est_miner,
+    prompt as est_prompt, rate as est_rate, report as est_report, score as est_score,
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
@@ -179,6 +181,10 @@ enum Cmd {
     /// recorded context, and score the paired decisions. COST
     /// WARNING: a run with --max-calls N dispatches up to N paid agents.
     ReplayRefuterCorpus(ReplayArgs),
+    /// Join the run records of a plan repo to archived transcripts: one
+    /// record per dispatch unit with its tokens by role, model and effort.
+    /// Identifiers, counts and timestamps only, never transcript text.
+    IndexDispatch(IndexDispatchArgs),
     /// Mine every finished phase and task of a plan repo (read through
     /// rdm-core) into the estimator-history corpus: pre-dispatch body,
     /// recorded difficulty and outcome. No model call.
@@ -348,6 +354,28 @@ struct ReplayArgs {
     /// path with `.jsonl` replaced by `.work`).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     work_dir: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct IndexDispatchArgs {
+    /// The transcript archive `archive-transcripts` fills (or any projects
+    /// root).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    archive: String,
+    /// The plan repo (default: $RDM_ROOT).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    root: Option<String>,
+    /// A project whose runs to index; repeatable and comma-separated
+    /// (default: $RDM_PROJECT, else `rdm`).
+    #[arg(long, value_name = "P", value_parser = flag_value)]
+    project: Vec<String>,
+    /// How many sessions to read at once, each held in memory whole; it
+    /// changes no result.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "4")]
+    concurrency: u64,
+    /// Write the index JSONL here instead of stdout.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -1291,21 +1319,56 @@ fn replay_cmd(a: &ReplayArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(code))
 }
 
-fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
-    let root = match &a.root {
+/// The plan repo at `root`, or `$RDM_ROOT`.
+fn plan_repo(root: Option<&str>) -> Result<rdm_store_git::GitStore, String> {
+    let root = match root {
         Some(r) => PathBuf::from(r),
         None => std::env::var_os("RDM_ROOT")
             .map(PathBuf::from)
             .ok_or("no plan repo: pass --root or set RDM_ROOT")?,
     };
-    let projects = if a.project.is_empty() {
+    rdm_store_git::GitStore::new(&root)
+        .map(|s| s.with_kinds(rdm_devtools::kinds()))
+        .map_err(|e| format!("cannot open the plan repo {}: {e}", root.display()))
+}
+
+/// The projects `--project` names, or `$RDM_PROJECT`, or `rdm`.
+fn projects_of(project: &[String]) -> Result<Vec<String>, String> {
+    let projects = if project.is_empty() {
         vec![std::env::var("RDM_PROJECT").unwrap_or_else(|_| "rdm".to_owned())]
     } else {
-        comma_split(&a.project)
+        comma_split(project)
     };
     if projects.is_empty() {
         return Err("--project names no project".to_owned());
     }
+    Ok(projects)
+}
+
+fn index_dispatch_cmd(a: &IndexDispatchArgs) -> Result<(), String> {
+    let archive = PathBuf::from(&a.archive);
+    // An archive that is not there would index as one that holds no session.
+    if !archive.is_dir() {
+        return Err(format!(
+            "--archive {} is not a directory",
+            archive.display()
+        ));
+    }
+    let result = est_index::index(
+        &plan_repo(a.root.as_deref())?,
+        &rdm_transcript::FsTranscriptSource::new(archive),
+        &est_index::IndexOptions {
+            projects: projects_of(&a.project)?,
+            concurrency: count(a.concurrency)?,
+        },
+    )?;
+    emit(a.out.as_deref(), &est_corpus::to_jsonl(&result.records)?)?;
+    err(&serde_json::to_string(&result.summary).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
+    let projects = projects_of(&a.project)?;
     let eras = est_miner::EraBounds::new(a.tier_era_start, a.effort_era_start)
         .map_err(|e| format!("--tier-era-start / --effort-era-start: {e}"))?;
     let mut exclusions = match &a.exclusions {
@@ -1315,9 +1378,7 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
     for w in &a.exclude_window {
         exclusions.push(est_miner::parse_window_flag(w)?);
     }
-    let store = rdm_store_git::GitStore::new(&root)
-        .map(|s| s.with_kinds(rdm_devtools::kinds()))
-        .map_err(|e| format!("cannot open the plan repo {}: {e}", root.display()))?;
+    let store = plan_repo(a.root.as_deref())?;
     let source = if a.with_tokens {
         Some(
             rdm_transcript::FsTranscriptSource::from_env()
@@ -1570,6 +1631,7 @@ fn main() -> ExitCode {
         Cmd::RefuterAgreement(a) => agreement_cmd(a),
         Cmd::LabelRefuterCorpus(a) => label_cmd(a),
         Cmd::ReplayRefuterCorpus(a) => replay_cmd(a),
+        Cmd::IndexDispatch(a) => index_dispatch_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::Scbench(a) => scbench_cmd(a),

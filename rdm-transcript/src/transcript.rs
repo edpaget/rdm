@@ -418,6 +418,52 @@ pub struct SessionLocation {
     pub warnings: Vec<String>,
 }
 
+impl SessionLocation {
+    /// The transcript of the session's `Agent` subagent `agent_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`TranscriptError::InvalidId`] when the location's slug or session id,
+    /// or `agent_id`, is not a single path segment.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_transcript::transcript::{MemoryTranscriptSource, locate_session};
+    ///
+    /// let src = MemoryTranscriptSource::new().with_file("-p/s.jsonl", "");
+    /// let at = locate_session(&src, "s")?;
+    /// assert_eq!(at.agent_transcript("a1")?.to_string(), "-p/s/subagents/agent-a1.jsonl");
+    /// assert_eq!(at.workflow_sidecar("wf_r")?.to_string(), "-p/s/workflows/wf_r.json");
+    /// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
+    /// ```
+    pub fn agent_transcript(&self, agent_id: &str) -> Result<TranscriptPath, TranscriptError> {
+        self.dir()?
+            .join("subagents")?
+            .join(&format!("agent-{agent_id}.jsonl"))
+    }
+
+    /// The sidecar of the session's Workflow run `run_id`, which is given with
+    /// its `wf_` prefix.
+    ///
+    /// # Errors
+    ///
+    /// [`TranscriptError::InvalidId`] when the location's slug or session id,
+    /// or `run_id`, is not a single path segment.
+    pub fn workflow_sidecar(&self, run_id: &str) -> Result<TranscriptPath, TranscriptError> {
+        self.dir()?
+            .join("workflows")?
+            .join(&format!("{run_id}.json"))
+    }
+
+    /// The directory of the session's subagents and Workflow runs.
+    fn dir(&self) -> Result<TranscriptPath, TranscriptError> {
+        TranscriptPath::root()
+            .join(&self.project_slug)?
+            .join(&self.session_id)
+    }
+}
+
 /// Where a Workflow run lives: the result of [`locate_workflow_run`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRunLocation {
@@ -1233,7 +1279,7 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
     let full = |p: &TranscriptPath| format!("{}/{p}", root_display.trim_end_matches('/'));
     let slug_dir = TranscriptPath::root().join(&location.project_slug)?;
     let session_id = location.session_id.as_str();
-    let session_dir = slug_dir.join(session_id)?;
+    let session_dir = location.dir()?;
     let main_name = format!("{session_id}.jsonl");
     let main_path = slug_dir.join(&main_name)?;
 
@@ -1315,8 +1361,7 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
             format!("agent {id} ({label})"),
             WarningScope::Source,
         );
-        let path = child(&subagents, &format!("agent-{id}.jsonl"));
-        match src.read(&path) {
+        match src.read(&location.agent_transcript(id)?) {
             Ok(raw) => parse_into(&mut p, &raw, &mut warnings),
             Err(err) => warnings.push(
                 WarningScope::Source,
