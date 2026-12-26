@@ -21,7 +21,8 @@ use serde::de::DeserializeOwned;
 use tokio::runtime::Runtime;
 
 use super::formula::{ScorerId, Scores};
-use super::scorer::{Input, limits, sha256};
+use super::scorer::{Input, limits};
+use crate::measure::refuter_agreement::corpus::sha256;
 
 /// How long one request may take, loading the model included.
 pub const TIMEOUT: Duration = Duration::from_secs(600);
@@ -56,7 +57,9 @@ pub trait RequestForm: fmt::Debug + Send + Sync {
     ///
     /// # Errors
     ///
-    /// When it does not hold the scores, or comes from a remote model.
+    /// [`NoAnswer::Remote`] when it says that a remote model gave it,
+    /// [`NoAnswer::NotUnderstood`] when it is not what the server sends, and
+    /// [`NoAnswer::NoScores`] when a score is missing or out of range.
     fn read(&self, answer: &[u8]) -> Result<Answer, NoAnswer>;
 
     /// Whether a model on this `runner` has to be unloaded after every answer.
@@ -324,9 +327,6 @@ impl LocalModel {
     /// Asks the server at `address` about its model, and sends no text. Each
     /// request may take `timeout`.
     ///
-    /// It must not be called, nor any method of what it returns, on a thread
-    /// that runs asynchronous code.
-    ///
     /// # Errors
     ///
     /// [`ScorerError::Remote`] when the server says that the model runs
@@ -334,6 +334,12 @@ impl LocalModel {
     /// [`ScorerError::NoClient`], [`ScorerError::Unreachable`],
     /// [`ScorerError::TimedOut`], [`ScorerError::Refused`] or
     /// [`ScorerError::NotUnderstood`] when it cannot be asked.
+    ///
+    /// # Panics
+    ///
+    /// On a thread that runs asynchronous code, because it waits for the
+    /// answer. Every method that asks the server does so too, and so does
+    /// dropping the model there.
     pub fn connect(address: ScorerAddress, timeout: Duration) -> Result<Self, ScorerError> {
         let client = loopback::client()
             .timeout(timeout)
@@ -409,6 +415,10 @@ impl LocalModel {
     /// # Errors
     ///
     /// When the server cannot be asked, as for [`connect`](Self::connect).
+    ///
+    /// # Panics
+    ///
+    /// As for [`connect`](Self::connect).
     pub fn loaded(&self) -> Result<Vec<Loaded>, ScorerError> {
         self.get::<Running>("api/ps").map(|r| r.models)
     }
@@ -418,6 +428,10 @@ impl LocalModel {
     /// # Errors
     ///
     /// When the server cannot be asked, as for [`connect`](Self::connect).
+    ///
+    /// # Panics
+    ///
+    /// As for [`connect`](Self::connect).
     pub fn unload(&self) -> Result<(), ScorerError> {
         let unload = serde_json::json!({ "model": self.name(), "prompt": "", "keep_alive": 0 });
         self.post::<serde_json::Value>("api/generate", &unload)
@@ -540,6 +554,10 @@ impl LocalScorer {
     /// [`ScorerError::NoScores`] when the answer is not the five numbers,
     /// [`ScorerError::Remote`] when the server says that a remote model gave
     /// it, and otherwise as for [`LocalModel::connect`].
+    ///
+    /// # Panics
+    ///
+    /// As for [`LocalModel::connect`].
     pub fn score(&self, input: &Input<'_>) -> Result<Scored, ScorerError> {
         let started = Instant::now();
         let name = self.model.name();
@@ -577,6 +595,10 @@ impl LocalScorer {
     /// # Errors
     ///
     /// As for [`LocalModel::unload`].
+    ///
+    /// # Panics
+    ///
+    /// As for [`LocalModel::connect`].
     pub fn settle(&self) -> Result<(), ScorerError> {
         if self.form.unload_after_answer(&self.model.runner) {
             self.model.unload()

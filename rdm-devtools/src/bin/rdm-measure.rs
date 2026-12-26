@@ -1845,7 +1845,7 @@ fn estimate_apply(a: &EstApplyArgs) -> Result<(), String> {
         &study,
         a.split,
         &coefficients,
-        &est_scorer::sha256(&text),
+        &refuter_agreement::corpus::sha256(&text),
         &est_scores::Cache::load(std::path::Path::new(&a.scores))?,
     )?;
     emit(Some(&a.out), &est_corpus::to_jsonl(&applied.ratings)?)?;

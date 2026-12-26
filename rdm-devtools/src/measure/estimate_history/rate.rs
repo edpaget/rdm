@@ -80,7 +80,7 @@ impl Usage {
     }
 
     /// Every input token, cached or not.
-    pub(super) fn all_input(self) -> u64 {
+    fn all_input(self) -> u64 {
         self.input + self.cache_read + self.cache_write
     }
 }
@@ -435,30 +435,61 @@ pub(super) fn replace_file(path: &Path, text: &str) -> Result<(), String> {
     write().map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// The dry run's line on what the pending calls would take.
-#[allow(clippy::cast_precision_loss)]
-fn projection(made: &[Rating], pending: usize, concurrency: usize) -> String {
-    let graded: Vec<&Rating> = made.iter().filter(|r| r.difficulty.is_some()).collect();
-    if graded.is_empty() {
-        return "projection: none, because --out holds no graded call to go by".to_owned();
+/// What one finished call took.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Spent {
+    /// Its tokens.
+    pub(super) usage: Usage,
+    /// What it cost, when that is known.
+    pub(super) cost_usd: Option<f64>,
+    /// How long it took.
+    pub(super) seconds: f64,
+}
+
+/// What `pending` calls would take, `concurrency` at a time, if each took what
+/// one of the `done` did on average; `None` without any to go by.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "counts of calls and tokens are far below 2^52"
+)]
+pub(super) fn projection(done: &[Spent], pending: usize, concurrency: usize) -> Option<String> {
+    if done.is_empty() {
+        return None;
     }
-    let calls = graded.len() as f64;
-    let total = |f: &dyn Fn(&Rating) -> f64| {
-        graded.iter().map(|r| f(r)).sum::<f64>() / calls * pending as f64
+    let total = |f: &dyn Fn(&Spent) -> f64| {
+        done.iter().map(f).sum::<f64>() / done.len() as f64 * pending as f64
     };
-    let costed = graded.iter().all(|r| r.cost_usd.is_some());
-    format!(
-        "projection from {} graded call(s): {} input tokens (cached ones included), {} output tokens, {}, {:.1} minutes at --concurrency {concurrency}",
-        graded.len(),
-        to_locale_en_us(total(&|r| r.usage.all_input() as f64).round()),
-        to_locale_en_us(total(&|r| r.usage.output as f64).round()),
-        if costed {
-            format!("${:.2}", total(&|r| r.cost_usd.unwrap_or(0.0)))
-        } else {
-            "cost unknown".to_owned()
-        },
-        total(&|r| r.seconds) / concurrency.max(1) as f64 / 60.0
-    )
+    let cost = if done.iter().all(|s| s.cost_usd.is_some()) {
+        format!("${:.2}", total(&|s| s.cost_usd.unwrap_or(0.0)))
+    } else {
+        "cost unknown".to_owned()
+    };
+    Some(format!(
+        "{} input tokens (cached ones included), {} output tokens, {cost}, {:.1} minutes",
+        to_locale_en_us(total(&|s| s.usage.all_input() as f64).round()),
+        to_locale_en_us(total(&|s| s.usage.output as f64).round()),
+        total(&|s| s.seconds) / concurrency.max(1) as f64 / 60.0
+    ))
+}
+
+/// The dry run's line on what the pending calls would take.
+fn projected(made: &[Rating], pending: usize, concurrency: usize) -> String {
+    let graded: Vec<Spent> = made
+        .iter()
+        .filter(|r| r.difficulty.is_some())
+        .map(|r| Spent {
+            usage: r.usage,
+            cost_usd: r.cost_usd,
+            seconds: r.seconds,
+        })
+        .collect();
+    match projection(&graded, pending, concurrency) {
+        None => "projection: none, because --out holds no graded call to go by".to_owned(),
+        Some(all) => format!(
+            "projection from {} graded call(s): {all} at --concurrency {concurrency}",
+            graded.len()
+        ),
+    }
 }
 
 /// Rates every prompt `opts.repeats` times, except the calls that `opts.out`
@@ -515,7 +546,7 @@ pub fn rate(
             "DRY RUN: planned {planned} call(s), done {}, pending {}, of which this command would make {now}. Nothing was called.\n{}",
             planned - pending.len(),
             pending.len(),
-            projection(&made, pending.len(), opts.concurrency)
+            projected(&made, pending.len(), opts.concurrency)
         );
         return Ok(0);
     }
@@ -612,6 +643,33 @@ mod tests {
             "usage": {"input_tokens": 10, "output_tokens": 5}
         })
         .to_string()
+    }
+
+    #[test]
+    fn a_projection_takes_the_mean_of_the_finished_calls() {
+        let spent = |input, cache_read, cost_usd, seconds| Spent {
+            usage: Usage {
+                input,
+                output: 10,
+                cache_read,
+                cache_write: 0,
+            },
+            cost_usd,
+            seconds,
+        };
+        let done = [
+            spent(500, 100, Some(0.25), 60.0),
+            spent(1000, 0, Some(0.75), 180.0),
+        ];
+        // Two at a time: 6 calls of 2 minutes.
+        assert_eq!(
+            projection(&done, 6, 2).as_deref(),
+            Some("4,800 input tokens (cached ones included), 60 output tokens, $3.00, 6.0 minutes")
+        );
+        let unknown = [done[0], spent(1000, 0, None, 180.0)];
+        let said = projection(&unknown, 6, 2).expect("a projection");
+        assert!(said.contains("output tokens, cost unknown, "), "{said}");
+        assert_eq!(projection(&[], 6, 2), None);
     }
 
     fn difficulty(stdout: &str) -> String {

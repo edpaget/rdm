@@ -21,11 +21,11 @@ use super::local_scorer::RequestForm;
 use super::miner::{EraBounds, MineOptions, mine};
 use super::rate::Rating;
 use super::score::{difficulty_ordinal, unit};
-use super::scorer::sha256;
 use super::scores::{Cache, Figures, Job, Run, ScoreOptions, Scorer, jobs, score};
 use super::stats::{Row, StrataStats, Stratum, score_strata};
 use super::study::{Labels, Place, Split, Study, load_corpora};
 use super::target::Target;
+use crate::measure::refuter_agreement::corpus::sha256;
 
 /// The items of one source. Those of a project without a label are left out.
 #[derive(Debug, Clone, Default)]
@@ -298,6 +298,10 @@ impl Given<'_> {
 /// - as for [`jobs`].
 ///
 /// A target that cannot be fitted is no error. The report says why.
+///
+/// # Panics
+///
+/// As for [`score`], when a scorer gives the scores.
 pub fn refit(
     history: &History,
     answers: &Answers<'_>,

@@ -9,7 +9,6 @@
 
 use rdm_kernel::Timestamp;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 /// The name of the target that is rated from an item's body.
 pub const PLANNING: &str = "planning";
@@ -127,13 +126,6 @@ impl Input<'_> {
             shortened,
         }
     }
-}
-
-/// The sha256 of `text`, in hexadecimal.
-#[must_use]
-pub fn sha256(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
-    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A review round as it is shown. The fields are in the order in which

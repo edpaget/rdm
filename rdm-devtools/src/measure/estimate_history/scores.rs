@@ -26,7 +26,7 @@ use super::generate::{Generate, read_scores};
 use super::local_scorer::{LocalScorer, RequestForm, ScorerError};
 use super::memory::Gauge;
 use super::prompt::build_prompts;
-use super::rate::{Said, Usage, blind_call, millis};
+use super::rate::{Said, Spent, Usage, blind_call, millis, projection};
 use super::scorer::Input;
 use super::study::{Split, Study, StudyError};
 use super::target::Target;
@@ -521,42 +521,26 @@ pub fn dry_run(id: &ScorerId, jobs: &[Job<'_>], opts: &ScoreOptions) -> Result<S
     // An implementation input is several times as long as a planning one.
     for target in Target::ALL {
         let of: Vec<_> = planned.iter().filter(|(_, j)| j.target == target).collect();
-        let done: Vec<&Record> = of
+        let done: Vec<Spent> = of
             .iter()
             .filter_map(|(r, j)| cache.scored(&id.definition_sha256, &j.prompt_sha256, *r))
+            .map(|r| Spent {
+                usage: r.usage,
+                cost_usd: r.cost_usd,
+                seconds: r.seconds,
+            })
             .collect();
         let pending = of.len() - done.len();
         if of.is_empty() {
             continue;
         }
-        said.push_str(&format!("\n{target}: {}", projection(&done, pending, opts)));
+        let taking = match projection(&done, pending, opts.concurrency) {
+            None => ", and no finished call to go by".to_owned(),
+            Some(all) => format!(" would take, by {} finished: {all}", done.len()),
+        };
+        said.push_str(&format!("\n{target}: {pending} pending{taking}"));
     }
     Ok(said)
-}
-
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "counts of calls and tokens are far below 2^52"
-)]
-fn projection(done: &[&Record], pending: usize, opts: &ScoreOptions) -> String {
-    if done.is_empty() {
-        return format!("{pending} pending, and no finished call to go by");
-    }
-    let total = |f: &dyn Fn(&Record) -> f64| {
-        done.iter().map(|r| f(r)).sum::<f64>() / done.len() as f64 * pending as f64
-    };
-    let cost = if done.iter().all(|r| r.cost_usd.is_some()) {
-        format!("${:.2}", total(&|r| r.cost_usd.unwrap_or(0.0)))
-    } else {
-        "cost unknown".to_owned()
-    };
-    format!(
-        "{pending} pending would take, by {} finished: {} input tokens (cached ones included), {} output tokens, {cost}, {:.1} minutes",
-        done.len(),
-        to_locale_en_us(total(&|r| r.usage.all_input() as f64).round()),
-        to_locale_en_us(total(&|r| r.usage.output as f64).round()),
-        total(&|r| r.seconds) / opts.concurrency.max(1) as f64 / 60.0
-    )
 }
 
 /// Scores every one of `jobs` as often as asked, except where the scores file
@@ -571,6 +555,11 @@ fn projection(done: &[&Record], pending: usize, opts: &ScoreOptions) -> String {
 ///   model could not be unloaded.
 ///
 /// A failed call is a record without scores, and no error.
+///
+/// # Panics
+///
+/// With a model on this machine, as for
+/// [`LocalModel::connect`](super::local_scorer::LocalModel::connect).
 pub fn score(
     scorer: &Scorer,
     jobs: &[Job<'_>],
@@ -729,7 +718,8 @@ mod tests {
     use crate::measure::estimate_history::corpus::tests::item;
     use crate::measure::estimate_history::forms::form_of;
     use crate::measure::estimate_history::local_scorer::{LocalModel, ScorerAddress};
-    use crate::measure::estimate_history::scorer::{MAX_INPUT_CHARS, sha256};
+    use crate::measure::estimate_history::scorer::MAX_INPUT_CHARS;
+    use crate::measure::refuter_agreement::corpus::sha256;
 
     fn local(server: &FakeScorer, memory: &str) -> Scorer {
         let address = ScorerAddress::new(&server.url(), "m:4b").expect("an address");
