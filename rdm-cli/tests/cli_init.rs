@@ -183,6 +183,34 @@ fn init_creates_global_config() {
     assert!(global_path.exists());
 }
 
+/// [`sandbox::rdm`] has its config dir below `/dev/null`, where not even root
+/// can create one: there is no user configuration, and none can be written.
+#[test]
+fn init_does_not_name_a_global_config_it_could_not_create() {
+    let dir = TempDir::new().unwrap();
+    sandbox::rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .arg("init")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("repo config:"))
+        .stdout(predicate::str::contains("global config:").not());
+}
+
+/// The format was asked for, so losing it is not a success.
+#[test]
+fn init_with_default_format_fails_when_it_cannot_be_saved() {
+    let dir = TempDir::new().unwrap();
+    sandbox::rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["init", "--default-format", "json"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("failed to save global config"));
+}
+
 #[test]
 fn init_prints_summary() {
     let dir = TempDir::new().unwrap();
