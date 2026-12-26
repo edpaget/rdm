@@ -35,10 +35,10 @@ checkpoints = { file_backup = 4, code_search = 5, env_manager = 5, etl_pipeline 
 
 [agent]
 provider = "claude_code_oauth"
-model = "opus-5.5"
-model_file = "models/opus-5.5.yaml"   # relative to this manifest
+model = "opus-5.6"
+model_file = "models/opus-5.6.yaml"   # relative to this manifest
 thinking = "xhigh"
-claude_code_version = "2.1.322"
+claude_code_version = "2.1.358"
 pass_policy = "all-cases"
 environment = "environments/docker-python3.12-uv-run.yaml"   # relative to this manifest
 step_limit = 100
@@ -50,8 +50,8 @@ net_cost_limit = 0
 # (README.md § "What is pinned"). It does not change the session's own model
 # above, which runs the main thread of every arm.
 [agent.lane_models]
-opus = "models/opus-5.5.yaml"
-sonnet = "models/sonnet-5.5.yaml"
+opus = "models/opus-5.6.yaml"
+sonnet = "models/sonnet-5.6.yaml"
 fable = "models/fable-5.2.yaml"
 
 # The arms are the ablation ladder (ladder.md), run in ladder order: the
@@ -161,10 +161,11 @@ models = { plan_floor = "small", steps = { plan = "small" }, escalation = { enab
 # The model-mix arms (opt_in, as above): full-lane with a model named for every
 # step the lane runs, so each differs from model-mix.baseline only in who
 # plans, builds or reviews. A preset's steps hold at every tier, so an
-# escalated rework round stays on the building model; efforts and tiers are the
-# shipped ones. The main thread runs on [agent] model in all of them. The
-# screens leave dynamic_buffer out through --problems, because it takes far
-# longer than the rest; the subset above keeps it.
+# escalated rework round stays on the building model. Tiers are the shipped
+# ones; every agent runs at [agent] thinking, whatever effort its step asks for
+# (README.md § "The pinned models"). The main thread runs on [agent] model in
+# all of them. The screens leave dynamic_buffer out through --problems, because
+# it takes far longer than the rest; the subset above keeps it.
 [[arm]]
 name = "model-mix.baseline"
 base = "full-lane"

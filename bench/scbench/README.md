@@ -24,9 +24,11 @@ baseline. This README is the reference for the runner itself.
 `manifest.toml` holds every value a result depends on:
 
 - the SCBench commit and the `scb-problems` commit
-- the provider, the session's model (Claude Opus 5.5) and the version of each
-  model alias the rdm lane names
+- the provider, the session's model (Claude Opus 5.6) and the version of each
+  model alias the rdm lane names (Claude Opus 5.6, Claude Sonnet 5.6 and
+  Claude Fable 5.2)
 - the thinking level and the Claude Code version installed in the agent image
+  (2.1.358)
 - the pass policy, the environment and the cost limits
 - the problem subset, each problem's checkpoint count
   (`[problems] checkpoints`, from its `config.yaml` at the pin), and the arms
@@ -42,8 +44,8 @@ Each file in `models/` describes one model, and is the only place of its id
 or a price.
 
 - **The session's model** is `[agent] model`, defined by `[agent] model_file`
-  (`models/opus-5.5.yaml`). It runs the main thread of every arm. The pinned
-  SCBench has no Opus 5.5 entry and loads models only from its own
+  (`models/opus-5.6.yaml`). It runs the main thread of every arm. The pinned
+  SCBench has no Opus 5.6 entry and loads models only from its own
   `configs/models/`, so the runner copies this file there. It is the only
   addition rdm makes to the SCBench checkout.
 - **The lane's models.** The rdm lane starts its agents on an alias: `opus`,
@@ -52,6 +54,11 @@ or a price.
   `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to that file's id, which Claude Code uses
   before anything else, so an alias is one version for the whole run. SCBench
   never loads these files, so they are not copied.
+- **The effort.** Every agent of a run works at `[agent] thinking`. SCBench
+  sets `CLAUDE_CODE_EFFORT_LEVEL` from it, because the session's model file
+  says `thinking_style: effort`. That variable outranks both a model's default
+  effort and the effort the lane asks for at a step, so the lane's per-step
+  efforts have no effect here.
 
 `haiku` is not accepted as an alias: its price depends on the length of each
 prompt, which a model file's flat prices cannot express.
@@ -62,6 +69,13 @@ the run record (`models`), and `--dry-run` prints them. To move an alias to
 another version, add its model file and change the path in the manifest. The
 `claude_code_version` must know the model: Claude Code gives one it does not
 know the price of its default model.
+
+**Runs on other pins.** Runs on these pins are not comparable with runs on
+Opus 5.5, Sonnet 5.5 and Claude Code 2.1.322: the models and the program that
+drives them both differ. `models/opus-5.5.yaml` stays for those runs, and is
+not edited. A run that recorded no prices is reported with the prices in that
+file, and `--resume` accepts the file only while its SHA-256 is the recorded
+one.
 
 ### The pinned environment
 
@@ -613,7 +627,7 @@ environment pin and is flagged as `unknown`: the file does not say which
 environment it ran on.
 
 The `lane_models` pin (report schema 10) is the id of each lane alias
-(`opus=claude-opus-5-5, sonnet=...`), so a baseline on one Sonnet version is
+(`opus=claude-opus-5-6, sonnet=...`), so a baseline on one Sonnet version is
 flagged against a run on another. A run that pinned no alias has none. Two
 such runs compare as before, and one of them against a run with pins is
 flagged as `unknown`.
@@ -1251,8 +1265,9 @@ its 8 rungs:
   | `model-mix.sonnet-reviews` | opus | opus | sonnet |
 
 The main thread runs on the session's model in every arm, so an arm that
-builds on Sonnet still has Opus usage in its implementation stage. Tiers and
-efforts are the shipped ones, at every tier and in every rework round.
+builds on Sonnet still has Opus usage in its implementation stage. Tiers are
+the shipped ones, and a step keeps its model at every tier and in every rework
+round. Every agent runs at `[agent] thinking` (see "The pinned models").
 
 `dynamic_buffer` takes far longer than the other problems. A first screen
 leaves it out:
@@ -1432,11 +1447,17 @@ run confirms the rest:
 - that the trace export copies the tars
 - that `rdm worktree add` and `rdm:land` work at `/workspace`
 - that 1000 steps is enough
-- that Claude Code 2.1.322 honours `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`,
+- that Claude Code 2.1.358 honours `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`,
   that `--continue` resumes the checkpoint's main session in `/workspace`,
   that the resumed process restores the session's cost, that the agent
   follows the continuation prompt, and that 2 h and 6 resumes suit real lane
   stages
+- how large a session's context grows before Claude Code compacts it: the
+  window can be about 400K tokens on models with a 1M context, and the manifest
+  does not pin it
+- whether Claude Code denies a tool call the lane needs. It denies some even
+  under bypass permissions when nobody can be asked, and lists them as
+  `permission_denials` in the final `result`
 
 ## Cost figures under a subscription
 

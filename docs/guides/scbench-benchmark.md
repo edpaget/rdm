@@ -90,8 +90,8 @@ two-problem subset (11 checkpoints): 8 × 3 × 11 = **264 checkpoint runs** in
 
 **Measured per-checkpoint spend.** One live full-lane run is the only
 measurement so far: arm `full-lane`, problem xjq (Easy, 5 checkpoints), seed
-1, at rdm `025cb1b7` (2026-11-12/13), all 5 checkpoints landed. From each
-checkpoint's final `result` event (`modelUsage`, every model) it used
+1, on Opus 5.5, at rdm `025cb1b7` (2026-11-12/13), all 5 checkpoints landed.
+From each checkpoint's final `result` event (`modelUsage`, every model) it used
 125.45M tokens over the problem: 0.49M input, 1.78M output, 116.1M cache
 read (92.6%) and 7.07M cache write, so **25.09M tokens (356k output) per
 checkpoint** (21.2M-31.3M). SCBench's `total_cost_usd` was $97.75 per
@@ -446,6 +446,9 @@ taken on the upstream environment.** Four of the 20 problems
 for them. See [`bench/scbench/README.md`](../../bench/scbench/README.md) § "The
 pinned environment".
 
+For runs on earlier model and Claude Code pins, see
+[The pinned models](../../bench/scbench/README.md#the-pinned-models).
+
 ```bash
 cargo run -q -p rdm-devtools --bin rdm-measure -- scbench report \
   --run bench/scbench/runs/<name> --save-baseline <baseline>
@@ -497,7 +500,7 @@ Only the operator's first live ladder confirms:
 - that the committed checkpoint counts match a provisioned problem checkout
 - that the rdm image builds, and the lane runs and exports its plan repos in
   the container (see the README's "Full-lane arm")
-- that Claude Code 2.1.322 honours `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`
+- that Claude Code 2.1.358 honours `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`
   (its own stderr names the variable)
 - that `--continue` under `--print` resumes the checkpoint's main session in
   `/workspace`, not a subagent's

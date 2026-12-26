@@ -1,4 +1,4 @@
-# Claude Sonnet 5.5, the version the lane's `sonnet` alias is pinned to
+# Claude Sonnet 5.6, the version the lane's `sonnet` alias is pinned to
 # (`[agent.lane_models]` in ../manifest.toml).
 #
 # SCBench never loads this file: it runs the session's model alone. The runner
@@ -7,12 +7,12 @@
 # Pricing is USD per million tokens, from
 # https://platform.claude.com/docs/en/about-claude/pricing. cache_write is the
 # 5-minute write rate (1.25x input).
-internal_name: claude-sonnet-5-5
+internal_name: claude-sonnet-5-6
 provider: anthropic
 thinking_style: effort
 aliases:
-  - claude-sonnet-5-5
-  - sonnet-5.5
+  - claude-sonnet-5-6
+  - sonnet-5.6
 pricing:
   input: 2
   output: 10

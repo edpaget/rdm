@@ -165,9 +165,9 @@ fn repo(home: &Path, dir: &Path, files: &[(&str, &str)]) -> String {
     git(home, dir, &["rev-parse", "HEAD"])
 }
 
-/// The committed Opus 5.5 model file.
+/// The committed file of the session's model.
 fn committed_model_file() -> PathBuf {
-    repo_root().join("bench/scbench/models/opus-5.5.yaml")
+    repo_root().join("bench/scbench/models/opus-5.6.yaml")
 }
 
 impl Bench {
@@ -808,7 +808,7 @@ fn model_file_is_installed_in_pinned_checkout() {
     ok(&b.run(&[]));
     let committed = std::fs::read(committed_model_file()).expect("committed model file");
     let installed =
-        std::fs::read(b.scbench_dir().join("configs/models/opus-5.5.yaml")).expect("installed");
+        std::fs::read(b.scbench_dir().join("configs/models/opus-5.6.yaml")).expect("installed");
     assert_eq!(installed, committed);
     assert_eq!(
         git(&b.home(), &b.scbench_dir(), &["rev-parse", "HEAD"]),
@@ -4729,8 +4729,8 @@ fn committed_model_mix_arms_run_every_step_on_their_models() {
         );
         let env = &arm["agent_config"]["env"];
         for (var, id) in [
-            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-5"),
-            ("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-5-5"),
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-6"),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-5-6"),
             ("ANTHROPIC_DEFAULT_FABLE_MODEL", "claude-fable-5-2"),
         ] {
             assert_eq!(env[var], id, "{name}: {var}");
