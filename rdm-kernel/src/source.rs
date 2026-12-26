@@ -450,7 +450,10 @@ pub trait SourceRepo {
     ///
     /// The answer is [`SourceHistory::Incomplete`] when a commit **in the
     /// window** has a parent that the repository was cloned without. A history
-    /// that is cut before the window changes nothing.
+    /// that is cut before the window is answered as a whole one. That is right
+    /// unless a clock was wrong: a missing commit may be dated in the window
+    /// though the one the history is cut at is older. The clone does not know
+    /// that date, and to refuse every cut would refuse ordinary shallow clones.
     ///
     /// # Errors
     ///

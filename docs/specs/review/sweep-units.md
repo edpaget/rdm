@@ -55,7 +55,7 @@ A unit without lines or commits has the score 0, and is listed at the end.
 
 The highest score comes first. Units with one score are in the order of their modules, then of their documents, both by the bytes of the path, and then of the rules in the document. Rules of one document share their files, so within a module they stand together.
 
-One commit and the same flags give the same list on every machine. The output names the commit, and `--at` with it gives the list again after newer commits.
+One commit and the same flags give the same list on every machine. Only a shallow clone can differ, where a commit [has a wrong date](../extensions/repository-requests.md#the-commits-before-a-revision). The output names the commit, and `--at` with it gives the list again after newer commits.
 
 ## Output
 

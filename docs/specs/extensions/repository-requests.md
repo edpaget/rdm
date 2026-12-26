@@ -38,7 +38,7 @@ A revision that does not exist is no error: the result is `null`, or says so.
 
 ## The commits before a revision
 
-`host/repo-history` names each commit that `rev` leads to, `rev` included, and [the paths it changed](values.md#repositories-and-files). One commit always gives one answer, on any machine and on any day.
+`host/repo-history` names each commit that `rev` leads to, `rev` included, and [the paths it changed](values.md#repositories-and-files). One commit gives one answer, on any machine and on any day. Only a shallow clone can differ, and only where a commit has a wrong date.
 
 **Which commits.** Those whose committer date is at most `days` days, of 24 hours each, before that of `rev`. Only the date of a commit itself counts, not that of one between it and `rev`. One that is dated later than `rev` is in the answer. A commit that changed no path is left out.
 
@@ -48,7 +48,7 @@ A revision that does not exist is no error: the result is `null`, or says so.
 - The first commit of a repository changed all its files.
 - A renamed file is two paths, the old and the new one. A deleted file's path is there too.
 
-**A part of the history that is not there.** A shallow clone lacks the parents of some commits. If one of these commits is in the answer, there is none, and the result says `incomplete`. If all are older, it makes no difference.
+**A part of the history that is not there.** A shallow clone lacks the parents of some commits. If one of these commits is in the answer, there is none, and the result says `incomplete`. If all are older, the result is as if none were missing. That is right unless a missing commit is dated in the window although one made on it is dated before the window, which only a wrong clock causes.
 
 The answer grows with the history: a large `days` names every path of every commit.
 
