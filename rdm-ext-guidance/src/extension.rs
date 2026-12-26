@@ -11,7 +11,8 @@ use rdm_core::paths::project_md_path;
 use rdm_extkit::glob::{Pattern, queried_path};
 use rdm_extkit::items::{Calls, PlanItems};
 use rdm_extkit::schema::{
-    array_of, described, enum_of, integer, object, object_with, project, slug, string, strings,
+    array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
+    strings,
 };
 use rdm_extkit::source::{CallerSource, attached, location};
 use rdm_extkit::status::{default_branch, global_config, repo_config, source_default_branch};
@@ -174,6 +175,16 @@ fn units_operation() -> OperationSpec {
                      document names no scope is looked for in every file"
                 ),
                 "top": described(integer(1), "Only the first <TOP> units; all when absent"),
+                "spread": described(
+                    boolean(),
+                    "With `--top`, take units of different modules and different rules instead \
+                     of the first"
+                ),
+                "max_lines": described(
+                    integer(1),
+                    "Cut the files of a module into parts of at most <MAX_LINES> lines, each a \
+                     unit of its own. A longer file is a part by itself"
+                ),
                 "depth": described(
                     integer(1),
                     &format!(
@@ -198,11 +209,13 @@ fn units_operation() -> OperationSpec {
         output: json!({
             "type": "object",
             "required": [
-                "revision", "location", "fallback", "days", "depth", "total", "units", "left_out",
+                "revision", "location", "fallback", "days", "depth", "max_lines", "spread",
+                "total", "units", "left_out",
             ],
             "properties": {
                 "units": array_of(object_with(&[
-                    "rank", "rule", "document", "module", "files", "commits", "lines", "score",
+                    "rank", "rule", "document", "module", "part", "parts", "files", "commits",
+                    "lines", "score",
                 ])),
                 "left_out": array_of(object_with(&["rule", "document", "reason"])),
             }
@@ -267,6 +280,8 @@ struct UnitsInput {
     project: String,
     rules: Option<Vec<String>>,
     top: Option<usize>,
+    spread: Option<bool>,
+    max_lines: Option<u64>,
     depth: Option<usize>,
     days: Option<u32>,
     at: Option<String>,
@@ -615,6 +630,8 @@ fn units(
         depth: input.depth.unwrap_or(DEFAULT_DEPTH),
         days: input.days.unwrap_or(DEFAULT_DAYS),
         top: input.top,
+        max_lines: input.max_lines,
+        spread: input.spread.unwrap_or(false),
     };
     let Sweep {
         units,
@@ -627,6 +644,8 @@ fn units(
         fallback,
         days: query.days,
         depth: query.depth,
+        max_lines: query.max_lines,
+        spread: query.spread,
         total,
         units,
         left_out,

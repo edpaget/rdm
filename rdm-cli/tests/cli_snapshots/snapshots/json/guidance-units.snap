@@ -8,7 +8,9 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
   "fallback": false,
   "left_out": [],
   "location": "docs/guidance/*.md",
+  "max_lines": null,
   "revision": "<REVISION>",
+  "spread": false,
   "total": 4,
   "units": [
     {
@@ -25,6 +27,8 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
       ],
       "lines": 18,
       "module": "src",
+      "part": 1,
+      "parts": 1,
       "rank": 1,
       "rule": {
         "id": "TDD-1",
@@ -46,6 +50,8 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
       ],
       "lines": 18,
       "module": "src",
+      "part": 1,
+      "parts": 1,
       "rank": 2,
       "rule": {
         "id": "TDD-2",

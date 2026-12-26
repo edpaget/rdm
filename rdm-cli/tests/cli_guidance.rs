@@ -1206,11 +1206,14 @@ fn pairs(sweep: &Value) -> Vec<(&str, &str)> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|unit| {
-            let rule = unit["rule"]["id"].as_str().unwrap();
-            (rule, unit["module"].as_str().unwrap())
-        })
+        .map(pair)
         .collect()
+}
+
+/// The rule and the module of `unit`.
+fn pair(unit: &Value) -> (&str, &str) {
+    let rule = unit["rule"]["id"].as_str().unwrap();
+    (rule, unit["module"].as_str().unwrap())
 }
 
 #[test]
@@ -1337,6 +1340,58 @@ fn units_of_an_older_commit_stay_as_they_were() {
 }
 
 #[test]
+fn units_are_cut_into_parts_and_spread_over_modules_and_rules() {
+    let repos = Repos::new();
+    let rules = doc(
+        "stages: [review]\nscope: [a/, b/]\n",
+        "### R-1 — A rule\n\nDo it.\n\n### R-2 — Another\n\nDo it.\n",
+    );
+    repos.commit(&[
+        ("docs/guidance/rules.md", &rules),
+        ("a/one.rs", "1\n"),
+        ("a/two.rs", "1\n2\n3\n"),
+        ("a/three.rs", "1\n2\n3\n4\n5\n"),
+        ("b/one.rs", "1\n2\n"),
+    ]);
+    let whole = repos.guidance(&["units"]);
+    assert_eq!(
+        (&whole["max_lines"], &whole["spread"], &whole["total"]),
+        (&Value::Null, &json!(false), &json!(4))
+    );
+    assert_eq!(whole["units"][0]["parts"], json!(1));
+
+    let cut = repos.guidance(&["units", "--max-lines", "4"]);
+    let parts: Vec<_> = cut["units"].as_array().unwrap()[..5]
+        .iter()
+        .map(|unit| (pair(unit), unit["part"].clone(), unit["files"].clone()))
+        .collect();
+    let part = |rule, module, part: u64, files| ((rule, module), json!(part), files);
+    assert_eq!(
+        parts,
+        [
+            part("R-1", "a", 1, json!(["a/three.rs"])),
+            part("R-2", "a", 1, json!(["a/three.rs"])),
+            part("R-1", "a", 2, json!(["a/two.rs", "a/one.rs"])),
+            part("R-2", "a", 2, json!(["a/two.rs", "a/one.rs"])),
+            part("R-1", "b", 1, json!(["b/one.rs"])),
+        ]
+    );
+    assert_eq!((&cut["max_lines"], &cut["total"]), (&json!(4), &json!(6)));
+
+    let few = ["units", "--max-lines", "4", "--spread", "--top", "2"];
+    let spread = repos.guidance(&few);
+    assert_eq!(pairs(&spread), [("R-1", "a"), ("R-2", "b")]);
+    assert_eq!(spread["units"][1]["rank"], json!(6));
+    assert_eq!(
+        (&spread["spread"], &spread["total"]),
+        (&json!(true), &json!(6))
+    );
+    let text = repos.ok(&guidance_args(&few, "human"));
+    let row = text.lines().find(|line| line.contains("R-1")).unwrap();
+    assert_eq!(row.split_whitespace().nth(4), Some("1/2"), "{text}");
+}
+
+#[test]
 fn units_refuse_what_would_give_a_list_of_nothing() {
     let repos = Repos::new();
     repos.commit(&[
@@ -1347,7 +1402,7 @@ fn units_refuse_what_would_give_a_list_of_nothing() {
         ),
         ("src/lib.rs", "1\n"),
     ]);
-    for flag in ["--top", "--days", "--depth"] {
+    for flag in ["--top", "--days", "--depth", "--max-lines"] {
         let stderr = repos.refused(&["units", flag, "0"]);
         assert!(stderr.contains(flag.trim_start_matches('-')), "{stderr}");
     }

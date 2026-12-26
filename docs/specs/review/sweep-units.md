@@ -10,15 +10,17 @@ $ rdm guidance units --depth 2
 Revision: <sha>
 Window: 180 days
 Units: 2
-Rank  Rule   Document                  Module   Files  Commits  Lines  Score
-1     TDD-1  docs/guidance/testing.md  src      1      2        8      16
-2     TDD-1  docs/guidance/testing.md  src/net  1      1        2      2
+Rank  Rule   Document                  Module   Part  Files  Commits  Lines  Score
+1     TDD-1  docs/guidance/testing.md  src      1/1   1      2        8      16
+2     TDD-1  docs/guidance/testing.md  src/net  1/1   1      1        2      2
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--rule <rule>` | Only this rule, by its [anchor](guidance-documents.md#anchors), written exactly so. It can be repeated |
 | `--top <n>` | Only the first units. Without it, all |
+| `--spread` | With `--top`, [units of different modules and rules](#spreading-the-units) instead of the first |
+| `--max-lines <n>` | Cut each module into [parts](#parts-of-a-module) of so many lines. Without it, none is cut |
 | `--depth <n>` | How many directories name [a module](#which-files-and-modules). Without it, 1 |
 | `--days <n>` | How many days [commits count](#the-score). Without it, 180 |
 | `--at <rev>` | The commit to read. Without it, the [default branch](guidance-selection.md#which-revision-is-read) of the project |
@@ -42,6 +44,16 @@ A unit has the files of one module that the `scope` of the document matches. Sym
 
 The module of a file is its first directory, or with `--depth <n>` its first `n` directories. A file that is less deep belongs to the directory it is in. A file at the root belongs to the module `.`. So each file is in one unit of a rule, at any depth.
 
+## Parts of a module
+
+One agent cannot read a large module. `--max-lines <n>` cuts the files of a unit into parts, and each part is a unit of its own, with its own commits, lines and score:
+
+- The files are put in the order to read them: by their own score, their commits times their lines, the highest first, and then by path.
+- A part takes files in that order while it has at most `n` lines and at most 100 files. The next file starts a new part.
+- A file longer than `n` lines is a part by itself, since a file is never cut.
+
+Each file is still in one unit of a rule. `part` and `parts` say which one it is. Without the flag, every unit is part 1 of 1, however large, and has its files in path order.
+
 ## The score
 
 The score is the number of commits times the number of lines:
@@ -55,7 +67,15 @@ A unit without lines or commits has the score 0, and is listed at the end.
 
 The highest score comes first. Units with one score are in the order of their modules, then of their documents, both by the bytes of the path, and then of the rules in the document. Rules of one document share their files, so within a module they stand together.
 
+Parts of one module with the same score are in their own order, before that of the rules.
+
 One commit and the same flags give the same list on every machine. Only a shallow clone can differ, where a commit [has a wrong date](../extensions/repository-requests.md#the-commits-before-a-revision). The output names the commit, and `--at` with it gives the list again after newer commits.
+
+## Spreading the units
+
+The rules of one document tie, so the first units are often all in one module. With `--spread`, `--top <n>` goes over the modules instead, in the order of their best unit, round after round. From each it takes the unit whose rule was taken least so far, and of those the one with the best rank. It stops when it has `n`, or all there are.
+
+This changes only which units are listed. They still come by `rank`, which stays their place among all units, so numbers are missing in between. Without `--top` the flag changes nothing.
 
 ## Output
 
@@ -69,7 +89,9 @@ $ rdm guidance units --depth 2 --top 1 --format json
   "fallback": false,
   "left_out": [],
   "location": "docs/guidance/*.md",
+  "max_lines": null,
   "revision": "<sha>",
+  "spread": false,
   "total": 2,
   "units": [
     {
@@ -84,6 +106,8 @@ $ rdm guidance units --depth 2 --top 1 --format json
       ],
       "lines": 8,
       "module": "src",
+      "part": 1,
+      "parts": 1,
       "rank": 1,
       "rule": {
         "id": "TDD-1",
@@ -98,7 +122,9 @@ $ rdm guidance units --depth 2 --top 1 --format json
 | Key | Holds |
 |---|---|
 | `units` | The units, by `rank` |
-| `total` | How many there are, with those that `--top` cut off |
+| `total` | How many there are, with those that `--top` left out |
+| `max_lines` | The value of `--max-lines`, or null |
+| `spread` | Whether `--spread` was given |
 | `left_out` | The rules without a unit, each with `rule`, `document` and `reason` |
 | `revision`, `location`, `fallback` | As for [`rdm guidance list`](guidance-selection.md#output) |
 
@@ -116,4 +142,4 @@ The errors of [`rdm guidance list`](guidance-selection.md#errors) for the projec
 | `guidance.rule-not-swept` | `` `<rule>` in <document> is a premise … ``, `` `<rule>` is in <document>, whose `stages` do not include `review` … `` | A `--rule` is [none to look for](#which-rules) |
 | `guidance.history-incomplete` | `the source repository is a shallow clone and lacks some of the commits …` | A commit in the window was made on one that the clone does not have. `git fetch --unshallow` gets the rest. A smaller `--days` does without if the clone reaches back more than a day. One of `--depth 1` has only the commit that is read, so there no `--days` helps |
 
-`--top`, `--depth` and `--days` of 0 are errors too, such as `--top: expected at least 1, found 0`.
+`--top`, `--max-lines`, `--depth` and `--days` of 0 are errors too, such as `--top: expected at least 1, found 0`.

@@ -71,7 +71,12 @@ pub struct SweepJson {
     pub days: u32,
     /// How many directories of a path name its module.
     pub depth: usize,
-    /// How many units there are, those cut off at the end included.
+    /// How many lines a unit may have, unless it is one file; always
+    /// serialized, `null` when units were not cut.
+    pub max_lines: Option<u64>,
+    /// Whether the units were taken from different modules and rules.
+    pub spread: bool,
+    /// How many units there are, those that were not taken included.
     pub total: usize,
     /// The units, the most promising first.
     pub units: Vec<UnitJson>,
@@ -83,7 +88,7 @@ pub struct SweepJson {
 /// One rule to look for in one module, in a [`SweepJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitJson {
-    /// Its place in the ranking, from 1.
+    /// Its place in the ranking of all units, from 1.
     pub rank: usize,
     /// The rule.
     pub rule: AnchorJson,
@@ -92,7 +97,12 @@ pub struct UnitJson {
     /// The directory all its files are beneath, or `.` for files at the
     /// repository root.
     pub module: String,
-    /// The files, in path order.
+    /// Which part of the module it has, from 1.
+    pub part: usize,
+    /// How many parts the module was cut into; 1 when it was not.
+    pub parts: usize,
+    /// The files: in the order to read them when units were cut, and in path
+    /// order otherwise.
     pub files: Vec<String>,
     /// How many commits of the window changed one of the files.
     pub commits: u64,

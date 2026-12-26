@@ -114,6 +114,7 @@ pub fn units(output: &Value) -> Result<View, serde_json::Error> {
                 visible(&unit.rule.id).into_owned(),
                 visible(&unit.document.path).into_owned(),
                 visible(&unit.module).into_owned(),
+                format!("{}/{}", unit.part, unit.parts),
                 unit.files.len().to_string(),
                 unit.commits.to_string(),
                 unit.lines.to_string(),
@@ -123,7 +124,7 @@ pub fn units(output: &Value) -> Result<View, serde_json::Error> {
         .collect();
     let view = view.table(
         [
-            "Rank", "Rule", "Document", "Module", "Files", "Commits", "Lines", "Score",
+            "Rank", "Rule", "Document", "Module", "Part", "Files", "Commits", "Lines", "Score",
         ]
         .map(str::to_string)
         .to_vec(),
@@ -356,6 +357,8 @@ mod tests {
             fallback: false,
             days: 180,
             depth: 1,
+            max_lines: None,
+            spread: false,
             total,
             units,
             left_out: Vec::new(),
@@ -389,6 +392,8 @@ mod tests {
             rule: rule("TDD-1"),
             document: rule_document("docs/a\u{1b}[2J.md"),
             module: "src/\u{202e}x".to_string(),
+            part: 2,
+            parts: 7,
             files: vec!["src/\u{202e}x/a".to_string(), "src/\u{202e}x/b".to_string()],
             commits: 3,
             lines: 15,
@@ -406,6 +411,7 @@ mod tests {
                 "TDD-1",
                 "docs/a\\u{1b}[2J.md",
                 "src/\\u{202e}x",
+                "2/7",
                 "2",
                 "3",
                 "15",

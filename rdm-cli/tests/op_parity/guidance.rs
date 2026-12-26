@@ -28,10 +28,10 @@ read_rows! {
         => "guidance.units" { "project": "fbm" },
     guidance_units_filtered: [
         "guidance", "units", "--rule", "TDD-1", "--top", "1", "--depth", "2", "--days", "30",
-        "--at", meta("code_sha"), "--project", "fbm"
+        "--max-lines", "40", "--spread", "--at", meta("code_sha"), "--project", "fbm"
     ] => "guidance.units" {
         "project": "fbm", "rules": ["TDD-1"], "top": 1, "depth": 2, "days": 30,
-        "at": meta("code_sha")
+        "max_lines": 40, "spread": true, "at": meta("code_sha")
     },
 }
 

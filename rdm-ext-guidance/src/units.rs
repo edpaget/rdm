@@ -7,7 +7,7 @@
 
 use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use rdm_extkit::source::location;
@@ -30,6 +30,12 @@ pub(crate) struct Query {
     pub(crate) days: u32,
     /// How many units to give; all when `None`.
     pub(crate) top: Option<usize>,
+    /// How many lines a unit may have, unless it is one file; no limit when
+    /// `None`.
+    pub(crate) max_lines: Option<u64>,
+    /// Whether `top` takes units of different modules and rules, and not the
+    /// first.
+    pub(crate) spread: bool,
 }
 
 /// The units of a revision.
@@ -54,6 +60,27 @@ struct Module<'a> {
     files: Vec<&'a str>,
 }
 
+/// The files of a module that one agent is to read. Each rule of the module
+/// makes a unit of it.
+struct Part<'m, 'a> {
+    module: &'m Module<'a>,
+    /// Which part of the module it is, from 1.
+    number: usize,
+    /// How many parts the module has.
+    of: usize,
+    files: Vec<&'a str>,
+    commits: u64,
+    lines: u64,
+}
+
+/// A rule in a part of a module, in the order of the whole list.
+struct Ranked<'p, 'm, 'a> {
+    rank: usize,
+    score: u64,
+    part: &'p Part<'m, 'a>,
+    rule: &'a Anchor,
+}
+
 /// The units of `documents`, which are those of `tree`, read from `source` at
 /// the revision of `tree`.
 ///
@@ -65,7 +92,8 @@ struct Module<'a> {
 /// - [`Error::Core`] when a file or the history cannot be read.
 // docs/specs/review/sweep-units.md#which-files-and-modules
 // A file is put into the one module that its path names, whatever the depth,
-// so each rule has every file its document covers in exactly one unit.
+// and into one part of it, so each rule has every file its document covers in
+// exactly one unit.
 pub(crate) fn plan(
     documents: &[GuidanceDocument],
     tree: &Tree,
@@ -111,33 +139,51 @@ pub(crate) fn plan(
     }
     let commits = commits(&modules, tree, source, query.days)?;
     let lines = lines(&modules, tree, source)?;
-    let mut ranked: Vec<(u64, usize, usize, &Anchor)> = Vec::new();
-    for (at, module) in modules.iter().enumerate() {
-        let score = score(commits[at], lines[at]);
-        let rules = module.rules.iter();
-        ranked.extend(rules.map(|(place, rule)| (score, at, *place, *rule)));
+    let parts: Vec<Part<'_, '_>> = modules
+        .iter()
+        .flat_map(|module| parts(module, &commits, &lines, query.max_lines))
+        .collect();
+    let mut found: Vec<(u64, &Part<'_, '_>, usize, &Anchor)> = Vec::new();
+    for part in &parts {
+        let score = score(part.commits, part.lines);
+        let rules = part.module.rules.iter();
+        found.extend(rules.map(|(place, rule)| (score, part, *place, *rule)));
     }
     // docs/specs/review/sweep-units.md#the-order
-    // No two units agree in module, document and place, so the order does not
-    // depend on the one they were found in.
-    ranked.sort_by_key(|(score, at, place, _)| {
-        let module = &modules[*at];
-        (Reverse(*score), &module.name, &module.document.path, *place)
+    // No two units agree in module, document, part and place, so the order
+    // does not depend on the one they were found in.
+    found.sort_by_key(|(score, part, place, _)| {
+        let module = part.module;
+        let document = &module.document.path;
+        (Reverse(*score), &module.name, document, part.number, *place)
     });
-    let total = ranked.len();
-    let units = ranked
+    let total = found.len();
+    let ranked = found
         .into_iter()
-        .take(query.top.unwrap_or(total))
         .enumerate()
-        .map(|(before, (score, at, _, rule))| UnitJson {
+        .map(|(before, (score, part, _, rule))| Ranked {
             rank: before + 1,
-            rule: AnchorJson::from(rule),
-            document: RuleDocumentJson::from(modules[at].document),
-            module: modules[at].name.clone(),
-            files: modules[at].files.iter().map(ToString::to_string).collect(),
-            commits: commits[at],
-            lines: lines[at],
             score,
+            part,
+            rule,
+        });
+    let units = match query.top {
+        Some(top) if query.spread && top < total => spread(ranked.collect(), top),
+        top => ranked.take(top.unwrap_or(total)).collect(),
+    };
+    let units = units
+        .into_iter()
+        .map(|unit| UnitJson {
+            rank: unit.rank,
+            rule: AnchorJson::from(unit.rule),
+            document: RuleDocumentJson::from(unit.part.module.document),
+            module: unit.part.module.name.clone(),
+            part: unit.part.number,
+            parts: unit.part.of,
+            files: unit.part.files.iter().map(ToString::to_string).collect(),
+            commits: unit.part.commits,
+            lines: unit.part.lines,
+            score: unit.score,
         })
         .collect();
     Ok(Sweep {
@@ -213,17 +259,118 @@ fn module_of(path: &str, depth: usize) -> String {
     }
 }
 
-/// For each of `modules`, how many commits changed one of its files in the
-/// `days` days before the revision of `tree`.
-fn commits(
-    modules: &[Module<'_>],
+/// The parts of `module`, none with more than `max_lines` lines but for a
+/// single file; the module as it is when there is no such limit.
+// docs/specs/review/sweep-units.md#parts-of-a-module
+// The files are sorted by their own score before they are cut, so the first
+// part has what changes most, and each part is read in that order.
+fn parts<'m, 'a>(
+    module: &'m Module<'a>,
+    commits: &BTreeMap<&str, Vec<usize>>,
+    lines: &BTreeMap<&str, u64>,
+    max_lines: Option<u64>,
+) -> Vec<Part<'m, 'a>> {
+    /// How many files a part has at most, so that the list of many small or
+    /// binary ones has an end too.
+    const MAX_FILES: usize = 100;
+    let commits_of = |path: &str| commits.get(path).map(Vec::as_slice).unwrap_or_default();
+    let lines_of = |path: &str| lines.get(path).copied().unwrap_or_default();
+    let cut = match max_lines {
+        None => vec![module.files.clone()],
+        Some(max_lines) => {
+            let mut files = module.files.clone();
+            files.sort_by_key(|path| {
+                let own = score(commits_of(path).len() as u64, lines_of(path));
+                (Reverse(own), *path)
+            });
+            let mut cut: Vec<Vec<&str>> = Vec::new();
+            let mut held = 0;
+            for path in files {
+                let with_it = lines_of(path).saturating_add(held);
+                match cut.last_mut() {
+                    Some(part) if with_it <= max_lines && part.len() < MAX_FILES => {
+                        part.push(path);
+                        held = with_it;
+                    }
+                    _ => {
+                        cut.push(vec![path]);
+                        held = lines_of(path);
+                    }
+                }
+            }
+            cut
+        }
+    };
+    let of = cut.len();
+    let part = |(before, files): (usize, Vec<&'a str>)| {
+        let touched = files.iter().flat_map(|path| commits_of(path));
+        Part {
+            module,
+            number: before + 1,
+            of,
+            commits: touched.collect::<BTreeSet<_>>().len() as u64,
+            lines: files.iter().map(|path| lines_of(path)).sum(),
+            files,
+        }
+    };
+    cut.into_iter().enumerate().map(part).collect()
+}
+
+/// `top` of `ranked`, of as many modules and rules as there are, by rank.
+// docs/specs/review/sweep-units.md#spreading-the-units
+// Round after round over the modules, in the order of their best unit. The
+// first unit of each rule is all that a pick can be, so the rest is not
+// compared.
+fn spread<'p, 'm, 'a>(ranked: Vec<Ranked<'p, 'm, 'a>>, top: usize) -> Vec<Ranked<'p, 'm, 'a>> {
+    type Waiting<'p, 'm, 'a> = BTreeMap<&'a str, VecDeque<Ranked<'p, 'm, 'a>>>;
+    let mut places: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut modules: Vec<Waiting<'p, 'm, 'a>> = Vec::new();
+    for unit in ranked {
+        let place = *places
+            .entry(unit.part.module.name.as_str())
+            .or_insert_with(|| {
+                modules.push(BTreeMap::new());
+                modules.len() - 1
+            });
+        let rule = modules[place].entry(unit.rule.id.as_str());
+        rule.or_default().push_back(unit);
+    }
+    let mut taken: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut picked = Vec::new();
+    while picked.len() < top && !modules.is_empty() {
+        for module in &mut modules {
+            if picked.len() == top {
+                break;
+            }
+            let next = module
+                .iter()
+                .filter_map(|(rule, units)| {
+                    let times = taken.get(rule).copied().unwrap_or_default();
+                    units.front().map(|unit| (times, unit.rank, *rule))
+                })
+                .min();
+            if let Some((_, _, rule)) = next {
+                picked.extend(module.get_mut(rule).and_then(VecDeque::pop_front));
+                *taken.entry(rule).or_default() += 1;
+            }
+        }
+        modules.retain(|module| module.values().any(|units| !units.is_empty()));
+    }
+    picked.sort_by_key(|unit| unit.rank);
+    picked
+}
+
+/// For each file of `modules`, which commits of the `days` days before the
+/// revision of `tree` changed it, each by its place in the history. A file
+/// that none changed is not in it.
+fn commits<'a>(
+    modules: &[Module<'a>],
     tree: &Tree,
     source: &impl SourceRepo,
     days: u32,
-) -> Result<Vec<u64>, Error> {
-    let mut counts = vec![0; modules.len()];
+) -> Result<BTreeMap<&'a str, Vec<usize>>, Error> {
     if modules.is_empty() {
-        return Ok(counts);
+        return Ok(BTreeMap::new());
     }
     let history = match source.history_at(tree.revision(), days)? {
         SourceHistory::Commits(commits) => commits,
@@ -242,52 +389,42 @@ fn commits(
             });
         }
     };
-    let mut holders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (at, module) in modules.iter().enumerate() {
-        for path in &module.files {
-            holders.entry(path).or_default().push(at);
+    let files = modules.iter().flat_map(|module| &module.files);
+    let mut changed: BTreeMap<&str, Vec<usize>> = files.map(|path| (*path, Vec::new())).collect();
+    for (at, commit) in history.iter().enumerate() {
+        for path in &commit.paths {
+            if let Some(commits) = changed.get_mut(path.as_str())
+                && commits.last() != Some(&at)
+            {
+                commits.push(at);
+            }
         }
     }
-    for commit in &history {
-        let paths = commit.paths.iter();
-        let touched: BTreeSet<usize> = paths
-            .filter_map(|path| holders.get(path.as_str()))
-            .flatten()
-            .copied()
-            .collect();
-        for at in touched {
-            counts[at] += 1;
-        }
-    }
-    Ok(counts)
+    changed.retain(|_, commits| !commits.is_empty());
+    Ok(changed)
 }
 
-/// For each of `modules`, how many lines its files have. Each file is read
-/// once, however many documents cover it, and only its count is kept.
-fn lines(modules: &[Module<'_>], tree: &Tree, source: &impl SourceRepo) -> Result<Vec<u64>, Error> {
+/// How many lines each file of `modules` has. Each file is read once, however
+/// many documents cover it, and only its count is kept.
+fn lines<'a>(
+    modules: &[Module<'a>],
+    tree: &Tree,
+    source: &impl SourceRepo,
+) -> Result<BTreeMap<&'a str, u64>, Error> {
     let mut known: BTreeMap<&str, u64> = BTreeMap::new();
-    let mut sums = Vec::with_capacity(modules.len());
-    for module in modules {
-        let mut sum = 0;
-        for path in &module.files {
-            let lines = match known.entry(path) {
-                Entry::Occupied(entry) => *entry.get(),
-                Entry::Vacant(entry) => {
-                    let bytes = tree.content(source, path)?.ok_or_else(|| {
-                        rdm_kernel::Error::Git(format!(
-                            "`{}` is listed at {} and cannot be read there",
-                            visible(path),
-                            tree.revision()
-                        ))
-                    })?;
-                    *entry.insert(line_count(&bytes))
-                }
-            };
-            sum += lines;
+    for path in modules.iter().flat_map(|module| &module.files) {
+        if let Entry::Vacant(entry) = known.entry(path) {
+            let bytes = tree.content(source, path)?.ok_or_else(|| {
+                rdm_kernel::Error::Git(format!(
+                    "`{}` is listed at {} and cannot be read there",
+                    visible(path),
+                    tree.revision()
+                ))
+            })?;
+            entry.insert(line_count(&bytes));
         }
-        sums.push(sum);
     }
-    Ok(sums)
+    Ok(known)
 }
 
 /// How many lines `bytes` have, an unfinished last one included; none for a
@@ -342,7 +479,45 @@ mod tests {
             depth: 1,
             days: 180,
             top: None,
+            max_lines: None,
+            spread: false,
         }
+    }
+
+    /// Cut into parts of at most `lines` lines.
+    fn cut(lines: u64) -> Query {
+        Query {
+            max_lines: Some(lines),
+            ..all()
+        }
+    }
+
+    /// The first `top` units, spread.
+    fn spread_over(top: usize) -> Query {
+        Query {
+            top: Some(top),
+            spread: true,
+            ..all()
+        }
+    }
+
+    /// The parts of the rule `id`, each as `<part>/<parts> <lines> <files>`.
+    fn parts_of(sweep: &Sweep, id: &str) -> Vec<String> {
+        let units = sweep.units.iter().filter(|unit| unit.rule.id == id);
+        units
+            .map(|unit| {
+                let files = unit.files.join(" ");
+                format!("{}/{} {} {files}", unit.part, unit.parts, unit.lines)
+            })
+            .collect()
+    }
+
+    /// The rank, the rule and the module of each unit.
+    fn picked(sweep: &Sweep) -> Vec<(usize, String)> {
+        let units = sweep.units.iter();
+        units
+            .map(|unit| (unit.rank, format!("{} {}", unit.rule.id, unit.module)))
+            .collect()
     }
 
     fn naming(rules: &[&str]) -> Query {
@@ -576,6 +751,157 @@ mod tests {
             )
         );
         assert_eq!(top(9).0.len(), 4);
+    }
+
+    #[test]
+    fn parts_keep_to_the_lines_asked_for_and_a_longer_file_is_alone() {
+        let mut source = one_commit();
+        for (name, lines) in [("a", 2), ("b", 9), ("c", 4), ("d", 3), ("e", 0), ("f", 5)] {
+            source = source.with_file("tip", &format!("src/{name}"), &"x\n".repeat(lines));
+        }
+        let rule = [covering("rules", "[src/]", &["R-1", "R-2"])];
+        let found = sweep(&source, &rule, &cut(6));
+        for rule in ["R-1", "R-2"] {
+            assert_eq!(
+                parts_of(&found, rule),
+                [
+                    "1/4 9 src/b",
+                    "2/4 5 src/f",
+                    "4/4 5 src/d src/a src/e",
+                    "3/4 4 src/c"
+                ]
+            );
+        }
+        assert_eq!((found.total, found.units.len()), (8, 8));
+        // A file without lines is not put to one that is over the limit.
+        let long = one_commit()
+            .with_file("tip", "src/a", "1\n2\n")
+            .with_file("tip", "src/b", "");
+        assert_eq!(
+            parts_of(&sweep(&long, &rule, &cut(1)), "R-1"),
+            ["1/2 2 src/a", "2/2 0 src/b"]
+        );
+        // One that fits as a whole is not cut, and reads as with no limit.
+        assert_eq!(
+            parts_of(&sweep(&source, &rule, &cut(23)), "R-1"),
+            ["1/1 23 src/b src/f src/c src/d src/a src/e"]
+        );
+        assert_eq!(
+            parts_of(&sweep(&source, &rule, &all()), "R-1"),
+            ["1/1 23 src/a src/b src/c src/d src/e src/f"]
+        );
+    }
+
+    #[test]
+    fn a_part_has_at_most_a_hundred_files() {
+        let names: Vec<String> = (0..250).map(|at| format!("src/{at:03}")).collect();
+        let empty = |source: MemorySourceRepo, name: &String| source.with_file("tip", name, "");
+        let source = names.iter().fold(one_commit(), empty);
+        let rule = [covering("rules", "[src/]", &["R-1"])];
+        let found = sweep(&source, &rule, &cut(1));
+        let sizes: Vec<_> = found.units.iter().map(|unit| unit.files.len()).collect();
+        assert_eq!(sizes, [100, 100, 50]);
+        let files: Vec<_> = found.units.iter().flat_map(|unit| &unit.files).collect();
+        assert_eq!(files, names.iter().collect::<Vec<_>>());
+        assert_eq!(sweep(&source, &rule, &all()).units[0].files.len(), 250);
+    }
+
+    #[test]
+    fn a_part_has_its_own_commits_and_starts_with_what_changes_most() {
+        let source = MemorySourceRepo::new()
+            .with_commit("root", &[], TIP - DAY)
+            .with_file("root", "src/long", "1\n2\n3\n4\n5\n")
+            .with_file("root", "src/often", "1\n2\n")
+            .with_file("root", "src/small", "1\n")
+            .with_commit("one", &["root"], TIP - DAY)
+            .with_file("one", "src/often", "1\n3\n")
+            .with_file("one", "src/small", "2\n")
+            .with_commit("tip", &["one"], TIP)
+            .with_file("tip", "src/often", "1\n4\n");
+        let rule = [covering("rules", "[src/]", &["R-1"])];
+        let found = sweep(&source, &rule, &cut(5));
+        // often 3x2, long 1x5, small 2x1. `often` cannot take `long`.
+        assert_eq!(units(&found), ["R-1 src 3x2", "R-1 src 1x5", "R-1 src 2x1"]);
+        assert_eq!(
+            parts_of(&found, "R-1"),
+            ["1/3 2 src/often", "2/3 5 src/long", "3/3 1 src/small"]
+        );
+        // `small` changed only in commits that changed `often` too.
+        let two = sweep(&source, &rule, &cut(7));
+        assert_eq!(units(&two), ["R-1 src 3x7", "R-1 src 2x1"]);
+        let whole = sweep(&source, &rule, &cut(8));
+        assert_eq!(units(&whole), ["R-1 src 3x8"]);
+        assert_eq!(units(&whole), units(&sweep(&source, &rule, &all())));
+    }
+
+    /// `a/`, `b/` and `c/` with a file of nine, six and three lines.
+    fn three_modules() -> MemorySourceRepo {
+        [("a", 9), ("b", 6), ("c", 3)]
+            .into_iter()
+            .fold(one_commit(), |source, (name, lines)| {
+                let file = |at| format!("{name}/{at}");
+                (0..3).fold(source, |source, at| {
+                    source.with_file("tip", &file(at), &"x\n".repeat(lines / 3))
+                })
+            })
+    }
+
+    #[test]
+    fn spread_takes_other_modules_and_other_rules_while_there_are_any() {
+        let source = three_modules();
+        let rules = [covering("rules", "['*/*']", &["R-1", "R-2", "R-3"])];
+        let spread = |top| {
+            let found = sweep(&source, &rules, &spread_over(top));
+            assert_eq!(found.total, 9);
+            picked(&found)
+        };
+        let unit = |rank, name: &str| (rank, name.to_string());
+        // The plain cut has three rules of the one module `a`.
+        let first = [unit(1, "R-1 a"), unit(5, "R-2 b"), unit(9, "R-3 c")];
+        assert_eq!(spread(3), first);
+        // The second round starts with the best module again, and with the
+        // better one of two rules that were taken once.
+        assert_eq!(spread(4), {
+            let [a, b, c] = first;
+            [a, unit(2, "R-2 a"), b, c]
+        });
+        let whole = picked(&sweep(&source, &rules, &all()));
+        assert_eq!(spread(9), whole);
+        assert_eq!(spread(90), whole);
+        let uncut = Query {
+            top: None,
+            ..spread_over(1)
+        };
+        assert_eq!(picked(&sweep(&source, &rules, &uncut)), whole);
+    }
+
+    #[test]
+    fn spread_gives_as_many_as_asked_for_with_one_rule_and_with_one_module() {
+        let source = three_modules();
+        let ranks = |scope: &str, rules: &[&str], top| {
+            let query = Query {
+                max_lines: Some(3),
+                ..spread_over(top)
+            };
+            let documents = [covering("rules", scope, rules)];
+            picked(&sweep(&source, &documents, &query))
+        };
+        let unit = |rank, name: &str| (rank, name.to_string());
+        // `a` and `b` have three parts each, and `c` one with the score of a
+        // part of `a`.
+        assert_eq!(
+            ranks("['*/*']", &["R-1"], 4),
+            [
+                unit(1, "R-1 a"),
+                unit(2, "R-1 a"),
+                unit(4, "R-1 c"),
+                unit(5, "R-1 b"),
+            ]
+        );
+        assert_eq!(
+            ranks("[a/]", &["R-1", "R-2"], 3),
+            [unit(1, "R-1 a"), unit(2, "R-2 a"), unit(3, "R-1 a")]
+        );
     }
 
     #[test]
