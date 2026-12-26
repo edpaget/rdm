@@ -137,7 +137,7 @@
 //! links, which it asks the host for ([`Host::edges`]), each as `<li>SOURCE
 //! REL TARGET</li>`.
 //!
-//! It requires host API `^0.1.15`, the first that knows every host method it
+//! It requires host API `^0.1.16`, the first that knows every host method it
 //! calls.
 //!
 //! Its event handler records the event, refuses a document of any kind whose
@@ -153,7 +153,8 @@ use std::time::{Duration, Instant};
 use rdm_host::http::{request_schema, response_schema};
 use rdm_host::protocol::wire::{
     WireDirEntry, WireEdge, WireLastChanges, WireLinkedWorktree, WireListedDoc, WireRegistry,
-    WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, encode_doc, encode_path,
+    WireRevision, WireSourceEntry, WireSourceHistory, WireSourceListing, WireTagUse, encode_doc,
+    encode_path,
 };
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::ui::{slot_answer_schema, slot_request_schema};
@@ -807,6 +808,19 @@ fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
                 json!(diff)
             }),
         );
+        for (fact, rev, days) in [
+            ("history", rev, 7),
+            ("history_cut", rev, 8),
+            ("history_missing_rev", "missing", 7),
+            ("history_failing", "broken", 7),
+        ] {
+            facts.insert(
+                fact,
+                reported(host.repo_history(role, rev, days), |history| {
+                    serde_json::to_value(WireSourceHistory::encode(history)).unwrap_or_default()
+                }),
+            );
+        }
         facts.insert(
             "merge_base",
             reported(host.repo_merge_base(role, "base", rev), |sha| json!(sha)),
@@ -1055,7 +1069,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.15").expect("a valid range"),
+            api: VersionReq::parse("^0.1.16").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),

@@ -12,7 +12,9 @@ use rdm_ext_reviews::model::{
 };
 use rdm_host::adapter::FORMAT_CONTEXT;
 use rdm_host::{CallContext, Ports, RepoPorts, Workspace};
-use rdm_kernel::source::{ChangeSource, MemorySourceRepo, SourceEntry, SourceListing, SourceRepo};
+use rdm_kernel::source::{
+    ChangeSource, MemorySourceRepo, SourceEntry, SourceHistory, SourceListing, SourceRepo,
+};
 use rdm_kernel::store::Store;
 use serde_json::{Value, json};
 use support::{PROJECT, Repo, host};
@@ -64,6 +66,10 @@ impl SourceRepo for CountingSource {
         path: &str,
     ) -> rdm_kernel::Result<Option<String>> {
         self.read().unified_diff(base, head, path)
+    }
+
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        self.read().history_at(rev, days)
     }
 
     fn location(&self) -> Option<String> {

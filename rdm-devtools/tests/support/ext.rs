@@ -21,8 +21,8 @@ use rdm_kernel::kind::{
     Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles,
 };
 use rdm_kernel::source::{
-    ChangeSource, LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo,
-    WorktreeRepo,
+    ChangeSource, LinkedWorktree, ListedFile, ListedKind, SourceCommit, SourceEntry, SourceHistory,
+    SourceListing, SourceRepo, WorktreeRepo,
 };
 use rdm_kernel::store::{DirEntry, DirEntryKind, MemoryStore, RelPath, Revision};
 use rdm_kernel::{Store, VersionedStore};
@@ -287,6 +287,18 @@ impl SourceRepo for FakeRepo {
         path: &str,
     ) -> rdm_kernel::Result<Option<String>> {
         Ok(Some(format!("--- {base}:{path}\n+++ {head}:{path}\n")))
+    }
+    /// The history is cut after seven days.
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        match (rev, days) {
+            ("broken", _) => Err(rdm_kernel::Error::Git("fatal: broken revision".to_string())),
+            ("missing", _) => Ok(SourceHistory::RevMissing),
+            (_, 0..=7) => Ok(SourceHistory::Commits(vec![SourceCommit {
+                id: SHA.to_string(),
+                paths: vec!["src/lib.rs".to_string(), "src/link.rs".to_string()],
+            }])),
+            _ => Ok(SourceHistory::Incomplete),
+        }
     }
 }
 

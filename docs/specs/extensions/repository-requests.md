@@ -29,11 +29,28 @@ Reading at a revision, which can be anything that git understands:
 | `host/repo-list` | `rev`, `dir`: `""` for the whole repository | [All files](values.md#repositories-and-files) below the directory |
 | `host/repo-read-object` | `id`: from `host/repo-list` | As `host/repo-read`. An id that is no file's is an error. Needed only for a file whose name is not UTF-8 |
 | `host/repo-diff` | `base`, `head`, `path` | The diff of one file without context lines, or `null` if there is none |
+| `host/repo-history` | `rev`, `days`: a whole number | [What the commits before the revision changed](#the-commits-before-a-revision) |
 | `host/repo-merge-base` | `a`, `b` | The common ancestor, or `null` |
 | `host/repo-current-branch` | | The branch, or `null` |
 | `host/repo-reachable` | `commit`: a full id | Whether a branch, one of a remote too, a tag or `HEAD` contains it |
 
 A revision that does not exist is no error: the result is `null`, or says so.
+
+## The commits before a revision
+
+`host/repo-history` names each commit that `rev` leads to, `rev` included, and [the paths it changed](values.md#repositories-and-files). One commit always gives one answer, on any machine and on any day.
+
+**Which commits.** Those whose committer date is at most `days` days, of 24 hours each, before that of `rev`. Only the date of a commit itself counts, not that of one between it and `rev`. One that is dated later than `rev` is in the answer. A commit that changed no path is left out.
+
+**Which paths.** Those at which the commit differs from every parent, in what is there, in its content or in its mode:
+
+- What a merge brings in counts at the commit that made the change. What was changed while merging counts at the merge.
+- The first commit of a repository changed all its files.
+- A renamed file is two paths, the old and the new one. A deleted file's path is there too.
+
+**A part of the history that is not there.** A shallow clone lacks the parents of some commits. If one of these commits is in the answer, there is none, and the result says `incomplete`. If all are older, it makes no difference.
+
+The answer grows with the history: a large `days` names every path of every commit.
 
 ## Revisions that a request names
 

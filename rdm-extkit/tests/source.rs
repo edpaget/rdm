@@ -13,7 +13,9 @@ use rdm_host::{
     OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
 use rdm_kernel::KindRegistry;
-use rdm_kernel::source::{ChangeSource, MemorySourceRepo, SourceEntry, SourceListing, SourceRepo};
+use rdm_kernel::source::{
+    ChangeSource, MemorySourceRepo, SourceEntry, SourceHistory, SourceListing, SourceRepo,
+};
 use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 
@@ -110,6 +112,11 @@ impl SourceRepo for Repo {
         Ok(Some("diff".to_string()))
     }
 
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        self.asked(format!("history_at {rev} {days}"))?;
+        self.revisions.history_at(rev, days)
+    }
+
     fn location(&self) -> Option<String> {
         Some("/src/demo".to_string())
     }
@@ -183,7 +190,7 @@ impl Extension for Acme {
         Ok(Manifest {
             name: "acme".to_string(),
             version: Version::new(1, 0, 0),
-            api: VersionReq::parse("^0.1.15").unwrap(),
+            api: VersionReq::parse("^0.1.16").unwrap(),
             requires: BTreeMap::new(),
             operations: vec![OperationSpec {
                 name: "acme.check".to_string(),
@@ -274,6 +281,7 @@ fn every_question(source: &CallerSource<'_>, rev: &str) -> Vec<String> {
         format!("{:?}", source.list_at(rev, "")),
         format!("{:?}", source.unified_diff(rev, "main", "a.rs")),
         format!("{:?}", source.unified_diff("main", rev, "a.rs")),
+        format!("{:?}", source.history_at(rev, 7)),
         format!("{:?}", source.merge_base(rev, "main")),
         format!("{:?}", source.merge_base("main", rev)),
         format!("{:?}", source.is_reachable(rev)),
@@ -345,7 +353,7 @@ fn somebody_else_names_a_revision_only_by_a_name_or_an_id_and_steps_back() {
         );
         let repo = Repo::new();
         let told = remotely(&repo, move |source| every_question(source, rev));
-        let every = vec![format!("Err({refused})"); 8];
+        let every = vec![format!("Err({refused})"); 9];
         assert_eq!(told, format!("{every:?}"), "{rev}");
         // The other side of a comparison may be asked about.
         let other = ["rev_parse main", &format!("is_reachable {}", on_main())];
@@ -379,6 +387,11 @@ fn a_step_back_is_walked_from_the_commit_a_name_stands_for() {
     assert_eq!(
         repo.calls.take().last(),
         Some(&format!("read_at {before} a.rs"))
+    );
+    remotely(&repo, |source| source.history_at("main~1", 7));
+    assert_eq!(
+        repo.calls.take().last(),
+        Some(&format!("history_at {before} 7"))
     );
 }
 
@@ -446,6 +459,7 @@ fn the_user_of_this_machine_asks_the_repository_itself() {
         let _ = source.read_at("stash^{/x}", "a.rs");
         let _ = source.list_at("stash^{/x}", "docs");
         let _ = source.unified_diff("stash^{/x}", ":/y", "a.rs");
+        let _ = source.history_at("stash^{/x}", 7);
         let _ = source.merge_base("stash^{/x}", ":/y");
         let _ = source.is_reachable("stash^{/x}");
         let _ = source.read_object("id");
@@ -459,6 +473,7 @@ fn the_user_of_this_machine_asks_the_repository_itself() {
             "read_at stash^{/x} a.rs",
             "list_at stash^{/x} docs",
             "unified_diff stash^{/x} :/y a.rs",
+            "history_at stash^{/x} 7",
             "merge_base stash^{/x} :/y",
             "is_reachable stash^{/x}",
             "read_object id",

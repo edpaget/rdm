@@ -969,7 +969,7 @@ pub mod replay {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    use rdm_kernel::source::{SourceEntry, SourceListing, SourceRepo};
+    use rdm_kernel::source::{SourceEntry, SourceHistory, SourceListing, SourceRepo};
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     enum Read {
@@ -977,6 +977,7 @@ pub mod replay {
         Blob(String, String),
         List(String, String),
         Diff(String, String, String),
+        History(String, u32),
     }
 
     #[derive(Debug, Clone)]
@@ -985,6 +986,7 @@ pub mod replay {
         Entry(Result<SourceEntry, String>),
         List(Result<SourceListing, String>),
         Diff(Result<Option<String>, String>),
+        History(Result<SourceHistory, String>),
     }
 
     /// A [`SourceRepo`] that answers through another and records each
@@ -1073,6 +1075,18 @@ pub mod replay {
             answer
         }
 
+        fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+            let answer = self.inner.history_at(rev, days);
+            let kept = answer
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(ToString::to_string);
+            self.log
+                .borrow_mut()
+                .insert(Read::History(rev.to_string(), days), Answer::History(kept));
+            answer
+        }
+
         fn location(&self) -> Option<String> {
             self.inner.location()
         }
@@ -1127,6 +1141,13 @@ pub mod replay {
                 path.to_string(),
             ))? {
                 Answer::Diff(answer) => answer.map_err(|e| kernel(&e)),
+                _ => Err(kernel("mismatched recorded read")),
+            }
+        }
+
+        fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+            match self.answer(&Read::History(rev.to_string(), days))? {
+                Answer::History(answer) => answer.map_err(|e| kernel(&e)),
                 _ => Err(kernel("mismatched recorded read")),
             }
         }
@@ -1472,9 +1493,12 @@ mod tests {
         let recording = replay::Recording::new(&source);
         let read = recording.read_at(&sha, "src/lib.rs").unwrap();
         let listing = recording.list_at(&sha, "src").unwrap();
+        let history = recording.history_at(&sha, 7).unwrap();
         let replay = recording.replay();
         assert_eq!(replay.list_at(&sha, "src").unwrap(), listing);
         assert!(replay.list_at(&sha, "").is_err());
+        assert_eq!(replay.history_at(&sha, 7).unwrap(), history);
+        assert!(replay.history_at(&sha, 8).is_err());
         assert_eq!(replay.read_at(&sha, "src/lib.rs").unwrap(), read);
         assert_eq!(read, SourceEntry::Blob(b"fn main() {}\n".to_vec()));
         assert!(replay.read_at(&sha, "src/other.rs").is_err());

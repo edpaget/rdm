@@ -81,7 +81,7 @@ use rdm_core::error::Error as CoreError;
 use rdm_core::model::ReviewTarget;
 use rdm_kernel::link::{CodeFragment, Link};
 use rdm_kernel::source::{
-    SourceEntry, SourceListing, SourceObjectKind, SourceObjectLookup, SourceRepo,
+    SourceEntry, SourceHistory, SourceListing, SourceObjectKind, SourceObjectLookup, SourceRepo,
 };
 
 /// A contiguous run of head-side lines a change touches, 1-based and
@@ -378,6 +378,10 @@ impl SourceRepo for MemoryChangeSource {
         path: &str,
     ) -> rdm_kernel::Result<Option<String>> {
         self.source.unified_diff(base, head, path)
+    }
+
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        self.source.history_at(rev, days)
     }
 
     fn location(&self) -> Option<String> {
@@ -3352,6 +3356,9 @@ mod tests {
         }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> rdm_kernel::Result<Option<String>> {
             panic!("unexpected diff")
+        }
+        fn history_at(&self, _: &str, _: u32) -> rdm_kernel::Result<SourceHistory> {
+            panic!("unexpected history_at")
         }
     }
 

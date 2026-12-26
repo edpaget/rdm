@@ -27,7 +27,9 @@ use rdm_kernel::kind::{
 };
 use rdm_kernel::link::CodeFragment;
 use rdm_kernel::query::ListedDoc;
-use rdm_kernel::source::{LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing};
+use rdm_kernel::source::{
+    LinkedWorktree, ListedFile, ListedKind, SourceCommit, SourceEntry, SourceHistory, SourceListing,
+};
 use rdm_kernel::store::{DirEntry, DirEntryKind, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use rdm_kernel::{Doc, FrontmatterError, Link, ParseTimestampError, ViewError};
@@ -632,6 +634,64 @@ impl WireSourceListing {
                         },
                         id: file.id,
                     })
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// One commit of a history: `{id, paths}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSourceCommit {
+    /// Its full ID.
+    pub id: String,
+    /// The paths it changed, from the repository root.
+    pub paths: Vec<String>,
+}
+
+/// What the commits before a revision changed (protocol 0.1.16): `{history:
+/// "rev-missing" | "incomplete"}`, or `{history: "commits", commits: [{id,
+/// paths}]}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "history", rename_all = "kebab-case")]
+pub enum WireSourceHistory {
+    /// The revision does not resolve.
+    RevMissing,
+    /// The repository lacks a part of the history that was asked for.
+    Incomplete,
+    /// Every commit that changed something.
+    Commits {
+        /// The commits, the newest first.
+        commits: Vec<WireSourceCommit>,
+    },
+}
+
+impl WireSourceHistory {
+    /// `history` in its wire form.
+    #[must_use]
+    pub fn encode(history: SourceHistory) -> WireSourceHistory {
+        match history {
+            SourceHistory::RevMissing => WireSourceHistory::RevMissing,
+            SourceHistory::Incomplete => WireSourceHistory::Incomplete,
+            SourceHistory::Commits(commits) => WireSourceHistory::Commits {
+                commits: commits
+                    .into_iter()
+                    .map(|SourceCommit { id, paths }| WireSourceCommit { id, paths })
+                    .collect(),
+            },
+        }
+    }
+
+    /// The history.
+    #[must_use]
+    pub fn decode(self) -> SourceHistory {
+        match self {
+            WireSourceHistory::RevMissing => SourceHistory::RevMissing,
+            WireSourceHistory::Incomplete => SourceHistory::Incomplete,
+            WireSourceHistory::Commits { commits } => SourceHistory::Commits(
+                commits
+                    .into_iter()
+                    .map(|WireSourceCommit { id, paths }| SourceCommit { id, paths })
                     .collect(),
             ),
         }

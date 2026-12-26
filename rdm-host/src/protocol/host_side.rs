@@ -11,17 +11,18 @@ use super::methods::{
     GetParams, LastChangesParams, ListDirParams, ListParams, NoParams, PathExistsParams,
     PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams, RelocateParams,
     RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams,
-    RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReachableParams,
-    RepoReadObjectParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
-    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
-    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
-    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
-    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
+    RepoHistoryParams, RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams,
+    RepoReachableParams, RepoReadObjectParams, RepoReadParams, RepoRevParseParams,
+    ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
+    WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
+    WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
+    WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
-    WireRegistry, WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc,
-    decode_doc_ref, decode_path, decode_rel_path, encode_doc, encode_doc_ref, encode_path,
+    WireRegistry, WireRevision, WireSourceEntry, WireSourceHistory, WireSourceListing, WireTagUse,
+    decode_doc, decode_doc_ref, decode_path, decode_rel_path, encode_doc, encode_doc_ref,
+    encode_path,
 };
 use super::{RpcError, code, method};
 use crate::error::Error;
@@ -239,6 +240,13 @@ pub(crate) fn answer(
                 path,
             } = params(raw)?;
             answered(host.repo_diff(role, &base, &head, &path))
+        }
+        method::REPO_HISTORY => {
+            let RepoHistoryParams { role, rev, days } = params(raw)?;
+            answered(
+                host.repo_history(role, &rev, days)
+                    .map(WireSourceHistory::encode),
+            )
         }
         method::REPO_MERGE_BASE => {
             let RepoMergeBaseParams { role, a, b } = params(raw)?;

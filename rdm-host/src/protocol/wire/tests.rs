@@ -219,6 +219,45 @@ fn source_listings_round_trip() {
 }
 
 #[test]
+fn source_histories_round_trip() {
+    let commits = SourceHistory::Commits(vec![
+        SourceCommit {
+            id: "abc".to_string(),
+            paths: vec!["src/lib.rs".to_string(), "src/new.rs".to_string()],
+        },
+        SourceCommit {
+            id: "def".to_string(),
+            paths: vec!["src/lib.rs".to_string()],
+        },
+    ]);
+    for (history, expected) in [
+        (
+            SourceHistory::RevMissing,
+            json!({ "history": "rev-missing" }),
+        ),
+        (
+            SourceHistory::Incomplete,
+            json!({ "history": "incomplete" }),
+        ),
+        (
+            SourceHistory::Commits(Vec::new()),
+            json!({ "history": "commits", "commits": [] }),
+        ),
+        (
+            commits,
+            json!({ "history": "commits", "commits": [
+                { "id": "abc", "paths": ["src/lib.rs", "src/new.rs"] },
+                { "id": "def", "paths": ["src/lib.rs"] },
+            ]}),
+        ),
+    ] {
+        let wire = WireSourceHistory::encode(history.clone());
+        assert_eq!(serde_json::to_value(&wire).unwrap(), expected);
+        assert_eq!(through_json(&wire).decode(), history);
+    }
+}
+
+#[test]
 fn tags_source_entries_worktrees_dir_entries_and_revisions_round_trip() {
     let used = TagUse {
         tag: "ui".to_string(),

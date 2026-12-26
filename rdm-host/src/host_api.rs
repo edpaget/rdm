@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rdm_kernel::Doc;
-use rdm_kernel::source::{LinkedWorktree, SourceEntry, SourceListing};
+use rdm_kernel::source::{LinkedWorktree, SourceEntry, SourceHistory, SourceListing};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use serde_json::Value;
@@ -325,6 +325,16 @@ pub trait Host {
         head: &str,
         path: &str,
     ) -> Result<Option<String>>;
+
+    /// What each commit changed that `rev` leads to in role `role`'s
+    /// repository, in the `days` days before `rev`, or why that cannot be
+    /// said; as [`rdm_kernel::source::SourceRepo::history_at`]. Since API
+    /// `0.1.16`.
+    ///
+    /// # Errors
+    ///
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_history(&self, role: RepoRole, rev: &str, days: u32) -> Result<SourceHistory>;
 
     /// The merge base of `a` and `b` in role `role`'s repository.
     ///

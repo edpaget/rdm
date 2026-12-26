@@ -11,7 +11,8 @@
 use std::path::{Path, PathBuf};
 
 use rdm_kernel::source::{
-    ChangeSource, LinkedWorktree, SourceEntry, SourceListing, SourceRepo, WorktreeRepo,
+    ChangeSource, LinkedWorktree, SourceEntry, SourceHistory, SourceListing, SourceRepo,
+    WorktreeRepo,
 };
 
 use crate::host_api::Host;
@@ -72,6 +73,12 @@ impl SourceRepo for HostChangeSource<'_> {
     ) -> rdm_kernel::Result<Option<String>> {
         self.host
             .repo_diff(self.role, base, head, path)
+            .map_err(kernel_error)
+    }
+
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        self.host
+            .repo_history(self.role, rev, days)
             .map_err(kernel_error)
     }
 

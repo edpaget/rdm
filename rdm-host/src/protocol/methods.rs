@@ -307,6 +307,18 @@ pub struct RepoDiffParams {
     pub path: String,
 }
 
+/// `host/repo-history`. Result: a
+/// [`WireSourceHistory`](super::wire::WireSourceHistory).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoHistoryParams {
+    /// The role.
+    pub role: RepoRole,
+    /// The revision whose history it is.
+    pub rev: String,
+    /// How many days before that revision count.
+    pub days: u32,
+}
+
 /// `host/repo-merge-base`. Result: the merge base, or `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoMergeBaseParams {

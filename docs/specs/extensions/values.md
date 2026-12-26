@@ -76,6 +76,14 @@ The files below a directory:
 
 `path` begins at the root of the repository, also when a directory was asked for. `kind` is `file`, `symlink` or `gitlink`. Two files with the same `id` have the same content. The `id` can be missing.
 
+What the commits before a revision changed:
+
+| `history` | Meaning |
+|---|---|
+| `commits` | `commits` has a list of `id` and `paths`. The newest committer date comes first, and commits of one date are in the order of their ids. The paths begin at the root of the repository, spelled as in a list of files, each once and in the order of their bytes |
+| `incomplete` | The repository lacks [a part of the history](repository-requests.md#the-commits-before-a-revision) that was asked for |
+| `rev-missing` | The revision does not exist |
+
 A commit has `sha`, `committed_at`, a date with a time, and `summary`, the first line of its message.
 
 ## A result that can fail

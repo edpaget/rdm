@@ -81,30 +81,36 @@ pub(crate) fn git_command_with_input(
     })
 }
 
-/// Spawns `git` as [`git_command`] does, without a standard input, and gives
-/// `each` every NUL-terminated part of its output while git prints it, without
-/// the NUL. So an output of any size is never held as a whole. Returns the
-/// status and the error output, and an empty standard output.
+/// Spawns `git` as [`git_command_with_input`] does, and gives `each` every part
+/// of its output that `end` terminates while git prints it, without the `end`.
+/// So an output of any size is never held as a whole. Returns the status and the
+/// error output, and an empty standard output.
 ///
-/// The error output is read meanwhile, so neither pipe can fill up and leave
-/// both sides waiting. What `each` was given before a git that fails may be only
-/// a part of what there is.
+/// The input is written and the error output read meanwhile, so no pipe can
+/// fill up and leave both sides waiting. What `each` was given before a git that
+/// fails may be only a part of what there is.
 pub(crate) fn git_command_split(
     cwd: Option<&Path>,
     args: &[&str],
+    input: &[u8],
+    end: u8,
     mut each: impl FnMut(&[u8]),
 ) -> std::io::Result<Output> {
     let mut child = command(cwd, args)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     std::thread::scope(|scope| {
+        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
         let ended = scope.spawn(move || child.wait_with_output());
         // The pipe is closed after this, also when a read fails: a git that
         // still prints then ends, and with it the thread.
-        let read = stdout.map_or(Ok(()), |stdout| split(BufReader::new(stdout), &mut each));
+        let read = stdout.map_or(Ok(()), |stdout| {
+            split(BufReader::new(stdout), end, &mut each)
+        });
         let output = match ended.join() {
             Ok(output) => output,
             Err(panic) => std::panic::resume_unwind(panic),
@@ -113,12 +119,12 @@ pub(crate) fn git_command_split(
     })
 }
 
-/// Gives `each` every NUL-terminated part of `from`, and what follows the last
-/// NUL when that is anything.
-fn split(mut from: impl BufRead, each: &mut impl FnMut(&[u8])) -> std::io::Result<()> {
+/// Gives `each` every part of `from` that `end` terminates, and what follows the
+/// last `end` when that is anything.
+fn split(mut from: impl BufRead, end: u8, each: &mut impl FnMut(&[u8])) -> std::io::Result<()> {
     let mut part = Vec::new();
-    while from.read_until(0, &mut part)? > 0 {
-        each(part.strip_suffix(&[0]).unwrap_or(&part));
+    while from.read_until(end, &mut part)? > 0 {
+        each(part.strip_suffix(&[end]).unwrap_or(&part));
         part.clear();
     }
     Ok(())

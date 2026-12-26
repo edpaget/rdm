@@ -686,6 +686,13 @@ impl SourceRepo for RejectsOptionShaped {
     ) -> rdm_kernel::Result<Option<String>> {
         self.0.unified_diff(base, head, path)
     }
+    fn history_at(
+        &self,
+        rev: &str,
+        days: u32,
+    ) -> rdm_kernel::Result<rdm_kernel::source::SourceHistory> {
+        self.0.history_at(rev, days)
+    }
 }
 
 /// The comments a path query at `H1` returns from the shared seed.

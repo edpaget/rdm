@@ -305,7 +305,7 @@ pub fn prepare_status_write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_kernel::source::{SourceEntry, SourceListing, SourceRepo};
+    use rdm_kernel::source::{SourceEntry, SourceHistory, SourceListing, SourceRepo};
 
     /// A checkout that answers nothing: the warning only needs one present.
     struct Checkout;
@@ -327,6 +327,9 @@ mod tests {
             _path: &str,
         ) -> rdm_kernel::Result<Option<String>> {
             Ok(None)
+        }
+        fn history_at(&self, _rev: &str, _days: u32) -> rdm_kernel::Result<SourceHistory> {
+            Ok(SourceHistory::RevMissing)
         }
     }
 

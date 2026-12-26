@@ -2,10 +2,11 @@
 //!
 //! Read-only access to a source repository: resolve a revision, read what a
 //! path holds at a revision, list the files beneath a directory at a
-//! revision, diff a path between two revisions. The port is [`SourceRepo`];
-//! [`SourceEntry`] is what one read answers, [`SourceListing`] one listing, and
-//! [`path_presence`]/[`commit_presence`] answer whether a path or a commit is
-//! there at all, through the port.
+//! revision, diff a path between two revisions, name what the commits before a
+//! revision changed. The port is [`SourceRepo`]; [`SourceEntry`] is what one
+//! read answers, [`SourceListing`] one listing, [`SourceHistory`] one look at
+//! the history, and [`path_presence`]/[`commit_presence`] answer whether a path
+//! or a commit is there at all, through the port.
 //!
 //! The port separates *what* is read from *how*, exactly as
 //! [`VersionedStore`](crate::store::VersionedStore) /
@@ -22,11 +23,11 @@
 //! against.
 //!
 //! Two extensions sit beside it, each as narrow and as read-only:
-//! [`ChangeSource`] answers history questions (merge base, current branch),
-//! and [`WorktreeRepo`] answers questions about the linked worktrees a
+//! [`ChangeSource`] answers how commits and branches relate (merge base,
+//! current branch), and [`WorktreeRepo`] answers questions about the linked worktrees a
 //! repository has registered and the checkouts they hold.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -205,17 +206,66 @@ pub fn listing_dir(dir: &str) -> Option<&str> {
     .then_some(dir)
 }
 
+/// What the commits before a revision changed, as one
+/// [`SourceRepo::history_at`] answers it.
+///
+/// Both misses are *answers*, not failures, and neither is an empty list:
+/// [`Self::Commits`] with none says that nothing changed in the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceHistory {
+    /// The revision does not resolve in this repository at all.
+    RevMissing,
+    /// The repository lacks a part of the history that lies in the window, as
+    /// a shallow clone does. Nothing is told of the rest, which would look like
+    /// the whole.
+    Incomplete,
+    /// Every commit of the window that changed a path, the newest committer
+    /// date first, and those of one date by their ID.
+    Commits(Vec<SourceCommit>),
+}
+
+/// One commit of a [`SourceHistory::Commits`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceCommit {
+    /// Its full ID.
+    pub id: String,
+    /// The paths it changed, from the repository root, each once and ordered
+    /// by their bytes. Never empty.
+    pub paths: Vec<String>,
+}
+
+/// The committer time, in seconds, from which on a commit is in the window of
+/// `days` days that ends with a commit of the time `tip`.
+///
+/// Implementations of [`SourceRepo::history_at`] share it, so that they agree
+/// on the edge: a commit of exactly this time is in the window.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::source::history_start;
+///
+/// assert_eq!(history_start(100_000, 1), 13_600);
+/// assert_eq!(history_start(i64::MIN, u32::MAX), i64::MIN);
+/// ```
+#[must_use]
+pub fn history_start(tip: i64, days: u32) -> i64 {
+    const DAY: i64 = 24 * 60 * 60;
+    tip.saturating_sub(i64::from(days) * DAY)
+}
+
 /// A read-only view of a git-like source repository: resolve a revision
 /// ([`Self::rev_parse`]), read what a path holds at a revision
 /// ([`Self::read_at`]), list the files beneath a directory at a revision
-/// ([`Self::list_at`]), and diff a path between two revisions
-/// ([`Self::unified_diff`]).
+/// ([`Self::list_at`]), diff a path between two revisions
+/// ([`Self::unified_diff`]), and name what the commits before a revision
+/// changed ([`Self::history_at`]).
 ///
 /// Every method distinguishes a *benign* miss — an unknown revision, a path
 /// absent at that revision — from a genuine failure: the miss is `Ok(None)`
-/// (or, for [`Self::read_at`] and [`Self::list_at`], whichever
-/// [`SourceEntry`] or [`SourceListing`] miss occurred), and
-/// [`Err`] is reserved for a genuine tool failure (git missing, the path not
+/// (or, for [`Self::read_at`], [`Self::list_at`] and [`Self::history_at`],
+/// whichever [`SourceEntry`], [`SourceListing`] or [`SourceHistory`] miss
+/// occurred), and [`Err`] is reserved for a genuine tool failure (git missing, the path not
 /// being a repository) or a revision refused for how it is written: one that
 /// could be taken for an option, or an expression the implementation does not
 /// take from its caller.
@@ -374,6 +424,63 @@ pub trait SourceRepo {
     /// subprocess.
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>>;
 
+    /// What each commit changed that `rev` leads to, `rev` included, in the
+    /// `days` days before `rev`.
+    ///
+    /// The window is measured by committer dates, which say when a change
+    /// landed here, and ends with the date of `rev`: the day it is asked on
+    /// has no part in the answer. It begins at [`history_start`]. Only the date
+    /// of a commit itself decides, not that of one between it and `rev`. One
+    /// dated later than `rev` is in the window: every commit found is an
+    /// ancestor, so its clock was wrong.
+    ///
+    /// The paths a commit changed are those at which it differs from **every**
+    /// parent, in kind, in content, or in mode where the repository records one:
+    ///
+    /// - What a merge only brings in counts at its own commit and not again. A
+    ///   change made while merging counts at the merge.
+    /// - A commit without a parent changed all its files.
+    /// - A rename changed the old path and the new one. Whether two files are
+    ///   one that was renamed would be a guess.
+    /// - A deleted file's path is among them, though `rev` no longer has it.
+    /// - A commit at which there is none is left out.
+    ///
+    /// A path is spelled as [`Self::list_at`] spells it, so the two can be
+    /// compared.
+    ///
+    /// The answer is [`SourceHistory::Incomplete`] when a commit **in the
+    /// window** has a parent that the repository was cloned without. A history
+    /// that is cut before the window changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository or an object it should have cannot
+    /// be read, or [`crate::error::Error::InvalidRevisionInput`] for a `rev`
+    /// that [`Self::rev_parse`] refuses, before any subprocess.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::source::{MemorySourceRepo, SourceHistory, SourceRepo};
+    ///
+    /// let day = 24 * 60 * 60;
+    /// let repo = MemorySourceRepo::new()
+    ///     .with_commit("first", &[], 0)
+    ///     .with_file("first", "src/lib.rs", "one\n")
+    ///     .with_commit("second", &["first"], 10 * day)
+    ///     .with_file("second", "src/lib.rs", "two\n");
+    /// let commits = |days| match repo.history_at("second", days).unwrap() {
+    ///     SourceHistory::Commits(commits) => {
+    ///         commits.into_iter().map(|commit| commit.id).collect::<Vec<_>>()
+    ///     }
+    ///     miss => panic!("{miss:?}"),
+    /// };
+    /// assert_eq!(commits(9), ["second"]);
+    /// assert_eq!(commits(10), ["second", "first"]);
+    /// assert_eq!(repo.history_at("gone", 9).unwrap(), SourceHistory::RevMissing);
+    /// ```
+    fn history_at(&self, rev: &str, days: u32) -> Result<SourceHistory>;
+
     /// The human-readable place this repository was read from, for an
     /// operator-facing message.
     ///
@@ -413,13 +520,17 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
         (**self).unified_diff(base, head, path)
     }
 
+    fn history_at(&self, rev: &str, days: u32) -> Result<SourceHistory> {
+        (**self).history_at(rev, days)
+    }
+
     fn location(&self) -> Option<String> {
         (**self).location()
     }
 }
 
-/// The history extension of the source port: the read-only queries that
-/// resolving a revision, reading a path and diffing a path cannot answer.
+/// The source port's extension for how the commits and branches of a
+/// repository relate: the read-only queries that [`SourceRepo`] cannot answer.
 ///
 /// - [`Self::merge_base`] is the best common ancestor of two revisions —
 ///   the default base of a range, and the proof that one revision descends
@@ -434,7 +545,8 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
 ///
 /// They live on their own trait rather than on [`SourceRepo`] so the base
 /// port stays the operations every source reader needs; only a
-/// consumer that needs history bounds on this one. Like the port, every
+/// consumer that has to know of branches or common ancestors bounds on this
+/// one. Like the port, every
 /// query takes `&self` and returns data: none writes.
 pub trait ChangeSource: SourceRepo {
     /// The best common ancestor of `a` and `b`, as a full commit SHA, or
@@ -687,6 +799,9 @@ pub struct MemorySourceRepo {
     /// Which `(rev, path)` files are symlinks, their content being the path
     /// they name.
     symlinks: HashSet<(String, String)>,
+    /// Commit → its parents and committer time, for
+    /// [`SourceRepo::history_at`].
+    commits: HashMap<String, (Vec<String>, i64)>,
     /// Revisions [`SourceRepo::rev_parse`] must fail on rather than miss.
     failing_rev_parses: HashSet<String>,
     /// Whether [`SourceRepo::rev_parse`] of `HEAD` must fail rather than
@@ -715,13 +830,52 @@ impl MemorySourceRepo {
         self
     }
 
+    /// Seeds `sha` as a commit on `parents`, made at the committer time `time`
+    /// in seconds, for [`SourceRepo::history_at`].
+    ///
+    /// It resolves to itself and starts with every file of its first parent, so
+    /// seed the parent and its files before. [`Self::with_file`],
+    /// [`Self::with_bytes`], [`Self::with_symlink`] and [`Self::without_file`]
+    /// then say what the commit changed. A parent that nothing else seeds is
+    /// one the repository was cloned without.
+    ///
+    /// A revision seeded without this is a commit on no parent, at the time 0.
+    #[must_use]
+    pub fn with_commit(mut self, sha: &str, parents: &[&str], time: i64) -> Self {
+        if let Some(first) = parents.first() {
+            let moved = |(rev, path): &(String, String)| {
+                (rev == first).then(|| (sha.to_string(), path.clone()))
+            };
+            let files: Vec<_> = (self.files.iter())
+                .filter_map(|(key, content)| Some((moved(key)?, content.clone())))
+                .collect();
+            let kinds: Vec<_> = (self.object_kinds.iter())
+                .filter_map(|(key, kind)| Some((moved(key)?, *kind)))
+                .collect();
+            let symlinks: Vec<_> = self.symlinks.iter().filter_map(moved).collect();
+            self.files.extend(files);
+            self.object_kinds.extend(kinds);
+            self.symlinks.extend(symlinks);
+        }
+        let parents = parents.iter().map(ToString::to_string).collect();
+        self.commits.insert(sha.to_string(), (parents, time));
+        self.with_rev(sha, sha)
+    }
+
     /// Seeds the content of `path` at `rev`.
     #[must_use]
-    pub fn with_file(mut self, rev: &str, path: &str, content: &str) -> Self {
-        self.files.insert(
-            (rev.to_string(), path.to_string()),
-            content.as_bytes().to_vec(),
-        );
+    pub fn with_file(self, rev: &str, path: &str, content: &str) -> Self {
+        self.with_bytes(rev, path, content.as_bytes())
+    }
+
+    /// Takes away what is seeded for `path` at `rev`, for a commit that deletes
+    /// a file its parent has ([`Self::with_commit`]).
+    #[must_use]
+    pub fn without_file(mut self, rev: &str, path: &str) -> Self {
+        let key = (rev.to_string(), path.to_string());
+        self.files.remove(&key);
+        self.object_kinds.remove(&key);
+        self.symlinks.remove(&key);
         self
     }
 
@@ -729,8 +883,10 @@ impl MemorySourceRepo {
     /// valid UTF-8, which [`Self::with_file`] cannot express.
     #[must_use]
     pub fn with_bytes(mut self, rev: &str, path: &str, content: &[u8]) -> Self {
-        self.files
-            .insert((rev.to_string(), path.to_string()), content.to_vec());
+        let key = (rev.to_string(), path.to_string());
+        // The parent of a commit may have had a link there.
+        self.symlinks.remove(&key);
+        self.files.insert(key, content.to_vec());
         self
     }
 
@@ -740,9 +896,10 @@ impl MemorySourceRepo {
     /// [`SourceRepo::read_at`] answers the target and [`SourceRepo::list_at`]
     /// a [`ListedKind::Symlink`].
     #[must_use]
-    pub fn with_symlink(mut self, rev: &str, path: &str, target: &str) -> Self {
-        self.symlinks.insert((rev.to_string(), path.to_string()));
-        self.with_file(rev, path, target)
+    pub fn with_symlink(self, rev: &str, path: &str, target: &str) -> Self {
+        let mut linked = self.with_file(rev, path, target);
+        linked.symlinks.insert((rev.to_string(), path.to_string()));
+        linked
     }
 
     /// Seeds the unified diff of `path` between `base` and `head`.
@@ -923,6 +1080,35 @@ impl MemorySourceRepo {
             .map(|((_, path), kind)| (path.as_str(), kind))
             .collect()
     }
+
+    /// Every file of the commit `id`, by its path.
+    fn tree(&self, id: &str) -> Result<BTreeMap<String, ListedFile>> {
+        Ok(match self.list_at(id, "")? {
+            SourceListing::Files(files) => files
+                .into_iter()
+                .map(|file| (file.path.clone(), file))
+                .collect(),
+            _ => BTreeMap::new(),
+        })
+    }
+
+    /// The paths at which the commit `id` differs from each of `parents`.
+    fn changed(&self, id: &str, parents: &[String]) -> Result<Vec<String>> {
+        let tree = self.tree(id)?;
+        let parents = parents.iter().map(|parent| self.tree(parent));
+        let parents = parents.collect::<Result<Vec<_>>>()?;
+        let trees = std::iter::once(&tree).chain(&parents);
+        let paths: BTreeSet<&String> = trees.flat_map(BTreeMap::keys).collect();
+        let differs = |path: &str| {
+            let here = tree.get(path);
+            parents.iter().all(|parent| parent.get(path) != here)
+        };
+        Ok(paths
+            .into_iter()
+            .filter(|path| differs(path))
+            .cloned()
+            .collect())
+    }
 }
 
 /// The ID [`MemorySourceRepo`] gives a file that holds `content`.
@@ -1027,6 +1213,38 @@ impl SourceRepo for MemorySourceRepo {
             .diffs
             .get(&(base.to_string(), head.to_string(), path.to_string()))
             .cloned())
+    }
+
+    fn history_at(&self, rev: &str, days: u32) -> Result<SourceHistory> {
+        let tip = self.rev_parse(rev)?.unwrap_or_else(|| rev.to_string());
+        if !self.knows_rev(&tip) {
+            return Ok(SourceHistory::RevMissing);
+        }
+        let seeded = |id: &str| self.commits.get(id).cloned().unwrap_or_default();
+        let start = history_start(seeded(&tip).1, days);
+        let mut found = Vec::new();
+        let mut seen = HashSet::from([tip.clone()]);
+        let mut open = vec![tip];
+        while let Some(id) = open.pop() {
+            let (parents, time) = seeded(&id);
+            let cut = parents.iter().any(|parent| !self.knows_rev(parent));
+            if time >= start {
+                if cut {
+                    return Ok(SourceHistory::Incomplete);
+                }
+                let paths = self.changed(&id, &parents)?;
+                if !paths.is_empty() {
+                    found.push((time, SourceCommit { id, paths }));
+                }
+            }
+            // A clone that lacks one parent of a commit has none of them.
+            if !cut {
+                open.extend(parents.into_iter().filter(|id| seen.insert(id.clone())));
+            }
+        }
+        found.sort_by(|(a_time, a), (b_time, b)| b_time.cmp(a_time).then(a.id.cmp(&b.id)));
+        let commits = found.into_iter().map(|(_, commit)| commit);
+        Ok(SourceHistory::Commits(commits.collect()))
     }
 
     fn location(&self) -> Option<String> {
@@ -1208,6 +1426,57 @@ mod tests {
         assert_eq!(Located.read_object("c1").unwrap(), None);
     }
 
+    /// What [`MemorySourceRepo`] says of a history, `<id>: <paths>` for each
+    /// commit.
+    fn history(repo: &MemorySourceRepo, rev: &str, days: u32) -> Vec<String> {
+        match repo.history_at(rev, days).unwrap() {
+            SourceHistory::Commits(commits) => commits
+                .into_iter()
+                .map(|commit| format!("{}: {}", commit.id, commit.paths.join(" ")))
+                .collect(),
+            miss => vec![format!("{miss:?}")],
+        }
+    }
+
+    #[test]
+    fn memory_history_is_what_the_seeded_trees_say() {
+        let repo = MemorySourceRepo::new()
+            .with_commit("a", &[], 0)
+            .with_file("a", "kept", "1\n")
+            .with_file("a", "gone", "1\n")
+            .with_symlink("a", "link", "kept")
+            .with_commit("b", &["a"], 0)
+            .without_file("b", "gone")
+            // The same content, no longer as a link.
+            .with_file("b", "link", "kept")
+            .with_bytes("b", "new", &[0])
+            .with_rev("main", "b");
+        assert_eq!(
+            history(&repo, "main", 1),
+            ["a: gone kept link", "b: gone link new"]
+        );
+        assert_eq!(history(&repo, "a", 1), ["a: gone kept link"]);
+        assert_eq!(history(&repo, "nowhere", 1), ["RevMissing"]);
+        assert!(
+            repo.with_failing_rev_parse("main")
+                .history_at("main", 1)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_memory_revision_seeded_without_a_commit_is_a_first_commit() {
+        let repo = MemorySourceRepo::new()
+            .with_rev("main", SHA)
+            .with_file(SHA, "a.txt", "one\n")
+            .with_missing_rev("gone");
+        let all = [format!("{SHA}: a.txt")];
+        assert_eq!(history(&repo, "main", 1), all);
+        assert_eq!(history(&repo, SHA, 1), all);
+        assert_eq!(history(&repo, "gone", 1), ["RevMissing"]);
+        assert_eq!(history(&repo.with_head(SHA), "HEAD", 1), all);
+    }
+
     #[test]
     fn memory_read_at_keeps_non_utf8_bytes() {
         let repo =
@@ -1259,6 +1528,9 @@ mod tests {
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
             Err(crate::error::Error::Git("broken".to_string()))
         }
+        fn history_at(&self, _: &str, _: u32) -> Result<SourceHistory> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
     }
 
     /// A [`SourceRepo`] that names where it was read from.
@@ -1276,6 +1548,9 @@ mod tests {
         }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
             Ok(None)
+        }
+        fn history_at(&self, _: &str, _: u32) -> Result<SourceHistory> {
+            Ok(SourceHistory::Commits(Vec::new()))
         }
         fn location(&self) -> Option<String> {
             Some("/srv/source".to_string())

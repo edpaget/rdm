@@ -17,8 +17,8 @@ use rdm_host::{
 };
 use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Parts, Roles};
 use rdm_kernel::source::{
-    ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceListing, SourceRepo,
-    WorktreeRepo,
+    ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceHistory, SourceListing,
+    SourceRepo, WorktreeRepo,
 };
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde_json::{Value, json};
@@ -235,6 +235,10 @@ impl SourceRepo for Source {
         path: &str,
     ) -> rdm_kernel::Result<Option<String>> {
         self.repo.unified_diff(base, head, path)
+    }
+
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        self.repo.history_at(rev, days)
     }
 
     fn location(&self) -> Option<String> {

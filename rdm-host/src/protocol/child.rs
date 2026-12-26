@@ -12,7 +12,7 @@ use rdm_kernel::Doc;
 use rdm_kernel::edge::Edge;
 use rdm_kernel::kind::{DocRef, KindRegistry};
 use rdm_kernel::query::{DocQuery, ListedDoc};
-use rdm_kernel::source::{LinkedWorktree, SourceEntry, SourceListing};
+use rdm_kernel::source::{LinkedWorktree, SourceEntry, SourceHistory, SourceListing};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use serde::Serialize;
@@ -25,7 +25,7 @@ use super::methods::{
     NoParams, OpCallParams, OpRenderParams, OpRenderResult, OpViewParams, OpViewResult,
     PathExistsParams, PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams,
     RelocateParams, RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams,
-    RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
+    RepoDistinctErrorParams, RepoHistoryParams, RepoItemParams, RepoListParams, RepoLocationParams,
     RepoMergeBaseParams, RepoReachableParams, RepoReadObjectParams, RepoReadParams,
     RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
     WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
@@ -34,8 +34,8 @@ use super::methods::{
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
-    WireRegistry, WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc,
-    decode_doc_ref, decode_path, encode_doc, encode_doc_ref, encode_path,
+    WireRegistry, WireRevision, WireSourceEntry, WireSourceHistory, WireSourceListing, WireTagUse,
+    decode_doc, decode_doc_ref, decode_path, encode_doc, encode_doc_ref, encode_path,
 };
 use super::{Message, RpcError, code, decode_line, encode_line, method};
 use crate::context::CallContext;
@@ -733,6 +733,18 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
                 path: path.to_string(),
             },
         )
+    }
+
+    fn repo_history(&self, role: RepoRole, rev: &str, days: u32) -> Result<SourceHistory> {
+        let history: WireSourceHistory = self.host(
+            method::REPO_HISTORY,
+            &RepoHistoryParams {
+                role,
+                rev: rev.to_string(),
+                days,
+            },
+        )?;
+        Ok(history.decode())
     }
 
     fn repo_merge_base(&self, role: RepoRole, a: &str, b: &str) -> Result<Option<String>> {

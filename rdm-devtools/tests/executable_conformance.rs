@@ -164,6 +164,19 @@ fn every_read_host_method_with_a_workspace() {
     assert_eq!(source["object"], json!({ "ok": [0xff, 0x00] }));
     assert_eq!(source["object_unknown"], json!({ "ok": null }));
     assert_eq!(source["object_failing"]["err"]["code"], "host.kernel");
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let changed = ["src/lib.rs", "src/link.rs"];
+    for (fact, history) in [
+        (
+            "history",
+            json!({ "history": "commits", "commits": [{ "id": sha, "paths": changed }] }),
+        ),
+        ("history_cut", json!({ "history": "incomplete" })),
+        ("history_missing_rev", json!({ "history": "rev-missing" })),
+    ] {
+        assert_eq!(source[fact], json!({ "ok": history }), "{fact}");
+    }
+    assert_eq!(source["history_failing"]["err"]["code"], "host.kernel");
     assert_eq!(source["reachable"], json!({ "ok": true }));
     assert_eq!(source["reachable_missing"], json!({ "ok": false }));
     assert_eq!(

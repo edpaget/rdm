@@ -17,7 +17,8 @@ use rdm_host::{
     RepoLocation, RepoPorts, RepoRole, Workspace,
 };
 use rdm_kernel::source::{
-    ChangeSource, ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo,
+    ChangeSource, ListedFile, ListedKind, SourceCommit, SourceEntry, SourceHistory, SourceListing,
+    SourceRepo,
 };
 use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
@@ -79,6 +80,17 @@ impl SourceRepo for RecordingSource {
             .push(format!("unified_diff {base} {head} {path}"));
         Ok(Some(format!("diff {base}..{head} {path}")))
     }
+
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("history_at {rev} {days}"));
+        Ok(SourceHistory::Commits(vec![SourceCommit {
+            id: format!("commit-of-{rev}"),
+            paths: vec![format!("{days}.rs")],
+        }]))
+    }
 }
 
 impl ChangeSource for RecordingSource {
@@ -136,10 +148,17 @@ fn use_source(input: Value, host: &mut dyn Host) -> Result<Value, ExtensionError
     let object = host.repo_read_object(role, &format!("id-of-{rev}"))?;
     let object = String::from_utf8(object.unwrap()).unwrap();
     let diff = host.repo_diff(role, &format!("{rev}~1"), &rev, "src/lib.rs")?;
+    let history: Vec<String> = match host.repo_history(role, &rev, 7)? {
+        SourceHistory::Commits(commits) => commits
+            .into_iter()
+            .map(|commit| format!("{} {}", commit.id, commit.paths.join(" ")))
+            .collect(),
+        other => panic!("expected commits, got {other:?}"),
+    };
     let reachable = host.repo_reachable(role, &rev)?;
     Ok(json!({
         "rev_parse": parsed, "read": read, "list": list, "object": object, "diff": diff,
-        "reachable": reachable,
+        "history": history, "reachable": reachable,
     }))
 }
 
@@ -181,6 +200,7 @@ fn answers(rev: &str) -> Value {
         "list": [format!("src/{rev}.rs id-of-{rev}")],
         "object": format!("object id-of-{rev}"),
         "diff": format!("diff {rev}~1..{rev} src/lib.rs"),
+        "history": [format!("commit-of-{rev} 7.rs")],
         "reachable": rev == "top",
     })
 }
@@ -192,6 +212,7 @@ fn calls_for(rev: &str) -> Vec<String> {
         format!("list_at {rev} src"),
         format!("read_object id-of-{rev}"),
         format!("unified_diff {rev}~1 {rev} src/lib.rs"),
+        format!("history_at {rev} 7"),
         format!("is_reachable {rev}"),
     ]
 }
@@ -271,6 +292,11 @@ fn record_refusals(refusals: &Refusals, host: &mut dyn Host) {
                 "repo_diff",
                 RepoFacet::Changes,
                 host.repo_diff(role, "a", "b", "c").map(|_| ()),
+            ),
+            (
+                "repo_history",
+                RepoFacet::Changes,
+                host.repo_history(role, "HEAD", 7).map(|_| ()),
             ),
             (
                 "repo_merge_base",
@@ -353,6 +379,7 @@ fn without_a_source_every_method_is_refused_top_level_and_nested() {
         "repo_list",
         "repo_read_object",
         "repo_diff",
+        "repo_history",
         "repo_merge_base",
         "repo_current_branch",
         "repo_reachable",

@@ -159,6 +159,14 @@ impl rdm_kernel::source::SourceRepo for ChangeSourceOver {
     ) -> rdm_kernel::Result<Option<String>> {
         self.0.unified_diff(base, head, path)
     }
+
+    fn history_at(
+        &self,
+        rev: &str,
+        days: u32,
+    ) -> rdm_kernel::Result<rdm_kernel::source::SourceHistory> {
+        self.0.history_at(rev, days)
+    }
 }
 
 impl rdm_kernel::source::ChangeSource for ChangeSourceOver {

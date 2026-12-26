@@ -120,6 +120,9 @@ pub mod method {
     pub const REPO_READ_OBJECT: &str = "host/repo-read-object";
     /// [`Host::repo_diff`](crate::host_api::Host::repo_diff).
     pub const REPO_DIFF: &str = "host/repo-diff";
+    /// [`Host::repo_history`](crate::host_api::Host::repo_history) (protocol
+    /// 0.1.16).
+    pub const REPO_HISTORY: &str = "host/repo-history";
     /// [`Host::repo_merge_base`](crate::host_api::Host::repo_merge_base).
     pub const REPO_MERGE_BASE: &str = "host/repo-merge-base";
     /// [`Host::repo_current_branch`](crate::host_api::Host::repo_current_branch).

@@ -87,8 +87,8 @@ pub use lock::AdvisoryLock;
 pub use query::{DocQuery, FieldPredicate, ListedDoc};
 pub use session::{SessionId, SessionPaths};
 pub use source::{
-    ChangeSource, LinkedWorktree, ListedFile, ListedKind, MemorySourceRepo, SourceEntry,
-    SourceListing, SourceRepo, WorktreeRepo,
+    ChangeSource, LinkedWorktree, ListedFile, ListedKind, MemorySourceRepo, SourceCommit,
+    SourceEntry, SourceHistory, SourceListing, SourceRepo, WorktreeRepo,
 };
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};
 pub use timestamp::{ParseTimestampError, Timestamp};

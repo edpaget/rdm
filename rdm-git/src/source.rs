@@ -1,6 +1,5 @@
 //! [`GitSourceRepo`]: the git-backed implementation of the kernel's
-//! read-only [`SourceRepo`] port, and of its history extension
-//! [`ChangeSource`].
+//! read-only [`SourceRepo`] port, and of its extension [`ChangeSource`].
 //!
 //! [`SourceRepo::rev_parse`] and [`SourceRepo::read_at`] are answered in this
 //! process with `gix`, so their cost does not include starting `git`. For a
@@ -13,8 +12,8 @@
 //! is kept for the life of the instance (`ReadCache`).
 //!
 //! Everything else spawns `git`, and every spawn uses a **read-only**
-//! subcommand — `rev-parse`, `rev-list`, `merge-base`, `ls-tree`, `cat-file`, or
-//! `diff` — but that list is only the starting point. Revision operands are rejected if
+//! subcommand — `rev-parse`, `rev-list`, `merge-base`, `ls-tree`, `cat-file`,
+//! `diff`, or `diff-tree` — but that list is only the starting point. Revision operands are rejected if
 //! option-shaped, command-specific option boundaries prevent reinterpretation,
 //! and file/diff reads resolve operands to commits before constructing
 //! object/range expressions.
@@ -28,8 +27,8 @@ use gix::objs::Kind;
 use gix::objs::tree::EntryKind;
 use rdm_kernel::error::{Error, Result};
 use rdm_kernel::source::{
-    ChangeSource, ListedFile, ListedKind, SourceEntry, SourceListing, SourceObjectKind, SourceRepo,
-    listing_dir,
+    ChangeSource, ListedFile, ListedKind, SourceCommit, SourceEntry, SourceHistory, SourceListing,
+    SourceObjectKind, SourceRepo, history_start, listing_dir,
 };
 
 use crate::{run_git_at, run_git_split};
@@ -182,6 +181,32 @@ impl GitSourceRepo {
             Ok(Some(object)) if object.kind == kind => Ok(object.detach().data),
             _ => run_or_fail(&self.root, &cat_file_argv(kind, &id.to_string())),
         }
+    }
+
+    /// The content of the object the full hash `id` names, which is of kind
+    /// `kind`, also where `gix` cannot open the repository.
+    fn object_named(&self, id: &str, kind: Kind) -> Result<Vec<u8>> {
+        match self.open() {
+            Ok(repo) => {
+                let id = gix::ObjectId::from_hex(id.as_bytes())
+                    .map_err(|e| Error::Git(format!("unreadable object ID {id}: {e}")))?;
+                self.object(&repo, id, kind)
+            }
+            Err(opening) => run_or_fail(&self.root, &cat_file_argv(kind, id))
+                .map_err(|e| after_failed_open(e, &opening)),
+        }
+    }
+
+    /// Whether the commit `id`, a full hash, was made on another one, whatever
+    /// of that this repository holds.
+    ///
+    /// In a shallow clone `git rev-list` prints a commit whose parents were
+    /// left out as it prints one that has none. The object still names them.
+    fn has_a_parent(&self, id: &str) -> Result<bool> {
+        let commit = self.object_named(id, Kind::Commit)?;
+        // The first line names the tree, the next ones the parents.
+        let second = commit.split(|byte| *byte == b'\n').nth(1);
+        Ok(second.is_some_and(|line| line.starts_with(b"parent ")))
     }
 
     /// What `path` holds in the tree of `commit`, a full commit hash.
@@ -650,23 +675,128 @@ fn parse_ls_tree_file(entry: &[u8]) -> Result<ListedFile> {
 /// and for an entry [`parse_ls_tree_file`] refuses.
 fn list_files(root: &Path, argv: &[String]) -> Result<Vec<ListedFile>> {
     let mut files = Vec::new();
-    let mut unexpected = None;
-    let borrowed: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = run_git_split(root, &borrowed, |entry| {
-        if entry.is_empty() || unexpected.is_some() {
-            return;
+    run_split(root, argv, &[], 0, |entry| {
+        if !entry.is_empty() {
+            files.push(parse_ls_tree_file(entry)?);
         }
-        match parse_ls_tree_file(entry) {
-            Ok(file) => files.push(file),
-            Err(err) => unexpected = Some(err),
-        }
+        Ok(())
     })?;
-    succeeded(&out)?;
-    if let Some(err) = unexpected {
-        return Err(err);
-    }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+/// The argv [`GitSourceRepo::history_at`] builds to find `commit`, a full hash,
+/// and every commit it leads to: `<committer time> <id>`, then the parents, one
+/// commit on a line and `commit` on the first.
+///
+/// There is no `--since`: it ends the walk at the first commits that are older,
+/// and so misses what a commit with a wrong clock leads to. The `--` keeps a file
+/// that is named like the commit from making the operand ambiguous.
+#[must_use]
+pub fn ancestors_argv(commit: &str) -> Vec<String> {
+    ["rev-list", "--timestamp", "--parents", commit, "--"]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// The argv [`GitSourceRepo::history_at`] builds to compare each commit named
+/// on the standard input with its parents.
+///
+/// - `--root` compares a commit without a parent with nothing, and `-c` lists of
+///   a merge only what differs from every parent.
+/// - `--raw`, not `--name-only`: each path then follows a field that begins with
+///   a colon, so a file that is named like a commit is not taken for one.
+/// - `--no-renames` and `-z` give a renamed file as the old path and the new one,
+///   each as it is.
+/// - `--ignore-submodules=none`, because the `ignore` that `.gitmodules` or a
+///   user's configuration may set for a submodule hides its changes even here.
+///
+/// `diff-tree` reads no other setting that changes this output.
+#[must_use]
+pub fn changed_paths_argv() -> Vec<String> {
+    [
+        "diff-tree",
+        "--stdin",
+        "-r",
+        "--root",
+        "-c",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "-z",
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// A commit of the window, as [`ancestors_argv`] prints it.
+struct Dated {
+    time: i64,
+    id: String,
+    /// Whether it was printed with a parent.
+    on_another: bool,
+}
+
+/// Parses one line that [`ancestors_argv`] prints.
+fn parse_ancestor(line: &[u8]) -> Result<Dated> {
+    let line = String::from_utf8_lossy(line);
+    let mut fields = line.split(' ');
+    let parsed = (|| {
+        let time: u64 = fields.next()?.parse().ok()?;
+        let id = fields.next().filter(|id| is_full_hash(id))?;
+        Some(Dated {
+            // A commit may record a time that is no date.
+            time: i64::try_from(time).unwrap_or(i64::MAX),
+            id: id.to_string(),
+            on_another: fields.next().is_some(),
+        })
+    })();
+    parsed.ok_or_else(|| Error::Git(format!("unexpected `git rev-list` output: {line}")))
+}
+
+/// What [`changed_paths_argv`] prints, taken field by field as it comes: the ID
+/// of a commit that changed something, then for each path `:<modes> <ids>
+/// <letters>` and the path. What a field is follows from the one before it.
+#[derive(Default)]
+struct ChangedPaths {
+    commits: Vec<SourceCommit>,
+    path_is_next: bool,
+}
+
+impl ChangedPaths {
+    fn field(&mut self, field: &[u8]) -> Result<()> {
+        let text = String::from_utf8_lossy(field);
+        match self.commits.last_mut() {
+            Some(commit) if self.path_is_next => {
+                commit.paths.push(text.into_owned());
+                self.path_is_next = false;
+            }
+            Some(_) if text.starts_with(':') => self.path_is_next = true,
+            _ if is_full_hash(&text) => self.commits.push(SourceCommit {
+                id: text.into_owned(),
+                paths: Vec::new(),
+            }),
+            _ => {
+                return Err(Error::Git(format!(
+                    "unexpected `git diff-tree` output: {text}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The commits, once everything was printed.
+    fn finish(mut self) -> Vec<SourceCommit> {
+        // `git` prints the ID of a merge also when it changed nothing itself.
+        self.commits.retain(|commit| !commit.paths.is_empty());
+        for commit in &mut self.commits {
+            commit.paths.sort();
+            // Two names that are not UTF-8 may be converted to one.
+            commit.paths.dedup();
+        }
+        self.commits
+    }
 }
 
 /// The argv [`GitSourceRepo::unified_diff`] builds after resolving both commits.
@@ -757,6 +887,32 @@ fn run_or_fail(root: &Path, argv: &[String]) -> Result<Vec<u8>> {
     let out = run_git_at(root, &borrowed)?;
     succeeded(&out)?;
     Ok(out.stdout)
+}
+
+/// Runs `argv` as [`run_or_fail`] does, with `input` as its standard input, and
+/// gives `each` every part of the output that `end` terminates as it comes. So
+/// the output is never held beside what is made of it.
+///
+/// # Errors
+///
+/// Returns [`Error::Git`] when git fails, also after it printed some parts, and
+/// the first error of `each`, which is given nothing after it.
+fn run_split(
+    root: &Path,
+    argv: &[String],
+    input: &[u8],
+    end: u8,
+    mut each: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut parsed = Ok(());
+    let borrowed: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let out = run_git_split(root, &borrowed, input, end, |part| {
+        if parsed.is_ok() {
+            parsed = each(part);
+        }
+    })?;
+    succeeded(&out)?;
+    parsed
 }
 
 /// Refuses the output of a git that failed, with what it wrote to stderr.
@@ -866,16 +1022,7 @@ impl SourceRepo for GitSourceRepo {
         if !is_full_hash(id) {
             return Err(Error::Git(format!("not an object ID: {id}")));
         }
-        let content = match self.open() {
-            Ok(repo) => {
-                let id = gix::ObjectId::from_hex(id.as_bytes())
-                    .map_err(|e| Error::Git(format!("unreadable object ID {id}: {e}")))?;
-                self.object(&repo, id, Kind::Blob)?
-            }
-            Err(opening) => run_or_fail(&self.root, &cat_file_argv(Kind::Blob, id))
-                .map_err(|e| after_failed_open(e, &opening))?,
-        };
-        Ok(Some(content))
+        self.object_named(id, Kind::Blob).map(Some)
     }
 
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
@@ -897,6 +1044,46 @@ impl SourceRepo for GitSourceRepo {
             return Ok(None);
         }
         Ok(Some(text))
+    }
+
+    // docs/specs/extensions/repository-requests.md#the-commits-before-a-revision
+    // Which commits are in the window, and that a cut inside it is told, is
+    // decided here; what a commit changed, by the options of `diff-tree`.
+    fn history_at(&self, rev: &str, days: u32) -> Result<SourceHistory> {
+        validate_revision_input(rev)?;
+        let Some(tip) = self.rev_parse(rev)? else {
+            return Ok(SourceHistory::RevMissing);
+        };
+        let mut start = None;
+        let mut window = Vec::new();
+        run_split(&self.root, &ancestors_argv(&tip), &[], b'\n', |line| {
+            let commit = parse_ancestor(line)?;
+            // The walk begins at the tip, so its line is the first.
+            if commit.time >= *start.get_or_insert(history_start(commit.time, days)) {
+                window.push(commit);
+            }
+            Ok(())
+        })?;
+        for commit in &window {
+            if !commit.on_another && self.has_a_parent(&commit.id)? {
+                return Ok(SourceHistory::Incomplete);
+            }
+        }
+        if window.is_empty() {
+            return Ok(SourceHistory::Commits(Vec::new()));
+        }
+        window.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
+        let ids: String = window.iter().map(|c| format!("{}\n", c.id)).collect();
+        // `diff-tree` answers in the order it is asked.
+        let mut changed = ChangedPaths::default();
+        run_split(
+            &self.root,
+            &changed_paths_argv(),
+            ids.as_bytes(),
+            0,
+            |field| changed.field(field),
+        )?;
+        Ok(SourceHistory::Commits(changed.finish()))
     }
 
     fn location(&self) -> Option<String> {
@@ -930,7 +1117,7 @@ impl ChangeSource for GitSourceRepo {
 mod tests {
     use super::*;
     use crate::git_test_support;
-    use rdm_kernel::source::SourceObjectLookup;
+    use rdm_kernel::source::{MemorySourceRepo, SourceObjectLookup};
     use tempfile::TempDir;
 
     /// The complete set of git subcommands this module is permitted to run.
@@ -942,6 +1129,7 @@ mod tests {
         "merge-base",
         "cat-file",
         "diff",
+        "diff-tree",
         "ls-tree",
     ];
 
@@ -956,8 +1144,10 @@ mod tests {
             unified_diff_argv("base", "head", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "src/lib.rs"),
             ls_tree_files_argv("abc123", "src/dir"),
+            ancestors_argv("abc123"),
+            changed_paths_argv(),
         ];
-        assert_eq!(argvs.len(), 8);
+        assert_eq!(argvs.len(), 10);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -999,6 +1189,8 @@ mod tests {
             unified_diff_argv("a", "b", "p"),
             ls_tree_kind_argv("a", "p"),
             ls_tree_files_argv("a", "p"),
+            ancestors_argv("a"),
+            changed_paths_argv(),
         ]
         .concat()
         .join(" ");
@@ -2576,6 +2768,12 @@ mod tests {
 
     /// A clone of [`seed`] without its blobs, as `(origin, scratch, clone)`.
     fn blobless_clone() -> (TempDir, TempDir, PathBuf) {
+        partial_clone("blob:none")
+    }
+
+    /// A clone of [`seed`] without what `filter` leaves out, as `(origin,
+    /// scratch, clone)`.
+    fn partial_clone(filter: &str) -> (TempDir, TempDir, PathBuf) {
         let origin = seed();
         git(origin.path(), &["config", "uploadpack.allowFilter", "true"]);
         git(
@@ -2589,7 +2787,7 @@ mod tests {
             &[
                 "clone",
                 "--no-checkout",
-                "--filter=blob:none",
+                &format!("--filter={filter}"),
                 &url,
                 "clone",
             ],
@@ -2601,9 +2799,20 @@ mod tests {
         );
         assert!(
             missing.lines().any(|line| line.starts_with('?')),
-            "fixture sanity: the clone must lack a blob: {missing}"
+            "fixture sanity: the clone must lack an object: {missing}"
         );
         (origin, scratch, clone)
+    }
+
+    #[test]
+    fn a_partial_clone_tells_the_history_its_origin_does() {
+        for filter in ["blob:none", "tree:0"] {
+            let (origin, _scratch, clone) = partial_clone(filter);
+            let history = |root: &Path| GitSourceRepo::new(root).history_at("HEAD", 1).unwrap();
+            let expected = history(origin.path());
+            assert!(matches!(&expected, SourceHistory::Commits(commits) if commits.len() == 2));
+            assert_eq!(history(&clone), expected, "{filter}");
+        }
     }
 
     #[test]
@@ -2790,6 +2999,19 @@ mod tests {
         ] {
             assert_eq!(repo.read_at(rev, path).unwrap(), entry, "{rev}:{path}");
         }
+
+        let changed = |dir: &TempDir| {
+            let repo = GitSourceRepo::new(dir.path());
+            let SourceHistory::Commits(commits) = repo.history_at("topic", 1).unwrap() else {
+                panic!("the history is whole");
+            };
+            let mut paths: Vec<_> = commits.into_iter().map(|commit| commit.paths).collect();
+            // Commits of one second are in the order of their IDs.
+            paths.sort();
+            paths
+        };
+        assert_eq!(changed(&sha256), changed(&sha1));
+        assert_eq!(changed(&sha256).len(), 2);
     }
 
     #[test]
@@ -2910,6 +3132,412 @@ mod tests {
                 // The content, the commit's hash and the path.
                 assert_eq!(repo.read.lock().unwrap().held, 6 + 40 + 1, "{name}");
             }
+        }
+    }
+
+    const DAY: i64 = 24 * 60 * 60;
+
+    /// The date of the last commit of [`CHANGES`].
+    const LAST: i64 = 2_000_000_000;
+
+    /// One commit of a history both adapters are given.
+    struct Change {
+        name: &'static str,
+        parents: &'static [&'static str],
+        time: i64,
+        /// Files with their content; one that begins with `->` is a link.
+        put: &'static [(&'static str, &'static str)],
+        delete: &'static [&'static str],
+    }
+
+    const fn change(
+        name: &'static str,
+        parents: &'static [&'static str],
+        time: i64,
+        put: &'static [(&'static str, &'static str)],
+        delete: &'static [&'static str],
+    ) -> Change {
+        Change {
+            name,
+            parents,
+            time,
+            put,
+            delete,
+        }
+    }
+
+    const CHANGES: &[Change] = &[
+        change(
+            "root",
+            &[],
+            LAST - 11 * DAY,
+            &[("a", "1"), ("b", "1"), ("dir/keep", "1")],
+            &[],
+        ),
+        change("before", &["root"], LAST - 10 * DAY - 1, &[("a", "2")], &[]),
+        change("edge", &["before"], LAST - 10 * DAY, &[("b", "2")], &[]),
+        change("side", &["edge"], LAST - 9 * DAY, &[("s", "1")], &[]),
+        change("main", &["edge"], LAST - 8 * DAY, &[("a", "3")], &[]),
+        change("slow", &["main"], LAST - 300 * DAY, &[("a", "4")], &[]),
+        change(
+            "after",
+            &["slow"],
+            LAST - 7 * DAY,
+            &[("dir/keep", "2")],
+            &[],
+        ),
+        change(
+            "merge",
+            &["after", "side"],
+            LAST - 6 * DAY,
+            &[("s", "1")],
+            &[],
+        ),
+        change("side2", &["side"], LAST - 5 * DAY, &[("s", "2")], &[]),
+        // It takes neither side's `s`, adds a file, and drops one both have.
+        change(
+            "resolved",
+            &["merge", "side2"],
+            LAST - 4 * DAY,
+            &[("s", "3"), ("added", "1")],
+            &["dir/keep"],
+        ),
+        change(
+            "renamed",
+            &["resolved"],
+            LAST - 2 * DAY,
+            &[("c", "2")],
+            &["b"],
+        ),
+        change("empty", &["renamed"], LAST - 2 * DAY, &[], &[]),
+        change("linked", &["empty"], LAST - 2 * DAY, &[("c", "->2")], &[]),
+        change("fast", &["linked"], LAST + 5 * DAY, &[("a", "5")], &[]),
+        change(
+            "last",
+            &["fast"],
+            LAST,
+            &[("a", "6"), ("dir/new", "1")],
+            &[],
+        ),
+    ];
+
+    /// Runs `git fast-import` in `dir` with `stream` as its input.
+    fn fast_import(dir: &Path, stream: &[u8]) {
+        let input = TempDir::new().unwrap();
+        let input = input.path().join("stream");
+        std::fs::write(&input, stream).unwrap();
+        let imported = git_test_support::git_command()
+            .args(["fast-import", "--quiet"])
+            .stdin(std::fs::File::open(&input).unwrap())
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(imported.success());
+    }
+
+    /// [`CHANGES`] as a git repository, each commit under a branch of its name.
+    fn changes_in_git() -> TempDir {
+        let dir = TempDir::new().unwrap();
+        git(dir.path(), &["init", "-b", "unborn"]);
+        let mut stream = String::new();
+        for change in CHANGES {
+            let ident = format!("T <t@example.com> {} +0000", change.time);
+            // The author's date is another one, which is not the one that counts.
+            let author = "T <t@example.com> 1000 +0000";
+            stream += &format!(
+                "commit refs/heads/{}\nauthor {author}\ncommitter {ident}\ndata 0\n",
+                change.name
+            );
+            for (parent, word) in change.parents.iter().zip(["from", "merge"]) {
+                stream += &format!("{word} refs/heads/{parent}\n");
+            }
+            for path in change.delete {
+                stream += &format!("D {path}\n");
+            }
+            for (path, content) in change.put {
+                let (mode, content) = match content.strip_prefix("->") {
+                    Some(target) => ("120000", target),
+                    None => ("100644", *content),
+                };
+                stream += &format!(
+                    "M {mode} inline {path}\ndata {}\n{content}\n",
+                    content.len()
+                );
+            }
+        }
+        fast_import(dir.path(), stream.as_bytes());
+        dir
+    }
+
+    /// [`CHANGES`] as a [`MemorySourceRepo`], each commit under the ID that `id`
+    /// gives its name.
+    fn changes_in_memory(id: impl Fn(&str) -> String) -> MemorySourceRepo {
+        let mut repo = MemorySourceRepo::new();
+        for change in CHANGES {
+            let sha = id(change.name);
+            let parents: Vec<String> = change.parents.iter().map(|name| id(name)).collect();
+            let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
+            repo = repo
+                .with_commit(&sha, &parents, change.time)
+                .with_rev(change.name, &sha);
+            for path in change.delete {
+                repo = repo.without_file(&sha, path);
+            }
+            for (path, content) in change.put {
+                repo = match content.strip_prefix("->") {
+                    Some(target) => repo.with_symlink(&sha, path, target),
+                    None => repo.with_file(&sha, path, content),
+                };
+            }
+        }
+        repo
+    }
+
+    /// A commit of an expected answer: its name and the paths it changed.
+    type Told = (&'static str, &'static [&'static str]);
+
+    /// `told` as an answer, `id` giving the ID of each commit.
+    fn commits(told: &[Told], id: impl Fn(&str) -> String) -> SourceHistory {
+        let commits = told.iter().map(|(name, paths)| SourceCommit {
+            id: id(name),
+            paths: paths.iter().map(ToString::to_string).collect(),
+        });
+        SourceHistory::Commits(commits.collect())
+    }
+
+    /// The one contract of [`SourceRepo::history_at`], held by both adapters. The
+    /// answers are written out, so that both being wrong alike fails.
+    #[test]
+    fn git_and_the_memory_double_tell_one_history_alike() {
+        let dir = changes_in_git();
+        let real = GitSourceRepo::new(dir.path());
+        let id = |name: &str| real.rev_parse(name).unwrap().unwrap();
+        let memory = changes_in_memory(id);
+
+        // Two of one second are in the order of their IDs.
+        let mut same_second: [Told; 2] = [("renamed", &["b", "c"]), ("linked", &["c"])];
+        same_second.sort_by_key(|(name, _)| id(name));
+        let newest: [Told; 2] = [("fast", &["a"]), ("last", &["a", "dir/new"])];
+        let up_to_the_edge: [Told; 6] = [
+            ("resolved", &["added", "dir/keep", "s"]),
+            ("side2", &["s"]),
+            ("after", &["dir/keep"]),
+            ("main", &["a"]),
+            ("side", &["s"]),
+            ("edge", &["b"]),
+        ];
+        let older: [Told; 2] = [("before", &["a"]), ("root", &["a", "b", "dir/keep"])];
+        let slow: Told = ("slow", &["a"]);
+        let ten_days = [&newest[..], &same_second, &up_to_the_edge].concat();
+        for (rev, days, told) in [
+            ("last", 1, newest.to_vec()),
+            ("last", 10, ten_days.clone()),
+            ("last", 11, [&ten_days[..], &older].concat()),
+            ("last", u32::MAX, [&ten_days[..], &older, &[slow]].concat()),
+            // The window ends with the commit that is asked about.
+            ("before", 1, older.to_vec()),
+            // What a merge brings in is not its own change.
+            ("merge", 1, vec![("after", &["dir/keep"])]),
+            // Every commit before this one says that it is later.
+            (
+                "slow",
+                1,
+                [&up_to_the_edge[3..4], &up_to_the_edge[5..], &older, &[slow]].concat(),
+            ),
+            ("no-such-rev", 1, Vec::new()),
+        ] {
+            let expected = match rev {
+                "no-such-rev" => SourceHistory::RevMissing,
+                _ => commits(&told, id),
+            };
+            for repo in [&real as &dyn SourceRepo, &memory] {
+                assert_eq!(
+                    repo.history_at(rev, days).unwrap(),
+                    expected,
+                    "{rev} {days}"
+                );
+            }
+        }
+    }
+
+    /// Three commits, ten days apart, each changing `a`.
+    fn three_commits() -> TempDir {
+        let dir = TempDir::new().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        let mut stream = String::new();
+        for (n, days) in [(1, 20), (2, 10), (3, 0)] {
+            let time = LAST - days * DAY;
+            stream +=
+                &format!("commit refs/heads/main\ncommitter T <t@example.com> {time} +0000\n");
+            stream += &format!("data 0\nM 100644 inline a\ndata 1\n{n}\n");
+        }
+        fast_import(dir.path(), stream.as_bytes());
+        dir
+    }
+
+    #[test]
+    fn a_history_is_incomplete_only_when_it_is_cut_inside_the_window() {
+        let origin = three_commits();
+        let scratch = TempDir::new().unwrap();
+        let url = format!("file://{}", origin.path().display());
+        git(scratch.path(), &["clone", "--depth", "2", &url, "clone"]);
+        let whole = GitSourceRepo::new(origin.path());
+        let shallow = GitSourceRepo::new(scratch.path().join("clone"));
+        let id = |rev: &str| whole.rev_parse(rev).unwrap().unwrap();
+        let [last, second] = [id("main"), id("main~1")];
+        let memory = MemorySourceRepo::new()
+            .with_commit(&second, &["not cloned"], LAST - 10 * DAY)
+            .with_file(&second, "a", "2")
+            .with_commit(&last, &[&second], LAST)
+            .with_file(&last, "a", "3");
+        let told: [Told; 3] = [("main", &["a"]), ("main~1", &["a"]), ("main~2", &["a"])];
+        for cut in [&shallow as &dyn SourceRepo, &memory] {
+            assert_eq!(cut.history_at(&last, 9).unwrap(), commits(&told[..1], id));
+            for days in [10, 20, u32::MAX] {
+                assert_eq!(
+                    cut.history_at(&last, days).unwrap(),
+                    SourceHistory::Incomplete
+                );
+            }
+        }
+        assert_eq!(
+            whole.history_at(&last, 10).unwrap(),
+            commits(&told[..2], id)
+        );
+        // The first commit of all is not a cut.
+        assert_eq!(whole.history_at(&last, 20).unwrap(), commits(&told, id));
+    }
+
+    /// The configuration is the repository's own here, which reaches git the
+    /// same way as a user's.
+    #[test]
+    fn no_configuration_changes_what_the_history_says() {
+        let dir = changes_in_git();
+        let p = dir.path();
+        let commit = "a".repeat(40);
+        git(p, &["checkout", "last"]);
+        let modules = "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n";
+        std::fs::write(p.join(".gitmodules"), modules).unwrap();
+        for commit in [&commit, &"b".repeat(40)] {
+            let entry = format!("160000,{commit},sub");
+            git(p, &["update-index", "--add", "--cacheinfo", &entry]);
+            git(p, &["add", ".gitmodules"]);
+            git(p, &["commit", "-m", "sub"]);
+        }
+        std::fs::create_dir_all(p.join("dir")).unwrap();
+        let history = |root: &Path| {
+            GitSourceRepo::new(root)
+                .history_at("HEAD", u32::MAX)
+                .unwrap()
+        };
+        let plain = history(p);
+        let SourceHistory::Commits(commits) = &plain else {
+            panic!("{plain:?}");
+        };
+        let of_the_submodule = |commit: &&SourceCommit| commit.paths.contains(&"sub".to_string());
+        assert_eq!(commits.iter().filter(of_the_submodule).count(), 2);
+        let marker = p.join("executed");
+        let driver = format!("touch '{}'", marker.display());
+        for (key, value) in [
+            ("diff.external", &*driver),
+            ("diff.renames", "copies"),
+            ("diff.relative", "true"),
+            ("diff.noprefix", "true"),
+            ("diff.orderFile", "/dev/null"),
+            ("diff.ignoreSubmodules", "all"),
+            ("diff.submodule", "log"),
+            ("submodule.sub.ignore", "all"),
+            ("log.showRoot", "false"),
+            ("log.diffMerges", "off"),
+            ("log.date", "relative"),
+            ("log.excludeDecoration", "*"),
+            ("color.ui", "always"),
+            ("core.quotePath", "true"),
+            ("core.abbrev", "7"),
+        ] {
+            git(p, &["config", key, value]);
+        }
+        assert_eq!(history(p), plain);
+        // From a directory of the checkout too.
+        assert_eq!(history(&p.join("dir")), plain);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_path_of_the_history_is_never_taken_for_anything_else() {
+        let dir = three_commits();
+        let p = dir.path();
+        let id = GitSourceRepo::new(p).rev_parse("main").unwrap().unwrap();
+        git(p, &["checkout", "main"]);
+        for name in [&id, "a b\n\"c", ":100644 100644 x"] {
+            std::fs::write(p.join(name), "x\n").unwrap();
+        }
+        git(p, &["add", "."]);
+        git(p, &["commit", "-m", "names"]);
+        // Not every filesystem takes a name that is not UTF-8.
+        let blob = stdout_of(p, &["rev-parse", "main:a"]);
+        let mut entries = Vec::new();
+        for byte in [0xfe, 0xff] {
+            entries.extend_from_slice(format!("100644 {blob}\tname-").as_bytes());
+            entries.extend_from_slice(&[byte, 0]);
+        }
+        let input = p.join(".git/entries");
+        std::fs::write(&input, entries).unwrap();
+        let indexed = git_test_support::git_command()
+            .args(["update-index", "-z", "--index-info"])
+            .stdin(std::fs::File::open(&input).unwrap())
+            .current_dir(p)
+            .status()
+            .unwrap();
+        assert!(indexed.success());
+        git(p, &["commit", "-m", "bytes"]);
+
+        let repo = GitSourceRepo::new(p);
+        // A file beside it has the name of this commit.
+        repo.history_at(&id, 1).unwrap();
+        let SourceHistory::Commits(commits) = repo.history_at("main", u32::MAX).unwrap() else {
+            panic!("the history is whole");
+        };
+        // As the listing spells them.
+        let mut paths: Vec<Vec<String>> = commits.into_iter().map(|commit| commit.paths).collect();
+        paths.sort();
+        let mut named = vec![id, "a b\n\"c".to_string(), ":100644 100644 x".to_string()];
+        named.sort();
+        let mut expected = vec![vec!["a".to_string()]; 3];
+        expected.extend([named, vec!["name-\u{fffd}".to_string()]]);
+        expected.sort();
+        assert_eq!(paths, expected);
+        assert!(
+            listed_files(p)
+                .iter()
+                .any(|file| file.path == "name-\u{fffd}")
+        );
+    }
+
+    #[test]
+    fn a_revision_the_history_does_not_take_is_refused_and_a_broken_object_fails() {
+        let dir = changes_in_git();
+        let repo = GitSourceRepo::new(dir.path());
+        for option in ["--all", "-1"] {
+            let err = repo.history_at(option, 1).unwrap_err();
+            assert!(matches!(err, Error::InvalidRevisionInput(_)), "{err:?}");
+        }
+        let missing = dir.path().join("nowhere");
+        assert!(GitSourceRepo::new(missing).history_at("HEAD", 1).is_err());
+        let ChangedPaths { commits, .. } = {
+            let mut changed = ChangedPaths::default();
+            assert!(changed.field(b":100644").is_err(), "a path of no commit");
+            assert!(changed.field(b"text").is_err());
+            changed
+        };
+        assert_eq!(commits, []);
+        for line in [
+            "",
+            "x",
+            "1 abc",
+            "x 0123456789012345678901234567890123456789",
+        ] {
+            assert!(parse_ancestor(line.as_bytes()).is_err(), "{line}");
         }
     }
 }

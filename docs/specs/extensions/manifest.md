@@ -44,7 +44,7 @@ There is one subscription for each event, with all its kinds.
 
 ## API versions
 
-The contract of these pages has a version of its own, apart from the version of rdm. This is `0.1.15`. An extension names in `api` what it works with, and an rdm outside that range [refuses](registration.md#refusals) it. rdm also sends its version with `initialize`.
+The contract of these pages has a version of its own, apart from the version of rdm. This is `0.1.16`. An extension names in `api` what it works with, and an rdm outside that range [refuses](registration.md#refusals) it. rdm also sends its version with `initialize`.
 
 Ask for the version that added the newest thing that you use. An older rdm would otherwise take the extension and ignore the part that it does not know. `^0.1.7` stands for `0.1.7` and every later version that begins with `0.1`. The same sign before a version from `1.0` on allows all with the same first number.
 
@@ -67,6 +67,7 @@ What is not in this table was there before `0.1.1`:
 | `0.1.13` | The error class `upstream` |
 | `0.1.14` | Links to a heading of a source file |
 | `0.1.15` | Ids of listed files, reading a file by its id, and whether a branch or tag leads to a commit |
+| `0.1.16` | [What the commits before a revision changed](repository-requests.md#the-commits-before-a-revision) |
 
 A program that reads edges or kinds should ignore members that it does not know, and pass over a target or an alias whose form is new to it. Later versions add more of them.
 

@@ -13,7 +13,9 @@ use rdm_kernel::query::{self, DocQuery, ListedDoc};
 use std::path::{Path, PathBuf};
 
 use rdm_kernel::relocate::{RelocateError, Relocation};
-use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceListing, WorktreeRepo};
+use rdm_kernel::source::{
+    ChangeSource, LinkedWorktree, SourceEntry, SourceHistory, SourceListing, WorktreeRepo,
+};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::{self, TagUse};
 use rdm_kernel::{Doc, VersionedStore};
@@ -1777,6 +1779,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         path: &str,
     ) -> Result<Option<String>> {
         Ok(self.changes(role)?.unified_diff(base, head, path)?)
+    }
+
+    fn repo_history(&self, role: RepoRole, rev: &str, days: u32) -> Result<SourceHistory> {
+        Ok(self.changes(role)?.history_at(rev, days)?)
     }
 
     fn repo_merge_base(&self, role: RepoRole, a: &str, b: &str) -> Result<Option<String>> {

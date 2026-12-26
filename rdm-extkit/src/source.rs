@@ -21,7 +21,7 @@ use std::fmt;
 
 use rdm_host::adapter::ACCESS_CONTEXT;
 use rdm_host::{Host, HostChangeSource, RepoFacet, RepoRole};
-use rdm_kernel::source::{ChangeSource, SourceEntry, SourceListing, SourceRepo};
+use rdm_kernel::source::{ChangeSource, SourceEntry, SourceHistory, SourceListing, SourceRepo};
 
 /// Why a revision of the source repository is not read.
 #[derive(Debug)]
@@ -206,7 +206,7 @@ pub fn is_remote(host: &dyn Host) -> bool {
 /// What a revision resolves to is kept for the life of the value.
 ///
 /// An extension that uses it has to require host API `^0.1.15`, the first that
-/// says what is reachable.
+/// says what is reachable, and `^0.1.16` if it asks for a history.
 pub struct CallerSource<'a> {
     source: HostChangeSource<'a>,
     remote: bool,
@@ -327,6 +327,19 @@ impl SourceRepo for CallerSource<'_> {
         match self.both(base, head)? {
             Some((base, head)) => self.source.unified_diff(&base, &head, path),
             None => Ok(None),
+        }
+    }
+
+    // docs/specs/extensions/repository-requests.md#revisions-that-a-request-names
+    // Whatever a commit that something leads to was made on, something leads to
+    // as well, so only the start is checked.
+    fn history_at(&self, rev: &str, days: u32) -> rdm_kernel::Result<SourceHistory> {
+        if !self.remote {
+            return self.source.history_at(rev, days);
+        }
+        match self.commit(rev)? {
+            Some(commit) => self.source.history_at(&commit, days),
+            None => Ok(SourceHistory::RevMissing),
         }
     }
 
