@@ -14,7 +14,7 @@ well its **blind** ratings of historical bodies rank their outcomes.
 
 It is an analysis tool, not a gate. Its first use was to judge a new
 estimator prompt against the current one on evidence. [The current one
-stays](#the-decision).
+stays](#the-decision), and also after [a formula](#formulas) was judged.
 
 ## Data sources and the access rule
 
@@ -596,8 +596,8 @@ left out, because it can hold a local path. For a
 hash and the scorer's definition: its model, weights, wording, settings and
 limit.
 
-`judgment-prompt` was judged on 2026-12-25, for both targets, and [neither was
-adopted](#the-decision). So the baseline in place is still today's
+`judgment-prompt` and `formula-local` were judged on 2026-12-25, for both
+targets, and [neither](#the-decision) [was adopted](#formulas). So the baseline in place is still today's
 `estimate.mjs` for both, and `baseline-heldout-ratings.jsonl` is the `--baseline`
 of the next candidate.
 
@@ -1333,3 +1333,86 @@ What the figures suggest:
 
 The input tokens include the cached ones. The cost is what the rater reports
 for each call.
+
+## Formulas
+
+A formula rates from five scores that a model gives a text. `formula-local` has
+the scores of `kev-9b-16k`, a model on the user's machine. `formula-claude` has
+those of `claude-opus-5-6` and is a reference: it shows what the small model
+costs in accuracy, and gets no decision. [The formula's
+scorer](decisions/the-formulas-scorer.md) has the figures on dev and says how
+both were made. Each was scored once on the held-out items, on 2026-12-25, the
+reference first. No item was without a score.
+
+Planning:
+
+| Stratum | Items | Rework | Baseline AUC | `formula-local` | Difference | `formula-claude` | Difference |
+|---|---|---|---|---|---|---|---|
+| A/effort | 82 | 13 | 0.6031 | 0.4019 | -0.2012 [-0.3947, 0.0101] | 0.6048 | 0.0017 [-0.1083, 0.1164] |
+| rdm/effort | 56 | 10 | 0.4967 | 0.5315 | 0.0348 [-0.1795, 0.2469] | 0.5707 | 0.0739 [-0.0398, 0.1778] |
+| rdm/tier | 9 | 3 | 0.6667 | 0.4167 | -0.2500 [n/a] | 0.6944 | 0.0278 [n/a] |
+| combined | 147 | 26 | 0.5684 | 0.4455 | -0.1229 [-0.2687, 0.0406] | 0.5945 | 0.0262 [-0.0555, 0.1078] |
+| B/effort | 39 | 7 | 0.5089 | 0.6161 | 0.1071 [-0.2750, 0.4560] | 0.4487 | -0.0603 [-0.2136, 0.0714] |
+
+Implementation:
+
+| Stratum | Items | Rework | Baseline AUC | `formula-local` | Difference | `formula-claude` | Difference |
+|---|---|---|---|---|---|---|---|
+| A/effort | 82 | 22 | 0.5504 | 0.5530 | 0.0027 [-0.1284, 0.1276] | 0.5496 | -0.0008 [-0.0982, 0.0979] |
+| rdm/effort | 56 | 8 | 0.5924 | 0.6810 | 0.0885 [-0.1265, 0.3482] | 0.5885 | -0.0039 [-0.1615, 0.2053] |
+| rdm/tier | 9 | 5 | 0.9500 | 0.3250 | -0.6250 [n/a] | 0.5500 | -0.4000 [n/a] |
+| combined | 147 | 35 | 0.5644 | 0.5789 | 0.0145 [-0.0995, 0.1207] | 0.5583 | -0.0061 [-0.0905, 0.0786] |
+| B/effort | 39 | 14 | 0.6457 | 0.5229 | -0.1229 [-0.2778, 0.0184] | 0.5357 | -0.1100 [-0.2735, 0.0504] |
+
+As before, `B/effort` is the held-out project, and `rdm/tier` has too few items
+for an interval.
+
+### The decision on the formula
+
+**Keep today's prompt, for both targets.** By the three conditions of the
+[rule](#the-decision-rule), for `formula-local`:
+
+| Condition | Planning | Implementation |
+|---|---|---|
+| `combined-better` | **failed**: -0.1229 [-0.2687, 0.0406] | **failed**: 0.0145 [-0.0995, 0.1207] |
+| `no-stratum-worse` | met; `rdm/tier` untested | met; `rdm/tier` untested |
+| `heldout-projects-not-worse` | met: 0.1071 [-0.2750, 0.4560] | met: -0.1229 [-0.2778, 0.0184] |
+
+The minimum detectable difference is 0.2184 for planning and 0.1573 for
+implementation. So again this does not show that the formula is no better, only
+that the held-out items did not show it to be better.
+
+What the figures suggest:
+
+- **Planning looks worse, if anything.** The difference is below 0 on dev and
+  here. The reference did better on both, so for planning the small model
+  may cost accuracy. The two were not compared directly.
+- **Implementation is about the same.** A small gain could be hidden in the
+  interval.
+- **A better scorer is not enough.** The reference was not shown to be better
+  than today's prompt either. Its gain for the implementation, 0.0609 on dev,
+  is gone here.
+- **No formula ranks well by itself.** Every combined interval here includes
+  0.5: 0.3081 to 0.5957 and 0.4654 to 0.6824 for `formula-local`, 0.4589 to
+  0.7264 and 0.4440 to 0.6653 for the reference, for planning and
+  implementation.
+
+`formula-local` took 1.2 seconds for a planning rating and 6.4 for an
+implementation rating, with a peak memory of 7,652,006,776 bytes. The reference
+took 1.9 and 2.0.
+
+### What the formulas cost
+
+Only the reference is paid for:
+
+| Target | Run | Calls | Input tokens | Output tokens | Cost |
+|---|---|---|---|---|---|
+| planning | dev | 442 | 2.0M | 0.02M | $8.44 |
+| planning | held out | 558 | 2.6M | 0.03M | $6.07 |
+| implementation | dev | 440 | 6.6M | 0.02M | $26.65 |
+| implementation | held out | 558 | 8.9M | 0.03M | $23.79 |
+| all | | 1,998 | 20.0M | 0.09M | $64.95 |
+
+Prompt caching was off on dev, where each text is sent once, and on for the
+whole held-out run. There the first of the three passes cost $0.068 a call,
+because it writes the cache at twice the plain price, and the others $0.006.

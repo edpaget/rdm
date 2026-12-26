@@ -11,7 +11,7 @@ A formula rates difficulty from five scores that a model gives a text. Two such 
 - **`formula-local`** has the scores of `kev-9b-16k`, a decision model on the user's machine. It may replace the estimator in use.
 - **`formula-claude`** has the scores of `claude-opus-5-6`. It is a reference, and never replaces it.
 
-Both are frozen as `formula-local.json` and `formula-claude.json` in [`tests/fixtures/estimate-history/`](../../tests/fixtures/estimate-history/). This record was written before any held-out item was scored.
+Both are frozen as `formula-local.json` and `formula-claude.json` in [`tests/fixtures/estimate-history/`](../../tests/fixtures/estimate-history/). The choice and its reasons were recorded before any held-out item was scored.
 
 ## Why
 
@@ -71,6 +71,10 @@ claude -p --model opus --effort low --output-format json --tools "" --safe-mode 
 ```
 
 Nothing in either file, the wording or the settings changes before both are judged, whatever the first result is.
+
+## What came of it
+
+Neither target adopts `formula-local`, and the reference was not shown to be better than the estimator in use either. [The decision on the formula](../estimator-history-eval.md#the-decision-on-the-formula) has the conditions and the figures. The lines of both candidates are in [`holdout-ledger.jsonl`](../../tests/fixtures/estimate-history/holdout-ledger.jsonl), `formula-claude` first. The reference cost [$64.95](../estimator-history-eval.md#what-the-formulas-cost) in all. The choice of the scorer, above, is as it was before the held-out run.
 
 ## Rejected
 
