@@ -1431,6 +1431,9 @@ fn a_file_name_adds_no_command_to_those_that_read_the_file() {
             let want: BTreeSet<String> = given.iter().map(|path| content(path)).collect();
             for shell in [Shell::Posix, Shell::Bash] {
                 let name = format!("{} in {shell:?}", call.label);
+                let (first, _) = git_commands(&call.prompt, "cat-file");
+                check_eq!(first.len(), 1, "{name}: it looks for the commit first");
+                print(shell, &first[0])?;
                 let (ready, mut open) = git_commands(&call.prompt, "show");
                 let printed = ready.iter().map(|command| print(shell, command));
                 let printed: BTreeSet<String> = printed.collect::<Result<_, _>>()?;
