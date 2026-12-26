@@ -7,6 +7,7 @@
 use std::fmt;
 
 use rdm_extkit::glob::PathError;
+use rdm_extkit::text::visible;
 use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::KIT;
@@ -80,6 +81,37 @@ pub enum Error {
         /// The review id as given.
         id: String,
     },
+    /// `--rule` names an ID that no guidance document has.
+    RuleNotFound {
+        /// The ID as given.
+        rule: String,
+    },
+    /// `--rule` names a rule that a sweep does not look for.
+    RuleNotSwept {
+        /// The rule.
+        rule: String,
+        /// The path of its document.
+        document: String,
+        /// Why it is not looked for.
+        why: NotSwept,
+    },
+    /// The source repository was cloned without some of the commits that the
+    /// units are ranked by.
+    HistoryIncomplete {
+        /// The revision the commits lead to.
+        revision: String,
+        /// How many days before it are asked about.
+        days: u32,
+    },
+}
+
+/// Why a sweep does not look for a rule that is named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotSwept {
+    /// Its document is a premise.
+    Premise,
+    /// Its document is not for reviews.
+    NotForReview,
 }
 
 /// A `Result` whose error is the guidance extension's [`Error`].
@@ -142,6 +174,36 @@ impl fmt::Display for Error {
                 f,
                 "the project has no review `{id}` — `rdm review list` prints the ids"
             ),
+            Error::RuleNotFound { rule } => write!(
+                f,
+                "no guidance document has the rule `{rule}` — `rdm guidance list` prints the \
+                 rules of each"
+            ),
+            Error::RuleNotSwept {
+                rule,
+                document,
+                why,
+            } => {
+                let document = visible(document);
+                match why {
+                    NotSwept::Premise => write!(
+                        f,
+                        "`{rule}` in {document} is a premise, a fact and no rule to look for — \
+                         name a rule of an `architecture` or `practice` document"
+                    ),
+                    NotSwept::NotForReview => write!(
+                        f,
+                        "`{rule}` is in {document}, whose `stages` do not include `review` — add \
+                         it there, or name another rule"
+                    ),
+                }
+            }
+            Error::HistoryIncomplete { revision, days } => write!(
+                f,
+                "the source repository is a shallow clone and lacks some of the commits in the \
+                 {days} days before {revision} — run `git fetch --unshallow` in it, or give a \
+                 smaller `days`"
+            ),
         }
     }
 }
@@ -188,6 +250,9 @@ impl From<Error> for ExtensionError {
             Error::InvalidPath { .. } => ("invalid-path", ErrorClass::InvalidInput),
             Error::InvalidItem { .. } => ("invalid-item", ErrorClass::InvalidInput),
             Error::ReviewNotFound { .. } => ("review-not-found", ErrorClass::NotFound),
+            Error::RuleNotFound { .. } => ("rule-not-found", ErrorClass::NotFound),
+            Error::RuleNotSwept { .. } => ("rule-not-swept", ErrorClass::InvalidInput),
+            Error::HistoryIncomplete { .. } => ("history-incomplete", ErrorClass::Refused),
         };
         ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
     }
@@ -203,6 +268,11 @@ mod tests {
             rev: "v9".to_string(),
             role,
             location: "/src/demo".to_string(),
+        };
+        let not_swept = |why| Error::RuleNotSwept {
+            rule: "TDD-1".to_string(),
+            document: "docs/a\u{1b}.md".to_string(),
+            why,
         };
         for (err, code, class, needles) in [
             (
@@ -279,6 +349,35 @@ mod tests {
                 "guidance.review-not-found",
                 ErrorClass::NotFound,
                 &["`2020-01-01-0000-0000`", "rdm review list"],
+            ),
+            (
+                Error::RuleNotFound {
+                    rule: "TDD-9".to_string(),
+                },
+                "guidance.rule-not-found",
+                ErrorClass::NotFound,
+                &["`TDD-9`", "rdm guidance list"],
+            ),
+            (
+                not_swept(NotSwept::Premise),
+                "guidance.rule-not-swept",
+                ErrorClass::InvalidInput,
+                &["`TDD-1`", "docs/a\\u{1b}.md", "premise"],
+            ),
+            (
+                not_swept(NotSwept::NotForReview),
+                "guidance.rule-not-swept",
+                ErrorClass::InvalidInput,
+                &["`TDD-1`", "docs/a\\u{1b}.md", "`stages`", "`review`"],
+            ),
+            (
+                Error::HistoryIncomplete {
+                    revision: "abc123".to_string(),
+                    days: 90,
+                },
+                "guidance.history-incomplete",
+                ErrorClass::Refused,
+                &["90 days", "abc123", "git fetch --unshallow", "`days`"],
             ),
         ] {
             let reported = ExtensionError::from(err);

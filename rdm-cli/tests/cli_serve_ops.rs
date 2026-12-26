@@ -936,6 +936,10 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
                 "citation.to",
                 json!({ "project": "p", "at": rev, "target": "docs/guidance/rules.md" }),
             ),
+            (
+                "guidance.units",
+                json!({ "project": "p", "at": rev, "rules": ["R-1"] }),
+            ),
         ]
     };
     for rev in hidden.revisions() {
@@ -945,7 +949,8 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
                 hidden.assert_refused(&resp, 404, rev, &format!("{base} {head} as {media}"));
             }
         }
-        for ((op, input), named) in calls(rev).iter().zip(["head", "base", "at", "at", "at"]) {
+        let inputs = ["head", "base", "at", "at", "at", "at"];
+        for ((op, input), named) in calls(rev).iter().zip(inputs) {
             let named = format!("`{named}`");
             refused(&served, &hidden, (op, input), 404, rev, &named);
         }
@@ -1173,6 +1178,8 @@ fn an_answer_does_not_tell_a_hidden_commit_from_none() {
             calls.push((op, "base", json!({ "base": rev, "head": "main" })));
             calls.push((op, "head", json!({ "base": "main", "head": rev })));
         }
+        let units = json!({ "at": rev, "rules": ["R-1"] });
+        calls.push(("guidance.units", "at", units));
         calls.push(("tour.show", "base", json!({ "base": rev, "head": "main" })));
         calls.push(("tour.show", "head", json!({ "head": rev })));
         calls.push(("citation.list", "at", json!({ "at": rev })));
@@ -1545,6 +1552,7 @@ fn a_project_s_source_branch_does_not_probe_a_hidden_commit() {
             ),
             ("guidance.list", json!({ "project": "p" })),
             ("guidance.show", json!({ "project": "p" })),
+            ("guidance.units", json!({ "project": "p" })),
         ];
         let answers = calls.map(|(op, input)| (op, served.post(&format!("/ops/{op}"), &input)));
         std::iter::once(page).chain(answers)
@@ -1553,10 +1561,10 @@ fn a_project_s_source_branch_does_not_probe_a_hidden_commit() {
     // A branch that is not there has each operation's own status, and an
     // expression, which is no branch, `400`.
     for (right, wrong, statuses) in [
-        ("stash", "nope", [409, 409, 400, 404, 404]),
-        ("stash^{/merger.with.A}", "stash^{/merger.with.B}", [400; 5]),
-        (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC, [400; 5]),
-        ("main@{0}", "nope@{0}", [400; 5]),
+        ("stash", "nope", [409, 409, 400, 404, 404, 404]),
+        ("stash^{/merger.with.A}", "stash^{/merger.with.B}", [400; 6]),
+        (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC, [400; 6]),
+        ("main@{0}", "nope@{0}", [400; 6]),
     ] {
         let asked = ask(right).zip(ask(wrong)).zip(statuses);
         for (((op, of_right), (_, of_wrong)), status) in asked {

@@ -1,13 +1,14 @@
-//! The guidance extension's views: what `rdm guidance list` and `rdm
-//! guidance show` print with `--format human`, `table` and `markdown`,
-//! through the shared rendering framework, decoded from the JSON the
-//! operations return ([`crate::json`]).
+//! The guidance extension's views: what `rdm guidance list`, `rdm guidance
+//! show` and `rdm guidance units` print with `--format human`, `table` and
+//! `markdown`, through the shared rendering framework, decoded from the JSON
+//! the operations return ([`crate::json`]).
 
+use rdm_extkit::text::visible;
 use rdm_host::View;
 use serde_json::Value;
 
 use crate::document::Reviewer;
-use crate::json::{DocumentJson, SelectionJson};
+use crate::json::{DocumentJson, LeftOutJson, LeftOutReason, SelectionJson, SweepJson};
 
 /// `guidance.list`: the revision read, then a row per document.
 ///
@@ -68,8 +69,112 @@ pub fn show(output: &Value) -> Result<View, serde_json::Error> {
         }))
 }
 
+/// `guidance.units`: the revision and the window, a row per unit, then the
+/// rules that were left out.
+///
+/// # Errors
+///
+/// The decode error, when `output` is not a list of units.
+pub fn units(output: &Value) -> Result<View, serde_json::Error> {
+    let sweep: SweepJson = serde_json::from_value(output.clone())?;
+    let shown = sweep.units.len();
+    let view = View::new().fields([
+        ("Revision", sweep.revision.clone()),
+        (
+            "Window",
+            match sweep.days {
+                1 => "1 day".to_string(),
+                days => format!("{days} days"),
+            },
+        ),
+        (
+            "Units",
+            if shown == sweep.total {
+                shown.to_string()
+            } else {
+                format!("{shown} of {}", sweep.total)
+            },
+        ),
+    ]);
+    let view = if sweep.fallback {
+        view.paragraph(format!(
+            "No guidance document matches {}, and the file that stands in for them names no \
+             rules.",
+            sweep.location
+        ))
+    } else {
+        view
+    };
+    let rows: Vec<Vec<String>> = sweep
+        .units
+        .iter()
+        .map(|unit| {
+            vec![
+                unit.rank.to_string(),
+                visible(&unit.rule.id).into_owned(),
+                visible(&unit.document.path).into_owned(),
+                visible(&unit.module).into_owned(),
+                unit.files.len().to_string(),
+                unit.commits.to_string(),
+                unit.lines.to_string(),
+                unit.score.to_string(),
+            ]
+        })
+        .collect();
+    let view = view.table(
+        [
+            "Rank", "Rule", "Document", "Module", "Files", "Commits", "Lines", "Score",
+        ]
+        .map(str::to_string)
+        .to_vec(),
+        rows,
+        Some(NO_UNITS.to_string()),
+    );
+    let paragraphs = [
+        (
+            LeftOutReason::NoScope,
+            "Left out, since the document names no scope",
+            " `--rule <rule>` looks for one in every file.",
+        ),
+        (
+            LeftOutReason::NoFile,
+            "Left out, since the scope of the document matches no file",
+            "",
+        ),
+    ];
+    Ok(paragraphs
+        .into_iter()
+        .fold(view, |view, (reason, why, next)| {
+            match left_out(&sweep.left_out, reason) {
+                Some(rules) => view.paragraph(format!("{why}: {rules}.{next}")),
+                None => view,
+            }
+        }))
+}
+
+/// The rules of `left_out` with this `reason`, by document; `None` when there
+/// is none.
+fn left_out(left_out: &[LeftOutJson], reason: LeftOutReason) -> Option<String> {
+    let of_reason: Vec<&LeftOutJson> = left_out
+        .iter()
+        .filter(|left| left.reason == reason)
+        .collect();
+    let documents: Vec<String> = of_reason
+        .chunk_by(|a, b| a.document.path == b.document.path)
+        .map(|rules| {
+            let ids: Vec<_> = rules.iter().map(|left| visible(&left.rule.id)).collect();
+            let path = visible(&rules[0].document.path);
+            format!("{} ({path})", ids.join(", "))
+        })
+        .collect();
+    (!documents.is_empty()).then(|| documents.join("; "))
+}
+
 /// What an empty selection prints.
 const EMPTY: &str = "No guidance applies.";
+
+/// What an empty list of units prints.
+const NO_UNITS: &str = "There is nothing to look at.";
 
 /// The revision read, and that the documents are the fallback when they
 /// are.
@@ -131,6 +236,7 @@ fn anchors(document: &DocumentJson) -> String {
 mod tests {
     use super::*;
     use crate::document::{fallback, parse};
+    use crate::json::{AnchorJson, RuleDocumentJson, UnitJson};
     use rdm_host::NoSpell;
     use serde_json::json;
 
@@ -241,5 +347,117 @@ mod tests {
             assert!(none.contains(EMPTY) && !none.contains("instead"), "{none}");
             assert!(view(&json!([])).is_err());
         }
+    }
+
+    fn sweep(units: Vec<UnitJson>, total: usize) -> SweepJson {
+        SweepJson {
+            revision: REVISION.to_string(),
+            location: "docs/guidance/*.md".to_string(),
+            fallback: false,
+            days: 180,
+            depth: 1,
+            total,
+            units,
+            left_out: Vec::new(),
+        }
+    }
+
+    fn rule(id: &str) -> AnchorJson {
+        AnchorJson {
+            id: id.to_string(),
+            title: "A rule".to_string(),
+        }
+    }
+
+    fn rule_document(path: &str) -> RuleDocumentJson {
+        RuleDocumentJson {
+            path: path.to_string(),
+            title: "Rules".to_string(),
+            kind: "practice".to_string(),
+        }
+    }
+
+    fn printed(sweep: &SweepJson) -> String {
+        let output = serde_json::to_value(sweep).unwrap();
+        super::units(&output).unwrap().text(&NoSpell)
+    }
+
+    #[test]
+    fn units_are_a_row_each_and_steer_no_terminal() {
+        let unit = UnitJson {
+            rank: 1,
+            rule: rule("TDD-1"),
+            document: rule_document("docs/a\u{1b}[2J.md"),
+            module: "src/\u{202e}x".to_string(),
+            files: vec!["src/\u{202e}x/a".to_string(), "src/\u{202e}x/b".to_string()],
+            commits: 3,
+            lines: 15,
+            score: 45,
+        };
+        let text = printed(&sweep(vec![unit.clone()], 2));
+        for shown in [REVISION, "180 days", "1 of 2"] {
+            assert!(text.contains(shown), "{shown}: {text}");
+        }
+        let row = text.lines().find(|line| line.contains("TDD-1")).unwrap();
+        assert_eq!(
+            row.split_whitespace().collect::<Vec<_>>(),
+            [
+                "1",
+                "TDD-1",
+                "docs/a\\u{1b}[2J.md",
+                "src/\\u{202e}x",
+                "2",
+                "3",
+                "15",
+                "45"
+            ]
+        );
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text}");
+        let whole = printed(&SweepJson {
+            days: 1,
+            ..sweep(vec![unit], 1)
+        });
+        assert!(
+            whole.contains("1 day\n") && !whole.contains(" of "),
+            "{whole}"
+        );
+    }
+
+    #[test]
+    fn rules_that_were_left_out_are_named_by_reason_and_document() {
+        let left = |id: &str, path: &str, reason| LeftOutJson {
+            rule: rule(id),
+            document: rule_document(path),
+            reason,
+        };
+        let text = printed(&SweepJson {
+            left_out: vec![
+                left("A-1", "docs/a.md", LeftOutReason::NoScope),
+                left("A-2", "docs/a.md", LeftOutReason::NoScope),
+                left("B-1", "docs/b.md", LeftOutReason::NoFile),
+                left("C-1", "docs/\u{1b}c.md", LeftOutReason::NoScope),
+            ],
+            ..sweep(Vec::new(), 0)
+        });
+        assert!(text.contains(NO_UNITS), "{text}");
+        let line = |id: &str| text.lines().find(|line| line.contains(id)).unwrap();
+        assert!(
+            line("A-1").contains("A-1, A-2 (docs/a.md); C-1 (docs/\\u{1b}c.md)"),
+            "{text}"
+        );
+        assert!(line("A-1").contains("`--rule"), "{text}");
+        assert!(line("B-1").contains("B-1 (docs/b.md)"), "{text}");
+        assert!(!line("B-1").contains("A-1"), "{text}");
+    }
+
+    #[test]
+    fn units_say_when_there_is_no_guidance_to_take_rules_from() {
+        let text = printed(&SweepJson {
+            fallback: true,
+            ..sweep(Vec::new(), 0)
+        });
+        assert!(text.contains("docs/guidance/*.md"), "{text}");
+        assert!(text.contains(NO_UNITS), "{text}");
+        assert!(super::units(&json!([])).is_err());
     }
 }

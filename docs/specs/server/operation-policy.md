@@ -39,7 +39,7 @@ An extension can declare [an operation of its own](../extensions/command-hints.m
 
 **Which one.** The server opens the source repository of a project when it is a local directory. So a client may not name one: `project.update` is refused with a `source_repo` that is anything but an address of the form `https://…`, `http://…`, `ssh://…`, `git://…` or `user@host:path`. The other fields of a project can be changed.
 
-**What a reader sees.** When somebody at the shell has set a local `source.repo`, whoever has the level `read` can see committed files of it. The [tour](tour.md#what-a-reader-gets-to-see) and `citation.*` show them, `guidance.*` shows the guidance documents, and `review.comment`, which needs the level `write`, the text around a quote.
+**What a reader sees.** When somebody at the shell has set a local `source.repo`, whoever has the level `read` can see committed files of it. The [tour](tour.md#what-a-reader-gets-to-see) and `citation.*` show them, `guidance.list` and `guidance.show` the guidance documents, [`guidance.units`](../review/sweep-units.md) the names of files and how many lines and commits they have, and `review.comment`, which needs the level `write`, the text around a quote.
 
 **Which commits.** Only those that a branch, a remote-tracking branch, a tag or `HEAD` leads to. [Source revisions](source-revisions.md) has the rule, and how a client may name one.
 

@@ -24,10 +24,21 @@ read_rows! {
     },
     guidance_show_at: ["guidance", "show", "--at", meta("code_sha"), "--project", "fbm"]
         => "guidance.show" { "project": "fbm", "at": meta("code_sha") },
+    guidance_units: ["guidance", "units", "--project", "fbm"]
+        => "guidance.units" { "project": "fbm" },
+    guidance_units_filtered: [
+        "guidance", "units", "--rule", "TDD-1", "--top", "1", "--depth", "2", "--days", "30",
+        "--at", meta("code_sha"), "--project", "fbm"
+    ] => "guidance.units" {
+        "project": "fbm", "rules": ["TDD-1"], "top": 1, "depth": 2, "days": 30,
+        "at": meta("code_sha")
+    },
 }
 
 refusal_rows! {
     guidance_change_item: [
         "guidance", "list", "--on", "change/abc1234", "--project", "fbm"
     ] => "guidance.list" { "project": "fbm", "on": "change/abc1234" },
+    guidance_unknown_rule: ["guidance", "units", "--rule", "TDD-9", "--project", "fbm"]
+        => "guidance.units" { "project": "fbm", "rules": ["TDD-9"] },
 }

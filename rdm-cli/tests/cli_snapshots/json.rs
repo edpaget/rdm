@@ -1,4 +1,4 @@
-//! The JSON that editors, scripts and other programs read from `rdm`: what 37
+//! The JSON that editors, scripts and other programs read from `rdm`: what 38
 //! commands print with `--format json`.
 //!
 //! Unlike the other families, these commands run in one fixed order against
@@ -98,11 +98,14 @@ fn guidance_citation_and_tour_goldens_name_the_code_repo_commits() {
         let sha = cap.fixture.sandbox.git(code, &["rev-parse", rev]);
         sha.unwrap_or_else(|f| panic!("{f}")).trim().to_string()
     };
-    // The tour's commit is made after the others are captured.
-    let head = commit("HEAD~1");
+    // The tour's commit is made after the others are captured, and the last one
+    // after the tour.
+    let head = commit("HEAD~2");
     let tour: Value = serde_json::from_str(&cap.raw["tour"]).expect("JSON");
     assert_eq!(tour["base"], head);
-    assert_eq!(tour["head"], commit("HEAD"));
+    assert_eq!(tour["head"], commit("HEAD~1"));
+    let units: Value = serde_json::from_str(&cap.raw["guidance-units"]).expect("JSON");
+    assert_eq!(units["revision"], commit("HEAD"));
     for name in [
         "guidance-list",
         "guidance-show",

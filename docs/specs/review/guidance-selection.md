@@ -1,6 +1,6 @@
 # Guidance selection
 
-`rdm guidance list` and `rdm guidance show` pick out the [guidance documents](guidance-documents.md) for a stage, a reviewer and the paths that some work touches. `list` prints what each is for, and `show` also its text. Both read one commit of the project's source repository, and change nothing.
+`rdm guidance list` and `rdm guidance show` pick out the [guidance documents](guidance-documents.md) for a stage, a reviewer and the paths that some work touches. `list` prints what each is for, and `show` also its text. Both read one commit of the project's source repository, and change nothing. For where in the code to look for broken rules, see [`rdm guidance units`](sweep-units.md).
 
 ```console
 $ rdm guidance show --stage implement --path src/login.rs

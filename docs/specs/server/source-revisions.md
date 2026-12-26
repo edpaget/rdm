@@ -36,13 +36,14 @@ The rule holds for what the client names, and also for what a document or the co
 | `tour.show`, and [the page of a tour](tour.md) | `base` and `head`. Without `base`, [the project's source branch](#the-projects-source-branch) |
 | `citation.list`, `citation.from`, `citation.to` | `at` |
 | `guidance.list`, `guidance.show` | `at`, `base` and `head`, and the revision that the review of `at_review` was judged by. Without any of them, the project's source branch |
+| `guidance.units` | `at`. Without it, the project's source branch |
 | `review.start` | The revision in `on`, and `base`. Without `base`, and when the review follows no other, the project's source branch |
 | `review.comment` with `quote` or `intended_path` | The `head` and the `base` of the review |
 | `review.add-comment` with `anchor` or `intended_path`, `review.edit-comment` with `anchor`, and [their addresses](reviews.md#routes) | The same |
 | `review.update`, `review.edit-comment` and its address | `applied_commit`, when it is looked up in the source repository |
 | `link.annotations`, `link.backlinks`, and [the page of annotations](annotations.md) | The revision in the target |
 
-For guidance, `base` and `head` are of no use here: when both are there, the answer is still 409, because a server [cannot list the files](../review/guidance-selection.md#errors) between them.
+For `guidance.list` and `guidance.show`, `base` and `head` are of no use here: when both are there, the answer is still 409, because a server [cannot list the files](../review/guidance-selection.md#errors) between them.
 
 `link.annotations` and `link.backlinks` also look at the revisions of the links and comments that they compare with the target. One that is not there, or has a form that a client may not use, refuses nothing. It only matches no revision that the target names. Where the text alone could tell whether an entry fits the lines or the heading, [the entry is listed](../plan-data/code-annotations.md#lines-and-headings).
 
@@ -53,7 +54,7 @@ This is the [default branch](../plan-data/configuration.md#keys) of the project.
 | Operation | Status |
 |---|---|
 | `tour.show` and its page | 409 |
-| `guidance.list`, `guidance.show` | 404 |
+| `guidance.list`, `guidance.show`, `guidance.units` | 404 |
 | `review.start` | 400 |
 
 The setting can also hold an expression, such as `main^{commit}`. That works at the command line. A server answers it with 400, as if the client had written it, and does not say that it comes from the project. `rdm project update <project> --source-branch <branch>` changes it.

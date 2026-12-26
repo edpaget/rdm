@@ -9,7 +9,8 @@ Work in rdm is reviewed twice: its plan before it is done, and its code before i
 | Page | Covers |
 |---|---|
 | [Guidance documents](guidance-documents.md) | The files in which a project states its rules |
-| [Guidance selection](guidance-selection.md) | `rdm guidance`, which picks out the ones that apply |
+| [Guidance selection](guidance-selection.md) | `rdm guidance list` and `show`, which pick out the ones that apply |
+| [Sweep units](sweep-units.md) | `rdm guidance units`, which ranks where to look for broken rules |
 
 ## Reviews
 

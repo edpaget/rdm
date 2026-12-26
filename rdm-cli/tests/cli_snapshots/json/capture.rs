@@ -1,4 +1,4 @@
-//! Builds the fixture and runs the 37-command `--format json`
+//! Builds the fixture and runs the 38-command `--format json`
 //! inventory against it.
 //!
 //! The fixture is [`SeededPlan`] plus a code repo, then, in this order: one
@@ -13,10 +13,11 @@
 //! `worktree remove` removes it from the code repo.
 //!
 //! The three `create` snapshots come after every read, so no other sees
-//! what they create. The two `guidance` and three `citation` snapshots follow,
-//! over a code repo that gains two guidance documents, then a document and the
-//! source files citing it, and becomes the project's source only then. The
-//! `tour` snapshot is of one more commit to it.
+//! what they create. The `guidance list`, `guidance show` and three `citation`
+//! snapshots follow, over a code repo that gains two guidance documents, then a
+//! document and the source files citing it, and becomes the project's source
+//! only then. The `tour` snapshot is of one more commit to it, and the
+//! `guidance units` one is taken after yet another.
 //! `status`, `commit` and `discard` come last of all: an
 //! uncaptured `rdm commit` first lands everything seeded so far (including the
 //! review, whose file path is volatile), and each captured command then acts
@@ -128,6 +129,26 @@ fn seed_change(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
     fixture
         .sandbox
         .git(code, &["commit", "--quiet", "-m", "feat: compare"])?;
+    Ok(())
+}
+
+/// Commits to `code`, after [`seed_change`], a file in the second directory
+/// the guidance covers and one more change to the first.
+fn seed_second_module(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(code.join("tests")).map_err(infra)?;
+    for (path, text) in [
+        ("tests/land.rs", "#[test]\nfn it_lands() {}\n"),
+        (
+            "src/land.py",
+            "# docs/landing.md#landing\nland(once=True)\n",
+        ),
+    ] {
+        std::fs::write(code.join(path), text).map_err(infra)?;
+    }
+    fixture.sandbox.git(code, &["add", "src", "tests"])?;
+    fixture
+        .sandbox
+        .git(code, &["commit", "--quiet", "-m", "test: landing"])?;
     Ok(())
 }
 
@@ -484,6 +505,10 @@ pub fn capture() -> Result<Capture, Failure> {
             p,
         ])?,
     );
+    seed_second_module(&fixture, &code)?;
+    let mut units = vec!["guidance", "units", "--top", "2"];
+    units.extend(["--format", "json", "--project", p]);
+    raw.insert("guidance-units".to_owned(), fixture.ok(&units)?);
 
     // Land everything seeded so far, uncaptured, so the working-tree snapshots
     // below see only the one deterministic mutation each makes.

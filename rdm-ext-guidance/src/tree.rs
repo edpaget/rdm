@@ -12,7 +12,15 @@ const MAX_HOPS: usize = 8;
 #[derive(Debug, Clone)]
 pub struct Tree {
     revision: String,
-    files: BTreeMap<String, ListedKind>,
+    files: BTreeMap<String, Listed>,
+}
+
+/// What the listing says of one path.
+#[derive(Debug, Clone)]
+struct Listed {
+    kind: ListedKind,
+    /// What names its content, when the repository says.
+    id: Option<String>,
 }
 
 impl Tree {
@@ -23,9 +31,14 @@ impl Tree {
             revision: revision.into(),
             files: files
                 .into_iter()
-                .map(|file| (file.path, file.kind))
+                .map(|ListedFile { path, kind, id }| (path, Listed { kind, id }))
                 .collect(),
         }
+    }
+
+    /// What `path` is, when the listing has it.
+    fn kind(&self, path: &str) -> Option<ListedKind> {
+        self.files.get(path).map(|listed| listed.kind)
     }
 
     /// The revision it was listed at.
@@ -38,7 +51,15 @@ impl Tree {
     pub fn files(&self) -> impl Iterator<Item = &str> {
         self.files
             .iter()
-            .filter(|(_, kind)| **kind != ListedKind::Gitlink)
+            .filter(|(_, listed)| listed.kind != ListedKind::Gitlink)
+            .map(|(path, _)| path.as_str())
+    }
+
+    /// Every file that is no symlink, in path order.
+    pub(crate) fn regular_files(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter(|(_, listed)| listed.kind == ListedKind::File)
             .map(|(path, _)| path.as_str())
     }
 
@@ -58,7 +79,7 @@ impl Tree {
     /// Whether `path` is a submodule.
     #[must_use]
     pub fn is_submodule(&self, path: &str) -> bool {
-        self.files.get(path) == Some(&ListedKind::Gitlink)
+        self.kind(path) == Some(ListedKind::Gitlink)
     }
 
     /// Everything beneath directory `dir`, in path order; nothing when `dir`
@@ -69,6 +90,29 @@ impl Tree {
             .range(prefix.clone()..)
             .map(|(path, _)| path.as_str())
             .take_while(move |path| path.starts_with(&prefix))
+    }
+
+    /// The bytes of the listed file or symlink at `path`, not followed, read
+    /// from `source`; `None` when it does not have them.
+    ///
+    /// They are read by what names them in the listing, which also reads a
+    /// file whose name is not UTF-8 and so is not spelled as it is stored.
+    ///
+    /// # Errors
+    ///
+    /// The source's error when they cannot be read.
+    pub(crate) fn content(
+        &self,
+        source: &impl SourceRepo,
+        path: &str,
+    ) -> rdm_kernel::Result<Option<Vec<u8>>> {
+        if let Some(id) = self.files.get(path).and_then(|listed| listed.id.as_ref()) {
+            return source.read_object(id);
+        }
+        Ok(match source.read_at(&self.revision, path)? {
+            SourceEntry::Blob(bytes) => Some(bytes),
+            _ => None,
+        })
     }
 
     /// The content of the file at `path`, read from `source` at the tree's
@@ -109,7 +153,7 @@ impl Tree {
     ) -> rdm_kernel::Result<Option<Vec<u8>>> {
         let mut path = path.to_string();
         for _ in 0..=MAX_HOPS {
-            let linked = match self.files.get(&path) {
+            let linked = match self.kind(&path) {
                 Some(ListedKind::File) => false,
                 Some(ListedKind::Symlink) => true,
                 Some(ListedKind::Gitlink) | None => return Ok(None),

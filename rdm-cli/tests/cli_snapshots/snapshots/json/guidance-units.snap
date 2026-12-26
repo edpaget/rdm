@@ -1,0 +1,58 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "days": 180,
+  "depth": 1,
+  "fallback": false,
+  "left_out": [],
+  "location": "docs/guidance/*.md",
+  "revision": "<REVISION>",
+  "total": 4,
+  "units": [
+    {
+      "commits": 3,
+      "document": {
+        "kind": "practice",
+        "path": "docs/guidance/testing.md",
+        "title": "Testing"
+      },
+      "files": [
+        "src/land.py",
+        "src/land.rs",
+        "src/part.rs"
+      ],
+      "lines": 18,
+      "module": "src",
+      "rank": 1,
+      "rule": {
+        "id": "TDD-1",
+        "title": "Write the failing test first"
+      },
+      "score": 54
+    },
+    {
+      "commits": 3,
+      "document": {
+        "kind": "practice",
+        "path": "docs/guidance/testing.md",
+        "title": "Testing"
+      },
+      "files": [
+        "src/land.py",
+        "src/land.rs",
+        "src/part.rs"
+      ],
+      "lines": 18,
+      "module": "src",
+      "rank": 2,
+      "rule": {
+        "id": "TDD-2",
+        "title": "Test behaviour"
+      },
+      "score": 54
+    }
+  ]
+}
+--- end

@@ -43,9 +43,13 @@ impl Scope {
     /// [`expand`] gives it.
     #[must_use]
     pub fn matches(&self, paths: &[String]) -> bool {
-        self.patterns
-            .iter()
-            .any(|pattern| paths.iter().any(|path| pattern.matches(path)))
+        paths.iter().any(|path| self.covers(path))
+    }
+
+    /// Whether any pattern matches `path`, spelled as [`expand`] gives it.
+    #[must_use]
+    pub fn covers(&self, path: &str) -> bool {
+        self.patterns.iter().any(|pattern| pattern.matches(path))
     }
 
     /// The patterns that name a directory of `tree` as if it were a file,

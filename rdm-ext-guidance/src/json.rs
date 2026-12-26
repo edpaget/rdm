@@ -1,6 +1,6 @@
-//! The JSON `rdm guidance list` and `rdm guidance show` print with
-//! `--format json`, and the `guidance.list` and `guidance.show` operations
-//! return.
+//! The JSON `rdm guidance list`, `rdm guidance show` and `rdm guidance units`
+//! print with `--format json`, and the operations `guidance.list`,
+//! `guidance.show` and `guidance.units` return.
 
 use serde::{Deserialize, Serialize};
 
@@ -48,13 +48,109 @@ pub struct DocumentJson {
     pub body: Option<String>,
 }
 
-/// One rule in a [`DocumentJson`].
+/// One rule in a [`DocumentJson`] or a [`SweepJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorJson {
     /// Its ID.
     pub id: String,
     /// Its title.
     pub title: String,
+}
+
+/// What a sweep for violations looks at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepJson {
+    /// The full SHA of the revision the documents and files were read at.
+    pub revision: String,
+    /// The guidance location, as `guidance.documents` configures it.
+    pub location: String,
+    /// Whether no file is at the location, so that there is no rule to look
+    /// for.
+    pub fallback: bool,
+    /// How many days before the revision a commit counts.
+    pub days: u32,
+    /// How many directories of a path name its module.
+    pub depth: usize,
+    /// How many units there are, those cut off at the end included.
+    pub total: usize,
+    /// The units, the most promising first.
+    pub units: Vec<UnitJson>,
+    /// The rules looked at that have no unit, by document path and in the
+    /// order of the document.
+    pub left_out: Vec<LeftOutJson>,
+}
+
+/// One rule to look for in one module, in a [`SweepJson`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitJson {
+    /// Its place in the ranking, from 1.
+    pub rank: usize,
+    /// The rule.
+    pub rule: AnchorJson,
+    /// The document that states it.
+    pub document: RuleDocumentJson,
+    /// The directory all its files are beneath, or `.` for files at the
+    /// repository root.
+    pub module: String,
+    /// The files, in path order.
+    pub files: Vec<String>,
+    /// How many commits of the window changed one of the files.
+    pub commits: u64,
+    /// How many lines the files have together.
+    pub lines: u64,
+    /// `commits` times `lines`.
+    pub score: u64,
+}
+
+/// The document of a rule in a [`SweepJson`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleDocumentJson {
+    /// Its path, from the source repository's root.
+    pub path: String,
+    /// Its title.
+    pub title: String,
+    /// `architecture` or `practice`.
+    pub kind: String,
+}
+
+/// One rule in a [`SweepJson`] that has no unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutJson {
+    /// The rule.
+    pub rule: AnchorJson,
+    /// The document that states it.
+    pub document: RuleDocumentJson,
+    /// Why it has none.
+    pub reason: LeftOutReason,
+}
+
+/// Why a rule has no unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeftOutReason {
+    /// Its document names no scope, and the rule was not asked for by name.
+    NoScope,
+    /// The scope of its document matches no file.
+    NoFile,
+}
+
+impl From<&Anchor> for AnchorJson {
+    fn from(anchor: &Anchor) -> AnchorJson {
+        AnchorJson {
+            id: anchor.id.clone(),
+            title: anchor.title.clone(),
+        }
+    }
+}
+
+impl From<&GuidanceDocument> for RuleDocumentJson {
+    fn from(document: &GuidanceDocument) -> RuleDocumentJson {
+        RuleDocumentJson {
+            path: document.path.clone(),
+            title: document.title.clone(),
+            kind: document.kind.to_string(),
+        }
+    }
 }
 
 impl DocumentJson {
@@ -70,11 +166,7 @@ impl DocumentJson {
             stages: document.stages.iter().map(ToString::to_string).collect(),
             scope: document.scope.map(|scope| strings(scope.patterns())),
             reviewers: document.reviewers.iter().map(ToString::to_string).collect(),
-            anchors: document
-                .anchors
-                .into_iter()
-                .map(|Anchor { id, title }| AnchorJson { id, title })
-                .collect(),
+            anchors: document.anchors.iter().map(AnchorJson::from).collect(),
             body: with_body.then_some(document.body),
         }
     }

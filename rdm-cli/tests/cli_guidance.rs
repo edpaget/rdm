@@ -1,6 +1,7 @@
-//! `rdm guidance list` and `rdm guidance show` over a real plan repo and a
-//! real git source repo: which documents each filter selects, which revision
-//! they are read at, the fallback, and what is refused.
+//! `rdm guidance list`, `rdm guidance show` and `rdm guidance units` over a
+//! real plan repo and a real git source repo: which documents each filter
+//! selects, which revision they are read at, the fallback, which rules and
+//! modules are paired, and what is refused.
 
 use std::path::{Path, PathBuf};
 
@@ -1169,4 +1170,198 @@ fn starter_documents_need_a_directory_rdm_can_name() {
     assert_eq!(code, Some(1), "{stdout}{stderr}");
     assert!(stderr.contains("docs/*/rules.md"), "{stderr}");
     assert!(files_under(out.path()).is_empty());
+}
+
+/// A practice document for reviews that applies to `scope`, with the rule
+/// `id`.
+fn swept(scope: &str, id: &str) -> String {
+    doc(
+        &format!("stages: [review]\nscope: {scope}\n"),
+        &format!("### {id} — A rule\n\nDo it.\n"),
+    )
+}
+
+/// The rule and the module of each unit of `sweep`, in order.
+fn pairs(sweep: &Value) -> Vec<(&str, &str)> {
+    sweep["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| {
+            let rule = unit["rule"]["id"].as_str().unwrap();
+            (rule, unit["module"].as_str().unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn units_pair_each_scoped_rule_with_the_modules_it_reaches() {
+    let repos = Repos::new();
+    let head = repos.commit(&[
+        ("docs/guidance/wide.md", &swept("[a/, b/, c/]", "WIDE-1")),
+        ("docs/guidance/narrow.md", &swept("[b/, c/]", "NARROW-1")),
+        ("a/one.rs", "1\n"),
+        ("b/one.rs", "1\n"),
+        ("b/deep/two.rs", "1\n2\n"),
+        ("c/one.rs", "1\n2\n"),
+    ]);
+    let sweep = repos.guidance(&["units"]);
+    assert_eq!(
+        pairs(&sweep),
+        [
+            ("NARROW-1", "b"),
+            ("WIDE-1", "b"),
+            ("NARROW-1", "c"),
+            ("WIDE-1", "c"),
+            ("WIDE-1", "a"),
+        ]
+    );
+    assert_eq!(sweep["revision"], json!(head));
+    assert_eq!(
+        sweep["units"][0]["files"],
+        json!(["b/deep/two.rs", "b/one.rs"])
+    );
+    let text = repos.ok(&guidance_args(&["units"], "human"));
+    assert!(text.contains(&head) && text.contains("180 days"), "{text}");
+    assert_eq!(text.matches("NARROW-1").count(), 2, "{text}");
+}
+
+#[test]
+fn a_rule_without_a_scope_is_left_out_until_it_is_named() {
+    let repos = Repos::new();
+    let everywhere = doc("stages: [review]\n", "### ALL-1 — A rule\n\nDo it.\n");
+    repos.commit(&[
+        ("docs/guidance/all.md", &everywhere),
+        ("docs/guidance/one.md", &swept("[src/]", "ONE-1")),
+        ("src/lib.rs", "1\n"),
+    ]);
+    let sweep = repos.guidance(&["units"]);
+    assert_eq!(pairs(&sweep), [("ONE-1", "src")]);
+    let left_out = sweep["left_out"].as_array().unwrap();
+    assert_eq!(left_out.len(), 1, "{sweep}");
+    assert_eq!(left_out[0]["rule"]["id"], json!("ALL-1"));
+    assert_eq!(left_out[0]["reason"], json!("no-scope"));
+    let text = repos.ok(&guidance_args(&["units"], "human"));
+    assert!(text.contains("ALL-1 (docs/guidance/all.md)"), "{text}");
+    let named = repos.guidance(&["units", "--rule", "ALL-1"]);
+    let mut modules = pairs(&named);
+    modules.sort_unstable();
+    assert_eq!(
+        modules,
+        [("ALL-1", "."), ("ALL-1", "docs"), ("ALL-1", "src")]
+    );
+    assert_eq!(named["left_out"], json!([]));
+}
+
+#[test]
+fn a_file_at_the_root_is_in_a_unit_at_any_depth() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/rules.md", &swept("['**/*.rs']", "R-1")),
+        ("build.rs", "1\n"),
+        ("src/lib.rs", "1\n"),
+        ("src/net/http.rs", "1\n"),
+        ("src/net/tls/cert.rs", "1\n"),
+    ]);
+    let files = |depth: &str| {
+        let sweep = repos.guidance(&["units", "--depth", depth]);
+        assert_eq!(sweep["depth"].to_string(), depth);
+        let units = sweep["units"].as_array().unwrap().iter();
+        units
+            .map(|unit| (unit["module"].clone(), unit["files"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        files("1"),
+        [
+            (
+                json!("src"),
+                json!(["src/lib.rs", "src/net/http.rs", "src/net/tls/cert.rs"])
+            ),
+            (json!("."), json!(["build.rs"])),
+        ]
+    );
+    assert_eq!(
+        files("2"),
+        [
+            (
+                json!("src/net"),
+                json!(["src/net/http.rs", "src/net/tls/cert.rs"])
+            ),
+            (json!("."), json!(["build.rs"])),
+            (json!("src"), json!(["src/lib.rs"])),
+        ]
+    );
+}
+
+#[test]
+fn units_of_an_older_commit_stay_as_they_were() {
+    let repos = Repos::new();
+    let old = repos.commit(&[
+        ("docs/guidance/rules.md", &swept("[a/, b/]", "R-1")),
+        ("a/one.rs", "1\n2\n"),
+        ("b/one.rs", "1\n"),
+    ]);
+    let before = repos.guidance(&["units"]);
+    repos.commit(&[("b/one.rs", "2\n"), ("c/one.rs", "1\n")]);
+    repos.commit(&[("b/one.rs", "3\n")]);
+    let now = repos.guidance(&["units"]);
+    assert_eq!(pairs(&now), [("R-1", "b"), ("R-1", "a")]);
+    let again = repos.guidance(&["units", "--at", &old[..12]]);
+    assert_eq!(again, before);
+    assert_eq!(pairs(&again), [("R-1", "a"), ("R-1", "b")]);
+    let top = repos.guidance(&["units", "--top", "1"]);
+    assert_eq!(
+        (pairs(&top), &top["total"]),
+        (vec![("R-1", "b")], &json!(2))
+    );
+}
+
+#[test]
+fn units_refuse_what_would_give_a_list_of_nothing() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/rules.md", &swept("[src/]", "R-1")),
+        (
+            "docs/guidance/plan.md",
+            &doc("stages: [plan]\n", "### PLAN-1 — A rule\n\nDo it.\n"),
+        ),
+        ("src/lib.rs", "1\n"),
+    ]);
+    for flag in ["--top", "--days", "--depth"] {
+        let stderr = repos.refused(&["units", flag, "0"]);
+        assert!(stderr.contains(flag.trim_start_matches('-')), "{stderr}");
+    }
+    for (rule, needles) in [
+        ("R-9", ["`R-9`", "rdm guidance list"]),
+        ("PLAN-1", ["docs/guidance/plan.md", "`review`"]),
+    ] {
+        let stderr = repos.refused(&["units", "--rule", "R-1", "--rule", rule]);
+        for needle in needles {
+            assert!(stderr.contains(needle), "{needle}: {stderr}");
+        }
+    }
+    let project = repos.run(&["guidance", "units", "--project", "nowhere"]);
+    assert_eq!(project.0, Some(1), "{project:?}");
+}
+
+#[test]
+fn units_need_the_history_they_are_ranked_by() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/rules.md", &swept("[src/]", "R-1")),
+        ("src/lib.rs", "1\n"),
+    ]);
+    let clone = repos.sources.path().join("clone");
+    let url = format!("file://{}", repos.source.display());
+    git(
+        repos.sources.path(),
+        &["clone", "--depth", "1", &url, clone.to_str().unwrap()],
+    );
+    let source = clone.to_str().unwrap();
+    repos.ok(&["project", "update", "demo", "--source-repo", source]);
+    let stderr = repos.refused(&["units"]);
+    assert!(stderr.contains("git fetch --unshallow"), "{stderr}");
+    git(&clone, &["fetch", "--unshallow"]);
+    assert_eq!(pairs(&repos.guidance(&["units"])), [("R-1", "src")]);
 }
