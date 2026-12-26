@@ -1,0 +1,58 @@
+{
+  "effort": "medium",
+  "format": 1,
+  "scorer": {
+    "definitionSha256": "187105b4933dcee3088306f69fbf4997be000912f78c482182b17f8a99add749",
+    "digest": null,
+    "maxInputChars": 45000,
+    "model": "claude-opus-5-6",
+    "numCtx": null,
+    "promptSha256": {
+      "implementation": "88a3ec531d160b5fbbfe677bda7ef0dbfb2b5b07de6932b04c03fe49c27717b3",
+      "planning": "f46a0dea19d3db217c8ebb2e2a6f1150b48d0a17b7038a2776ec749316cb0f52"
+    },
+    "seed": null
+  },
+  "targets": {
+    "implementation": {
+      "cuts": [
+        -0.066048,
+        -0.0291005,
+        0.0163885
+      ],
+      "fit": {
+        "items": 440,
+        "rework": 104,
+        "seed": 1,
+        "strength": 1.0,
+        "withoutRework": 336
+      },
+      "weights": {
+        "ambiguity": 0.035253,
+        "coupling": 0.028499,
+        "subtlety": 0.040231,
+        "verification": -0.029901
+      }
+    },
+    "planning": {
+      "cuts": [
+        -0.005413,
+        -0.0009035,
+        0.0051805
+      ],
+      "fit": {
+        "items": 442,
+        "rework": 71,
+        "seed": 1,
+        "strength": 3.0,
+        "withoutRework": 371
+      },
+      "weights": {
+        "ambiguity": 0.004348,
+        "coupling": 0.005083,
+        "subtlety": 0.005897,
+        "verification": -0.00611
+      }
+    }
+  }
+}

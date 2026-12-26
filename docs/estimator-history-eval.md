@@ -890,6 +890,8 @@ invented: `heldout-projects.json`, `holdout-candidates.json` and
 `holdout-ledger.jsonl` hold the counts and results of the real corpora.
 `judgment-prompt.mjs` is no fixture either: it is the
 [candidate](#judgment-prompts) of that name, frozen as it was judged.
+`formula-local.json` and `formula-claude.json` are the two frozen
+[formulas](decisions/the-formulas-scorer.md).
 
 ## Baseline
 
