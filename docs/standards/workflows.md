@@ -40,7 +40,7 @@ A unit of work is a workflow when all of these hold:
 - **The same input gives the same agent calls** ([`LANE-1`](#lane-1--a-workflow-script-is-deterministic-and-shared-logic-lives-once)).
 - **It can be tested without a model.** Where only the judgment of an agent is worth testing, a script gains nothing.
 
-The review pipeline, rating the phases of a roadmap and a grooming pass over the backlog are workflows. Everything else is a skill, also a sequence of a few steps that runs unattended, [such as the drive through a roadmap](../decisions/drivers-are-skills.md).
+The review pipeline, a sweep of existing code, rating the phases of a roadmap and a grooming pass over the backlog are workflows. Everything else is a skill, also a sequence of a few steps that runs unattended, [such as the drive through a roadmap](../decisions/drivers-are-skills.md).
 
 `workflow()` nests one level: a script may start another, and that one may start none. pi does not have it at all. Work that needs more belongs in a skill.
 

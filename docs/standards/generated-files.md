@@ -13,7 +13,7 @@ Run every row whose source changed, from the top down. An edit to `review.mjs` c
 
 | Source | Command | Output |
 |---|---|---|
-| `.claude/workflows/lib/{review,plan-review}.mjs` | `scripts/gen-workflow-review.sh` | The two review workflows, with their embedded and plugin copies |
+| `.claude/workflows/lib/{review,plan-review,sweep}.mjs` | `scripts/gen-workflow-review.sh` | The two review workflows and the sweep, with their embedded and plugin copies |
 | `.claude/workflows/lib/{estimate,backlog,document}.mjs` | `scripts/gen-workflow-{estimate,backlog,document}.sh` | The workflow of that name, with its embedded and plugin copies |
 | The spec prose (`//\|` lines) and `AUTHORING` in `review.mjs` | `scripts/gen-skill-review.sh`, once for each `--mode` (`code`, `plan`, `roadmap`) and `--target` (`shipped`, `local`) | The marked blocks of the skill templates and of the local skills |
 | `rdm-ext-agent-config/src/templates/codex/`, and the modules the Codex runtime packages: `lib/{review,plan-review,estimate}.mjs`, `scripts/rdm-codex.mjs`, `scripts/lib/codex-{process,runtime,runtime-estimate,runtime-state}.mjs` | `sh scripts/gen-codex-skills.sh && rm -r .agents/rdm-runtime` | `.agents/skills/` and the `codex-runtime` templates |

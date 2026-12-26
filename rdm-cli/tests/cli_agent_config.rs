@@ -386,15 +386,13 @@ fn agent_config_skills_generates_ten_files() {
         .arg(dir.path())
         .assert()
         .success()
-        // 11 skill files + 5 workflow files + 6 agent definitions
+        // 11 skill files + 6 workflow files + 6 agent definitions
         // ("rdm-mechanical.md" and the five "rdm-effort-<level>.md") emitted
-        // for Claude + --out. The workflow half
-        // grew from 1 to 5 when agent-orchestrated-dispatch phase 26 shipped
-        // the four formerly local-only engines — see
+        // for Claude + --out. See
         // agent_config_workflows_written_under_out,
         // agent_config_workflows_are_byte_identical_to_source, and
         // agent_config_agents_written_under_out below.
-        .stdout(predicate::str::contains("Wrote").count(22));
+        .stdout(predicate::str::contains("Wrote").count(23));
 
     let skills_dir = dir.path().join(".claude/skills");
     assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
@@ -428,6 +426,7 @@ fn agent_config_workflows_written_under_out() {
     assert!(workflows_dir.join("rdm-wf-estimate.js").exists());
     assert!(workflows_dir.join("rdm-wf-backlog.js").exists());
     assert!(workflows_dir.join("rdm-wf-document.js").exists());
+    assert!(workflows_dir.join("rdm-wf-standards-sweep.js").exists());
     // The retired dispatch engine is emitted by nothing.
     assert!(!workflows_dir.join("rdm-wf-dispatch-phase.js").exists());
 }
@@ -860,6 +859,7 @@ fn pi_skills_writes_nine_skills_the_scripts_and_the_extension() {
         "workflows/rdm-wf-estimate.js",
         "workflows/rdm-wf-plan-review.js",
         "workflows/rdm-wf-review-refute-fix.js",
+        "workflows/rdm-wf-standards-sweep.js",
     ]
     .iter()
     .map(|file| format!("extensions/rdm/{file}"))
@@ -972,8 +972,8 @@ fn agent_config_plugin_writes_manifest_skills_and_workflows() {
         .arg("distro-check")
         .assert()
         .success()
-        // manifest + 11 skills + 5 workflows + 5 effort agent definitions.
-        .stdout(predicate::str::contains("Wrote").count(22));
+        // manifest + 11 skills + 6 workflows + 5 effort agent definitions.
+        .stdout(predicate::str::contains("Wrote").count(23));
 
     let manifest_path = dir.path().join(".claude-plugin/plugin.json");
     assert!(
@@ -1011,6 +1011,7 @@ fn agent_config_plugin_writes_manifest_skills_and_workflows() {
     assert!(workflows_dir.join("rdm-wf-estimate.js").exists());
     assert!(workflows_dir.join("rdm-wf-backlog.js").exists());
     assert!(workflows_dir.join("rdm-wf-document.js").exists());
+    assert!(workflows_dir.join("rdm-wf-standards-sweep.js").exists());
     // The retired dispatch engine is emitted by nothing.
     assert!(!workflows_dir.join("rdm-wf-dispatch-phase.js").exists());
 

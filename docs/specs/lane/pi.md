@@ -24,7 +24,7 @@ That holds when a person types `/skill:<name>`, when a skill starts another one,
 
 | Tool | Does |
 |---|---|
-| `Workflow` | Runs [`rdm-wf-review-refute-fix`](code-review-engine.md), [`rdm-wf-plan-review`](plan-review-engine.md) or [`rdm-wf-estimate`](batch-engines.md#estimating-a-roadmap), the same files as in Claude Code |
+| `Workflow` | Runs [`rdm-wf-review-refute-fix`](code-review-engine.md), [`rdm-wf-plan-review`](plan-review-engine.md), [`rdm-wf-estimate`](batch-engines.md#estimating-a-roadmap) or [`rdm-wf-standards-sweep`](sweep.md), the same files as in Claude Code |
 | `Agent` | Starts one agent for a longer job, such as a planner or an implementer, and returns its last message |
 | `Skill` | Gives the model the text of a skill, with the arguments for it. A long one comes in parts |
 

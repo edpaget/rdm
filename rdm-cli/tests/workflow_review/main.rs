@@ -1,6 +1,7 @@
 //! Rust-driven component tests for the review workflow (`.claude/workflows/`
 //! `lib/review.mjs`, `lib/plan-review.mjs`, and the `rdm-wf-review-refute-fix`
-//! and `rdm-wf-plan-review` engines), executed under Node through
+//! and `rdm-wf-plan-review` engines) and of the sweep built on it
+//! (`rdm-wf-standards-sweep`), executed under Node through
 //! `rdm_devtools::workflow`.
 //!
 //! Rust owns every scenario, scripted fake-agent reply, expected value and
@@ -39,5 +40,6 @@ mod plan_contract;
 mod plan_driver;
 mod recheck;
 mod settled;
+mod sweep;
 mod trust_model;
 mod worktree;

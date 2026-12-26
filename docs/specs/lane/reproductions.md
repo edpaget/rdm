@@ -1,10 +1,10 @@
 # Reproductions
 
-A defect of a change is confirmed by running its reproduction, with the rights of the user. Nothing is run until [the caller says](../../decisions/reproductions-are-asked-for.md) that the change comes from the project's own writers.
+A defect is confirmed by running its reproduction, with the rights of the user. Nothing is run until [the caller says](../../decisions/reproductions-are-asked-for.md) that the code comes from the project's own writers.
 
 ## Who allows it
 
-The caller states that every commit under review was written by someone who can push to the project's source repository, or by an agent working for one. For an outsider's change, a pull request under review included, [it must not say so](../../standards/threat-model.md#trust-3--source-text-from-a-projects-outside-contributors-is-not-trusted).
+The caller states that every commit under review was written by someone who can push to the project's source repository, or by an agent working for one. For an outsider's change, a pull request under review included, [it must not say so](../../standards/threat-model.md#trust-3--source-text-from-a-projects-outside-contributors-is-not-trusted). The caller of a [sweep](sweep.md) states the same of all code at the swept commit.
 
 | Caller | Says so with | Reproductions run |
 |---|---|---|
@@ -12,6 +12,7 @@ The caller states that every commit under review was written by someone who can 
 | The skill `rdm-review` | `--run-reproductions`, or a yes to its question | Only then |
 | A direct call of `rdm-wf-review-refute-fix` for a phase or task | `worktreeId` | Only then |
 | The same without a phase or task | Nothing. `worktreeId` is refused | Never |
+| A direct call of `rdm-wf-standards-sweep` | `worktreeId` | Only then |
 | A code review on Codex | `executeReproductions: true` | Only then |
 | The review of a document | Nothing | Never. Its refuters read |
 
@@ -52,7 +53,7 @@ Branches, commits and stashes made in the worktree stay in the repository, since
 
 ## When it cannot be made
 
-A defect whose reproduction was not run is `could-not-run`, and `found` has the reason. Unless a confirmed finding makes the outcome `rework`, one such defect is enough for [`escalated`](outcomes.md#what-follows). This is so too when the caller allowed nothing: the reason then names the argument that would allow it.
+A defect whose reproduction was not run is `could-not-run`, and `found` has the reason. Unless a confirmed finding makes the outcome `rework`, one such defect is enough for [`escalated`](outcomes.md#what-follows). This is so too when the caller allowed nothing: the reason then names the argument that would allow it. In a [sweep](sweep.md#what-is-only-reported) such a defect is only reported.
 
 | Message | Cause | Exit |
 |---|---|---|

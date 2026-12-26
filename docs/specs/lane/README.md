@@ -40,9 +40,10 @@ rdm comes with skills and workflow scripts with which a coding agent does planne
 
 | Page | Covers |
 |---|---|
-| [Workflow scripts](engines.md) | The five scripts, what they are given, and the commands they return |
+| [Workflow scripts](engines.md) | The six scripts, what they are given, and the commands they return |
 | [The code review script](code-review-engine.md) | Arguments and result of `rdm-wf-review-refute-fix` |
 | [The plan review script](plan-review-engine.md) | Arguments and result of `rdm-wf-plan-review` |
+| [Sweeps](sweep.md) | How `rdm-wf-standards-sweep` looks for broken rules in code that nobody is changing, and proposes tasks |
 | [Scripts for estimates, tasks and documentation](batch-engines.md) | The same for `rdm-wf-estimate`, `rdm-wf-backlog` and `rdm-wf-document` |
 
 ## What it costs

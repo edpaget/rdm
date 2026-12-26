@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::node_process::{
     Reaper, Root, gone_within, group_alive, host_config, js_ok, read_pid, signal, until,
 };
+use crate::workflow_support::{Agent, Lib, Reply, run_driver};
 
 /// Overrides the time limit of each agent.
 const LIMIT_VARIABLE: &str = "RDM_PI_WORKFLOW_AGENT_TIMEOUT_MINUTES";
@@ -369,9 +370,19 @@ fn review_args(project: &Project) -> Value {
 
 #[test]
 fn each_emitted_script_runs_to_a_result() {
-    let mut project = Project::new(json!(clean_agents()));
+    let mut agents = clean_agents();
+    agents.insert(
+        0,
+        json!({"when": "[\"src/a.rs\"]", "turns": [[{"answer": {"findings": [], "not_read": []}}]]}),
+    );
+    let mut project = Project::new(json!(agents));
     emit(&project.root, "claude", "claude");
-    for name in ["review-refute-fix", "plan-review", "estimate"] {
+    for name in [
+        "review-refute-fix",
+        "plan-review",
+        "estimate",
+        "standards-sweep",
+    ] {
         let file = format!("workflows/rdm-wf-{name}.js");
         let claude = fs::read(project.root.join("claude/.claude").join(&file)).unwrap();
         assert!(
@@ -389,6 +400,11 @@ fn each_emitted_script_runs_to_a_result() {
     let unit = &review["units"][0];
     assert_eq!(unit["outcome"], "reviewed", "{review}");
     assert_eq!(unit["coverage"]["failed"], json!([]), "{review}");
+
+    let args = sweep_args(&[("RULE-1", "src/a.rs")]);
+    let sweep = project.result("rdm-wf-standards-sweep", args);
+    assert_eq!(sweep["outcome"], "no-proposals", "{sweep}");
+    assert_eq!(sweep["complete"], true, "{sweep}");
 
     let args = json!({
         "roadmap": "checkout", "rdmBin": "rdm", "project": "demo",
@@ -417,6 +433,80 @@ fn each_emitted_script_runs_to_a_result() {
         rater.args
     );
     assert_eq!(rater.after("--thinking"), Some("low"), "{:?}", rater.args);
+}
+
+/// The arguments of a sweep over one unit for each of `rules`, a rule and a file.
+fn sweep_args(rules: &[(&str, &str)]) -> Value {
+    let units: Vec<Value> = rules
+        .iter()
+        .map(|(rule, file)| {
+            json!({
+                "rank": 1, "part": 1, "parts": 1, "lines": 9, "score": 9, "module": "src",
+                "rule": {"id": rule, "title": "A rule"},
+                "document": {"path": "docs/rules.md", "kind": "practice"},
+                "files": [file],
+            })
+        })
+        .collect();
+    json!({
+        "units": {
+            "revision": "0123456789abcdef0123456789abcdef01234567", "total": 9,
+            "location": "docs/*.md", "fallback": false, "left_out": [], "units": units,
+        },
+        "knownDeviations": [], "source": "/checkout", "rdmBin": "rdm", "project": "demo",
+    })
+}
+
+/// Agents of a sweep over the files `src/a.rs` and `src/b.rs`, each as what its
+/// prompt contains and what it answers. Each finder reports one breach, the
+/// refuters confirm both, and they have two causes.
+fn sweep_answers() -> Vec<(&'static str, Value)> {
+    let finds = |rule: &str, file: &str| {
+        json!({"not_read": [], "findings": [{
+            "kind": "violation", "rule_anchor": rule, "rule_text": "Never.", "path": file,
+            "symbol": "open", "quote": "it's here", "what_fails": "It does.", "why": "It hurts.",
+        }]})
+    };
+    let confirms = |finding: &str| json!({"verdicts": [{"finding": finding, "verdict": "confirmed", "found": "It is there."}]});
+    vec![
+        ("[\"src/a.rs\"]", finds("RULE-1", "src/a.rs")),
+        ("[\"src/b.rs\"]", finds("RULE-2", "src/b.rs")),
+        ("\"finding\": \"c0\"", confirms("c0")),
+        ("\"finding\": \"c1\"", confirms("c1")),
+        (
+            "",
+            json!({"clusters": [{"ids": ["c1"], "why": "One."}, {"ids": ["c0"], "why": "Two."}]}),
+        ),
+    ]
+}
+
+#[test]
+fn a_sweep_proposes_in_pi_what_it_proposes_in_claude_code() {
+    let args = sweep_args(&[("RULE-1", "src/a.rs"), ("RULE-2", "src/b.rs")]);
+    let agents: Vec<Value> = sweep_answers()
+        .into_iter()
+        .map(|(when, answer)| json!({"when": when, "turns": [[{"answer": answer}]]}))
+        .collect();
+    let mut project = Project::new(json!(agents));
+    let pi = project.result("rdm-wf-standards-sweep", args.clone());
+
+    let agent = Agent::scripted(|call| {
+        let answers = sweep_answers();
+        let mut fitting = answers
+            .iter()
+            .filter(|(when, _)| call.prompt.contains(when));
+        Reply::Value(fitting.next().unwrap().1.clone())
+    });
+    let script = ".claude/workflows/rdm-wf-standards-sweep.js";
+    let claude = run_driver(&Lib::real(), script, args, &agent)
+        .unwrap()
+        .unwrap();
+    let commands = |result: &Value| -> Vec<Value> {
+        let proposals = result["proposals"].as_array().unwrap().iter();
+        proposals.map(|p| p["command"].clone()).collect()
+    };
+    assert_eq!(commands(&claude).len(), 2, "{claude}");
+    assert_eq!(commands(&pi), commands(&claude));
 }
 
 #[test]

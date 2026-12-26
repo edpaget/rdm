@@ -18,9 +18,9 @@ Withheld rdm-document (pi cannot run it yet)
 
 | Host | With `--skills` | In a project | With `--user` |
 |---|---|---|---|
-| `claude` | 11 skills, five [workflow scripts](engines.md), six [agent definitions](agent-definitions.md), and further ones for models without a short name | `.claude/` | `~/.claude/`, the skills alone |
+| `claude` | 11 skills, six [workflow scripts](engines.md), six [agent definitions](agent-definitions.md), and further ones for models without a short name | `.claude/` | `~/.claude/`, the skills alone |
 | `codex` | Four skills, and [a runtime](codex-runtime.md) for reviews and estimates | `.agents/` | `~/.agents/` |
-| `pi` | Nine skills, and [an extension](pi.md) with three of the workflow scripts | `.pi/` | `~/.pi/agent/` |
+| `pi` | Nine skills, and [an extension](pi.md) with four of the workflow scripts | `.pi/` | `~/.pi/agent/` |
 
 | Skill | Claude Code | pi | Codex |
 |---|---|---|---|
@@ -54,7 +54,7 @@ A skill that pi does not get is [never removed](pi.md#skills), and only named.
 
 ## The plugin
 
-`claude plugin marketplace add edpaget/rdm` and `claude plugin install rdm@rdm` install rdm as a plugin of Claude Code. It has the 11 skills, the five scripts and the five definitions for efforts. `rdm agent-config claude --plugin --out <dir>` writes the same tree.
+`claude plugin marketplace add edpaget/rdm` and `claude plugin install rdm@rdm` install rdm as a plugin of Claude Code. It has the 11 skills, the six scripts and the five definitions for efforts. `rdm agent-config claude --plugin --out <dir>` writes the same tree.
 
 Some things are left to those who use the plugin:
 

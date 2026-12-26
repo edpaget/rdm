@@ -1,6 +1,6 @@
 # Old violations
 
-A review of a change also reports where a file that the change touches broke a rule of the project before. Such a breach never holds the work back. The [code review script](code-review-engine.md) returns a command for it, which files it as a task, once however often it is found.
+A review of a change also reports where a file that the change touches broke a rule of the project before. Such a breach never holds the work back. The [code review script](code-review-engine.md) returns a command for it, which files it as a task, once however often it is found. A [sweep](sweep.md) looks for such breaches in files that no change touches.
 
 ## What is looked for
 

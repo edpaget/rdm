@@ -529,15 +529,17 @@ pub fn generate_pi_extension() -> Vec<WorkflowFile> {
 ///     [
 ///         "rdm-wf-review-refute-fix.js",
 ///         "rdm-wf-plan-review.js",
-///         "rdm-wf-estimate.js"
+///         "rdm-wf-estimate.js",
+///         "rdm-wf-standards-sweep.js"
 ///     ]
 /// );
 /// ```
 pub fn generate_pi_workflows() -> Vec<WorkflowFile> {
-    const NAMES: [&str; 3] = [
+    const NAMES: [&str; 4] = [
         "rdm-wf-review-refute-fix.js",
         "rdm-wf-plan-review.js",
         "rdm-wf-estimate.js",
+        "rdm-wf-standards-sweep.js",
     ];
     generate_workflows()
         .into_iter()
@@ -553,12 +555,12 @@ pub fn generate_pi_workflows() -> Vec<WorkflowFile> {
 /// a `const`/variable path — so "named in exactly one place" means one table
 /// entry per engine, not one literal.
 ///
-/// All five engines rdm distributes appear here. The four that used to be
+/// All six engines rdm distributes appear here. The four that used to be
 /// local-only (`rdm-wf-plan-review`, `rdm-wf-estimate`, `rdm-wf-backlog`,
 /// `rdm-wf-document`) were registered by `agent-orchestrated-dispatch` phase
 /// 26, once each of them took the rdm executable and the project name as
 /// runtime arguments instead of naming this repo's own dogfood build path.
-/// `rdm-wf-dispatch-phase` was a sixth shipped engine until
+/// `rdm-wf-dispatch-phase` was one more shipped engine until
 /// `agent-orchestrated-dispatch` phase 7 retired it in favour of the prose
 /// `rdm-dispatch-phase` skill; see [`SUPERSEDED_WORKFLOWS`] for the cleanup
 /// entry that removes an orphaned downstream copy.
@@ -566,7 +568,8 @@ pub fn generate_pi_workflows() -> Vec<WorkflowFile> {
 /// The `include_str!` bodies are copies of `.claude/workflows/*.js`,
 /// generated (not hand-maintained) by whichever of the four
 /// `scripts/gen-workflow-*.sh` scripts owns that engine's `.claude/workflows/`
-/// consumer — `gen-workflow-review.sh` (review-refute-fix and plan-review),
+/// consumer — `gen-workflow-review.sh` (review-refute-fix, plan-review and
+/// standards-sweep),
 /// `gen-workflow-estimate.sh`, `gen-workflow-backlog.sh`, and
 /// `gen-workflow-document.sh` — each of which whole-file-syncs its
 /// consumer(s) into the matching path under `templates/workflows/` as part of
@@ -578,7 +581,7 @@ pub fn generate_pi_workflows() -> Vec<WorkflowFile> {
 /// [`generate_workflows`] deliberately keep their OWN independent literals
 /// rather than reading this table, so they stay a real check on what rdm ships
 /// instead of asserting the table equals itself.
-const SHIPPED_WORKFLOWS: [(&str, &str); 5] = [
+const SHIPPED_WORKFLOWS: [(&str, &str); 6] = [
     (
         "rdm-wf-review-refute-fix.js",
         include_str!("templates/workflows/rdm-wf-review-refute-fix.js"),
@@ -598,6 +601,10 @@ const SHIPPED_WORKFLOWS: [(&str, &str); 5] = [
     (
         "rdm-wf-document.js",
         include_str!("templates/workflows/rdm-wf-document.js"),
+    ),
+    (
+        "rdm-wf-standards-sweep.js",
+        include_str!("templates/workflows/rdm-wf-standards-sweep.js"),
     ),
 ];
 
@@ -629,7 +636,7 @@ const SHIPPED_WORKFLOWS: [(&str, &str); 5] = [
 /// use rdm_ext_agent_config::generate_workflows;
 ///
 /// let workflows = generate_workflows();
-/// assert_eq!(workflows.len(), 5);
+/// assert_eq!(workflows.len(), 6);
 /// assert_eq!(workflows[0].relative_path, "rdm-wf-review-refute-fix.js");
 /// ```
 pub fn generate_workflows() -> Vec<WorkflowFile> {
@@ -1156,7 +1163,7 @@ pub fn resolve_superseded_workflows(
 //     <plugin-root>/
 //       .claude-plugin/plugin.json
 //       skills/<name>/SKILL.md          (11)
-//       workflows/rdm-wf-*.js           (1)
+//       workflows/rdm-wf-*.js           (6)
 //
 // Everything below runs as a POST-processing pass over `generate_skills`'s and
 // `generate_workflows`' already-rendered output. Nothing here is reachable
@@ -1562,7 +1569,7 @@ pub fn generate_plugin_skills(opts: &SkillOptions) -> Vec<PluginFile> {
 /// use rdm_ext_agent_config::generate_plugin_workflows;
 ///
 /// let workflows = generate_plugin_workflows();
-/// assert_eq!(workflows.len(), 5);
+/// assert_eq!(workflows.len(), 6);
 /// assert_eq!(
 ///     workflows[0].relative_path,
 ///     "workflows/rdm-wf-review-refute-fix.js"
@@ -1608,8 +1615,8 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
 }
 
 /// Generates the complete `rdm` plugin tree: the manifest, then the eleven
-/// plugin-layout skills, then the five workflow engines, then the five
-/// effort agent definitions — 22 files, all paths relative to the plugin root.
+/// plugin-layout skills, then the six workflow engines, then the five
+/// effort agent definitions — 23 files, all paths relative to the plugin root.
 ///
 /// # Panics
 ///
@@ -1623,7 +1630,7 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
 /// let files = generate_plugin_files(&SkillOptions {
 ///     project: None,
 /// });
-/// assert_eq!(files.len(), 22);
+/// assert_eq!(files.len(), 23);
 /// assert_eq!(files[0].relative_path, ".claude-plugin/plugin.json");
 /// ```
 pub fn generate_plugin_files(opts: &SkillOptions) -> Vec<PluginFile> {
@@ -2152,7 +2159,7 @@ mod tests {
     // --- Workflow generation tests ---
 
     #[test]
-    fn generate_workflows_returns_all_five_engines() {
+    fn generate_workflows_returns_all_six_engines() {
         let workflows = generate_workflows();
         let paths: Vec<&str> = workflows.iter().map(|w| w.relative_path).collect();
         assert_eq!(
@@ -2163,9 +2170,10 @@ mod tests {
                 "rdm-wf-estimate.js",
                 "rdm-wf-backlog.js",
                 "rdm-wf-document.js",
+                "rdm-wf-standards-sweep.js",
             ]
         );
-        assert_eq!(workflows.len(), 5);
+        assert_eq!(workflows.len(), 6);
     }
 
     #[test]
@@ -3140,6 +3148,7 @@ mod tests {
                 "workflows/rdm-wf-estimate.js",
                 "workflows/rdm-wf-backlog.js",
                 "workflows/rdm-wf-document.js",
+                "workflows/rdm-wf-standards-sweep.js",
                 "agents/rdm-effort-low.md",
                 "agents/rdm-effort-medium.md",
                 "agents/rdm-effort-high.md",
@@ -3147,7 +3156,7 @@ mod tests {
                 "agents/rdm-effort-max.md",
             ]
         );
-        assert_eq!(files.len(), 22);
+        assert_eq!(files.len(), 23);
 
         for path in &paths {
             let p = std::path::Path::new(path);
@@ -3829,16 +3838,17 @@ mod tests {
             .expect("rdm-ext-agent-config manifest dir has a parent");
         let raw = generate_workflows();
         let plugin = generate_plugin_workflows();
-        assert_eq!(plugin.len(), 5);
+        assert_eq!(plugin.len(), 6);
         assert_eq!(raw.len(), plugin.len());
 
-        let expected_provenance_literals = [2usize, 7, 4, 4, 3];
+        let expected_provenance_literals = [2usize, 7, 4, 4, 3, 3];
         let expected_meta_names = [
             "rdm-wf-review-refute-fix",
             "rdm-wf-plan-review",
             "rdm-wf-estimate",
             "rdm-wf-backlog",
             "rdm-wf-document",
+            "rdm-wf-standards-sweep",
         ];
 
         for (idx, (raw_wf, plugin_wf)) in raw.iter().zip(plugin.iter()).enumerate() {
@@ -3907,6 +3917,7 @@ mod tests {
                 "rdm-wf-estimate",
                 "rdm-wf-backlog",
                 "rdm-wf-document",
+                "rdm-wf-standards-sweep",
             ]
             .into_iter()
             .map(String::from)

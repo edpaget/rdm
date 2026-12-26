@@ -17,12 +17,16 @@ const WORKFLOW_TREE: &[&str] = &[
     "scripts/lib/gen-workflow-block.sh",
     ".claude/workflows/lib/review.mjs",
     ".claude/workflows/lib/plan-review.mjs",
+    ".claude/workflows/lib/sweep.mjs",
     ".claude/workflows/rdm-wf-review-refute-fix.js",
     ".claude/workflows/rdm-wf-plan-review.js",
+    ".claude/workflows/rdm-wf-standards-sweep.js",
     "rdm-ext-agent-config/src/templates/workflows/rdm-wf-review-refute-fix.js",
     "rdm-ext-agent-config/src/templates/workflows/rdm-wf-plan-review.js",
+    "rdm-ext-agent-config/src/templates/workflows/rdm-wf-standards-sweep.js",
     "plugins/rdm/workflows/rdm-wf-review-refute-fix.js",
     "plugins/rdm/workflows/rdm-wf-plan-review.js",
+    "plugins/rdm/workflows/rdm-wf-standards-sweep.js",
 ];
 
 const SKILL_TREE: &[&str] = &[

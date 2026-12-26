@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stamp the review-refute-fix and plan-review-driver blocks into every
+# Stamp the review-refute-fix, plan-review-driver and standards-sweep blocks into every
 # workflow-script consumer, then sync each consumer's embedded
 # rdm-ext-agent-config/src/templates/workflows/ copy and its checked-in
 # plugins/rdm/workflows/ copy to match.
@@ -12,7 +12,9 @@
 # plan-review workflow's driver (argument parsing + dependency-injected
 # orchestration) is likewise kept single-source in
 # `.claude/workflows/lib/plan-review.mjs` and copied verbatim into its
-# `plan-review-driver` block. Edit a lib, then run this script. Its sibling
+# `plan-review-driver` block, and the engine of the sweep over existing code in
+# `.claude/workflows/lib/sweep.mjs`, copied into the `standards-sweep` block of its
+# workflow. Edit a lib, then run this script. Its sibling
 # `scripts/gen-skill-review.sh` renders the review pipeline's `//|` spec prose
 # from the SAME review.mjs source into the shipped review skill templates.
 #
@@ -63,7 +65,8 @@ stamp_block \
     'review-refute-fix:end' \
     "$CHECK" \
     "$WORKFLOWS_DIR/rdm-wf-review-refute-fix.js" \
-    "$WORKFLOWS_DIR/rdm-wf-plan-review.js" || status=1
+    "$WORKFLOWS_DIR/rdm-wf-plan-review.js" \
+    "$WORKFLOWS_DIR/rdm-wf-standards-sweep.js" || status=1
 
 # rdm-wf-plan-review.js additionally embeds the plan-review driver block.
 stamp_block \
@@ -73,10 +76,18 @@ stamp_block \
     "$CHECK" \
     "$WORKFLOWS_DIR/rdm-wf-plan-review.js" || status=1
 
+# rdm-wf-standards-sweep.js additionally embeds the engine of the sweep.
+stamp_block \
+    "$WORKFLOWS_DIR/lib/sweep.mjs" \
+    'standards-sweep:begin' \
+    'standards-sweep:end' \
+    "$CHECK" \
+    "$WORKFLOWS_DIR/rdm-wf-standards-sweep.js" || status=1
+
 # Sync every consumer this script writes into its embedded
 # rdm-ext-agent-config/src/templates/workflows/ copy and its checked-in
 # plugins/rdm/workflows/ copy.
-for basename in rdm-wf-review-refute-fix.js rdm-wf-plan-review.js; do
+for basename in rdm-wf-review-refute-fix.js rdm-wf-plan-review.js rdm-wf-standards-sweep.js; do
     sync_full_copy \
         "$WORKFLOWS_DIR/$basename" \
         "$EMBEDDED_DIR/$basename" \
