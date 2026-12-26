@@ -21,6 +21,8 @@ One agent, the finder, looks at each unit. It is told one rule and the files to 
 
 Every agent reads the code and the rules at the `revision` of the units. What the checkout has at the moment makes no difference. An agent that does not find the commit in `source` stops, and its unit has failed.
 
+The script writes the command that reads each of these files, quoted for the shell, so that no file name can add a command of its own. A file with a control character in its name, such as a line break, is given to no agent and stands in `notRead`.
+
 ### Rules for new code only
 
 A document can limit its rule to new and changed code, text or documents. [Such a rule](old-violations.md#how-far-a-rule-reaches) reaches the lines that a change adds or edits. A sweep looks at no change, so the rule reaches nothing in it, and its unit is `not-applicable`. A project that wants its old breaches filed takes the limit out of the document.
@@ -100,9 +102,9 @@ No proposals does not mean that the project keeps its rules. A sweep covers the 
 | `status` | Meaning | Also has |
 |---|---|---|
 | `read` | The finder read every file to the end | |
-| `partial` | It left some out | `notRead`: each file and why |
+| `partial` | It left some out, or [was not given them](#what-the-agents-read) | `notRead`: each file and why |
 | `not-applicable` | The rule holds [for new code only](#rules-for-new-code-only) | `limit`: the sentence that says so |
-| `failed` | There was no answer, also when asked once more | `error` |
+| `failed` | There was no answer, also when asked once more, or no file that an agent can be given | `error` |
 
 ## Refusals
 

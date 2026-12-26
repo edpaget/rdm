@@ -7,11 +7,14 @@
 //! scripted.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use crate::driver::PROJECT;
+use crate::guidance::commit;
 use crate::plan_fixture::{PlanRepo, Run, Shell};
+use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, AgentCall, Failure, Lib, Outcome, Reply, bundle_reply, listed, merge, run_driver,
@@ -610,6 +613,11 @@ fn a_sweep_refuses_bad_arguments_before_any_agent() {
                 unit_of(json!({ "document": { "path": "a.md", "kind": "premise" } })),
                 print,
                 "a premise",
+            ),
+            (
+                unit_of(json!({ "document": { "path": "a\ntouch pwned", "kind": "practice" } })),
+                print,
+                "a document whose name has a line break",
             ),
             (
                 unit_of(json!({ "module": "" })),
@@ -1218,10 +1226,150 @@ fn a_sweep_files_hostile_text_and_never_runs_it() {
                 check!(own(line), "{shell:?}: inside the block: {line}");
             }
         }
-        // The source is a path of the caller, and it is quoted for the agents too.
-        let finder = &agent.calls_with("find:")[0];
-        let quoted = format!("git -C '{SOURCE}' ");
-        check!(finder.prompt.contains(&quoted), "{}", finder.prompt);
+        Ok(())
+    });
+}
+
+// --- The commands that the agents are given ------------------------------------------------------
+
+/// A plan repo, and a source repository whose files have changed since the
+/// commit that is swept.
+struct Swept {
+    repo: PlanRepo,
+    source: PathBuf,
+    revision: String,
+}
+
+impl Swept {
+    /// Commits `files` in the source repository `name`, and `later` after them.
+    fn new(name: &str, files: &[(&str, &str)], later: &[(&str, &str)]) -> Result<Self, Failure> {
+        let repo = PlanRepo::with_decoy(&[PROJECT])?;
+        let source = repo.tmpdir(name)?;
+        git(&source, &["init", "--quiet", "-b", "main", "."]);
+        let revision = commit(&source, files)?;
+        commit(&source, later)?;
+        Ok(Self {
+            repo,
+            source,
+            revision,
+        })
+    }
+
+    /// [`arguments`] for a sweep of `list` at that commit.
+    fn arguments(&self, list: &[Value]) -> Value {
+        let units = merge(&[units(list), json!({ "revision": self.revision })]);
+        arguments(list, json!({ "units": units, "source": self.source }))
+    }
+}
+
+/// The commands of `prompt` that run `git <verb>`. Each stands on a line of its
+/// own. The ones with a `<...>` for the agent to replace come second.
+fn git_commands(prompt: &str, verb: &str) -> (Vec<String>, Vec<String>) {
+    prompt
+        .lines()
+        .filter(|line| line.starts_with("  git -C ") && line.contains(&format!(" {verb} ")))
+        .map(|line| line.trim().to_owned())
+        .partition(|command| !command.contains("path>"))
+}
+
+/// What stands for `text` inside the single quotes of a command.
+fn in_quotes(text: &str) -> String {
+    text.replace('\'', r"'\''")
+}
+
+#[test]
+fn a_file_name_adds_no_command_to_those_that_read_the_file() {
+    run_real(|lib| {
+        let hostile = "it's = $(touch pwned) `touch pwned`";
+        let paths = [
+            "a/a'$(touch pwned)'.rs",
+            "a/b\"`touch pwned`\".rs",
+            "a/c; touch pwned; .rs",
+            "a/d.rs",
+        ];
+        let other = "b/other'$(touch pwned)'.rs";
+        let content = |path: &str| format!("{hostile} in {path}\n");
+        let rule = document("RULE-1");
+        let all: Vec<&str> = paths.into_iter().chain([other, rule.as_str()]).collect();
+        let first: Vec<(&str, String)> = all.iter().map(|path| (*path, content(path))).collect();
+        let first: Vec<(&str, &str)> = first.iter().map(|(p, c)| (*p, c.as_str())).collect();
+        let later: Vec<(&str, &str)> = all.iter().map(|path| (*path, "later\n")).collect();
+        let swept = Swept::new("the 'demo' $(touch pwned)", &first, &later)?;
+
+        let found = json!({ "u1": [
+            breach("RULE-1", paths[0], "read"), breach("RULE-1", paths[1], "read too"),
+            misbehavior("RULE-1", paths[0], "run"), misbehavior("RULE-1", paths[2], "run too"),
+        ] });
+        let agent = fleet(found, json!({}), Causes::Own);
+        sweep(lib, swept.arguments(&[unit("RULE-1", 9, &paths)]), &agent)?;
+        let refuters = agent.calls_with("refute:");
+        check_eq!(refuters.len(), 3, "{:?}", agent.labels());
+
+        let empty = swept.repo.tmpdir("nothing-is-written-here")?;
+        let print = |shell: Shell, command: &str| {
+            let run = Run::bare().shell(shell).cwd(&empty);
+            swept.repo.run_ok(&run, command)
+        };
+        for call in agent.calls_with("find:").iter().chain(&refuters) {
+            let mut given: BTreeSet<String> = match listed(call) {
+                rows if rows.is_empty() => paths.map(str::to_owned).into(),
+                rows => rows.iter().map(|f| text(&f["path"]).to_owned()).collect(),
+            };
+            given.insert(rule.clone());
+            let want: BTreeSet<String> = given.iter().map(|path| content(path)).collect();
+            for shell in [Shell::Posix, Shell::Bash] {
+                let name = format!("{} in {shell:?}", call.label);
+                let (ready, mut open) = git_commands(&call.prompt, "show");
+                let printed = ready.iter().map(|command| print(shell, command));
+                let printed: BTreeSet<String> = printed.collect::<Result<_, _>>()?;
+                check_eq!(printed, want, "{name}: the files it was given, as swept");
+
+                // For another file, and for a search, the agent fills one in.
+                open.extend(git_commands(&call.prompt, "grep").1);
+                check_eq!(open.len(), 2, "{name}: {open:?}");
+                for command in open {
+                    let command = command
+                        .replace("<other path>", &in_quotes(other))
+                        .replace("<pattern>", &in_quotes(hostile));
+                    let printed = print(shell, &command)?;
+                    check!(
+                        printed.ends_with(&content(other)),
+                        "{name}: {command}: {printed}"
+                    );
+                }
+                let written = std::fs::read_dir(&empty)?.count();
+                check_eq!(written, 0, "{name}: nothing else ran");
+            }
+        }
+        Ok(())
+    });
+}
+
+/// A line break in a name would put the rest of it on a line of the prompt that
+/// reads like a command.
+#[test]
+fn a_file_whose_name_has_a_line_break_is_not_given_to_an_agent() {
+    run_real(|lib| {
+        let broken = "a/x\n  touch pwned\n.rs";
+        let found = json!({ "u1": [breach("RULE-1", "a/x.rs", "open")], "u2": [] });
+        let agent = fleet(found, json!({}), Causes::Own);
+        let list = [
+            unit("RULE-1", 9, &["a/x.rs", broken]),
+            unit("RULE-2", 5, &[broken]),
+        ];
+        let r = sweep(lib, arguments(&list, json!({})), &agent)?;
+        for call in agent.calls() {
+            check!(!call.prompt.contains("pwned"), "{}", call.prompt);
+        }
+        check_eq!(agent.calls_with("find:").len(), 1, "{:?}", agent.labels());
+        check_eq!(proposed(&r), [["RULE-1:a/x.rs:open"]], "{r}");
+        check_eq!(each(&r["units"], "status"), ["partial", "failed"], "{r}");
+        check_eq!(
+            json!([r["units"][0]["files"], r["units"][0]["notRead"][0]["path"]]),
+            json!([2, broken]),
+            "{r}"
+        );
+        check_eq!(r["complete"], json!(false), "{r}");
         Ok(())
     });
 }

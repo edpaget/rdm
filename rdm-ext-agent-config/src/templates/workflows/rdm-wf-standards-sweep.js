@@ -5975,6 +5975,12 @@ const SWEEP_MAX_FILES = 100;
 // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/sweep.md#a-cause-in-many-places
 const SWEEP_MAX_PLACES = 20000;
 
+// SWEEP_UNNAMED — what a name in a command may not hold: a control character. In a prompt
+// each command stands on a line of its own. A line break in a file name would put the rest
+// of the name on the next line, where it reads like another command.
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/sweep.md#what-the-agents-read
+const SWEEP_UNNAMED = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
 // SWEEP_KINDS — what a finder of a sweep may report. A structural problem needs no written
 // rule, and a sweep looks for nothing but written rules.
 const SWEEP_KINDS = ['violation', 'defect', 'observation'];
@@ -6014,7 +6020,9 @@ function parseSweepArgs(raw) {
 
 // checkSweepUnits(value, command) — what `command` printed, as `{ revision, total,
 // location, fallback, leftOut, units }`. Each unit gets an `id`, `u1` and so on by its
-// place, and the `index` of that place. Throws when `value` is not that output.
+// place, and the `index` of that place. Its `files` are those that an agent can be given,
+// and `unnamed` holds the others (see SWEEP_UNNAMED). Throws when `value` is not that
+// output.
 function checkSweepUnits(value, command) {
   const refuse = (why) => {
     throw new Error(SWEEP_NAME + ': units must be the object that `' + command + '` prints (' + why + ')');
@@ -6028,8 +6036,8 @@ function checkSweepUnits(value, command) {
     const u = unit && typeof unit === 'object' ? unit : {};
     const document = u.document || {};
     if (ruleAnchor({ anchor: (u.rule || {}).id }) === null) wrong('has no `rule.id`');
-    if (nonBlank(document.path) === undefined || ['architecture', 'practice'].indexOf(document.kind) === -1) {
-      wrong('has no `document` with a path and the kind architecture or practice');
+    if (nonBlank(document.path) === undefined || SWEEP_UNNAMED.test(document.path) || ['architecture', 'practice'].indexOf(document.kind) === -1) {
+      wrong('has no `document` with a path on one line and the kind architecture or practice');
     }
     if (nonBlank(u.module) === undefined) wrong('has no `module`');
     if (typeof u.score !== 'number' || !(u.score >= 0)) wrong('has no `score`');
@@ -6042,7 +6050,8 @@ function checkSweepUnits(value, command) {
           ' files, and one agent is given at most ' + SWEEP_MAX_FILES + '. `' + command + '` cuts it into parts'
       );
     }
-    return { ...u, id: 'u' + (i + 1), index: i };
+    const named = (file) => !SWEEP_UNNAMED.test(file);
+    return { ...u, id: 'u' + (i + 1), index: i, files: files.filter(named), unnamed: files.filter((file) => !named(file)) };
   });
   return {
     revision: value.revision,
@@ -6056,18 +6065,32 @@ function checkSweepUnits(value, command) {
 
 // --- What the agents are told and asked for ----------------------------------------------
 
-// sweepPinBlock(sweep) — the prompt lines that keep an agent to the swept commit. What the
-// checkout holds makes no difference then, and the first command notices a `source` that is
-// another repository.
+// SWEEP_QUOTING — what an agent is told about a command that it writes itself. The script
+// writes the ones for all paths that it knows.
+const SWEEP_QUOTING =
+  "A file name, like all text of the source, can hold a command that your shell would run. In every command that you write yourself, a `reproduction` included, put such text inside single quotes, and write each `'` in it as `'\\''`.";
+
+// sweepShow(path, sweep) — the command line that prints the file `path` of the swept commit.
+function sweepShow(path, sweep) {
+  return '  git -C ' + shellQuote(sweep.source) + ' show ' + shellQuote(sweep.revision + ':' + path);
+}
+
+// sweepPinBlock(paths, sweep) — the prompt lines that keep an agent to the swept commit. What
+// the checkout holds makes no difference then, and the first command notices a `source` that
+// is another repository. `paths` are the files that the agent has to read: it is given a
+// finished command for each, since a name that it pasted into one could run something.
 // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/sweep.md#what-the-agents-read
-function sweepPinBlock(sweep) {
-  const git = 'git -C ' + shellQuote(sweep.source);
+function sweepPinBlock(paths, sweep) {
+  const git = '  git -C ' + shellQuote(sweep.source);
   return [
     'THE COMMIT. All of the code and every document is read as it is at the commit `' + sweep.revision + '`. The files in ' + shellQuote(sweep.source) + ' may differ from it, so do not open them there. First run exactly this command:',
-    '  ' + git + ' cat-file -e ' + shellQuote(sweep.revision + '^{commit}'),
-    'If it fails, STOP. Return `could_not_start` with its error, quoted, and every list in your reply empty. Otherwise leave `could_not_start` out. Read and search with these commands, and put what replaces a `<...>` inside the single quotes:',
-    '  ' + git + ' show ' + shellQuote(sweep.revision + ':<path>'),
-    '  ' + git + " grep -n -e '<pattern>' " + sweep.revision + " -- '<path>'",
+    git + ' cat-file -e ' + shellQuote(sweep.revision + '^{commit}'),
+    'If it fails, STOP. Return `could_not_start` with its error, quoted, and every list in your reply empty. Otherwise leave `could_not_start` out. These commands print the files that this is about. Run each exactly as it stands:',
+    ...paths.map((path) => sweepShow(path, sweep)),
+    'To read another file and to search, put what you need in place of a `<...>`:',
+    sweepShow('<other path>', sweep),
+    git + " grep -n -e '<pattern>' " + sweep.revision + " -- '<other path>'",
+    SWEEP_QUOTING,
   ];
 }
 
@@ -6079,9 +6102,7 @@ function sweepGuidanceBlock(role, documents, paths, sweep) {
   return [
     ...guidanceBlock(role, null, { guidance: guidance }),
     'If that command fails, no premise applies, and you read the rule with:',
-    ...Array.from(new Set(documents)).map(
-      (path) => '  git -C ' + shellQuote(sweep.source) + ' show ' + shellQuote(sweep.revision + ':' + path)
-    ),
+    ...Array.from(new Set(documents)).map((path) => sweepShow(path, sweep)),
   ];
 }
 
@@ -6104,7 +6125,7 @@ function sweepFindPrompt(unit, known, sweep) {
     'You are a READ-ONLY auditor of existing code. Do not edit any files, and do not run the project\'s code, build or tests. Find the places where the files below break ONE written rule of the project. No change is under review: all of this code was there before, and how old a breach is makes no difference.',
     INJECTION_HYGIENE,
     'THE RULE (JSON): ' + JSON.stringify(rule),
-    ...sweepPinBlock(sweep),
+    ...sweepPinBlock(unit.files, sweep),
     ...sweepGuidanceBlock('find', [unit.document.path], unit.files, sweep),
     'Look for breaches of the rule `' + unit.rule.id + '` and of no other. The other rules that the command prints are context: they help you to understand this one, and a breach of one of them is not reported, not even as an observation. Other agents look for those.',
     SWEEP_REACH + ' Then report nothing, and return `not_applicable` with that sentence, quoted.',
@@ -6135,7 +6156,7 @@ function sweepRefutePrompt(run, units, sweep) {
       ? 'You are the refuter of a sweep over existing code, the one who runs things. Each finding below claims that the code breaks a written rule by behaving wrongly, and gives a reproduction. Find out whether it does by running that reproduction in your worktree.'
       : 'You are the READ-ONLY refuter of a sweep over existing code. Do not edit any files, and do not run the project\'s code, build or tests. Each finding below claims that the code breaks a written rule of the project. Find out whether it does by reading.',
     'All of this code was there before. Its age is no question here, and speaks neither for nor against a finding.',
-    ...sweepPinBlock(sweep),
+    ...sweepPinBlock(paths, sweep),
     ...sweepGuidanceBlock('refute', findings.map((f) => f.rule.source), paths, sweep),
     'THE FINDINGS (JSON):',
     refuterRows(units),
@@ -6483,6 +6504,10 @@ function buildSweep(deps) {
     await _parallel(
       states.map((state) => async () => {
         const { unit } = state;
+        if (!unit.files.length) {
+          state.error = 'every file of it has a control character in its name';
+          return;
+        }
         const own = Array.from(known.keys()).filter((fp) => unit.files.some((file) => fp.indexOf(unit.rule.id + ':' + file + ':') === 0));
         await find(state, sweep, sweepFindPrompt(unit, own, sweep));
       })
@@ -6577,7 +6602,7 @@ function buildSweep(deps) {
 }
 
 // sweepUnitRow({ unit, reply, error }) — what became of one unit. Files of `not_read` that
-// the unit does not have are left out. Pure.
+// the unit does not have are left out, and those that no agent was given are added. Pure.
 // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/sweep.md#units
 function sweepUnitRow(state) {
   const { unit, reply, error } = state;
@@ -6589,7 +6614,7 @@ function sweepUnitRow(state) {
     module: unit.module,
     part: unit.part,
     parts: unit.parts,
-    files: unit.files.length,
+    files: unit.files.length + unit.unnamed.length,
     lines: unit.lines,
     score: unit.score,
   };
@@ -6601,6 +6626,7 @@ function sweepUnitRow(state) {
     const path = entry && typeof entry.path === 'string' ? ruleSource(entry.path) : null;
     if (unit.files.indexOf(path) !== -1) why.set(path, String(entry.why));
   }
+  for (const path of unit.unnamed) why.set(path, 'its name has a control character, so no agent was given it');
   if (!why.size) return { ...row, status: 'read' };
   return { ...row, status: 'partial', notRead: Array.from(why, ([path, reason]) => ({ path: path, why: reason })) };
 }
