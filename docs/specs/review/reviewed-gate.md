@@ -73,6 +73,17 @@ It is the worktree of the task, or of the phase's roadmap, that [`rdm worktree`]
 
 There is nothing to compare when the item has no worktree, or when the command runs outside the source repository without `--source`. A worktree also counts as none when its directory is gone or cannot be opened, or when the `.git` file in it is missing or damaged, whatever else is there. Then the plan and the review are checked, and `HEAD` and the uncommitted changes are not. [What is not checked](gate-settings.md#what-is-not-checked) lists more such cases.
 
+## Asking for the approvals
+
+The operation `gate.approvals` answers whether the gate is on or not, and compares no `HEAD`. It takes the `project` and a list of `items`. For each item it lists the change reviews that approve it and were not dismissed, oldest first. For a phase or task these are the reviews of all its plans, whatever their status. For a roadmap they are [the reviews that name it](change-reviews.md#the-plan-it-implements).
+
+| Key | Holds |
+|---|---|
+| `review`, `submitted` | The id, and when it was submitted |
+| `head` | The commit it approves up to |
+| `base` | Where the full review of its [chain](#follow-up-chains) begins. Absent if none was recorded |
+| `broken` | Why the chain is not whole, instead of `base` |
+
 ## Refusals
 
 These need the gate [turned on](gate-settings.md#turning-it-on). A refusal about `HEAD` or the worktree also needs a command that runs in the source repository, or has `--source` and what goes with it. With `--source`, [the refusals of a review source](review-source.md#refusals) come before all of these, and replace those about a worktree that cannot be read.

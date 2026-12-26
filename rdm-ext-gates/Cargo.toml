@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "rdm's built-in gates extension: the reviewed transition gate, as the gate.check operation and a validate subscription on phases and tasks"
+description = "rdm's built-in gates extension: the reviewed transition gate, as the gate.check and gate.approvals operations and a validate subscription on phases and tasks"
 
 [dependencies]
 rdm-host = { path = "../rdm-host" }

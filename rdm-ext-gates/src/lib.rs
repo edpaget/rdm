@@ -24,6 +24,10 @@
 //!   the `rdm phase update`/`rdm task update` commands and the HTTP
 //!   server's `PATCH` handlers.
 //!
+//! **`gate.approvals`**, a read-only host operation too, gives the change
+//! reviews that approve some items by the same rule ([`approvals`]), for an
+//! extension that has to know which commits were approved.
+//!
 //! On every path the gate reads plans through the plans extension's
 //! `plan.list` and reviews through the reviews extension's
 //! `review.records` — host operations, so it links neither crate.
@@ -46,5 +50,5 @@ pub use error::{Error, Result};
 pub use extension::GatesExtension;
 pub use gate::{
     FollowUpChainProblem, GATE_OVERRIDE, GateDecision, GateOverrideRequest, ReviewedGate,
-    check_reviewed_gate, decide, ungated,
+    approvals, check_reviewed_gate, decide, ungated,
 };

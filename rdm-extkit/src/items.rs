@@ -20,7 +20,8 @@
 //! its body and stamps) or `task.list` (the filtered summaries); its
 //! roadmaps, each with its computed status and its phases, likewise:
 //! `roadmap.records`; its reviews, each as recorded, likewise:
-//! `review.records`. The plans implementing an item are read through
+//! `review.records`; the change reviews that approve an item likewise:
+//! `gate.approvals`. The plans implementing an item are read through
 //! `plan.list`, and a submitted review's verdict is applied to its plan
 //! through `plan.apply-verdict`. A phase's review stamp is written through
 //! `phase.stamp-review`, a task's consolidation into a phase through
@@ -44,7 +45,7 @@ use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewGuidance, ReviewTar
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
 use rdm_kernel::kind::{KindRegistry, Lifecycle};
 use rdm_kernel::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// One way to call a host operation.
@@ -506,6 +507,27 @@ impl ReviewRecord {
     }
 }
 
+/// One change review that approves an item, as `gate.approvals` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    /// The review's id.
+    pub review: String,
+    /// When it was submitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted: Option<rdm_kernel::Timestamp>,
+    /// The commit it approves up to.
+    pub head: String,
+    /// The base of the full review its chain ends at, which is its own when
+    /// it follows none: the approval covers `base..head`. `None` when that
+    /// review records no base, or the chain is broken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Why the approval does not count: its chain back to a full review is
+    /// broken. `None` when it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broken: Option<String>,
+}
+
 /// An item operation's output that is not the shape its caller reads.
 fn malformed(op: &str, err: &serde_json::Error) -> ExtensionError {
     ExtensionError::new(
@@ -929,6 +951,26 @@ impl<C: Calls> PlanItems<C> {
         }
         let read = self.calls.call("review.records", input)?;
         serde_json::from_value(read).map_err(|err| malformed("review.records", &err))
+    }
+
+    /// The change reviews that approve each of `items`, in their order, each
+    /// oldest first (`gate.approvals`).
+    ///
+    /// # Errors
+    ///
+    /// `gate.approvals`' error: a plan or a review that does not parse, a
+    /// project that does not exist, or no extension offering the operation
+    /// ([`is_unoffered`]).
+    pub fn approvals(
+        &mut self,
+        project: &str,
+        items: &[ItemRef],
+    ) -> Result<Vec<Vec<Approval>>, ExtensionError> {
+        let read = self.calls.call(
+            "gate.approvals",
+            json!({ "project": project, "items": items }),
+        )?;
+        serde_json::from_value(read).map_err(|err| malformed("gate.approvals", &err))
     }
 
     /// Sets the task `slug` in `project` to `needs-review`, stamped with

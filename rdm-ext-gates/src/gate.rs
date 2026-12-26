@@ -91,10 +91,10 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{GateOverride, ReviewTarget};
 use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::worktree::WorktreeObservation;
-use rdm_extkit::items::{Calls, PlanItems, ReviewRecord};
+use rdm_extkit::items::{Approval, Calls, PlanItems, ReviewRecord};
 use rdm_host::CallContext;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, broken_chain};
 
 pub use rdm_extkit::status::GATE_OVERRIDE;
 
@@ -139,6 +139,18 @@ pub enum FollowUpChainProblem {
         /// implements none.
         implements: Option<String>,
     },
+    /// The link does not review a change, or does not name the roadmap the
+    /// chain's tip names. Only a chain of roadmap reviews
+    /// ([`approvals`]) can break this way: the gate asks for a plan.
+    WrongRoadmap {
+        /// Slug of the roadmap the chain's tip names.
+        expected: String,
+        /// Label of what the link reviews.
+        target: String,
+        /// Label of what the link implements, or `None` when it implements
+        /// nothing.
+        implements: Option<String>,
+    },
     /// The link's verdict is neither `approve` nor `request-changes`.
     NotApproving {
         /// The link's verdict as stored, or `None` when it has none.
@@ -170,31 +182,29 @@ pub enum FollowUpChainProblem {
     },
 }
 
-/// Walks the `follows` chain of the approving follow-up `tip` back to a
-/// review that follows nothing.
+/// Walks the `follows` chain of the approving review `tip` back to a review
+/// that follows nothing, the full review.
 ///
-/// Returns `None` when every link holds, or the id of the first broken link
-/// with its problem. `plan` is the slug of the plan `tip` implements; every
-/// link must implement it too. `reviews` is every review in the project, by
-/// id, as `review.records` read them: a link is looked up there, so a link
-/// that could not be read has already failed the gate.
-fn follow_up_chain_failure(
-    reviews: &BTreeMap<&str, &ReviewRecord>,
-    plan: &str,
-    tip: &ReviewRecord,
-) -> Option<(String, FollowUpChainProblem)> {
-    let wanted = ItemRef::Plan {
-        slug: plan.to_string(),
-    };
+/// Returns that full review when every link holds (`tip` itself when it
+/// follows nothing), or the id of the first broken link with its problem.
+/// `wanted` is what `tip` names in `implements`; every link must name it too.
+/// `reviews` is every review in the project, by id, as `review.records` read
+/// them: a link is looked up there, so a link that could not be read has
+/// already failed the caller.
+fn full_review<'r>(
+    reviews: &BTreeMap<&str, &'r ReviewRecord>,
+    wanted: &ItemRef,
+    tip: &'r ReviewRecord,
+) -> std::result::Result<&'r ReviewRecord, (String, FollowUpChainProblem)> {
     let mut seen: HashSet<&str> = HashSet::from([tip.id.as_str()]);
     let mut follower = tip;
     loop {
         let Some(link_id) = follower.follows.clone() else {
             // `follower` follows nothing: it is the full review the chain
             // ends at.
-            return None;
+            return Ok(follower);
         };
-        let broken = |problem| Some((link_id.clone(), problem));
+        let broken = |problem| Err((link_id.clone(), problem));
         // 1. No cycle. Checked before the lookup so a hand-written cycle
         //    terminates.
         if seen.contains(link_id.as_str()) {
@@ -206,12 +216,28 @@ fn follow_up_chain_failure(
                 follower: follower.id.clone(),
             });
         };
-        // 3. The link reviews a change and implements the tip's plan, so a
-        //    chain cannot borrow another item's full review.
-        let wrong_plan = || FollowUpChainProblem::WrongPlan {
-            expected: plan.to_string(),
-            target: link.target.label(),
-            implements: link.implements.as_ref().map(ItemRef::label),
+        // 3. The link reviews a change and implements what the tip does, so
+        //    a chain cannot borrow another item's full review.
+        let wrong_plan = || {
+            let target = link.target.label();
+            let implements = link.implements.as_ref().map(ItemRef::label);
+            match wanted {
+                ItemRef::Roadmap { roadmap } => FollowUpChainProblem::WrongRoadmap {
+                    expected: roadmap.clone(),
+                    target,
+                    implements,
+                },
+                ItemRef::Plan { slug } => FollowUpChainProblem::WrongPlan {
+                    expected: slug.clone(),
+                    target,
+                    implements,
+                },
+                other => FollowUpChainProblem::WrongPlan {
+                    expected: other.label(),
+                    target,
+                    implements,
+                },
+            }
         };
         let ReviewTarget::Change {
             head: link_head, ..
@@ -219,7 +245,7 @@ fn follow_up_chain_failure(
         else {
             return broken(wrong_plan());
         };
-        if link.implements.as_ref() != Some(&wanted) {
+        if link.implements.as_ref() != Some(wanted) {
             return broken(wrong_plan());
         }
         // 4. The link approved, or says what it requested changes for.
@@ -269,12 +295,8 @@ fn follow_up_chain_failure(
     }
 }
 
-/// The `change/<sha>` reviews among `reviews` that **approve** the change
-/// implementing `plan/<slug>`, in `reviews`' (review-id) order.
-///
-/// The change reviews of the plan
-/// ([`ReviewRecord::is_change_review_of_plan`]), narrowed to reviews
-/// carrying an `approve` verdict whose state is `submitted` or `addressed`.
+/// Whether `review` **approves** what it reviews: its verdict is `approve`
+/// and its state `submitted` or `addressed`.
 ///
 /// The state filter is an **allowlist**, not a `!= draft` denylist, for two
 /// reasons. A `dismissed` review is closed *without having been acted on*,
@@ -290,15 +312,96 @@ fn follow_up_chain_failure(
 /// independently, at submit time, from the verdict of the review targeting
 /// it (the plans extension's `plan.apply-verdict`), so tightening this filter
 /// does not move any plan status.
+fn approves(review: &ReviewRecord) -> bool {
+    review.verdict.as_deref() == Some(APPROVE)
+        && [SUBMITTED, ADDRESSED].contains(&review.state.as_str())
+}
+
+/// The `change/<sha>` reviews among `reviews` that approve the change
+/// implementing `plan/<slug>`, in `reviews`' (review-id) order: the change
+/// reviews of the plan ([`ReviewRecord::is_change_review_of_plan`]) that
+/// [`approves`] holds for.
 fn approving_change_reviews_for_plan<'r>(
     reviews: &'r [ReviewRecord],
     slug: &str,
 ) -> impl Iterator<Item = &'r ReviewRecord> {
-    reviews.iter().filter(move |review| {
-        review.is_change_review_of_plan(slug)
-            && review.verdict.as_deref() == Some(APPROVE)
-            && [SUBMITTED, ADDRESSED].contains(&review.state.as_str())
-    })
+    reviews
+        .iter()
+        .filter(move |review| review.is_change_review_of_plan(slug) && approves(review))
+}
+
+/// The change reviews that approve each of `items`, in their order, each
+/// oldest first by when it was submitted, then by id.
+///
+/// For a phase or task these are the approving change reviews of the plans
+/// that implement it, whatever a plan's status is: one that was superseded
+/// since is still what the code was judged by. For a roadmap or a plan they
+/// are those that name it in `implements`. A follow-up carries the base of
+/// the full review its chain ends at, or why its chain is broken. By the
+/// same rules as the gate, but whether the gate is on or not, and without
+/// comparing any `HEAD`.
+///
+/// See `docs/specs/review/reviewed-gate.md#asking-for-the-approvals`.
+///
+/// # Errors
+///
+/// [`Error::Host`] with what `plan.list` or `review.records` returns. The
+/// reviews of the project are read once, however many `items` there are.
+pub fn approvals(
+    calls: &mut impl Calls,
+    project: &str,
+    items: &[ItemRef],
+) -> Result<Vec<Vec<Approval>>> {
+    let mut read = PlanItems::new(&mut *calls);
+    let records = read.reviews(project, false)?;
+    let by_id: BTreeMap<&str, &ReviewRecord> = records
+        .iter()
+        .map(|review| (review.id.as_str(), review))
+        .collect();
+    items
+        .iter()
+        .map(|item| {
+            // What a review of the item's change names in `implements`.
+            let named: Vec<ItemRef> = match item {
+                ItemRef::Phase { .. } | ItemRef::Task { .. } => read
+                    .plans_implementing(project, item, None)?
+                    .into_iter()
+                    .map(|plan| ItemRef::Plan { slug: plan.slug })
+                    .collect(),
+                ItemRef::Roadmap { .. } | ItemRef::Plan { .. } => vec![item.clone()],
+            };
+            let mut found: Vec<Approval> = records
+                .iter()
+                .filter(|review| approves(review))
+                .filter_map(|review| {
+                    let wanted = named
+                        .iter()
+                        .find(|wanted| review.implements.as_ref() == Some(wanted))?;
+                    let ReviewTarget::Change { head, .. } = &review.target else {
+                        return None;
+                    };
+                    let (base, broken) = match full_review(&by_id, wanted, review) {
+                        Ok(full) => match &full.target {
+                            ReviewTarget::Change { base, .. } => (base.clone(), None),
+                            ReviewTarget::Item(_) => (None, None),
+                        },
+                        Err((link, problem)) => {
+                            (None, Some(broken_chain(&review.id, &link, &problem)))
+                        }
+                    };
+                    Some(Approval {
+                        review: review.id.clone(),
+                        submitted: review.submitted,
+                        head: head.clone(),
+                        base,
+                        broken,
+                    })
+                })
+                .collect();
+            found.sort_by(|a, b| (&a.submitted, &a.review).cmp(&(&b.submitted, &b.review)));
+            Ok(found)
+        })
+        .collect()
 }
 
 /// An approving candidate rejected only by the HEAD match.
@@ -642,9 +745,8 @@ pub fn check_reviewed_gate(
                 // follows, so it is accepted only through its chain. This
                 // runs whether or not a checkout was observed: a follow-up
                 // never satisfies (b) on its own on any surface.
-                if review.follows.is_some()
-                    && let Some((link, problem)) = follow_up_chain_failure(&by_id, slug, review)
-                {
+                let plan = ItemRef::Plan { slug: slug.clone() };
+                if let Err((link, problem)) = full_review(&by_id, &plan, review) {
                     chain_failure.get_or_insert((review_id, link, problem));
                     continue;
                 }

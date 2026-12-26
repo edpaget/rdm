@@ -2682,3 +2682,175 @@ fn a_context_without_an_override_reaches_the_gate_unbypassed() {
     let err = check_reviewed_gate_with(&store, PROJECT, &phase_item(), &gate).unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)), "{err:?}");
 }
+
+// ---------------------------------------------------------------------------
+// `gate.approvals` — the approving change reviews of some items
+// ---------------------------------------------------------------------------
+
+/// `gate.approvals` for `items`, as the host answers it.
+fn approvals(store: &mut MemoryStore, items: &[ItemRef]) -> serde_json::Value {
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+        .extension(Box::new(rdm_ext_gates::GatesExtension::new()))
+        .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+        .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+        .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+        .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    host.call(
+        rdm_host::Ports::new(store, &CallContext::new(None)),
+        "gate.approvals",
+        json!({ "project": PROJECT, "items": items }),
+    )
+    .unwrap()
+    .output
+}
+
+/// The approvals of the phase alone.
+fn phase_approvals(store: &mut MemoryStore) -> serde_json::Value {
+    approvals(store, &[phase_item()])[0].take()
+}
+
+/// `time` as a review's `submitted`.
+fn at(time: &str) -> Option<Timestamp> {
+    Some(time.parse().unwrap())
+}
+
+#[test]
+fn a_full_review_and_a_whole_chain_are_approvals_from_the_full_reviews_base() {
+    // The gate is off in this project, which changes nothing here.
+    let mut store = seed_with_plan();
+    put(&mut store, link(ROOT, 'a', Some('9'), None));
+    put(&mut store, link(TIP, 'b', Some('a'), Some(ROOT)));
+    assert_eq!(
+        phase_approvals(&mut store),
+        json!([
+            { "review": ROOT, "head": sha('a'), "base": sha('9') },
+            { "review": TIP, "head": sha('b'), "base": sha('9') },
+        ])
+    );
+}
+
+#[test]
+fn an_approval_without_a_recorded_base_gives_none() {
+    let mut store = seed_with_plan();
+    put(&mut store, link(ROOT, 'a', None, None));
+    assert_eq!(
+        phase_approvals(&mut store),
+        json!([{ "review": ROOT, "head": sha('a') }])
+    );
+}
+
+#[test]
+fn a_follow_up_whose_chain_is_broken_says_how_the_gate_would() {
+    let mut store = seed_two_link_chain();
+    amend(&mut store, ROOT, |r| r.state = ReviewState::Submitted);
+    let found = phase_approvals(&mut store);
+    let broken = found[1]["broken"].as_str().unwrap();
+    assert!(found[1]["base"].is_null(), "{found}");
+    let (_, _, _, refusal) = chain_refusal(gate_at(&store, 'b'));
+    assert!(refusal.contains(broken), "{broken}\n{refusal}");
+}
+
+#[test]
+fn only_an_approving_review_that_stands_is_an_approval() {
+    let mut store = seed_with_plan();
+    for (id, verdict, state) in [
+        ("r1", Some(Verdict::Approve), ReviewState::Dismissed),
+        ("r2", Some(Verdict::RequestChanges), ReviewState::Addressed),
+        ("r3", None, ReviewState::Draft),
+    ] {
+        put(
+            &mut store,
+            Review {
+                verdict,
+                state,
+                ..link(id, 'a', None, None)
+            },
+        );
+    }
+    assert_eq!(phase_approvals(&mut store), json!([]));
+}
+
+#[test]
+fn the_approvals_of_every_plan_count_whatever_became_of_it_oldest_first() {
+    let mut store = seed();
+    add_plan(
+        &mut store,
+        "plan-one",
+        &phase_item(),
+        PlanStatus::Superseded,
+    );
+    add_plan(&mut store, "plan-two", &phase_item(), PlanStatus::Approved);
+    // By when it was submitted, and only then by id.
+    put(
+        &mut store,
+        Review {
+            submitted: at("2026-09-13T12:00:00Z"),
+            ..link("r1", 'c', None, None)
+        },
+    );
+    put(
+        &mut store,
+        Review {
+            submitted: at("2026-09-13T10:00:00Z"),
+            implements: Some(ItemRef::Plan {
+                slug: "plan-two".to_string(),
+            }),
+            ..link("r2", 'a', None, None)
+        },
+    );
+    let found = phase_approvals(&mut store);
+    let ids: Vec<&str> = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["review"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["r2", "r1"]);
+}
+
+#[test]
+fn several_items_are_answered_in_their_order_and_a_roadmap_by_its_own_reviews() {
+    let mut store = seed_with_plan();
+    let roadmap = ItemRef::Roadmap {
+        roadmap: "gates".to_string(),
+    };
+    let of_roadmap = |review: Review| Review {
+        implements: Some(roadmap.clone()),
+        ..review
+    };
+    put(&mut store, link("r1", 'a', None, None));
+    put(&mut store, of_roadmap(link("r2", 'b', Some('9'), None)));
+    put(
+        &mut store,
+        of_roadmap(link("r3", 'c', Some('b'), Some("r2"))),
+    );
+    // It follows a review of a plan, so it is no whole chain of the roadmap.
+    put(
+        &mut store,
+        of_roadmap(link("r4", 'd', Some('a'), Some("r1"))),
+    );
+    let found = approvals(&mut store, &[roadmap, task_item("no-plan"), phase_item()]);
+    assert_eq!(
+        found,
+        json!([
+            [
+                { "review": "r2", "head": sha('b'), "base": sha('9') },
+                { "review": "r3", "head": sha('c'), "base": sha('9') },
+                {
+                    "review": "r4",
+                    "head": sha('d'),
+                    "broken": format!(
+                        "its chain back to a full review is broken at review r1: it is not a \
+                         change review of roadmap/gates (it reviews change/{} and implements \
+                         plan/plan-one)",
+                        sha('a')
+                    )
+                },
+            ],
+            [],
+            [{ "review": "r1", "head": sha('a') }],
+        ])
+    );
+}

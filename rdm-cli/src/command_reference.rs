@@ -54,7 +54,7 @@ mod tests {
     /// operations other extensions call through the host, the reviews and
     /// links operations only an adapter such as the server calls, and the
     /// citations extension's page.
-    const OPERATION_ONLY: [&str; 29] = [
+    const OPERATION_ONLY: [&str; 30] = [
         "doc.list",
         "doc.get",
         "doc.history",
@@ -63,6 +63,7 @@ mod tests {
         "model.agents",
         "model.step",
         "gate.check",
+        "gate.approvals",
         "review.annotations",
         "review.records",
         "review.add-comment",

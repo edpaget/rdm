@@ -1,4 +1,5 @@
-//! The `gates` extension: its manifest, the `gate.check` operation and the
+//! The `gates` extension: its manifest, the `gate.check` and
+//! `gate.approvals` operations and the
 //! `validate` subscription on phases and tasks.
 
 use rdm_core::item_ref::ItemRef;
@@ -13,7 +14,7 @@ use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
+use crate::gate::{GateDecision, ReviewedGate, approvals, check_reviewed_gate};
 
 /// The built-in `gates` extension.
 #[derive(Debug, Default)]
@@ -50,6 +51,36 @@ fn gate_check_spec() -> OperationSpec {
         renders: Vec::new(),
         view: false,
     }
+}
+
+fn gate_approvals_spec() -> OperationSpec {
+    OperationSpec {
+        name: "gate.approvals".to_string(),
+        summary: "The change reviews that approve each of some items, and what each covers"
+            .to_string(),
+        input: object(
+            &["project", "items"],
+            json!({
+                "project": project(),
+                "items": { "type": "array", "items": { "type": "object" } }
+            }),
+        ),
+        output: json!({
+            "type": "array",
+            "items": { "type": "array", "items": object_with(&["review", "head"]) }
+        }),
+        mutates: false,
+        hints: rdm_extkit::hints(&[], None),
+        renders: Vec::new(),
+        view: false,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalsInput {
+    project: String,
+    items: Vec<ItemRef>,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +126,7 @@ impl Extension for GatesExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest_with(
             env!("CARGO_PKG_VERSION"),
-            vec![gate_check_spec()],
+            vec![gate_check_spec(), gate_approvals_spec()],
             vec![Subscription {
                 event: EventName::Validate,
                 kinds: vec![
@@ -123,6 +154,12 @@ impl Extension for GatesExtension {
                 let decision = check_reviewed_gate(&mut store, &project, &item, &gate)
                     .map_err(crate::Error::into_extension_error)?;
                 decision_json(decision)
+            }
+            "gate.approvals" => {
+                let ApprovalsInput { project, items } = KIT.input(raw)?;
+                let approvals = approvals(&mut HostStore::new(host), &project, &items)
+                    .map_err(crate::Error::into_extension_error)?;
+                KIT.output(approvals)
             }
             other => Err(KIT.unknown_operation(other)),
         }

@@ -123,6 +123,66 @@ fn short_rev(rev: &str) -> String {
     rev[..at].to_string()
 }
 
+/// How the chain of the follow-up `tip` is broken at review `link`:
+/// `its chain back to a full review is broken at review <link>: <why>`.
+pub(crate) fn broken_chain(tip: &str, link: &str, problem: &FollowUpChainProblem) -> String {
+    use FollowUpChainProblem as Problem;
+    let what = match problem {
+        Problem::Cycle => {
+            "it is already part of the chain, so the `follows` records form a cycle".to_string()
+        }
+        Problem::Missing { follower } => {
+            format!("review {follower} follows it, but no such review exists")
+        }
+        Problem::WrongPlan {
+            expected,
+            target,
+            implements,
+        } => format!(
+            "it is not a change review implementing plan/{expected} (it reviews \
+             {target} and implements {})",
+            implements.as_deref().unwrap_or("no plan"),
+        ),
+        Problem::WrongRoadmap {
+            expected,
+            target,
+            implements,
+        } => format!(
+            "it is not a change review of roadmap/{expected} (it reviews {target} and \
+             implements {})",
+            implements.as_deref().unwrap_or("nothing"),
+        ),
+        Problem::NotApproving { verdict } => match verdict {
+            Some(verdict) => format!("its verdict is `{verdict}`, not `approve`"),
+            None => "it has no verdict, not `approve`".to_string(),
+        },
+        Problem::NothingToRecheck => "its verdict is `request-changes`, but it marks \
+                                      no comment as `gating`, so nothing says what \
+                                      had to be checked again"
+            .to_string(),
+        Problem::NotAddressed { state } => {
+            format!("it is `{state}`, not `addressed`")
+        }
+        Problem::Discontinuous {
+            follower,
+            follower_base,
+            link_head,
+        } => format!(
+            "review {follower} follows it from {}, but it was recorded at HEAD {}",
+            match follower_base {
+                Some(base) => format!("base {}", short_rev(base)),
+                None => "no recorded base".to_string(),
+            },
+            short_rev(link_head),
+        ),
+        Problem::NotRechecked { comments } => format!(
+            "review {tip} does not record that it checked its gating comments again: {}",
+            comments.join(", "),
+        ),
+    };
+    format!("its chain back to a full review is broken at review {link}: {what}")
+}
+
 impl fmt::Display for Error {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -225,51 +285,7 @@ impl fmt::Display for Error {
                 problem,
             } => {
                 use FollowUpChainProblem as Problem;
-                let what = match problem.as_ref() {
-                    Problem::Cycle => {
-                        "it is already part of the chain, so the `follows` records form a cycle"
-                            .to_string()
-                    }
-                    Problem::Missing { follower } => {
-                        format!("review {follower} follows it, but no such review exists")
-                    }
-                    Problem::WrongPlan {
-                        expected,
-                        target,
-                        implements,
-                    } => format!(
-                        "it is not a change review implementing plan/{expected} (it reviews \
-                         {target} and implements {})",
-                        implements.as_deref().unwrap_or("no plan"),
-                    ),
-                    Problem::NotApproving { verdict } => match verdict {
-                        Some(verdict) => format!("its verdict is `{verdict}`, not `approve`"),
-                        None => "it has no verdict, not `approve`".to_string(),
-                    },
-                    Problem::NothingToRecheck => "its verdict is `request-changes`, but it marks \
-                                                  no comment as `gating`, so nothing says what \
-                                                  had to be checked again"
-                        .to_string(),
-                    Problem::NotAddressed { state } => {
-                        format!("it is `{state}`, not `addressed`")
-                    }
-                    Problem::Discontinuous {
-                        follower,
-                        follower_base,
-                        link_head,
-                    } => format!(
-                        "review {follower} follows it from {}, but it was recorded at HEAD {}",
-                        match follower_base {
-                            Some(base) => format!("base {}", short_rev(base)),
-                            None => "no recorded base".to_string(),
-                        },
-                        short_rev(link_head),
-                    ),
-                    Problem::NotRechecked { comments } => format!(
-                        "review {tip} does not record that it checked its gating comments again: {}",
-                        comments.join(", "),
-                    ),
-                };
+                let broken = broken_chain(tip, link, problem);
                 let full_review = "run a full review of the current HEAD: start a review `on` \
                                    `change/HEAD` that `implements` `plan/<slug>`, without \
                                    `follows`, and submit it with the `verdict` `approve`";
@@ -287,8 +303,7 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "refusing to mark {item} reviewed: the approving change review {tip} is a \
-                     follow-up, and its chain back to a full review is broken at review {link}: \
-                     {what} — {remedy} (or bypass the record checks with an \
+                     follow-up, and {broken} — {remedy} (or bypass the record checks with an \
                      `override_gate` reason)"
                 )
             }
