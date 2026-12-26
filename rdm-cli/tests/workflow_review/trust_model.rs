@@ -19,13 +19,15 @@ use crate::recheck::{Rounds, entry, fixed, judges, link, review, still_fails, st
 use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Js, Lib, Outcome, Reply, bundle_reply, contradiction, defect, demonstrated,
-    find, infra, merge, observation, run_real, trust_model,
+    find, infra, listed, merge, observation, run_real, trust_model,
 };
 
 /// The frontmatter that marks a premise as the trust model.
 const MARK: &str = "trust_model: true\n";
 /// Where the tests keep the trust model.
 const TRUST: &str = "docs/guidance/trust.md";
+/// A premise that says nothing about trust, and is listed before [`TRUST`].
+const GRADING: &str = "docs/guidance/grading.md";
 
 /// An entry of `rules` for a document of `kind` that is not marked.
 fn unmarked(kind: &str) -> Value {
@@ -205,6 +207,37 @@ fn the_result_and_the_recorded_review_say_that_security_was_not_reviewed() {
     });
 }
 
+/// The note explains what a review covers. It is no cause of an escalation.
+#[test]
+fn the_reason_of_an_escalation_does_not_name_the_trust_model() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let error = "error: the head is not in the source";
+        let agent = Agent::scripted(move |call| match call.label.as_str() {
+            "find:code:ac" => Reply::Value(json!({ "ac": [demonstrated("AC1: it works")] })),
+            label if label.contains("find:code:tests") => {
+                Reply::Value(json!({ "findings": [], "could_not_start": error }))
+            }
+            _ => Reply::Value(json!({ "findings": [] })),
+        });
+        let args = merge(&[persist_args(&fx.roadmap_pin), json!({ "rules": [] })]);
+        let r = drive_as(lib, args, &agent)?;
+        check_eq!(r["outcome"], json!("escalated"), "{r}");
+        let (review, _) = land(&fx, &r)?;
+        assert_says_so("the review", text(&review, "body"))?;
+        let gate = stored(&review, "review-gate")?;
+        let gate = text(&gate, "body");
+        check!(
+            gate.contains(error),
+            "the gate comment has the cause: {gate}"
+        );
+        for part in ["Security was not reviewed", "trust model"] {
+            check!(!gate.contains(part), "and not {part:?}: {gate}");
+        }
+        Ok(())
+    });
+}
+
 /// The attacker-dependent claim stands in one group with an ordinary defect and
 /// an ordinary observation: only the defect holds the work back.
 #[test]
@@ -264,22 +297,27 @@ fn premise(extra: &str) -> String {
     doc("premise", "plan, review", extra, "ALDER")
 }
 
-/// A code review by the real rules at the base of a range that turns
-/// `before` into `after`: its result and its agent. Its `correctness` reviewer
-/// reports a defect that names an attacker.
+/// A code review by the real rules at the base of a range that turns the
+/// trust document `before` into `after`, beside an unmarked premise that is
+/// listed first: its result and its agent. Its `correctness` reviewer reports a
+/// defect that names an attacker.
 fn judged_at_the_base(lib: &Lib, before: &str, after: &str) -> Result<(Value, Agent), Failure> {
+    let grading = doc("premise", "plan, review", "", "BIRCH");
     let fx = reviewed(
-        &[(TRUST, before)],
+        &[(GRADING, &grading), (TRUST, before)],
         &[(TRUST, after), ("src/a.rs", "// a\n")],
     )?;
     let base = &fx.roadmap_pin.base;
     let rules = rules_at(&fx.repo, PROJECT, &fx.roadmap_wt(), "review", base)?;
+    let paths: Vec<&str> = (0..2).map(|i| text(&rules[i], "path")).collect();
+    check_eq!(paths, [GRADING, TRUST], "the unmarked premise comes first");
     let agent = reports("correctness", vec![attacked(defect("flood", json!({})))]);
     let args = merge(&[persist_args(&fx.roadmap_pin), json!({ "rules": rules })]);
     let r = drive_as(lib, args, &agent)?;
     for call in agent.calls_with("find:") {
         let printed = handed(&fx.repo, &call.prompt)?;
-        check_eq!(markers(&printed), ["ALDER"].into(), "{}", call.label);
+        let both = ["ALDER", "BIRCH"].into();
+        check_eq!(markers(&printed), both, "{}", call.label);
     }
     Ok((r, agent))
 }
@@ -405,6 +443,131 @@ fn an_earlier_finding_that_depends_on_an_attacker_is_not_checked_again() {
         check_eq!(review["verdict"], json!("approve"), "the verdict");
         check_eq!(review["rechecked"], json!([link]), "it is named");
         assert_comment_says_why("the record", text(&stored(&review, "flood")?, "body"))
+    });
+}
+
+/// Reviewers that report `found`, each finding by the reviewer it stands
+/// beside, a consolidator that merges the two, and refuters that confirm them.
+fn merged(found: [(&'static str, Value); 2]) -> Agent {
+    Agent::scripted(move |call| {
+        let label = call.label.as_str();
+        if label.starts_with("refute:") {
+            return bundle_reply(&json!({}), call);
+        }
+        if label.starts_with("consolidate:") {
+            let one = json!({ "ids": ["c0", "c1"], "why": "one cause" });
+            return Reply::Value(json!({ "clusters": [one] }));
+        }
+        let dim = label.split(':').nth(2).unwrap_or_default();
+        let own = found.iter().filter(|(by, _)| *by == dim);
+        let own: Vec<&Value> = own.map(|(_, finding)| finding).collect();
+        let ac = if dim == "ac" {
+            json!({ "ac": [demonstrated("AC1: it works")] })
+        } else {
+            json!({})
+        };
+        Reply::Value(merge(&[json!({ "findings": own }), ac]))
+    })
+}
+
+/// Asserts that a review without a trust model of what `gating` records checks
+/// the finding again, still knowing its attacker, or else sets it aside.
+fn assert_checked_again(js: &mut Js, what: &str, gating: Vec<Value>, again: bool) -> Outcome {
+    let agent = judges(vec![], json!({ "bug": still_fails(false, "it panicked") }));
+    let (out, outcome) = review(js, &agent, gating, json!({ "rules": [] }))?;
+    let rows: Vec<Value> = agent
+        .calls_with("refute:")
+        .iter()
+        .flat_map(listed)
+        .collect();
+    check_eq!(rows.len(), usize::from(again), "{what}: is it checked");
+    let want = if again { "rework" } else { "reviewed" };
+    check_eq!(outcome, json!(want), "{what}: {out}");
+    for row in rows {
+        let attacker = json!("anyone who can send a request");
+        check_eq!(row["assumed_attacker"], attacker, "{what}: its row");
+    }
+    Ok(())
+}
+
+/// What an ordinary finding reports counts whoever is trusted, also when it was
+/// merged with a claim that depends on an attacker, and in every later record.
+#[test]
+fn an_earlier_merged_finding_is_set_aside_only_when_every_member_needs_an_attacker() {
+    run_real(|lib| {
+        let bug = || defect("bug", json!({}));
+        let other = || defect("other", json!({}));
+        for (what, found, again) in [
+            (
+                "the first member is ordinary",
+                [("correctness", bug()), ("security", attacked(other()))],
+                true,
+            ),
+            (
+                "the second member is ordinary",
+                [("correctness", attacked(bug())), ("tests", other())],
+                true,
+            ),
+            (
+                "both are of one reviewer",
+                [("correctness", attacked(bug())), ("correctness", other())],
+                true,
+            ),
+            (
+                "every member needs an attacker",
+                [
+                    ("correctness", attacked(bug())),
+                    ("security", attacked(other())),
+                ],
+                false,
+            ),
+        ] {
+            let mut rounds = Rounds::begin(lib, fixture()?, &merged(found), "rework")?;
+            let mut js = Js::open(lib)?;
+            let gating = |rounds: &Rounds| {
+                let all = rounds.gating()?.as_array().cloned().unwrap_or_default();
+                Ok::<_, Failure>(all)
+            };
+            let first = gating(&rounds)?;
+            check_eq!(first.len(), 1, "{what}: one merged finding");
+            assert_checked_again(&mut js, what, first, again)?;
+
+            // The next review is told of a trust model, and its record alone says
+            // the same.
+            rounds.fix("fix.txt", "addressed")?;
+            let args = merge(&[rounds.args()?, json!({ "rules": trust_model() })]);
+            let verdict = json!({ "bug": still_fails(false, "it panicked") });
+            let r = drive_as(lib, args, &judges(vec![], verdict))?;
+            check_eq!(r["outcome"], json!("rework"), "{what}: {r}");
+            rounds.land(&r)?;
+            let later: Vec<Value> = gating(&rounds)?.into_iter().skip(1).collect();
+            check_eq!(later.len(), 1, "{what}: its later record");
+            assert_checked_again(&mut js, &format!("{what}, later"), later, again)?;
+        }
+        Ok(())
+    });
+}
+
+/// A comment that does not say which members need an attacker tells it only
+/// when all of them are of the `security` reviewer, which always names one.
+#[test]
+fn a_merged_comment_that_does_not_tell_is_checked_again() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        for (concerns, again) in [
+            (json!(["correctness", "security"]), true),
+            (json!(["security", "correctness"]), true),
+            (json!(["correctness"]), true),
+            (json!(["security"]), false),
+        ] {
+            let record = json!({ "mergedFrom": ["c0", "c1"], "concerns": concerns,
+                                 "clusterWhy": "one cause",
+                                 "mergedMembers": [defect("other", json!({}))] });
+            let bug = attacked(defect("bug", json!({})));
+            let gating = vec![entry(&mut js, &link(1), bug, record)?];
+            assert_checked_again(&mut js, &concerns.to_string(), gating, again)?;
+        }
+        Ok(())
     });
 }
 

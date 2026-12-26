@@ -213,13 +213,22 @@ const TRUST_MODEL_NOTES = {
     'This review was not told whether the project marks a trust model, so its reviewers trusted only whom a premise names. The caller passes that on with the trust_model of each document that rdm guidance list --format json prints',
 };
 
+// EVERY_MEMBER, SOME_MEMBERS, NOT_RECORDED — which members of a merged finding depend on
+// the attacker in its `assumed_attacker`: its `attackerFor`, which a finding that was never
+// merged does not have. The last is for a stored comment that does not say.
+const EVERY_MEMBER = 'every member';
+const SOME_MEMBERS = 'some members';
+const NOT_RECORDED = 'not recorded';
+
 // withoutTrustModel(finding, context) — `finding`, marked with `withoutTrustModel: true`
 // when it depends on an attacker and the project states no trust model: nobody can say
 // whether that attacker counts. An earlier finding by which a criterion of the item failed
 // (`recheck.criteria`) is left as it is, because an unmet criterion counts whoever is
-// trusted. The marker is the pipeline's own; no reviewer can set it (see intakeFinding).
+// trusted. So is a merged one unless every member depends on an attacker, because what
+// another member reported still has to be checked. The marker is the pipeline's own; no reviewer can set it (see intakeFinding).
 function withoutTrustModel(finding, context) {
-  const depends = nonBlank(finding.assumed_attacker) !== undefined && !(finding.recheck || {}).criteria;
+  const throughout = finding.attackerFor === undefined || finding.attackerFor === EVERY_MEMBER;
+  const depends = nonBlank(finding.assumed_attacker) !== undefined && throughout && !(finding.recheck || {}).criteria;
   return depends && trustModelState((context || {}).rules) === 'none' ? { ...finding, withoutTrustModel: true } : finding;
 }
 
@@ -2808,10 +2817,10 @@ function mergedAnchor(findings) {
 // `concerns` and `mergedFrom` always name every member, and `mergedMembers` holds
 // the untouched findings of all but the representative, whose evidence the refuter is
 // handed beside the unit's own (see `refuterRows`). `assumed_attacker` is taken from
-// another member when the representative names none. A merged defect of a code review
-// carries the reproduction of every member, because one that shows the failure is
-// enough to confirm it. A unit is about the acceptance criteria of every member;
-// `crossCriteria` names those that only a cross-provider member is about, which
+// another member when the representative names none, and `attackerFor` says whether all of
+// them depend on one. A merged defect of a code review carries the reproduction of every
+// member, because one that shows the failure is enough to confirm it. A unit is about the
+// acceptance criteria of every member; `crossCriteria` names those that only a cross-provider member is about, which
 // `settleCriteria` has to tell apart.
 //
 // The unit takes the `order` of its representative, so ordering stays total and
@@ -2832,8 +2841,11 @@ function mergeCluster(members, why) {
     mergedMembers: sorted.slice(1).map((m) => m.finding),
     clusterWhy: why,
   };
-  const attacker = sorted.map((m) => m.finding.assumed_attacker).filter(Boolean)[0];
-  if (attacker) finding.assumed_attacker = attacker;
+  const attackers = sorted.map((m) => m.finding.assumed_attacker).filter(Boolean);
+  if (attackers.length) {
+    finding.assumed_attacker = attackers[0];
+    finding.attackerFor = attackers.length === sorted.length ? EVERY_MEMBER : SOME_MEMBERS;
+  }
   if (finding.kind === 'defect' && finding.reproduction) finding.reproductions = sorted.map((m) => m.finding.reproduction);
   const criteriaOf = (list) => Array.from(new Set(list.flatMap((m) => m.finding.criteria || [])));
   const criteria = criteriaOf(sorted);
@@ -3442,6 +3454,8 @@ function formatCommentBody(finding, anchorState) {
     );
   }
   if (f.assumed_attacker) lines.push('Assumed attacker: ' + persistHeaderValue(f.assumed_attacker));
+  // Said on every later record too, which names no members (see parseAttackerFor).
+  if (f.attackerFor) lines.push(ATTACKER_FOR + persistHeaderValue(f.attackerFor));
   // Triage reads each of the next lines: whatever the finding claimed, it became an
   // observation. This one implements
   // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/comment-format.md#lines-that-follow
@@ -3540,6 +3554,21 @@ function parseReproductions(lines) {
 // FAILED_CRITERION — how the line of `persistEvidence` on a criterion that failed begins.
 const FAILED_CRITERION = 'Criterion (failed): ';
 
+// ATTACKER_FOR — how the line that says which members depend on the attacker begins.
+const ATTACKER_FOR = 'Attacker assumed by: ';
+
+// parseAttackerFor(stated) — the `attackerFor` of the comment whose lines `stated` looks
+// up, or '' for a finding that was never merged. A merged comment without the line does
+// not say it. When all its members are of `security`, which always names an attacker,
+// every one depends on it; otherwise nobody knows, and the finding is checked again.
+// https://github.com/edpaget/rdm/blob/main/docs/specs/lane/comment-format.md#lines-that-follow
+function parseAttackerFor(stated) {
+  const line = stated(ATTACKER_FOR);
+  const consolidated = stated('Consolidated: ');
+  if (line !== '' || consolidated === '') return line;
+  return / findings from dimensions security \(members: /.test(consolidated) ? EVERY_MEMBER : NOT_RECORDED;
+}
+
 // parseCommentHeader(body) — the INVERSE of formatCommentBody, single-sourced
 // beside it so the two cannot drift. Returns null when the header is absent or
 // malformed (a human-written comment), never throws. `whatFails` is recovered
@@ -3556,7 +3585,8 @@ const FAILED_CRITERION = 'Criterion (failed): ';
 // disposition `out-of-scope` and null for every other. Only a current one has
 // `location` ('' without a `Location:` line), `criteria`, the acceptance criteria that it
 // says failed, `reproductions` (see parseReproductions), `recheckOf`, the links of its
-// `Re-check of:` line, and `assumedAttacker` ('' without its line).
+// `Re-check of:` line, `assumedAttacker` ('' without its line), and `attackerFor` (see
+// parseAttackerFor).
 function parseCommentHeader(body) {
   const lines = (typeof body === 'string' ? body : '').split('\n');
   const keys = [PERSIST_HEADER_KEYS].concat(LEGACY_PERSIST_HEADERS).filter((shape) => tryParseHeaderKeys(lines, shape))[0];
@@ -3583,6 +3613,7 @@ function parseCommentHeader(body) {
       reproductions: parseReproductions(rest),
       recheckOf: Array.from(stated('Re-check of: ').matchAll(/\((rdm:review\/[^#\s()]+#c[1-9][0-9]*)\)/g), (m) => m[1]),
       assumedAttacker: stated('Assumed attacker: '),
+      attackerFor: parseAttackerFor(stated),
       ...prose,
     };
   }
@@ -4826,7 +4857,7 @@ function readGatingEntry(entry) {
 // A finding and its later re-checks, which name every earlier record in their `Re-check
 // of:` line, are ONE entry:
 //
-//   { id, kind, concern, location?, what_fails, assumed_attacker?,
+//   { id, kind, concern, location?, what_fails, assumed_attacker?, attackerFor?,
 //     reproduction | reproductions?, rule?,
 //     recheck: { comments: [<links, oldest first>], checked, criteria? } }
 //
@@ -4866,6 +4897,7 @@ function priorFindings(gating) {
       ...(header.location ? { location: header.location } : {}),
       what_fails: header.whatFails,
       ...(header.assumedAttacker ? { assumed_attacker: header.assumedAttacker } : {}),
+      ...(header.assumedAttacker && header.attackerFor ? { attackerFor: header.attackerFor } : {}),
       ...(ran.length > 1 ? { reproductions: ran } : ran.length ? { reproduction: ran[0] } : {}),
       ...(header.rule ? { rule: { source: source, anchor: anchor, ...(kind ? { kind: kind } : {}) } } : {}),
       recheck: { comments: [link], checked: checked, ...(header.criteria.length ? { criteria: header.criteria } : {}) },

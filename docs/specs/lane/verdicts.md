@@ -74,6 +74,6 @@ A reviewer who claims a weakness in security says in `assumed_attacker` who woul
 
 ### Without a trust model
 
-In a project that states no [trust model](../review/guidance-documents.md#trust-model), a finding with `assumed_attacker` is an observation, whichever reviewer reported it. No refuter checks it, and it holds nothing back. That goes for a finding of an earlier review too, unless a [criterion](criteria.md#what-a-failed-criterion-does) failed by it: that one is checked again.
+In a project that states no [trust model](../review/guidance-documents.md#trust-model), a finding with `assumed_attacker` is an observation, whichever reviewer reported it. No refuter checks it, and it holds nothing back. That goes for a finding of an earlier review too, unless a [criterion](criteria.md#what-a-failed-criterion-does) failed by it: that one is checked again. So is a [merged](review-pipeline.md#merging) one, unless every finding in it depended on an attacker. An older comment that does not say so counts as such only when all its findings came from `security`.
 
 The reviewers are told to report nothing that depends on an attacker. A crash or a wrong result on input that the program is meant to handle is still a finding, without `assumed_attacker`.

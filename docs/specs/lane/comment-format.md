@@ -54,6 +54,7 @@ After the text of the finding there can be, among others:
 | `Claimed as:` | The kind it had before it became an observation |
 | `Premise:`, `Repeats:` | The [premise or settled comment](verdicts.md#premises) that made it one |
 | `Assumed attacker:` | Who would use the weakness, and what access they have |
+| `Attacker assumed by:` | Of a merged finding: `every member` or `some members` depend on an attacker. `not recorded` when an earlier comment did not say |
 | `No trust model:` | It depends on an attacker, in a project that [does not say whom it trusts](verdicts.md#without-a-trust-model). That made it an observation |
 | `Consolidated:`, `Grouped because:`, `Member <id>:` | What was [merged](review-pipeline.md#merging), and why |
 | `Re-check of:`, `Fails as before` | The earlier records of the finding, as links, and that nothing changed |

@@ -73,7 +73,7 @@ The document has to reach every reviewer. Therefore it is a `premise`, is for th
 | A [finding](../lane/finding.md) that depends on an attacker | Is judged like any other | Is recorded, and [holds nothing back](../lane/verdicts.md#without-a-trust-model) |
 | The review | | Says that security was not reviewed, and what changes that |
 
-A review of a change goes by the documents at the base of the change. One that adds the trust model is therefore still reviewed without it.
+A review of a change goes by the documents at the base of the change. One that adds the trust model is therefore still reviewed without it. So is a branch that is older than the mark: rebase it first, or its security is not reviewed.
 
 ## Anchors
 
