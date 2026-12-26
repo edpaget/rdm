@@ -8,7 +8,7 @@ mod synthetic_items;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use measure_support::{fails, fixture, json, ok, run, run_with, stderr, stdout};
+use measure_support::{fails, fixture, json, measure, ok, run, run_with, stderr, stdout};
 use rdm_devtools::fake_scorer::{FakeModel, FakeScorer, Reply};
 use rdm_devtools::measure::DEFAULT_HOST_TIMEOUT;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -2455,6 +2455,25 @@ fn an_item_without_scores_has_no_difficulty_and_is_counted() {
 }
 
 #[test]
+fn items_that_are_not_rated_do_not_raise_the_repeats() {
+    let files = Files::study(&study_items());
+    let server = FakeScorer::start(FakeModel::local("m:4b"), |_| Reply::Scores([3.0; 5]));
+    let (url, cache) = (server.url(), files.path("scores.jsonl"));
+    let scorer = [&local(&url, "echo 1")[..], &["--cache", s(&cache)]].concat();
+    // One file for both splits, of which the other is scored more often.
+    for split in [
+        &["--split", "heldout", "--longest", "1", "--repeats", "3"][..],
+        &["--split", "dev"],
+    ] {
+        ok(&files.study_eval("scores", &[&scorer, split].concat()));
+    }
+    let (said, ratings) = dev_by_formula(&files, &cache);
+    let counted = format!("{DEV} items, 1 repeat(s), 0 rating(s) missing");
+    assert_eq!(said.matches(&counted).count(), 2, "{said}");
+    assert_eq!(ratings.len(), 2 * DEV);
+}
+
+#[test]
 fn the_judged_formula_rates_with_the_scorer_it_names() {
     let mut items = study_items();
     for (n, item) in items.iter_mut().enumerate() {
@@ -2505,6 +2524,48 @@ fn the_judged_formula_rates_with_the_scorer_it_names() {
         };
         assert_eq!(rating["difficulty"], expected, "{rating}");
     }
+}
+
+#[test]
+fn a_signal_ends_a_run_that_waits_for_the_model() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let files = Files::study(&study_items());
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let server = FakeScorer::start(FakeModel::local("m:4b"), move |_| {
+        // The second answer, after the first measurement of the memory.
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        Reply::Scores([3.0; 5])
+    });
+    let url = server.url();
+    let mut run = measure()
+        .args(["estimate-eval", "scores", "--split", "dev"])
+        .args(["--corpus", s(&files.path("corpus.jsonl"))])
+        .args(["--projects", s(&files.path("projects.json"))])
+        .args(["--registry", s(&files.path("registry"))])
+        .args(["--cache", s(&files.path("scores.jsonl"))])
+        .args(["--max-calls", "2"])
+        .args(local(&url, "echo 1"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("rdm-measure starts");
+    let end = Instant::now() + Duration::from_secs(60);
+    while server.texts().len() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid = i32::try_from(run.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .expect("a pid");
+    rustix::process::kill_process(pid, rustix::process::Signal::INT).expect("signal");
+    let status = run.wait().expect("it ends");
+    let by = rustix::process::Signal::INT.as_raw();
+    assert_eq!(status.signal(), Some(by), "{status}");
 }
 
 #[test]

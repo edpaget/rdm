@@ -63,7 +63,7 @@ target/debug/rdm-measure fit-estimator \
 
 Projects that [the study of the estimator](../estimator-history-eval.md#project-groups) holds out or leaves out are never fitted or sent. Of every other project the held-out quarter of the items is not fitted on either. With `--compare-recorded`, the report compares the formula with the difficulty that those items carried, for projects the study does not have.
 
-Exit code 1 without a coefficients file means that no target could be fitted. The report says why.
+Exit code 1 without a new coefficients file means that no target could be fitted. The report says why. A file that an earlier fit left at `--out` stays as it was, and the message says so.
 
 ## Reading the report
 
@@ -79,4 +79,4 @@ It names projects by label, and no items. For each target:
 | Levels | Where each level begins. The shares aimed at are 10% `trivial`, 20% `easy`, 35% `moderate` and 35% `hard` |
 | Items that were held back | How often the formula ranks an item with rework above one without: 0.5 is chance. Read the interval first |
 
-The peak memory is measured on macOS only. Elsewhere, `--memory-cmd` takes a shell command that prints the bytes.
+The peak memory is measured on macOS only. Elsewhere, `--memory-cmd` takes a shell command that prints the bytes. A measurement that takes more than 30 seconds is given up, and [the score has no peak](judge-a-formula.md#when-a-measurement-is-missing).

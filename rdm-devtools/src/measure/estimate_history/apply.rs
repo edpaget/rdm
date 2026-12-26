@@ -80,7 +80,7 @@ pub struct TargetApplied {
 pub struct Applied {
     /// One for each item, target and repeat.
     pub ratings: Vec<Rating>,
-    /// How often each item was scored.
+    /// How often each item was scored: the most that one of them was.
     pub repeats: usize,
     /// The figures of each target.
     pub targets: BTreeMap<Target, TargetApplied>,
@@ -120,7 +120,7 @@ impl Applied {
 ///
 /// - when the coefficients were fitted on the answers to other questions than
 ///   are asked now;
-/// - when the cache has no scores of their scorer;
+/// - when the cache has no scores of their scorer for any of the items;
 /// - as for [`jobs`].
 ///
 /// An item without scores gets a rating without a difficulty.
@@ -135,10 +135,22 @@ pub fn apply(
     let form = form_with(&id.prompt_sha256).ok_or(
         "the coefficients were fitted on the answers to other questions than are asked now; fit them again",
     )?;
-    let repeats = cache.repeats(&id.definition_sha256);
+    let mut wanted = Vec::new();
+    for target in Target::ALL {
+        if let Some(formula) = coefficients.targets.get(target.name()) {
+            let jobs = jobs(study, split, &[target], form.as_ref(), id.max_input_chars)
+                .map_err(|e| e.to_string())?;
+            wanted.push((target, formula, jobs));
+        }
+    }
+    // The file may hold other items too, which were scored more often.
+    let repeats = cache.repeats(
+        &id.definition_sha256,
+        wanted.iter().flat_map(|(_, _, jobs)| jobs),
+    );
     if repeats == 0 {
         return Err(format!(
-            "the scores file has no answer of the scorer {:?} that the coefficients name, by its definition {}",
+            "the scores file has no answer of the scorer {:?} that the coefficients name, by its definition {}, to any of these items",
             id.model, id.definition_sha256
         ));
     }
@@ -148,14 +160,9 @@ pub fn apply(
         repeats,
         targets: BTreeMap::new(),
     };
-    for target in Target::ALL {
-        let Some(formula) = coefficients.targets.get(target.name()) else {
-            continue;
-        };
-        let jobs = jobs(study, split, &[target], form.as_ref(), id.max_input_chars)
-            .map_err(|e| e.to_string())?;
+    for (target, formula, jobs) in &wanted {
         let mut missing = 0;
-        for job in &jobs {
+        for job in jobs {
             for repeat in 1..=repeats {
                 // docs/guides/judge-a-formula.md#what-a-rating-holds: found by
                 // the prompt as it was built first, however much of the text
@@ -177,13 +184,13 @@ pub fn apply(
                 );
             }
         }
-        let figures = Figures::of(cache, &id.definition_sha256, &jobs, repeats);
+        let figures = Figures::of(cache, &id.definition_sha256, jobs, repeats);
         let of = TargetApplied {
             items: jobs.len(),
             missing,
             figures,
         };
-        applied.targets.insert(target, of);
+        applied.targets.insert(*target, of);
     }
     Ok(applied)
 }

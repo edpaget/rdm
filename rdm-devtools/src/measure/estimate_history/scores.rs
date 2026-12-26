@@ -32,6 +32,7 @@ use super::study::{Split, Study, StudyError};
 use super::target::Target;
 use crate::measure::jsnum::to_locale_en_us;
 use crate::measure::refuter_agreement::dispatch::{EXIT_STOPPED, FailureStop, Journal, run_pool};
+use crate::process::end_by_default_on_signals;
 
 /// One answer of a scorer, or a call that gave none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,13 +144,19 @@ impl Cache {
             .filter(|r| r.scores.is_some())
     }
 
-    /// How often this scorer was asked the same: the largest repeat it gave
-    /// scores for.
+    /// How often this scorer was asked about the inputs of `jobs`: the largest
+    /// repeat it gave one of them scores for.
     #[must_use]
-    pub fn repeats(&self, definition: &str) -> usize {
+    pub fn repeats<'j>(
+        &self,
+        definition: &str,
+        jobs: impl IntoIterator<Item = &'j Job<'j>>,
+    ) -> usize {
+        let prompts: BTreeSet<&str> = jobs.into_iter().map(|j| j.prompt_sha256.as_str()).collect();
         self.records
             .values()
             .filter(|r| r.definition_sha256 == definition && r.scores.is_some())
+            .filter(|r| prompts.contains(r.prompt_sha256.as_str()))
             .map(|r| r.repeat)
             .max()
             .unwrap_or(0)
@@ -254,13 +261,15 @@ impl Scorer {
         let model = scorer.model();
         let loaded = model.loaded().map_err(|e| e.to_string())?;
         // Both would count towards the peak, and might not fit together.
-        match loaded.iter().find(|l| !model.is_name(&l.name)) {
-            Some(other) => Err(format!(
+        if let Some(other) = loaded.iter().find(|l| !model.is_name(&l.name)) {
+            return Err(format!(
                 "the server has {0} in memory, which would count towards this model's; unload it with `ollama stop {0}`, or use a server of its own",
                 other.name
-            )),
-            None => Ok(()),
+            ));
         }
+        // Without it Ctrl-C would do nothing after the first measurement, and
+        // most of a run is spent waiting for the server.
+        end_by_default_on_signals().map_err(|e| format!("cannot handle signals: {e}"))
     }
 
     /// Asks about one input.
@@ -314,7 +323,8 @@ impl Scorer {
                 command, timeout, ..
             } => {
                 let prompt = self.form().prompt(&job.input, id.max_input_chars);
-                let (printed, seconds) = blind_call(command, &prompt, *timeout)?;
+                let (printed, seconds) =
+                    blind_call("the scorer command", command, &prompt, *timeout)?;
                 record.seconds = seconds;
                 let said = printed
                     .map(|stdout| Said::read(&stdout, &|v| v.get(Scores::NAMES[0]).is_some()));
@@ -551,8 +561,8 @@ pub fn dry_run(id: &ScorerId, jobs: &[Job<'_>], opts: &ScoreOptions) -> Result<S
 ///
 /// - As for [`Cache::load`] and [`Journal::open`];
 /// - when another model is loaded, or the server cannot be asked whether;
-/// - when a remote model answered, a command could not be run at all, or the
-///   model could not be unloaded.
+/// - when a remote model answered, a command could not be run at all, signals
+///   could not be handled, or the model could not be unloaded.
 ///
 /// A failed call is a record without scores, and no error.
 ///
@@ -931,5 +941,22 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("$2.00"), "{said}");
+    }
+
+    #[test]
+    fn the_error_of_a_scorer_command_names_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scorer = Scorer::Command {
+            command: "exit 3".to_owned(),
+            max_input_chars: MAX_INPUT_CHARS,
+            timeout: Duration::from_secs(20),
+        };
+        let items = items(&["a"]);
+        let jobs = jobs(&scorer, &items);
+        let run = score(&scorer, &jobs, &options(dir.path()), &mut Vec::new()).expect("a run");
+        let id = scorer.id().definition_sha256;
+        let record = run.cache.get(&id, &jobs[0].prompt_sha256, 1);
+        let error = record.and_then(|r| r.error.as_deref()).expect("an error");
+        assert!(error.starts_with("the scorer command failed: "), "{error}");
     }
 }

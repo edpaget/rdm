@@ -287,6 +287,14 @@ fn too_few_items_give_a_report_and_no_coefficients() {
             "**No coefficients**: {rework} usable items with rework and {clean} without, where at least 30 of each are needed."
         );
         assert_eq!(files.read("report.md").matches(&why).count(), 2);
+        assert!(!e.contains("earlier"), "{e}");
+
+        // Coefficients that are there already do not belong to this report.
+        files.write("out.json", "earlier coefficients");
+        let e = fails(&files.fit_with(&server, &["--corpus", s(&corpus)]));
+        let left = "out.json is from an earlier fit, and was left as it was";
+        assert!(e.contains(left), "{e}");
+        assert_eq!(files.read("out.json"), "earlier coefficients");
         assert_eq!(server.requests().len(), 0, "nobody was asked anything");
     }
 

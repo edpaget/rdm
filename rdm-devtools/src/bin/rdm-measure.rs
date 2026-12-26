@@ -666,8 +666,8 @@ struct EstScorerArgs {
     #[arg(long, value_name = "N", value_parser = positive_int)]
     max_input_chars: Option<u64>,
     /// Measure the peak memory of the scorer with this shell command, which
-    /// prints a number of bytes (default: macOS's footprint, and nothing on
-    /// another system).
+    /// prints a number of bytes within 30 seconds (default: macOS's footprint,
+    /// and nothing on another system).
     #[arg(long, value_name = "CMD", value_parser = flag_value, requires = "scorer")]
     memory_cmd: Option<String>,
 }
@@ -1975,7 +1975,14 @@ fn fit_estimator_cmd(a: &FitEstimatorArgs) -> Result<ExitCode, String> {
     };
     emit(a.report.as_deref(), &done.report.render())?;
     let Some(coefficients) = &done.coefficients else {
-        return Err("no target could be fitted; the report says why".to_owned());
+        let mut why = "no target could be fitted; the report says why".to_owned();
+        if std::path::Path::new(&a.out).exists() {
+            why.push_str(&format!(
+                ". {} is from an earlier fit, and was left as it was",
+                a.out
+            ));
+        }
+        return Err(why);
     };
     if let Some(path) = &a.out_of_fold {
         emit(Some(path), &est_corpus::to_jsonl(&done.out_of_fold)?)?;

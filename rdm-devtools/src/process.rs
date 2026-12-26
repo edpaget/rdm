@@ -41,7 +41,8 @@
 //! unregistered, but the process-wide handler it installed stays in place, so
 //! a later SIGINT/SIGTERM in the same process no longer terminates it by
 //! default. The `rdm-smoke` entrypoint exits right after its single run, so
-//! this does not affect it; long-lived library callers should be aware of it.
+//! this does not affect it; a caller that does long work of its own between its
+//! runs calls [`end_by_default_on_signals`] before them.
 //! The same holds for [`Interrupts`]: dropping it unregisters its actions,
 //! but the handler stays installed.
 //!
@@ -398,6 +399,24 @@ fn interrupted(flag: &AtomicUsize) -> Option<i32> {
         0 => None,
         sig => i32::try_from(sig).ok(),
     }
+}
+
+/// Lets SIGINT and SIGTERM end this process by default for the rest of its
+/// life, also after a [`run_bounded`], which leaves them without effect
+/// otherwise (see the [module documentation](self)).
+///
+/// One that arrives during a run ends the process too: the run's child is left
+/// to itself, and its `cleanup` hook does not run.
+///
+/// # Errors
+///
+/// When a signal action cannot be registered.
+pub fn end_by_default_on_signals() -> io::Result<()> {
+    let always = Arc::new(AtomicBool::new(true));
+    for signal in [SIGINT, SIGTERM] {
+        signal_hook::flag::register_conditional_default(signal, Arc::clone(&always))?;
+    }
+    Ok(())
 }
 
 /// Records the first SIGINT, SIGTERM or SIGHUP the process receives, for

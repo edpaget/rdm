@@ -284,12 +284,13 @@ pub struct RateOptions {
 
 /// What a shell `command` printed for the `prompt` on its stdin, or why it
 /// failed, and the seconds it took. It runs blind: in an empty directory, and
-/// without the variables that name a plan repo.
+/// without the variables that name a plan repo. An error calls it `what`.
 ///
 /// # Errors
 ///
 /// When the command could not be run at all, or the run was interrupted.
 pub(super) fn blind_call(
+    what: &str,
     command: &str,
     prompt: &str,
     timeout: Duration,
@@ -313,9 +314,9 @@ pub(super) fn blind_call(
     let printed = match run_bounded(&spec, Hooks::new()) {
         Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Err(e @ (RunError::Interrupted(_) | RunError::Signals(_) | RunError::Spawn(_))) => {
-            return Err(format!("the rater command could not run: {e}"));
+            return Err(format!("{what} could not run: {e}"));
         }
-        Err(e) => Err(format!("the rater command failed: {e}")),
+        Err(e) => Err(format!("{what} failed: {e}")),
     };
     Ok((printed, millis(started.elapsed())))
 }
@@ -326,7 +327,12 @@ pub(super) fn millis(elapsed: Duration) -> f64 {
 }
 
 fn rate_one(opts: &RateOptions, prompt: &PromptRecord, repeat: usize) -> Result<Rating, String> {
-    let (printed, seconds) = blind_call(&opts.rater_cmd, &prompt.prompt, opts.timeout)?;
+    let (printed, seconds) = blind_call(
+        "the rater command",
+        &opts.rater_cmd,
+        &prompt.prompt,
+        opts.timeout,
+    )?;
     let answer = match printed {
         Ok(stdout) => parse_rater_output(&stdout),
         Err(e) => Answer {

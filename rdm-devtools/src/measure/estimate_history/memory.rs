@@ -14,9 +14,15 @@
 //! unloaded, because its process ends then.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
+
+use crate::process::{Hooks, ProcessSpec, RunError, run_bounded};
+
+/// How long one command that measures may take. That is far more than a reading
+/// needs, and one that hangs must not hold up the scoring for long.
+const LIMIT: Duration = Duration::from_secs(30);
 
 /// How the peak is measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,43 +51,54 @@ impl Gauge {
     ///
     /// # Errors
     ///
-    /// When it should be measured and cannot be.
+    /// When it should be measured and cannot be, also because a command that
+    /// measures it took more than 30 seconds.
     pub fn peak(&self) -> Result<Option<u64>, String> {
+        self.peak_within(LIMIT)
+    }
+
+    /// The same with another `limit` for each command.
+    fn peak_within(&self, limit: Duration) -> Result<Option<u64>, String> {
         match self {
             Self::None => Ok(None),
             Self::Command(command) => {
-                let printed = output(Command::new("sh").args(["-c", command]))?;
+                let command = ProcessSpec::new("sh").args(["-c", command]);
+                let printed = output("the --memory-cmd", command, limit)?;
                 let bytes = printed.trim().parse();
                 bytes
                     .map(Some)
                     .map_err(|_| "the --memory-cmd did not print a number of bytes".to_owned())
             }
             Self::Footprint(port) => {
-                let port = format!("-iTCP:{port}");
-                let listening = Command::new("/usr/sbin/lsof")
-                    .args(["-nP", &port, "-sTCP:LISTEN", "-t"])
-                    .output();
-                let listening = listening.map_err(|e| format!("lsof could not run: {e}"))?;
-                let servers = pids(&String::from_utf8_lossy(&listening.stdout));
+                // lsof exits with 1 when it finds nothing, and also for a
+                // warning beside what it found.
+                let lsof = ProcessSpec::new("sh").args([
+                    "-c",
+                    r#"/usr/sbin/lsof -nP "-iTCP:$1" -sTCP:LISTEN -t || true"#,
+                    "lsof",
+                    &port.to_string(),
+                ]);
+                let servers = pids(&output("lsof", lsof, limit)?);
                 if servers.is_empty() {
                     return Err("no process of yours listens on the scorer's port".to_owned());
                 }
-                let all = output(Command::new("/bin/ps").args(["-axo", "pid=,ppid="]))?;
-                footprint(&with_children(servers, &all)).map(Some)
+                let ps = ProcessSpec::new("/bin/ps").args(["-axo", "pid=,ppid="]);
+                let all = output("ps", ps, limit)?;
+                footprint(&with_children(servers, &all), limit).map(Some)
             }
         }
     }
 }
 
-fn output(command: &mut Command) -> Result<String, String> {
-    let name = command.get_program().to_string_lossy().into_owned();
-    let out = command
-        .output()
-        .map_err(|e| format!("{name} could not run: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!("{name} failed: {}", out.status))
+/// What a command printed that may take `limit`. An error calls it `what`.
+fn output(what: &str, command: ProcessSpec, limit: Duration) -> Result<String, String> {
+    match run_bounded(&command.timeout(limit), Hooks::new()) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Err(RunError::TimedOut(limit)) => Err(format!(
+            "{what} did not end within {} s",
+            limit.as_secs_f64()
+        )),
+        Err(e) => Err(format!("{what} failed: {e}")),
     }
 }
 
@@ -114,14 +131,13 @@ fn with_children(mut processes: BTreeSet<u32>, all: &str) -> BTreeSet<u32> {
     }
 }
 
-fn footprint(processes: &BTreeSet<u32>) -> Result<u64, String> {
+fn footprint(processes: &BTreeSet<u32>, limit: Duration) -> Result<u64, String> {
     let file = tempfile::NamedTempFile::new().map_err(|e| format!("no temporary file: {e}"))?;
-    output(
-        Command::new("/usr/bin/footprint")
-            .arg("-j")
-            .arg(file.path())
-            .args(processes.iter().map(u32::to_string)),
-    )?;
+    let command = ProcessSpec::new("/usr/bin/footprint")
+        .arg("-j")
+        .arg(file.path())
+        .args(processes.iter().map(u32::to_string));
+    output("footprint", command, limit)?;
     let json = std::fs::read(file.path()).map_err(|e| format!("footprint wrote nothing: {e}"))?;
     peak_of(&json, processes.len())
 }
@@ -208,5 +224,14 @@ mod tests {
         assert!(peak("echo much").is_err());
         assert!(peak("exit 1").is_err());
         assert_eq!(Gauge::None.peak(), Ok(None));
+    }
+
+    #[test]
+    fn a_command_that_hangs_measures_nothing() {
+        let hangs = Gauge::Command("sleep 5; echo 7".to_owned());
+        let e = hangs
+            .peak_within(Duration::from_millis(200))
+            .expect_err("ended");
+        assert_eq!(e, "the --memory-cmd did not end within 0.2 s");
     }
 }
