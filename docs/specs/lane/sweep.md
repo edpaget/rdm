@@ -38,6 +38,8 @@ A finder reports a [`violation`](finding.md#kinds), which reading shows, a `defe
 
 How old a breach is plays no part. What is `confirmed` is proposed. What is `not-reproduced` is only counted.
 
+A sweep needs no [trust model](../review/guidance-documents.md#trust-model), and does not say whether there is one. Without one it proposes the breaches of a rule about security like any others, and the user decides which are filed. When there is one, it can [explain a breach](#what-is-only-reported) like every premise, and that breach is only reported.
+
 A breach whose fingerprint is [known](../plan-data/task-file.md#known-fingerprints) is dropped before anybody checks it, so one that was dismissed is not proposed again. One that a `done` task carries has come back, and is proposed.
 
 ### What is only reported
