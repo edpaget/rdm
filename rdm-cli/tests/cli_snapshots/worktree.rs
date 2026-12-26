@@ -554,6 +554,32 @@ fn worktree_remove_delete_branch_dirty_and_unknown() {
     ]);
 }
 
+/// By a phase that has no worktree of its own: refused for what has not
+/// landed and for another phase in work, and else that of the roadmap.
+#[test]
+fn worktree_remove_shared_by_a_phase() {
+    let remove = |item: &str| {
+        rdm_step(&[
+            "worktree",
+            "remove",
+            item,
+            "--delete-branch",
+            "--project",
+            "test",
+        ])
+    };
+    let mut steps = alpha_with_work();
+    steps.extend([
+        remove("alpha/2"),
+        git_in("{repo}", &["merge", "-q", "--ff-only", "roadmap/alpha"]),
+        remove("alpha/2"),
+        remove("alpha/1"),
+        rdm_step(&["worktree", "list"]),
+        branches(),
+    ]);
+    SUITE.check(&[Case::new("remove-shared-by-phase", steps)]);
+}
+
 /// Five worktrees. The items of three are finished; one of those holds
 /// unmerged work.
 fn worktrees_to_prune() -> Vec<Step> {

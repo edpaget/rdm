@@ -14,7 +14,7 @@ error: worktree has uncommitted changes: <source>/repo__worktrees/roadmap-alpha 
 $ (in {repo}) rdm worktree remove alpha --force --project test
 status: 0
 --- stdout
-Removed worktree for alpha
+Removed worktree for alpha (branch roadmap/alpha)
 --- stderr
 $ (in {repo}) rdm worktree list
 status: 0

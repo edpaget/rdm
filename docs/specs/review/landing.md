@@ -83,7 +83,7 @@ Committed 1 file(s).
   commit: <sha>
   changeset: example
 $ rdm worktree remove task/fix-login --delete-branch
-Removed worktree for task/fix-login
+Removed worktree for task/fix-login (branch task/fix-login)
 $ git log --format=%s
 Lock on the fifth failure
 Another change

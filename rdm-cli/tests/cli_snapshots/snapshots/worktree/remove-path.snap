@@ -9,7 +9,7 @@ status: 0
 $ (in {repo}) rdm worktree remove {wt:task-fix-it} --project test
 status: 0
 --- stdout
-Removed worktree for <source>/repo__worktrees/task-fix-it
+Removed worktree for <source>/repo__worktrees/task-fix-it (branch task/fix-it)
 --- stderr
 $ (in {repo}) rdm worktree list
 status: 0

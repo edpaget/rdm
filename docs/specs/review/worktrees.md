@@ -58,6 +58,22 @@ Not in an rdm worktree.
 
 What `git status` does not show is removed without a warning: ignored files, and untracked ones too if git is configured to hide them.
 
+## Removing by a phase
+
+`rdm worktree remove <roadmap>/<phase>` removes the worktree of that phase, if it has one of its own. Else it means the one that the phases of the roadmap share. That one is removed only when nothing needs it any more:
+
+- **Its branch has landed.** Each of its commits is in the [default branch](../plan-data/configuration.md#keys), by its id.
+- **No other phase is `in-progress` or `needs-review`.** Someone may be at work there before the first commit. Any other status does not matter: for a phase that starts later, `rdm worktree add` makes the worktree again.
+
+Otherwise nothing is removed, with `--force` neither. `rdm worktree remove <roadmap>` removes it whatever its phases are at. The output names the branch, and so tells which of the two worktrees it was.
+
+```console
+$ git -C ../code__worktrees/roadmap-auth commit -q --allow-empty -m "Draft the design"
+$ rdm worktree remove auth/design --delete-branch
+error: the worktree of roadmap 'auth' is still needed: branch 'roadmap/auth' has commits that are not on 'main' — …
+# exit 1
+```
+
 ## Deleting the branch
 
 The branch stays, with its commits. `--delete-branch` deletes it too, if git finds that its commits are kept elsewhere. git decides this as for `git branch -d`, and looks in one place:
@@ -116,7 +132,8 @@ task/fix-login  removed, branch kept (branch 'task/fix-login' not merged into HE
 | `not inside a git repository: <dir>` | The command runs outside a git repository | 1 |
 | `current repository is the plan repo (<dir>) …` | `add` was run in the plan repo | 1 |
 | `no rdm worktree found for 'roadmap '<roadmap>' not found …` | `add` with an item that does not exist. For a task or phase the message names that one | 1 |
-| `no rdm worktree found for '<item>'` | `remove` with an item that has no worktree | 1 |
+| `no rdm worktree found for '<item>'` | `remove` with an item that has no worktree. For a phase, its roadmap has none either | 1 |
+| `the worktree of roadmap '<roadmap>' is still needed: …` | `remove` with a phase, while the shared worktree [is needed](#removing-by-a-phase) | 1 |
 | `<path> is not an rdm-managed worktree` | `remove` with the path of a worktree that rdm did not make | 1 |
 | `worktree has uncommitted changes: <dir> …` | `remove` without `--force` | 1 |
 | `branch '<branch>' has commits not merged into HEAD …` | `remove --delete-branch` without `--force`, and git [kept the branch](#deleting-the-branch). The worktree is removed already | 1 |

@@ -13,6 +13,11 @@ mod sandbox;
 use sandbox::git_test_support::{self, git};
 use sandbox::rdm_with_host_git_config as rdm;
 
+#[path = "cli_worktree/removing.rs"]
+mod removing;
+#[path = "cli_worktree/shared.rs"]
+mod shared;
+
 /// A plan repo with a project, one roadmap and one phase, plus a task.
 fn init_plan_repo() -> TempDir {
     let dir = TempDir::new().unwrap();
@@ -881,7 +886,7 @@ fn remove_json_prints_the_removed_worktree() {
     assert_eq!(removed_path.file_name(), added_path.file_name());
     assert!(!added_path.exists());
 
-    // Text output is unchanged.
+    // As text, what was removed and its branch.
     worktree_cmd(&plan, &project)
         .args(["add", "task/fix-bug", "--project", "demo"])
         .assert()
@@ -890,7 +895,7 @@ fn remove_json_prints_the_removed_worktree() {
         .args(["remove", "task/fix-bug", "--project", "demo"])
         .assert()
         .success()
-        .stdout("Removed worktree for task/fix-bug\n");
+        .stdout("Removed worktree for task/fix-bug (branch task/fix-bug)\n");
 }
 
 /// Frontmatter that does not parse as any document.

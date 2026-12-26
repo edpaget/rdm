@@ -284,7 +284,15 @@ fn local_operations() -> Vec<OperationSpec> {
             AdapterHints::default()
                 .positional(&["target"])
                 .project("project")
-                .command(worktree_command("remove", None)),
+                .command(worktree_command(
+                    "remove",
+                    Some(
+                        "The phases of a roadmap share its worktree. `<roadmap>/<phase>` removes \
+                         it too, once the branch has landed and no other phase is `in-progress` \
+                         or `needs-review`; until then it is refused, also with `--force`. \
+                         `<roadmap>` removes it whatever its phases are at.",
+                    ),
+                )),
         ),
         local(
             "worktree.prune",
@@ -540,6 +548,17 @@ fn invoking_dir() -> Result<PathBuf, ExtensionError> {
     })
 }
 
+/// The default branch of `project`'s source repository: the project's own
+/// `source.default_branch`, else the configured one.
+fn source_default_branch(store: &HostStore<'_>, project: &str) -> Result<String, ExtensionError> {
+    let configured = rdm_extkit::status::default_branch(KIT, store, project)?;
+    Ok(rdm_extkit::status::source_default_branch(
+        store,
+        project,
+        Some(&configured),
+    ))
+}
+
 /// The plan repo's root, as the adapter records it.
 fn plan_root(host: &dyn Host) -> Result<PathBuf, ExtensionError> {
     host.plan_location()
@@ -582,6 +601,22 @@ fn resolve_error(err: crate::commands::ResolveError) -> ExtensionError {
     match err {
         crate::commands::ResolveError::Worktree(err) => worktree_error(&err),
         crate::commands::ResolveError::Lookup(err) => err,
+    }
+}
+
+/// [`crate::commands::RemoveError`] as the operation's failure: a failed
+/// lookup as it is, a worktree that is still needed as
+/// `worktrees.worktree-needed`, else `rdm-git`'s.
+fn remove_error(err: crate::commands::RemoveError) -> ExtensionError {
+    use crate::commands::RemoveError;
+    match err {
+        RemoveError::Worktree(err) => worktree_error(&err),
+        RemoveError::Lookup(err) => err,
+        needed @ RemoveError::Needed { .. } => ExtensionError::new(
+            format!("{}.worktree-needed", KIT.ns()),
+            needed.to_string(),
+            ErrorClass::Refused,
+        ),
     }
 }
 
@@ -661,17 +696,19 @@ fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, 
                 delete_branch,
                 force,
             } = KIT.input(raw)?;
+            let default_branch = source_default_branch(store, &project);
             let removed = crate::commands::remove(
                 &mut PlanItems::new(&mut *store),
                 &project,
                 &cwd,
                 &target,
+                default_branch,
                 RemoveOptions {
                     force,
                     delete_branch,
                 },
             )
-            .map_err(|e| worktree_error(&e))?;
+            .map_err(remove_error)?;
             let mut output = KIT.output(WorktreeJson {
                 branch_deleted: Some(removed.branch_deleted),
                 ..WorktreeJson::of(&removed.info)
@@ -1021,7 +1058,7 @@ mod tests {
             }))
             .unwrap()
             .text(&NoSpell),
-            "Removed worktree for alpha\n"
+            "Removed worktree for alpha (branch roadmap/alpha)\n"
         );
         let report = |results: Value, dry_run: bool| {
             json!({

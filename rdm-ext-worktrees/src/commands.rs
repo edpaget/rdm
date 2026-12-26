@@ -201,23 +201,152 @@ pub fn current(cwd: &Path) -> Result<Option<CurrentWorktree>> {
     worktree::current(cwd)
 }
 
+/// Why [`remove`] failed.
+#[derive(Debug)]
+pub enum RemoveError {
+    /// `rdm-git`'s error: there is no such worktree, or git refused.
+    Worktree(WorktreeError),
+    /// The target is a phase that shares its roadmap's worktree, and that is
+    /// still needed. Nothing was removed.
+    Needed {
+        /// The roadmap whose worktree it is.
+        roadmap: String,
+        /// What it is needed for.
+        why: String,
+    },
+    /// The phase, its roadmap or the default branch could not be read: that
+    /// failure, whose message this one prints. Nothing was removed.
+    Lookup(ExtensionError),
+}
+
+impl fmt::Display for RemoveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RemoveError::Worktree(err) => fmt::Display::fmt(err, f),
+            RemoveError::Needed { roadmap, why } => write!(
+                f,
+                "the worktree of roadmap '{roadmap}' is still needed: {why} — it stays, with its \
+                 branch. To remove it for the whole roadmap, run `rdm worktree remove {roadmap}`"
+            ),
+            RemoveError::Lookup(err) => f.write_str(&err.message),
+        }
+    }
+}
+
+impl std::error::Error for RemoveError {}
+
+impl From<WorktreeError> for RemoveError {
+    fn from(err: WorktreeError) -> Self {
+        RemoveError::Worktree(err)
+    }
+}
+
 /// `rdm worktree remove`: removes the worktree `target` (an item, a number
 /// phase resolved through the plan items, or a path) names in the project
 /// repo `cwd` is in.
 ///
+/// A phase without a worktree of its own names the one its roadmap's phases
+/// share. That one is removed only when nothing needs it any more: its
+/// branch is all on `default_branch`, and no other phase is in work or
+/// awaits its review. `opts.force` does not pass over this. The default
+/// branch is asked for as the caller resolved it, and a failure to do so is
+/// reported only where it is needed.
+///
 /// # Errors
 ///
-/// Discovering the project repo's, or removing the worktree's.
+/// [`RemoveError::Worktree`] from discovering the project repo or removing
+/// the worktree; [`RemoveError::Needed`] when the shared worktree is still
+/// needed; [`RemoveError::Lookup`] when that cannot be told, because the
+/// phase, its roadmap or the default branch cannot be read.
 pub fn remove<C: Calls>(
     items: &mut PlanItems<C>,
     project: &str,
     cwd: &Path,
     target: &str,
+    default_branch: std::result::Result<String, ExtensionError>,
     opts: RemoveOptions,
-) -> Result<Removed> {
+) -> std::result::Result<Removed, RemoveError> {
     let resolved = resolve_target(items, project, target);
     let repo = worktree::discover_project_repo(cwd)?;
-    worktree::remove(&repo, &resolved, opts)
+    let missing = match worktree::remove(&repo, &resolved, opts) {
+        Err(err @ WorktreeError::NotFound(_)) => err,
+        done => return Ok(done?),
+    };
+    // docs/specs/review/worktrees.md#removing-by-a-phase
+    // Only now, so that a leftover worktree of a single phase, and a path,
+    // are removed as ever.
+    let item = match resolve_item(items, project, &resolved) {
+        Ok(item @ ItemRef::Phase { .. }) => item,
+        Ok(_) | Err(ResolveError::Worktree(_)) => return Err(missing.into()),
+        Err(ResolveError::Lookup(err)) => return Err(RemoveError::Lookup(err)),
+    };
+    let (ItemRef::Phase { roadmap, stem }, Some(shared)) =
+        (&item, registered_worktree_for(&repo, &item)?)
+    else {
+        return Err(missing.into());
+    };
+    let default_branch = default_branch.map_err(RemoveError::Lookup)?;
+    if let Some(why) = still_needed(
+        items,
+        project,
+        &repo,
+        (roadmap, stem),
+        &shared.branch,
+        &default_branch,
+    )? {
+        return Err(RemoveError::Needed {
+            roadmap: roadmap.clone(),
+            why,
+        });
+    }
+    Ok(worktree::remove(&repo, &shared.item, opts)?)
+}
+
+/// What the worktree that the phases of `roadmap` share, on `branch`, is
+/// still needed for by any but the phase `stem`; `None` when by nothing.
+///
+/// Ancestry is by commit id, as `git branch -d` judges it. A status alone
+/// matters only where somebody may be at work in the directory: any other
+/// phase finds it made again from the default branch.
+fn still_needed<C: Calls>(
+    items: &mut PlanItems<C>,
+    project: &str,
+    repo: &Path,
+    (roadmap, stem): (&str, &str),
+    branch: &str,
+    default_branch: &str,
+) -> std::result::Result<Option<String>, RemoveError> {
+    let landed = rdm_git::is_ancestor_at(
+        repo,
+        &format!("refs/heads/{branch}"),
+        &format!("refs/heads/{default_branch}"),
+    )
+    .map_err(|err| WorktreeError::Git(err.to_string()))?;
+    if !landed {
+        return Ok(Some(format!(
+            "branch '{branch}' has commits that are not on '{default_branch}'"
+        )));
+    }
+    let shown = items
+        .with_state(
+            project,
+            &rdm_core::item_ref::ItemRef::Roadmap {
+                roadmap: roadmap.to_string(),
+            },
+        )
+        .transpose()
+        .map_err(RemoveError::Lookup)?
+        .unwrap_or_default();
+    let in_work = shown["phases"].as_array().into_iter().flatten().find(|p| {
+        p["stem"] != stem && matches!(p["status"].as_str(), Some("in-progress" | "needs-review"))
+    });
+    Ok(in_work.map(|phase| {
+        format!(
+            "phase '{roadmap}/{}' is {}",
+            phase["stem"].as_str().unwrap_or_default(),
+            phase["status"].as_str().unwrap_or_default()
+        )
+    }))
 }
 
 /// `rdm worktree prune`: removes every rdm worktree of the project repo

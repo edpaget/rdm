@@ -119,18 +119,20 @@ pub mod view {
         }))
     }
 
-    /// `worktree.remove`: what was removed, as the caller named it.
+    /// `worktree.remove`: what was removed, as the caller named it, and its
+    /// branch, which for a phase is that of its roadmap.
     ///
     /// # Errors
     ///
-    /// The decode error, when `output` names no target.
+    /// The decode error, when `output` names no target or branch.
     pub fn remove(output: &Value) -> Result<View, serde_json::Error> {
         #[derive(Deserialize)]
         struct Removed {
             target: String,
+            branch: String,
         }
-        let removed: Removed = serde_json::from_value(output.clone())?;
-        Ok(View::new().paragraph(format!("Removed worktree for {}", removed.target)))
+        let Removed { target, branch } = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(format!("Removed worktree for {target} (branch {branch})")))
     }
 
     /// `worktree.prune`: a table of what each worktree came to, each path

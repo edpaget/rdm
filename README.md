@@ -251,6 +251,12 @@ rdm worktree list
 # Remove a worktree by item or path; refuses a dirty tree without --force
 rdm worktree remove my-roadmap/phase-1-indexing
 rdm worktree remove my-roadmap/phase-1-indexing --delete-branch
+
+# A phase without a worktree of its own: the one its roadmap's phases share,
+# once its branch has landed and no other phase is in work
+rdm worktree remove my-roadmap/phase-2-ranking --delete-branch
+
+# By path
 rdm worktree remove /path/to/worktree --force
 
 # A throwaway worktree of one commit, for no plan item — prints the path
