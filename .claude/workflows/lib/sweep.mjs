@@ -616,7 +616,9 @@ function buildSweep(deps) {
           state.error = 'every file of it has a control character in its name';
           return;
         }
-        const own = Array.from(known.keys()).filter((fp) => unit.files.some((file) => fp.indexOf(unit.rule.id + ':' + file + ':') === 0));
+        // With an empty symbol it is what every fingerprint of the file begins with.
+        const places = unit.files.map((file) => fingerprintOf({ rule: { anchor: unit.rule.id }, path: file, symbol: '' }));
+        const own = Array.from(known.keys()).filter((fp) => places.some((place) => place !== null && fp.indexOf(place) === 0));
         await find(state, sweep, sweepFindPrompt(unit, own, sweep));
       })
     );
