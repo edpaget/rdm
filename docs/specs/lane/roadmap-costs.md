@@ -68,7 +68,7 @@ A run that is still open goes on until the next run in the same session, or with
 
 A run can name [several sessions](../plan-data/run-file.md#session), and two of them can hold the same request. Which one counts it depends on the runs that name them:
 
-- **The sessions of runs without `session_uuids`** come first, and count all they hold. So the numbers of such a run do not depend on runs that have the list. When two of these sessions hold the same request, both count it.
+- **The sessions of runs without `session_uuids`** come first, and none of their requests is left out as a copy. When two of these sessions hold the same request, both count it. A later run that names the same session, with the list or without, still shares its requests by time: those from its start on no longer count for the older run.
 - **A session that only runs with `session_uuids` name** leaves out each request that is in the total already. A warning says how many, and which session counted them. These sessions come in the order of the runs, and of the ids in a run.
 
 A request outside every run of the roadmap is in no total, and takes nothing from another session.

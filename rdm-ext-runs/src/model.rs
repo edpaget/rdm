@@ -359,13 +359,8 @@ impl Run {
     /// ```
     #[must_use]
     pub fn sessions(&self) -> Vec<&str> {
-        let mut seen = HashSet::new();
-        self.session_uuid
-            .iter()
-            .chain(&self.session_uuids)
-            .map(String::as_str)
-            .filter(|id| seen.insert(*id))
-            .collect()
+        let noted = self.session_uuids.iter().map(String::as_str);
+        each_session_once(self.session_uuid.as_deref(), noted)
     }
 
     /// Adds the sessions of `ids` that the run does not name yet, in their
@@ -413,6 +408,21 @@ impl Run {
         }
         self.session_uuids.len() != before
     }
+}
+
+/// The sessions of a run, each once: the one that recorded it, then those its
+/// host noted. The typed run and the views, which read a run's JSON, both get
+/// them from here, so that they name and count the same.
+pub(crate) fn each_session_once<'a>(
+    recorded: Option<&'a str>,
+    noted: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let mut seen = HashSet::new();
+    recorded
+        .into_iter()
+        .chain(noted)
+        .filter(|id| seen.insert(*id))
+        .collect()
 }
 
 #[cfg(test)]

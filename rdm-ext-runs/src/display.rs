@@ -49,13 +49,13 @@ pub fn status_label(run: &Run) -> String {
 /// what `rdm run …` and `rdm cost …` print in their text and Markdown
 /// formats, built from the operations' JSON output.
 pub mod view {
-    use std::collections::HashSet;
-
     use rdm_extkit::with_contributed_fields;
     use rdm_host::View;
     use rdm_kernel::Timestamp;
     use serde::Deserialize;
     use serde_json::Value;
+
+    use crate::model::each_session_once;
 
     /// A run, as far as its views read it.
     #[derive(Deserialize)]
@@ -147,15 +147,13 @@ pub mod view {
     }
 
     /// The sessions a run names, in its JSON or in a cost report's: each
-    /// once, whichever key names it, as `Run::sessions` has them.
+    /// once, whichever key names it.
     fn sessions(run: &Value) -> Vec<&str> {
         let noted = run["session_uuids"].as_array().into_iter().flatten();
-        let mut seen = HashSet::new();
-        std::iter::once(&run["session_uuid"])
-            .chain(noted)
-            .filter_map(Value::as_str)
-            .filter(|id| seen.insert(*id))
-            .collect()
+        each_session_once(
+            run["session_uuid"].as_str(),
+            noted.filter_map(Value::as_str),
+        )
     }
 
     /// `run.record`: the bare id, so `id=$(rdm run record …)` captures it.

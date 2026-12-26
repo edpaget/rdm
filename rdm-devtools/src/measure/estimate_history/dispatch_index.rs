@@ -250,7 +250,7 @@ pub struct ProjectCounts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Unmatched {
-    /// The run names no session.
+    /// The run has no `session_uuid`, as when it was driven from pi.
     NoSessionUuid,
     /// The archive does not hold the session.
     SessionNotArchived,

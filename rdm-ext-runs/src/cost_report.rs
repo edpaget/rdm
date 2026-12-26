@@ -15,11 +15,12 @@
 //! the main session is.
 //!
 //! Two of these sessions can hold the same request. The sessions of the runs
-//! **without** `session_uuids` are joined first, as they were read: such a
-//! run is reported with what it was reported with before there were others.
-//! From each session that only runs with the list name, a request that is in
-//! the total already is then dropped, with a warning. An excluded request is
-//! in no total and takes nothing from another session.
+//! **without** `session_uuids` are joined first, as they were read, so that no
+//! duplicate is dropped from them. A later run that names such a session
+//! still shares its requests by the windows. From each session that only runs
+//! with the list name, a request that is in the total already is then dropped,
+//! with a warning. An excluded request is in no total and takes nothing from
+//! another session.
 //!
 //! # What is attributed, and by which timestamp
 //!
@@ -54,11 +55,12 @@
 //! | session unattributed | an unanchored `agent` or `workflow_agent`, or an untimestamped main request |
 //! | excluded | owned by no run of this roadmap; reported, never totalled |
 //!
-//! For each joined run, the per-unit, overhead and unattributed figures sum
-//! to the run's total. For each joined session, what the runs used in it, its
-//! session-unattributed figure and its excluded figure sum to the session's
-//! total; a run's own total can span several sessions. The roadmap total is
-//! the sum of the runs' totals and every session's unattributed figure.
+//! For each joined or partial run, the per-unit, overhead and unattributed
+//! figures sum to the run's total. For each joined session, what the runs used
+//! in it, its session-unattributed figure and its excluded figure sum to the
+//! session's total; a run's own total can span several sessions. The roadmap
+//! total is the sum of the runs' totals and every session's unattributed
+//! figure.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -81,15 +83,16 @@ pub struct RoadmapCostReport {
     pub roadmap: String,
     /// How many runs target the roadmap, by join state.
     pub counts: RunCounts,
-    /// Every attributed item summed: the joined runs' totals plus every
-    /// session-unattributed item. Excluded items are not part of it.
+    /// Every attributed item summed: the totals of the joined and partial
+    /// runs plus every session-unattributed item. Excluded items are not part
+    /// of it.
     pub totals: UsageSummary,
     /// [`totals`](Self::totals) per model, in model-string order.
     pub models: Vec<ModelRow>,
     /// The four buckets that sum to [`totals`](Self::totals).
     pub buckets: Buckets,
-    /// One row per phase stem with a unit entry in a joined run, by total
-    /// tokens descending, then stem.
+    /// One row per phase stem with a unit entry in a joined or partial run, by
+    /// total tokens descending, then stem.
     pub phases: Vec<PhaseCost>,
     /// Run-level unattributed items, by run, then timestamp, then id.
     pub unattributed: Vec<UnattributedItem>,
@@ -103,8 +106,8 @@ pub struct RoadmapCostReport {
     /// [`session_uuids`](Run::session_uuids) names, then the others, each in
     /// the order its first run appears and names it.
     pub sessions: Vec<SessionCost>,
-    /// The joined sessions' reap warnings, each prefixed with its session
-    /// uuid.
+    /// The joined sessions' warnings, from the reap and about requests that
+    /// another session has counted, each prefixed with its session uuid.
     pub warnings: Vec<String>,
 }
 
@@ -146,12 +149,12 @@ pub struct Buckets {
     pub session_unattributed: UsageSummary,
 }
 
-/// One phase stem's per-unit spend across every joined run.
+/// One phase stem's per-unit spend across every joined or partial run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PhaseCost {
     /// The phase stem.
     pub stem: String,
-    /// Unit entries for the stem across joined runs, incomplete ones included.
+    /// Unit entries for the stem across those runs, incomplete ones included.
     pub attempts: u64,
     /// `ended - started` summed over the complete entries, in milliseconds.
     pub wall_clock_ms: u64,
@@ -366,9 +369,11 @@ pub struct SessionCost {
     pub project_slug: String,
     /// This roadmap's runs in the session, in run order.
     pub run_ids: Vec<String>,
-    /// Everything the session spent.
+    /// Everything the session spent, without the requests that were dropped
+    /// from it because another session has counted them.
     pub totals: UsageSummary,
-    /// The totals of this roadmap's runs in the session.
+    /// What this roadmap's runs used in this session. The total of a run that
+    /// names several sessions spans them all.
     pub attributed_to_runs: UsageSummary,
     /// The session's unattributed items summed.
     pub unattributed: UsageSummary,
@@ -857,8 +862,9 @@ impl Join<'_> {
     }
 }
 
-/// Whether the run has sessions that its host noted. What a run without them
-/// is reported with never depends on another run that has some.
+/// Whether the run has sessions that its host noted. From the session of a run
+/// without them, no request is dropped as a duplicate. A later run that names
+/// the same session still shares its requests by the windows.
 fn has_noted(run: &Run) -> bool {
     !run.session_uuids.is_empty()
 }
@@ -2183,6 +2189,52 @@ mod tests {
             assert_eq!(report.totals.usage.input, 1 + 2);
             assert_eq!(report.excluded.usage.usage.input, 2);
             assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            assert_identities(&report);
+        }
+    }
+
+    #[test]
+    fn a_request_without_a_place_is_not_counted_in_another_session_too() {
+        // The first session holds the shared request without a time, or in an
+        // agent that nothing launched; the second in the run's window.
+        let untimed = [
+            line("m1", Some(&at(1, 0)), "opus", 1, None),
+            line("shared", None, "opus", 2, None),
+        ];
+        let untimed = MemoryTranscriptSource::new().with_file("-p/s1.jsonl", untimed.join("\n"));
+        let orphan = transcripts(&[("s1", &[("m1", 1, 1)])]);
+        let orphan = agent(orphan, "s1", "orphan", "tu-missing", 2);
+        for (src, shared, cause) in [
+            (untimed, "shared", UnattributedCause::Untimestamped),
+            (orphan, "req-orphan", UnattributedCause::Unanchored),
+        ] {
+            let second = [
+                line(shared, Some(&at(2, 0)), "opus", 2, None),
+                line("m2", Some(&at(3, 0)), "opus", 4, None),
+            ];
+            let src = src.with_file("-p/s2.jsonl", second.join("\n"));
+            let r = noting(over("r1", roadmap("demo"), None, (0, 5)), &["s1", "s2"]);
+            let report = cost_report("demo", &[r], &src);
+            assert_eq!(report.totals.requests, 3, "{cause}");
+            assert_eq!(report.totals.usage.input, 1 + 2 + 4);
+            assert_eq!(inputs_of_runs(&report), [1 + 4]);
+            assert_eq!(report.sessions[1].totals.usage.input, 4);
+            let items: Vec<(&str, &UnattributedCause, u64)> = report
+                .session_unattributed
+                .iter()
+                .map(|i| (i.session_uuid.as_str(), &i.cause, i.usage.usage.input))
+                .collect();
+            assert_eq!(items, [("s1", &cause, 2)]);
+            assert_eq!(report.buckets.session_unattributed.usage.input, 2);
+            let of_second: Vec<&String> = report
+                .warnings
+                .iter()
+                .filter(|w| w.starts_with("s2: "))
+                .collect();
+            assert_eq!(
+                of_second,
+                ["s2: main transcript: dropped 1 request(s) already counted by session s1"]
+            );
             assert_identities(&report);
         }
     }

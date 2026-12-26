@@ -154,11 +154,12 @@ agent that ended in an error and the index counts it under its role.
 ### Matching units to transcripts
 
 A unit is identified by its project, run id, unit and attempt. What a session
-spent belongs to it when the run names that session and the spend falls in the
-unit's `[started, ended)` window: an agent by the main-transcript line that
-launched or returned it, the main session request by request. This is the rule
-of [`rdm cost report`](specs/lane/roadmap-costs.md#joining-runs-to-spend),
-applied to the runs of tasks as well. No label takes part in it.
+spent belongs to it when the run has that session as its `session_uuid` and the
+spend falls in the unit's `[started, ended)` window: an agent by the
+main-transcript line that launched or returned it, the main session request by
+request. This is the rule of
+[`rdm cost report`](specs/lane/roadmap-costs.md#joining-runs-to-spend), applied
+to the runs of tasks as well. No label takes part in it.
 
 A rater is the exception, because it runs before the unit starts. It is matched
 by item, from the roadmap its Workflow was given and the phase its label names,
@@ -169,7 +170,7 @@ under one reason:
 
 | Reason | Meaning |
 |---|---|
-| `no-session-uuid` | the run names no session |
+| `no-session-uuid` | the run has no `session_uuid`, as when it was driven from pi |
 | `session-not-archived` | the archive does not hold the session |
 | `unit-incomplete` | the unit has no end, so its window would take in later work |
 | `no-spend-in-window` | the session is archived but nothing was spent in the window, for example because its main transcript is cut short |
