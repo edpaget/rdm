@@ -248,6 +248,10 @@ rdm worktree add task/fix-edge-case --project fbm
 # List rdm-managed worktrees (item · branch · path · dirty)
 rdm worktree list
 
+# How far the reviewed commits of a roadmap's branch can land; exits 1 when
+# something is in the way
+rdm worktree land-check my-roadmap/phase-1-indexing
+
 # Remove a worktree by item or path; refuses a dirty tree without --force
 rdm worktree remove my-roadmap/phase-1-indexing
 rdm worktree remove my-roadmap/phase-1-indexing --delete-branch

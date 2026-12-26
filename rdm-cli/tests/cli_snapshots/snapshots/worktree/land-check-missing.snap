@@ -1,0 +1,20 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 1
+--- stdout
+roadmap/alpha cannot land.
+
+Approved commits that are not on roadmap/alpha any more, under any id:
+
+b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119 parser (alpha/phase-1-one, review r1)
+
+Review the phase again as it is now, with a new change review of its plan.
+--- stderr
+--- end

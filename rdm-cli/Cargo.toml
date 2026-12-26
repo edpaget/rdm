@@ -338,7 +338,7 @@ name = "cli_verify"
 required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-worktrees"]
 [[test]]
 name = "cli_worktree"
-required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-plans", "ext-gates", "ext-worktrees"]
 [[test]]
 name = "cli_worktree_interface"
 required-features = ["ext-projects", "ext-runs", "ext-roadmaps", "ext-worktrees"]

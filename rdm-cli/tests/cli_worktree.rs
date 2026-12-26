@@ -13,6 +13,8 @@ mod sandbox;
 use sandbox::git_test_support::{self, git};
 use sandbox::rdm_with_host_git_config as rdm;
 
+#[path = "cli_worktree/landing.rs"]
+mod landing;
 #[path = "cli_worktree/removing.rs"]
 mod removing;
 #[path = "cli_worktree/shared.rs"]

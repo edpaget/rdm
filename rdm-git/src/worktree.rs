@@ -668,6 +668,124 @@ pub fn add(
     })
 }
 
+/// A commit with what tells it from others once a rebase has given it a new
+/// id. See [`patch_commits`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PatchCommit {
+    /// The full id.
+    pub sha: String,
+    /// The author, as `name <email>`.
+    pub author: String,
+    /// The author date, which a rebase and an amend keep.
+    pub author_date: String,
+    /// The subject.
+    pub subject: String,
+    /// The id of what it changes, from `git patch-id`. `None` for a commit
+    /// that changes nothing, and for a merge, which has no single patch.
+    pub patch: Option<String>,
+    /// Whether it has more than one parent.
+    pub merge: bool,
+}
+
+/// The commits reachable from `include` and from none of `exclude`, oldest
+/// first in topological order, each with the id of its patch.
+///
+/// The patch is taken without context lines, so a change beside it does not
+/// alter its id, and with no regard to the user's diff settings. Two things
+/// leave the id as it is: the place of the change in its file, and white
+/// space, which `git patch-id --stable` passes over.
+///
+/// # Errors
+///
+/// [`WorktreeError::Git`] if a revision names no commit or git fails,
+/// [`WorktreeError::GitMissing`] if `git` is not installed, or
+/// [`WorktreeError::NoSuchDirectory`] if `repo_root` does not exist.
+pub fn patch_commits(
+    repo_root: &Path,
+    include: &str,
+    exclude: &[&str],
+) -> Result<Vec<PatchCommit>> {
+    let mut revisions = vec!["--end-of-options".to_string(), include.to_string()];
+    revisions.extend(exclude.iter().map(|rev| format!("^{rev}")));
+    revisions.push("--".to_string());
+    let log = |options: &[&str]| -> Result<Vec<u8>> {
+        let mut args = vec![
+            "-c",
+            "log.showRoot=true",
+            "log",
+            "--topo-order",
+            "--reverse",
+            "--no-show-signature",
+            "--no-color",
+            "--encoding=UTF-8",
+        ];
+        args.extend(options);
+        args.extend(revisions.iter().map(String::as_str));
+        let output = run_git_at(repo_root, &args)?;
+        if !output.status.success() {
+            return Err(WorktreeError::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
+        }
+        Ok(output.stdout)
+    };
+    let listed = log(&[
+        "--no-patch",
+        "--format=tformat:%H%x00%P%x00%an <%ae>%x00%aI%x00%s",
+    ])?;
+    if listed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let patches = log(&[
+        "--no-merges",
+        "--format=tformat:commit %H",
+        "--patch",
+        "--unified=0",
+        "--inter-hunk-context=0",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--no-relative",
+        "--full-index",
+        "--binary",
+        "--submodule=short",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ])?;
+    let output = crate::run_git_at_with_input(repo_root, &["patch-id", "--stable"], &patches)
+        .map_err(|err| WorktreeError::Git(err.to_string()))?;
+    if !output.status.success() {
+        return Err(WorktreeError::Git(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    let ids = String::from_utf8_lossy(&output.stdout);
+    let ids: std::collections::HashMap<&str, &str> = ids
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(patch, sha)| (sha, patch))
+        .collect();
+    String::from_utf8_lossy(&listed)
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.splitn(5, '\0').collect();
+            let [sha, parents, author, author_date, subject] = fields[..] else {
+                return Err(WorktreeError::Git(format!(
+                    "`git log` printed an entry rdm cannot read: {line}"
+                )));
+            };
+            Ok(PatchCommit {
+                sha: sha.to_string(),
+                author: author.to_string(),
+                author_date: author_date.to_string(),
+                subject: subject.to_string(),
+                patch: ids.get(sha).map(ToString::to_string),
+                merge: parents.contains(' '),
+            })
+        })
+        .collect()
+}
+
 /// Lists all rdm-managed worktrees of the project repo at `repo_root`.
 ///
 /// Only worktrees carrying an `rdm-item` marker are returned. The `dirty` flag

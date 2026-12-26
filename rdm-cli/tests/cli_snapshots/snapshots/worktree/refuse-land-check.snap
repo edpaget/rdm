@@ -1,0 +1,24 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree land-check task/fix-it --project test
+status: 1
+--- stdout
+--- stderr
+error: task/fix-it has a branch of its own, which lands whole once the task is `reviewed` — `land-check` is for a roadmap or one of its phases
+$ (in {repo}) rdm worktree land-check alpha/9 --project test
+status: 1
+--- stdout
+--- stderr
+error: no rdm worktree found for 'unknown item 'alpha/9' — check `rdm phase list`'
+$ (in {repo}) rdm worktree land-check nope --project test
+status: 1
+--- stdout
+--- stderr
+error: no rdm worktree found for 'roadmap 'nope' not found — check `rdm roadmap list`'
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: the source repository has no local branch 'main' to land on — create it, or set the project's default branch
+--- end

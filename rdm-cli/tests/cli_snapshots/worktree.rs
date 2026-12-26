@@ -580,6 +580,165 @@ fn worktree_remove_shared_by_a_phase() {
     SUITE.check(&[Case::new("remove-shared-by-phase", steps)]);
 }
 
+/// The approving review `id` of `{repo}..{wt:roadmap-alpha}` as they are at
+/// this step, which implements `implements`.
+fn approval(id: &str, implements: &str) -> Step {
+    write(
+        &format!("{{plan}}/projects/test/reviews/{id}.md"),
+        &format!(
+            "---
+id: {id}
+author: tester
+target:
+  kind: change
+  head: {{head:wt:roadmap-alpha}}
+  base: {{head:repo}}
+state: submitted
+verdict: approve
+created: 2026-01-04T10:00:00Z
+submitted: 2026-01-04T11:00:00Z
+implements: rdm:{implements}
+comments: []
+---
+
+Read.
+"
+        ),
+    )
+}
+
+/// `alpha` with its first phase `reviewed`, approved with one commit.
+fn alpha_approved() -> Vec<Step> {
+    let mut steps = alpha_with_work();
+    steps.extend([
+        write(
+            "{plan}/projects/test/plans/parser.md",
+            "---
+project: test
+plan: parser
+title: Write the parser
+implements: rdm:phase/alpha/phase-1-one
+status: approved
+created: 2026-01-04
+updated: 2026-01-04
+---
+
+By hand.
+",
+        ),
+        approval("r1", "plan/parser"),
+        rdm(
+            "{repo}",
+            &[
+                "phase",
+                "update",
+                "1",
+                "--status",
+                "reviewed",
+                "--no-edit",
+                "--roadmap",
+                "alpha",
+                "--project",
+                "test",
+            ],
+        )
+        .unrecorded()
+        .into(),
+    ]);
+    steps
+}
+
+fn land_check(item: &str) -> Step {
+    rdm_step(&["worktree", "land-check", item, "--project", "test"])
+}
+
+/// A commit after the approved one, and what lands without it.
+#[test]
+fn land_check_passes() {
+    let json = rdm_step(&[
+        "worktree",
+        "land-check",
+        "alpha",
+        "--project",
+        "test",
+        "--format",
+        "json",
+    ]);
+    let mut part = alpha_approved();
+    part.push(land_check("alpha/1"));
+    part.extend(commit_in("{wt:roadmap-alpha}", "more.rs", "", "more"));
+    part.extend([land_check("alpha/1"), json]);
+    let landed = Case::new("land-check-landed", alpha_approved())
+        .then(git_in(
+            "{repo}",
+            &["merge", "-q", "--ff-only", "roadmap/alpha"],
+        ))
+        .then(land_check("alpha"));
+    SUITE.check(&[Case::new("land-check", part), landed]);
+}
+
+/// Each kind of thing in the way.
+#[test]
+fn land_check_is_blocked() {
+    let on_branch = |args: &[&str]| git_in("{wt:roadmap-alpha}", args);
+    let mut unreviewed = vec![add("alpha")];
+    unreviewed.extend(commit_in("{wt:roadmap-alpha}", "early.rs", "", "early"));
+    unreviewed.extend([land_check("alpha"), land_check("alpha/1")]);
+    let mut before = alpha_approved();
+    before.extend([
+        on_branch(&["reset", "-q", "--keep", "HEAD~1"]),
+        on_branch(&["commit", "-q", "--allow-empty", "-m", "nothing"]),
+    ]);
+    before.extend(commit_in("{wt:roadmap-alpha}", "early.rs", "", "early"));
+    before.extend([
+        on_branch(&["cherry-pick", "ORIG_HEAD"]),
+        land_check("alpha/1"),
+    ]);
+    let mut changed = alpha_approved();
+    changed.extend([
+        write("{wt:roadmap-alpha}/parser.rs", "fn parse() { todo!() }\n"),
+        on_branch(&["commit", "-q", "-a", "--amend", "--no-edit"]),
+        land_check("alpha/1"),
+        rdm_step(&[
+            "worktree",
+            "land-check",
+            "alpha/1",
+            "--project",
+            "test",
+            "--format",
+            "json",
+        ]),
+        approval("r2", "roadmap/alpha"),
+        land_check("alpha/1"),
+    ]);
+    let mut missing = alpha_approved();
+    missing.extend([
+        write("{wt:roadmap-alpha}/parser.rs", "fn parse() { todo!() }\n"),
+        on_branch(&["commit", "-q", "-a", "--amend", "-m", "another subject"]),
+        land_check("alpha"),
+    ]);
+    SUITE.check(&[
+        Case::new("land-check-unapproved", unreviewed),
+        Case::new("land-check-unreviewed", before),
+        Case::new("land-check-changed", changed),
+        Case::new("land-check-missing", missing),
+    ]);
+}
+
+#[test]
+fn refuse_land_check() {
+    SUITE.check(&[Case::new(
+        "refuse-land-check",
+        vec![
+            land_check("task/fix-it"),
+            land_check("alpha/9"),
+            land_check("nope"),
+            git_in("{repo}", &["branch", "-m", "main", "trunk"]),
+            land_check("alpha"),
+        ],
+    )]);
+}
+
 /// Five worktrees. The items of three are finished; one of those holds
 /// unmerged work.
 fn worktrees_to_prune() -> Vec<Step> {

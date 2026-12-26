@@ -47,6 +47,8 @@ pub mod view {
     use serde::Deserialize;
     use serde_json::Value;
 
+    use crate::landing::{Decision, Range, Report};
+
     /// The fields of one worktree the views print.
     #[derive(Deserialize)]
     struct Worktree {
@@ -117,6 +119,131 @@ pub mod view {
             }
             None => "Not in an rdm worktree.".to_string(),
         }))
+    }
+
+    /// `worktree.land-check`: how far the branch can land, or what is in the
+    /// way, a line for each commit, with the commands that lead out.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a landing check's.
+    pub fn land_check(output: &Value) -> Result<View, serde_json::Error> {
+        let report: Report = serde_json::from_value(output.clone())?;
+        let Report {
+            branch,
+            default_branch,
+            decision,
+            review,
+        } = &report;
+        let mut view = View::new();
+        if decision.blocked {
+            view = blocked(view, branch, decision, review.as_ref());
+        } else {
+            view = view.paragraph(match &decision.commit {
+                Some(commit) => format!("{branch} can land on {default_branch} up to {commit}."),
+                None => format!("{branch} has nothing to land on {default_branch}."),
+            });
+            view = view.paragraph(format!("Done with it: {}", decision.phases.join(", ")));
+            if !decision.tip {
+                view = view.paragraph(match decision.remaining {
+                    1 => format!("1 commit stays on {branch}."),
+                    n => format!("{n} commits stay on {branch}."),
+                });
+            }
+        }
+        for note in &decision.notes {
+            view = view.paragraph(format!("Note: {note}"));
+        }
+        Ok(view)
+    }
+
+    /// Each kind of thing in the way of [`land_check`], and its way out.
+    // docs/specs/review/land-check.md#the-ways-out
+    fn blocked(view: View, branch: &str, decision: &Decision, review: Option<&Range>) -> View {
+        let mut view = view.paragraph(format!("{branch} cannot land."));
+        if !decision.unapproved.is_empty() {
+            view = view.paragraph("Phases that may not land:").list(
+                decision
+                    .unapproved
+                    .iter()
+                    .map(|u| format!("{}: {}", u.phase, u.reason))
+                    .collect(),
+            );
+            if decision.unapproved.iter().any(|u| u.status == "reviewed") {
+                view = view
+                    .paragraph("If somebody did review the commits of such a phase, record it:")
+                    .body(
+                        "rdm plan create <plan> --implements phase/<roadmap>/<phase> --title \
+                         \"…\" --body \"…\" --no-edit   # only if it has none\n\
+                         rdm review start --on change/<head> --base <base> --implements \
+                         plan/<plan> --no-edit\n\
+                         rdm review submit <review> --verdict approve --no-edit\n",
+                    );
+            }
+        }
+        if !decision.unreviewed.is_empty() {
+            view = view
+                .paragraph(
+                    "Commits in the way that no approving review of a `reviewed` or `done` phase \
+                     covers:",
+                )
+                .list(
+                    decision
+                        .unreviewed
+                        .iter()
+                        .map(|c| format!("{} {}", c.sha, c.subject))
+                        .collect(),
+                )
+                .paragraph("Finish the review of the phase that each belongs to, and land again.");
+        }
+        if !decision.missing.is_empty() {
+            view = view
+                .paragraph(format!(
+                    "Approved commits that are not on {branch} any more, under any id:"
+                ))
+                .list(
+                    decision
+                        .missing
+                        .iter()
+                        .map(|m| {
+                            format!("{} {} ({}, review {})", m.sha, m.subject, m.phase, m.review)
+                        })
+                        .collect(),
+                )
+                .paragraph(
+                    "Review the phase again as it is now, with a new change review of its plan.",
+                );
+        }
+        if let (false, Some(Range { base, head })) = (decision.changed.is_empty(), review) {
+            view = view
+                .paragraph("Approved commits whose content changed since:")
+                .list(
+                    decision
+                        .changed
+                        .iter()
+                        .map(|c| format!("{} {} ({})", c.new, c.subject, c.phase))
+                        .collect(),
+                )
+                .paragraph("What changed in each:")
+                .body(
+                    decision
+                        .changed
+                        .iter()
+                        .map(|c| {
+                            format!(
+                                "git range-diff --creation-factor=999 {}^! {}^!\n",
+                                c.old, c.new
+                            )
+                        })
+                        .collect::<String>(),
+                )
+                .paragraph("One approving review of the roadmap over this range vouches for them:")
+                .body(format!(
+                    "rdm review start --on change/{head} --base {base} --implements {branch} \
+                     --no-edit\n"
+                ));
+        }
+        view
     }
 
     /// `worktree.remove`: what was removed, as the caller named it, and its

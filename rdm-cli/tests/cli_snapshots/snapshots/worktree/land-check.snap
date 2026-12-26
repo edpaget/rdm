@@ -1,0 +1,51 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha/1 --project test
+status: 0
+--- stdout
+roadmap/alpha can land on main up to b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119.
+
+Done with it: alpha/phase-1-one
+
+Note: alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha/1 --project test
+status: 0
+--- stdout
+roadmap/alpha can land on main up to b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119.
+
+Done with it: alpha/phase-1-one
+
+1 commit stays on roadmap/alpha.
+
+Note: alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test --format json
+status: 0
+--- stdout
+{
+  "blocked": false,
+  "branch": "roadmap/alpha",
+  "changed": [],
+  "commit": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
+  "default_branch": "main",
+  "missing": [],
+  "notes": [
+    "alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases"
+  ],
+  "phases": [
+    "alpha/phase-1-one"
+  ],
+  "remaining": 1,
+  "tip": false,
+  "unapproved": [],
+  "unreviewed": []
+}
+--- stderr
+--- end

@@ -3852,6 +3852,7 @@ mod tests {
                 &[
                     ("add", "worktrees"),
                     ("current", "worktrees"),
+                    ("land-check", "worktrees"),
                     ("list", "worktrees"),
                     ("prune", "worktrees"),
                     ("remove", "worktrees"),
@@ -3911,6 +3912,7 @@ mod tests {
         ),
         ("list", &[]),
         ("current", &["--project takes 1"]),
+        ("land-check", &["#1 required takes 1", "--project takes 1"]),
         (
             "remove",
             &[

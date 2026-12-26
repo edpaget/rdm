@@ -7,7 +7,8 @@
 //! pin a review of an item binds ([`source`]), the worktree side of a
 //! `phase update`/`task update` status write ([`status`]), how it reaches
 //! plan items ([`items`]), the `rdm worktree` compositions over `rdm-git`
-//! ([`commands`]) with their JSON ([`json`]) and views
+//! ([`commands`]), how far a roadmap's branch can land ([`landing`]), with
+//! their JSON ([`json`]) and views
 //! ([`display`]), and `rdm verify run` ([`verify`]), plus its refusals
 //! ([`Error`]).
 //!
@@ -24,15 +25,16 @@
 //! ([`WorktreesExtension`]): `review.source` and `worktree.status`, which
 //! the `phase.update` and `task.update` operations call for the worktree
 //! side of their write, and the local operations `worktree.add`,
-//! `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`,
-//! `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`, which
+//! `worktree.list`, `worktree.current`, `worktree.land-check`,
+//! `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`, which
 //! the generated `rdm worktree …` and `rdm verify run` commands run.
 //!
 //! It reads plan items only through the host's item operations
 //! (the shared `rdm_extkit::items::PlanItems`, re-exported as
 //! [`items::PlanItems`]): each item alone through `phase.get`, `task.get`
 //! and `roadmap.get`, and a roadmap's progress through `roadmap.show` —
-//! never the store.
+//! never the store. Which change reviews approve a phase it asks
+//! `gate.approvals`.
 //! It depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared `rdm-extkit`, and on
 //! `rdm-git` for the code-repository compositions behind its local
 //! operations (its other operations read git only through the host's
@@ -46,6 +48,7 @@ pub mod error;
 mod extension;
 pub mod items;
 pub mod json;
+pub mod landing;
 pub mod probe;
 pub mod source;
 pub mod status;

@@ -717,3 +717,108 @@ fn add_remove_does_not_mutate_parent_core_bare_or_tree() {
         "HEAD must be unchanged by add/remove of an unrelated item worktree"
     );
 }
+
+/// Writes `content` to `file` in `dir` and commits it as `file`'s name.
+fn commit(dir: &Path, file: &str, content: impl AsRef<[u8]>) {
+    std::fs::write(dir.join(file), content).unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-m", file]);
+}
+
+/// The commits of `branch` that are not on `main`.
+fn ahead(repo: &Path, branch: &str) -> Vec<worktree::PatchCommit> {
+    worktree::patch_commits(repo, branch, &["main"]).unwrap()
+}
+
+#[test]
+fn a_rebase_keeps_the_patch_author_date_and_subject_of_a_commit() {
+    let project = init_project_repo();
+    let repo = project.path();
+    commit(repo, "lines.txt", "1\n2\n3\n4\n5\n");
+    git(repo, &["checkout", "-b", "topic"]);
+    commit(repo, "lines.txt", "1\n2\nthree\n4\n5\n");
+    commit(repo, "image.bin", [0, 159, 146, 150, 0, 1]);
+    git(repo, &["commit", "--allow-empty", "-m", "nothing"]);
+    let before = ahead(repo, "topic");
+    git(repo, &["checkout", "main"]);
+    commit(repo, "other.txt", "other\n");
+    git(repo, &["checkout", "topic"]);
+    git(repo, &["rebase", "main"]);
+    let after = ahead(repo, "topic");
+
+    let subjects: Vec<&str> = before.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["lines.txt", "image.bin", "nothing"]);
+    assert_eq!(before.len(), after.len());
+    for (old, new) in before.iter().zip(&after) {
+        assert_ne!(old.sha, new.sha);
+        assert_eq!(
+            (&old.author, &old.author_date, &old.subject, &old.patch),
+            (&new.author, &new.author_date, &new.subject, &new.patch)
+        );
+        assert!(!new.merge);
+    }
+    assert!(after[0].patch.is_some() && after[1].patch.is_some());
+    assert_ne!(after[0].patch, after[1].patch);
+    assert_eq!(after[2].patch, None, "an empty commit has no patch");
+}
+
+#[test]
+fn a_change_next_to_a_commit_leaves_its_patch_and_another_text_does_not() {
+    let project = init_project_repo();
+    let repo = project.path();
+    commit(repo, "lines.txt", "1\n2\n3\n4\n5\n");
+    for (branch, content) in [
+        ("plain", "1\n2\n3\n4\nfive\n"),
+        ("other-text", "1\n2\n3\n4\nFIVE\n"),
+    ] {
+        git(repo, &["checkout", "-b", branch, "main"]);
+        commit(repo, "lines.txt", content);
+    }
+    git(repo, &["checkout", "-b", "beside", "main"]);
+    commit(repo, "lines.txt", "1\n2\n3\nvier\n5\n");
+    commit(repo, "lines.txt", "1\n2\n3\nvier\nfive\n");
+    let patch = |branch: &str| ahead(repo, branch).pop().unwrap().patch.unwrap();
+    assert_eq!(patch("plain"), patch("beside"));
+    assert_ne!(patch("plain"), patch("other-text"));
+}
+
+#[test]
+fn a_merge_is_told_from_an_empty_commit_and_diff_settings_change_nothing() {
+    let project = init_project_repo();
+    let repo = project.path();
+    git(repo, &["checkout", "-b", "side"]);
+    commit(repo, "side.txt", "side\n");
+    git(repo, &["checkout", "-b", "topic", "main"]);
+    commit(repo, "topic.txt", "topic\n");
+    git(repo, &["merge", "--no-ff", "-m", "merge side", "side"]);
+    git(repo, &["commit", "--allow-empty", "-m", "nothing"]);
+
+    let commits = ahead(repo, "topic");
+    let of = |subject: &str| commits.iter().find(|c| c.subject == subject).unwrap();
+    assert_eq!(commits.len(), 4);
+    assert!(of("merge side").merge && of("merge side").patch.is_none());
+    assert!(!of("nothing").merge && of("nothing").patch.is_none());
+    // The root commit is one that changes something, too.
+    let all = worktree::patch_commits(repo, "topic", &[]).unwrap();
+    assert!(all[0].patch.is_some());
+
+    for (key, value) in [
+        ("diff.noprefix", "true"),
+        ("diff.context", "7"),
+        ("diff.external", "false"),
+        ("diff.renames", "copies"),
+        ("log.showRoot", "false"),
+        ("color.ui", "always"),
+    ] {
+        git(repo, &["config", key, value]);
+    }
+    assert_eq!(worktree::patch_commits(repo, "topic", &[]).unwrap(), all);
+}
+
+#[test]
+fn an_unknown_revision_is_an_error_and_an_empty_range_is_not() {
+    let project = init_project_repo();
+    let repo = project.path();
+    assert!(worktree::patch_commits(repo, "absent", &[]).is_err());
+    assert_eq!(ahead(repo, "main"), []);
+}
