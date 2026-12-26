@@ -271,7 +271,8 @@ fn parts<'m, 'a>(
     max_lines: Option<u64>,
 ) -> Vec<Part<'m, 'a>> {
     /// How many files a part has at most, so that the list of many small or
-    /// binary ones has an end too.
+    /// binary ones has an end too. The workflow script `rdm-wf-standards-sweep`
+    /// refuses a unit with more, by the same limit.
     const MAX_FILES: usize = 100;
     let commits_of = |path: &str| commits.get(path).map(Vec::as_slice).unwrap_or_default();
     let lines_of = |path: &str| lines.get(path).copied().unwrap_or_default();

@@ -557,15 +557,11 @@ pub fn generate_pi_workflows() -> Vec<WorkflowFile> {
 /// a `const`/variable path — so "named in exactly one place" means one table
 /// entry per engine, not one literal.
 ///
-/// All six engines rdm distributes appear here. The four that used to be
-/// local-only (`rdm-wf-plan-review`, `rdm-wf-estimate`, `rdm-wf-backlog`,
-/// `rdm-wf-document`) were registered by `agent-orchestrated-dispatch` phase
-/// 26, once each of them took the rdm executable and the project name as
-/// runtime arguments instead of naming this repo's own dogfood build path.
-/// `rdm-wf-dispatch-phase` was one more shipped engine until
-/// `agent-orchestrated-dispatch` phase 7 retired it in favour of the prose
-/// `rdm-dispatch-phase` skill; see [`SUPERSEDED_WORKFLOWS`] for the cleanup
-/// entry that removes an orphaned downstream copy.
+/// It holds every engine that rdm distributes. Each takes the rdm executable
+/// and the project name as runtime arguments, because a downstream project has
+/// neither the build path nor the plan data of this repository. An engine that
+/// is taken out of this table needs an entry in [`SUPERSEDED_WORKFLOWS`], which
+/// removes the copies that downstream projects have.
 ///
 /// The `include_str!` bodies are copies of `.claude/workflows/*.js`,
 /// generated (not hand-maintained) by whichever of the four
@@ -3734,66 +3730,8 @@ mod tests {
             );
             renamed_total += raw_old;
         }
-        // 48 -> 50: the prose orchestrator made `rdm-dispatch-phase` a name the
-        // rdm-do shim and the autopilot loop each state explicitly (as the
-        // `Skill({ skill: ... })` entry they invoke), where they previously named
-        // the engine file instead.
-        // 50 -> 51: `agent-orchestrated-dispatch` phase 26 rewrote the
-        // autopilot shim's estimate rationale, which now names the
-        // `rdm-estimate` shim as the way a downstream consumer rates tiers
-        // before starting the loop.
-        // 51 -> 52: `agent-orchestrated-dispatch` phase 40 added a prose note
-        // to the autopilot shim's Park step naming `rdm-land` as the lander
-        // of a parked phase's commits (still on the shared branch under
-        // later phases') once the roadmap reaches `reviewed`.
-        // 52 -> 50: `agent-orchestrated-dispatch` phase 45 deleted
-        // `skill-land-cli.md`'s "the branch carries the `Done:` line"
-        // precondition wholesale — `rdm-land` no longer synthesizes or amends
-        // a trailer, so the sentence explaining that the autonomous lane
-        // deliberately never writes one (naming `rdm-dispatch-phase` and
-        // `rdm-autopilot` each once) went with it.
-        // 50 -> 52: `agent-orchestrated-dispatch` phase 48 rewrote
-        // `skill-review-cli.md`'s stale "owned by the merge-to-main hook" /
-        // `rdm hook done-line` landing prose (both the generated Gate table
-        // paragraph and the hand-authored gate sentence) to instead name
-        // `rdm-land` as the step that marks a reviewed item `done` directly
-        // at landing — one new `rdm-land` mention in each of the two spots.
-        // 52 -> 54: `skill-override-gate-explicit-authorization` reworded
-        // `skill-dispatch-phase-cli.md`'s stale-review override paragraph to
-        // state the orchestrator's authorization positively, naming
-        // `rdm-dispatch-phase` twice more than before (once identifying the
-        // authorized orchestrator, once in the reason-string's required
-        // citation of the authorizing section).
-        // 54 -> 55: `sync-dogfood-and-shipped-skills` has autopilot forward
-        // its resolved project to `rdm-dispatch-phase` by name.
-        // 55 -> 58: `consolidate-review-findings` phase 6 added the autopilot
-        // `--max-refutations` flag, naming `rdm-dispatch-phase` three times as
-        // the skill it is forwarded to and that resolves it from config.
-        // 58 -> 61: `model-presets` phase 3 added the `--models <preset>`
-        // argument, which autopilot (argument list and Run modes) and do
-        // each name `rdm-dispatch-phase` as the skill it is forwarded to.
-        // 61 -> 59: `review-submission-smoothing` phase 4 deleted
-        // `skill-dispatch-phase-cli.md`'s stale-review override waiver, which
-        // named `rdm-dispatch-phase` twice (the authorized orchestrator and
-        // the reason-string citation). The dispatch never passes the
-        // override; a follow-up review clears a stale approval instead.
-        // 59 -> 60: `review-submission-smoothing` phase 5 added a sentence to
-        // `skill-dispatch-phase-cli.md`'s triage step saying an approving
-        // plan review's open comments are not routed through `rdm-revise`
-        // there.
-        // 60 -> 58: `review-submission-smoothing` phase 9 retired the
-        // `needs-plan-review` tag. `skill-roadmap-cli.md`'s bullet about
-        // leaving the tag for `rdm-plan-review` to clear and
-        // `skill-dispatch-phase-cli.md`'s paragraph saying the plan-review
-        // call does not clear it each named `rdm-plan-review` once.
-        // 58 -> 61: `provider-routing-and-rework-escalation` phase 7 moved
-        // plan revision into a dispatched plan-reviser agent, naming
-        // `rdm-revise` three more times (its delegation-table row, and step
-        // 7's plan-reviser brief and in-session prohibition).
-        // 61 -> 58: `outcome-based-review-bar` phase 5 removed the autopilot
-        // `--max-refutations` flag, which had named `rdm-dispatch-phase`
-        // three times.
-        // 58 -> 59: `rdm-sweep` names itself in its frontmatter.
+        // The `name:` line of each skill, and every other place where the text
+        // of a skill names one.
         let expected = 59;
         assert_eq!(
             renamed_total, expected,
