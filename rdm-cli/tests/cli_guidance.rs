@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 #[path = "common/sandbox.rs"]
 mod sandbox;
-use sandbox::git_test_support::git;
+use sandbox::git_test_support::{git, git_command};
 
 /// A plan repo with project `demo`, whose source is a git repo beside it on
 /// branch `main`.
@@ -51,12 +51,31 @@ impl Repos {
     /// Commits `files`, path then content, to the source repo's checked-out
     /// branch; returns the commit's SHA.
     fn commit(&self, files: &[(&str, &str)]) -> String {
+        self.write(files);
+        self.commit_all()
+    }
+
+    /// As [`Self::commit`], with noon UTC of the day `date` as the committer
+    /// date.
+    fn commit_on(&self, date: &str, files: &[(&str, &str)]) {
+        self.write(files);
+        git(&self.source, &["add", "--all"]);
+        let committed = git_command()
+            .env("GIT_COMMITTER_DATE", format!("{date}T12:00:00+0000"))
+            .args(["commit", "-q", "-m", "change"])
+            .current_dir(&self.source)
+            .status()
+            .unwrap();
+        assert!(committed.success());
+    }
+
+    /// Writes `files` to the source repo's checkout.
+    fn write(&self, files: &[(&str, &str)]) {
         for (path, content) in files {
             let path = self.source.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, content).unwrap();
         }
-        self.commit_all()
     }
 
     /// Commits whatever the source repo's checkout holds.
@@ -1343,6 +1362,44 @@ fn units_refuse_what_would_give_a_list_of_nothing() {
     }
     let project = repos.run(&["guidance", "units", "--project", "nowhere"]);
     assert_eq!(project.0, Some(1), "{project:?}");
+}
+
+#[test]
+fn units_count_the_commits_of_the_days_asked_for() {
+    let repos = Repos::new();
+    repos.commit_on(
+        "2019-12-01",
+        &[
+            ("docs/guidance/rules.md", &swept("[src/]", "R-1")),
+            ("src/lib.rs", "1\n"),
+        ],
+    );
+    repos.commit_on("2020-06-01", &[("src/lib.rs", "2\n")]);
+    repos.commit_on("2020-06-21", &[("src/lib.rs", "3\n")]);
+    for (days, commits) in [("19", 1), ("20", 2), ("203", 3)] {
+        let sweep = repos.guidance(&["units", "--days", days]);
+        assert_eq!(sweep["units"][0]["commits"], json!(commits), "{days}");
+        assert_eq!(sweep["days"].to_string(), days);
+        let text = repos.ok(&guidance_args(&["units", "--days", days], "human"));
+        assert!(text.contains(&format!("{days} days")), "{text}");
+    }
+}
+
+#[test]
+fn units_say_that_a_file_stands_in_for_the_guidance() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("CLAUDE.md", "### R-1 — A rule\n\nDo it.\n"),
+        ("src/lib.rs", "1\n"),
+    ]);
+    let sweep = repos.guidance(&["units"]);
+    assert_eq!(sweep["fallback"], json!(true));
+    assert_eq!(sweep["units"], json!([]));
+    let text = repos.ok(&guidance_args(&["units"], "human"));
+    assert!(
+        text.contains("the file that stands in for them names no rules"),
+        "{text}"
+    );
 }
 
 #[test]
