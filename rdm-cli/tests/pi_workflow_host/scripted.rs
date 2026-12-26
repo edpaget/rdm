@@ -1185,6 +1185,174 @@ fn a_long_final_message_is_returned_as_a_file() {
     assert_eq!(fs::read_to_string(file).unwrap(), long);
 }
 
+/// Notes ids as `onSession`, and returns them.
+const NOTES: &str = "const ids = []; return {note: id => {ids.push(id);}, ids: () => ids};";
+
+#[test]
+fn the_sessions_of_agents_are_reported() {
+    let mut project = Project::new(json!([
+        {"when": "first", "turns": [[{"acp": "acp-1"}, {"text": "done"}]]},
+        // It owes an answer, and the first prompt cannot say its session.
+        {"when": "second", "turns": [
+            [{"unstored": "acp-2"}, {"text": "I look."}],
+            [{"acp": "acp-2"}, {"answer": {"count": 1}}],
+        ]},
+        {"when": "dies", "turns": [[{"acp": "acp-3"}, {"exit": 3}]]},
+        {"when": "plan it", "turns": [[{"acp": "acp-4"}, {"text": "The plan."}]]},
+        {"when": "asked by pi", "turns": [[{"acp": "of-the-payload"}, {"text": "done"}]]},
+    ]));
+    project.workflow(
+        "two",
+        &format!(
+            "await agent('first', {{model: '{OTHER_MODEL}'}});
+             return agent('second', {{model: '{OTHER_MODEL}', schema: {COUNT_SCHEMA}}})"
+        ),
+    );
+    project.workflow(
+        "dies",
+        &format!("return agent('dies', {{model: '{OTHER_MODEL}'}})"),
+    );
+    project.workflow("own", "return agent('asked by pi')");
+    let mut sessions = |call: &mut dyn FnMut(&mut Project, Value) -> Value| {
+        let notes = project.host.compile(&[], NOTES).unwrap();
+        let notes = js_ok(project.host.call(&notes, vec![]), "the notes");
+        let reply = call(&mut project, json!({"onSession": notes["note"]}));
+        let ids = project.host.call(&notes["ids"], vec![]);
+        (reply, js_ok(ids, "the ids"))
+    };
+
+    let (reply, ids) = sessions(&mut |project, options| project.call("two", json!({}), options));
+    assert_eq!(text(&reply), r#"{"count":1}"#);
+    // Neither has the session of the pi that started them, which asked no
+    // model itself.
+    assert_eq!(ids, json!(["acp-1", "acp-2"]));
+    let (reply, ids) = sessions(&mut |project, options| project.call("dies", json!({}), options));
+    tool_failure(&reply);
+    assert_eq!(ids, json!(["acp-3"]));
+    let (reply, ids) = sessions(&mut |project, options| project.role(json!({}), options));
+    assert_eq!(text(&reply), "The plan.");
+    assert_eq!(ids, json!(["acp-4"]));
+    // On the model of the session, `anthropic/opus`.
+    let (_, ids) = sessions(&mut |project, options| project.call("own", json!({}), options));
+    assert_eq!(ids, json!(["the-session"]));
+}
+
+/// The session of a user, as pi has it, whose sessions the extension keeps.
+/// `asks` is one request to a model, `notes` tells it so many sessions of
+/// agents, `starts` is the start of a session with these entries, and `named`
+/// gives what its commands see.
+const KEEPER: &str = r#"
+const handlers = new Map();
+const stored = [];
+let writable = true;
+const note = keepSessions({
+  on: (event, handler) => handlers.set(event, handler),
+  appendEntry: (customType, data) => {
+    if (!writable) throw new Error('no space left on device');
+    stored.push({type: 'custom', customType, data});
+  },
+});
+return {
+  asks: async (provider, sessionId) => {
+    const context = {model: {provider, id: 'any'}, sessionManager: {getSessionId: () => 'pis-own'}};
+    await handlers.get('context')({messages: []}, context);
+    await handlers.get('before_provider_request')({payload: {sessionId}}, context);
+  },
+  fails: () => {writable = false;},
+  note,
+  notes: count => {for (let id = 1; id <= count; id++) note(`id-${id}`);},
+  starts: (entries, branch) => handlers.get('session_start')({reason: 'resume'},
+    {sessionManager: {getEntries: () => entries, getBranch: () => branch}}),
+  stored: () => stored,
+  named: () => process.env.RDM_RUN_SESSION_UUIDS ?? null,
+};
+"#;
+
+/// A session whose sessions are kept, in a process that inherited those of
+/// another.
+struct Keeper {
+    project: Project,
+    functions: Value,
+}
+
+impl Keeper {
+    fn new() -> Self {
+        let mut project =
+            Project::with_env(json!([]), &[("RDM_RUN_SESSION_UUIDS", "a-foreign-one")]);
+        let module = project
+            .host
+            .import(&project.extension("sessions.mjs"))
+            .unwrap();
+        let keep = project.host.export(&module, "keepSessions").unwrap();
+        let make = project.host.compile(&["keepSessions"], KEEPER).unwrap();
+        let functions = js_ok(project.host.call(&make, vec![keep]), "the session");
+        Self { project, functions }
+    }
+
+    fn send(&mut self, function: &str, args: Vec<Value>) -> Value {
+        let sent = self.project.host.call(&self.functions[function], args);
+        js_ok(sent, function)
+    }
+
+    fn asks(&mut self, provider: &str, session: &str) {
+        self.send("asks", vec![json!(provider), json!(session)]);
+    }
+
+    /// What the variable names.
+    fn named(&mut self) -> Vec<String> {
+        let named = self.send("named", vec![]);
+        let ids = named.as_str().map(|ids| ids.split(',').map(str::to_owned));
+        ids.into_iter().flatten().collect()
+    }
+}
+
+#[test]
+fn a_session_that_cannot_be_stored_is_still_named() {
+    let mut session = Keeper::new();
+    session.asks("acp", "acp-1");
+    session.send("fails", vec![]);
+    session.asks("acp", "acp-2");
+    session.send("note", vec![json!("of-an-agent")]);
+    assert_eq!(session.named(), ["acp-1", "acp-2", "of-an-agent"]);
+    let stored = session.send("stored", vec![]);
+    assert_eq!(stored.as_array().unwrap().len(), 1, "{stored}");
+
+    // A model that pi asks itself has no session but pi's.
+    for _ in 0..3 {
+        session.asks("anthropic", "of-the-payload");
+    }
+    session.asks("acp", "acp-2");
+    let named = ["acp-1", "acp-2", "of-an-agent", "pis-own"];
+    assert_eq!(session.named(), named);
+}
+
+#[test]
+fn a_session_names_its_last_thousand_sessions() {
+    let mut session = Keeper::new();
+    assert!(session.named().is_empty(), "{:?}", session.named());
+
+    session.send("notes", vec![json!(1005)]);
+    let last: Vec<String> = (6..=1005).map(|id| format!("id-{id}")).collect();
+    assert_eq!(session.named(), last);
+    session.send("note", vec![json!("id-3")]);
+    session.send("note", vec![json!("id-1005")]);
+    assert_eq!(session.named(), last);
+    let stored = session.send("stored", vec![]);
+    let stored = stored.as_array().unwrap();
+    assert_eq!(stored.len(), 1005);
+
+    // A fork names the sessions of a branch it left, too.
+    let others = [
+        json!({"type": "message", "message": {"role": "user", "content": "go"}}),
+        json!({"type": "custom", "customType": "another", "data": {"id": "no-session"}}),
+    ];
+    let entries = [&others[..], stored, &others[..]].concat();
+    session.send("starts", vec![json!(entries), json!([stored[0]])]);
+    assert_eq!(session.named(), last);
+    session.send("starts", vec![json!(others), json!([])]);
+    assert!(session.named().is_empty(), "{:?}", session.named());
+}
+
 /// Wraps a tool as the extension does, and returns functions that send what pi
 /// sends with an agent behind it, in the parts a test puts in order. `reports`
 /// is the agent's report of a call, by an id of the agent's own: the first form

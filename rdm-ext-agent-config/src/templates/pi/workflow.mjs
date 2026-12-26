@@ -88,8 +88,9 @@ async function report(name, value) {
  * @param {number} [options.maxAgents] how many agents run at once; the rest wait
  * @param {number} [options.agentTimeoutMs] the time limit of each agent, in place of the user's setting
  * @param {string[]} [options.command] starts pi; by default the pi this runs in
+ * @param {(id: string) => void} [options.onSession] gets the id of each session an agent runs in, as from `runAgent`
  */
-export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENTS, agentTimeoutMs, command} = {}) {
+export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENTS, agentTimeoutMs, command, onSession} = {}) {
   return {
     name: 'Workflow',
     label: 'Workflow',
@@ -174,7 +175,7 @@ export function createWorkflowTool({signal: sessionSignal, maxAgents = MAX_AGENT
             prompt, label: entry.label, model, thinking, schema: options.schema,
             tools: ['bash'], cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), trusted: ctx.isProjectTrusted(),
             signal: run.signal, timeoutMs, timeoutHelp: `${LIMIT_VARIABLE} sets the limit in minutes, and 0 removes it`,
-            command, onStderr: text => {entry.stderr = text;},
+            command, onStderr: text => {entry.stderr = text;}, onSession,
           });
         } finally {
           entry.seconds = Math.round((Date.now() - started) / 1000);

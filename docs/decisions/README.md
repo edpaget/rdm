@@ -116,6 +116,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [A second provider is opt-in](a-second-provider-is-opt-in.md) | Reviewers of a second provider run only when a model is named for them |
 | [Presets change no tier](presets-change-no-tier.md) | A preset changes what a tier stands for, not the tier of a step |
 | [Runs join spend by time](runs-join-spend-by-time.md) | Spend is joined to a phase by when it was worked on |
+| [A run gets its sessions from the environment](a-run-gets-its-sessions-from-the-environment.md) | A host names the sessions of a run in a variable, and the `rdm run` commands write them |
 | [Unplaced spend is shown](unplaced-spend-is-shown.md) | Spend that belongs nowhere is listed. It is not spread, and not left out |
 | [The formula's scorer](the-formulas-scorer.md) | The formula that is judged for rating difficulty has the scores of `kev-9b-16k`. One with a hosted model's scores is its reference |
 

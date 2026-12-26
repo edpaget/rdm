@@ -1880,3 +1880,334 @@ fn a_result_is_handed_over_in_a_later_turn() {
         assert_eq!(agent_runs(&project), 1, "{tool}");
     }
 }
+
+/// A session of pi whose model is an agent behind it (see `acp.mjs`), on a plan
+/// repo with the roadmap `alpha`. Agents behind pi do `steps`, an object from a
+/// part of a first message to what the agent does. The others play
+/// `conversations`.
+struct Noted {
+    project: Project,
+}
+
+impl Noted {
+    fn new(steps: &Value, conversations: Vec<Conversation>) -> Self {
+        let project = plan_project(conversations);
+        let rdm = |args: &[&str]| {
+            let to = ["--no-edit", "--project", "demo"];
+            rdm_in_plan(&project, None, &[args, &to[..]].concat())
+        };
+        rdm(&["roadmap", "create", "alpha", "--title", "Alpha"]);
+        rdm(&[
+            "phase",
+            "create",
+            "one",
+            "--title",
+            "One",
+            "--roadmap",
+            "alpha",
+        ]);
+        rdm_in_plan(&project, None, &["commit", "--all", "-m", "alpha"]);
+        let extension = project.root.join("project/.pi/extensions/acp.js");
+        fs::write(extension, include_str!("acp.mjs")).unwrap();
+        let noted = Self { project };
+        noted.play(steps);
+        noted
+    }
+
+    fn play(&self, steps: &Value) {
+        let file = self.project.root.join("project/steps.json");
+        fs::write(file, steps.to_string()).unwrap();
+    }
+
+    /// pi on the agent behind it, also in a session that starts later, for
+    /// which a model that was chosen with `set_model` is lost.
+    fn command(&self) -> ProcessSpec {
+        self.project.command().args(["--model", "acp/claude"])
+    }
+
+    fn pi(&self) -> Pi {
+        Project::rpc(self.command())
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.project.root.join("project").join(file)).unwrap()
+    }
+
+    /// The ids of the ACP sessions, in the order they began.
+    fn acp_sessions(&self) -> Vec<String> {
+        let log = fs::read_to_string(self.project.root.join("project/sessions.log"));
+        let session = |line: &str| serde_json::from_str::<Value>(line).unwrap();
+        let log = log.unwrap_or_default();
+        let ids = log.lines().map(|line| session(line)["id"].clone());
+        ids.map(|id| id.as_str().unwrap().to_owned()).collect()
+    }
+
+    /// The run that the session recorded.
+    fn run(&self) -> Value {
+        let id = self.read("run");
+        let show = ["run", "show", id.trim(), "--project", "demo"];
+        let shown = rdm_in_plan(
+            &self.project,
+            None,
+            &[&show[..], &["--format", "json"]].concat(),
+        );
+        serde_json::from_str(&shown).unwrap()
+    }
+}
+
+/// What a run names in `session_uuids`.
+fn sessions_of(run: &Value) -> Vec<String> {
+    let ids = run["session_uuids"].as_array().into_iter().flatten();
+    ids.map(|id| id.as_str().unwrap().to_owned()).collect()
+}
+
+/// The shell command `rdm run <verb>` for the run that `record` opened, whose id
+/// is in the file `run`.
+fn run_command(verb: &str) -> String {
+    let rdm = format!("'{}' --root ../plan run {verb}", rdm_bin());
+    match verb {
+        "record" => format!("{rdm} --driver autopilot --roadmap alpha --project demo > run"),
+        _ => format!("{rdm} --project demo"),
+    }
+}
+
+const UNIT_START: &str = "unit-start $(cat run) --unit one";
+const UNIT_END: &str = "unit-end $(cat run) --outcome reviewed";
+const CLOSE: &str = "close $(cat run) --stop-reason done";
+
+/// The step of an agent behind pi that runs a command.
+fn bash(command: &str) -> Value {
+    json!({"name": "bash", "arguments": {"command": command}})
+}
+
+/// The step of an agent behind pi that starts another, on this model.
+fn starts_agent(prompt: &str, model: &str) -> Value {
+    json!({"name": "Agent", "arguments": {
+        "description": "worker", "prompt": prompt, "cwd": ".", "model": model, "effort": "medium",
+    }})
+}
+
+/// The command that writes what the variable names to a file.
+fn writes_variable(file: &str) -> String {
+    format!("printf %s \"$RDM_RUN_SESSION_UUIDS\" > {file}")
+}
+
+#[test]
+fn a_run_names_the_sessions_of_the_main_session_and_its_agents() {
+    let show = format!(
+        "{} --format json > before.json",
+        run_command("show $(cat run)")
+    );
+    let done = json!({"text": "done"});
+    let steps = json!({
+        "go": [
+            bash(&run_command("record")),
+            bash(&run_command(UNIT_START)),
+            {"name": "Workflow", "arguments": {"name": "one"}},
+            starts_agent("the second job", "acp/claude"),
+            bash(&show),
+            bash(&run_command(UNIT_END)),
+            done,
+        ],
+        "the first job": [done],
+        "the second job": [bash(&writes_variable("seen")), done],
+    });
+    let session = Noted::new(&steps, vec![]);
+    let options = "{model: 'acp/claude', effort: 'medium'}";
+    let script = format!("return agent('the first job', {options})");
+    session.project.workflow("one", &script);
+
+    let foreign = session
+        .command()
+        .env("RDM_RUN_SESSION_UUIDS", "a-foreign-one");
+    Project::rpc(foreign).work_on("go");
+
+    let ids = session.acp_sessions();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    let run = session.run();
+    assert_eq!(run["status"], "open");
+    assert_eq!(run["units"][0]["outcome"], "reviewed", "{run}");
+    assert_eq!(sessions_of(&run), ids);
+    assert!(run.get("session_uuid").is_none(), "{run}");
+    // It was the last command that added the agents.
+    let before: Value = serde_json::from_str(&session.read("before.json")).unwrap();
+    assert_eq!(sessions_of(&before), ids[..1]);
+    // The commands of an agent know the sessions so far.
+    assert_eq!(session.read("seen"), ids[..2].join(","));
+}
+
+/// Writes a transcript of Claude Code for an ACP session, with one request at
+/// this time.
+fn write_transcript(project: &Project, session: &str, time: &Value, output: u32) {
+    let dir = project.root.sandbox.home.join(".claude/projects/-p");
+    fs::create_dir_all(&dir).unwrap();
+    let line = json!({
+        "type": "assistant", "requestId": session, "timestamp": time,
+        "message": {"model": "claude", "usage": {"output_tokens": output}},
+    });
+    fs::write(dir.join(format!("{session}.jsonl")), line.to_string()).unwrap();
+}
+
+#[test]
+fn a_run_that_asked_another_model_is_listed_as_not_counted() {
+    for (main, agent, state) in [
+        ("acp/claude", "acp/claude", "joined"),
+        ("acp/claude", "local/strong", "partial"),
+        ("local/session", "acp/claude", "partial"),
+        ("local/session", "local/strong", "missing"),
+    ] {
+        let commands = [
+            bash(&run_command("record")),
+            bash(&run_command(UNIT_START)),
+            starts_agent("the job", agent),
+            bash(&run_command(UNIT_END)),
+            bash(&run_command(CLOSE)),
+        ];
+        // The same work, for a model that pi asks itself.
+        let replies = commands.iter().map(|step| match step["name"].as_str() {
+            Some("Agent") => Reply::Tool("Agent", step["arguments"].clone()),
+            _ => Reply::Tool("bash", step["arguments"].clone()),
+        });
+        let replies: Vec<Reply> = replies.chain([Reply::Text("done")]).collect();
+        let done = json!({"text": "done"});
+        let work: Vec<&Value> = commands.iter().chain([&done]).collect();
+        let steps = json!({"go": work, "the job": [done]});
+        let session = Noted::new(
+            &steps,
+            vec![
+                conversation("go", replies),
+                conversation("the job", [Reply::Text("done")]),
+            ],
+        );
+        let mut pi = Project::rpc(session.project.command().args(["--model", main]));
+        let own = pi.request("get_state")["sessionId"].clone();
+        let own = own.as_str().unwrap().to_owned();
+        pi.work_on("go");
+
+        let claudes = session.acp_sessions();
+        let run = session.run();
+        let mut named = claudes.clone();
+        match (main, agent) {
+            (_, "local/strong") => named.push(own.clone()),
+            ("local/session", _) => named.insert(0, own.clone()),
+            _ => {}
+        }
+        assert_eq!(sessions_of(&run), named, "{main}, {agent}");
+        assert_eq!(run["status"], "closed", "{run}");
+
+        for id in &claudes {
+            write_transcript(&session.project, id, &run["units"][0]["started"], 70);
+        }
+        let report = |format: &str| {
+            let args = ["cost", "report", "--roadmap", "alpha", "--project", "demo"];
+            rdm_in_plan(
+                &session.project,
+                None,
+                &[&args[..], &["--format", format]].concat(),
+            )
+        };
+        let json: Value = serde_json::from_str(&report("json")).unwrap();
+        assert_eq!(json["runs"][0]["join"]["state"], state, "{json}");
+        assert_eq!(json["totals"]["output"], 70 * claudes.len());
+        let printed = report("human");
+        let id = run["id"].as_str().unwrap();
+        let line = match state {
+            "joined" => {
+                assert!(!printed.contains("Not counted"), "{printed}");
+                continue;
+            }
+            "partial" => format!("{id}: 1 of its 2 sessions: {own} (no transcript here)\n"),
+            _ => format!(
+                "{id}: nothing was counted in its time; not read: {own} (no transcript here)\n"
+            ),
+        };
+        assert!(printed.contains(&line), "{line}: {printed}");
+        assert_eq!(
+            printed.contains("not counted\n"),
+            state == "missing",
+            "{printed}"
+        );
+    }
+}
+
+#[test]
+fn a_session_after_a_compaction_is_named_too() {
+    let done = json!({"text": "done"});
+    let steps = json!({"go": [
+        bash(&run_command("record")), done, bash(&run_command(UNIT_START)), done,
+    ]});
+    let session = Noted::new(&steps, vec![]);
+    session.project.compact_beyond(16_384);
+    let mut pi = session.pi();
+    pi.work_on("go");
+    pi.request("compact");
+    pi.work_on("next");
+    let ids = session.acp_sessions();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_eq!(sessions_of(&session.run()), ids);
+}
+
+#[test]
+fn a_resumed_session_still_names_its_sessions() {
+    let done = json!({"text": "done"});
+    let first = json!({
+        "go": [
+            bash(&run_command("record")),
+            bash(&run_command(UNIT_START)),
+            starts_agent("the job", "acp/claude"),
+            done,
+        ],
+        "the job": [done],
+    });
+    let session = Noted::new(&first, vec![]);
+    session.pi().work_on("go");
+    let before = session.acp_sessions();
+    assert_eq!(sessions_of(&session.run()), before[..1]);
+
+    // The conversation still begins with the same message.
+    session.play(&json!({"go": [bash(&run_command(UNIT_END)), done]}));
+    Project::rpc(session.command().args(["--continue"])).work_on("next");
+    let ids = session.acp_sessions();
+    assert_eq!((before.len(), ids.len()), (2, 3), "{ids:?}");
+    assert_eq!(sessions_of(&session.run()), ids);
+}
+
+#[test]
+fn a_new_session_names_none_of_the_one_before() {
+    let done = json!({"text": "done"});
+    let steps = json!({
+        "go": [starts_agent("the job", "acp/claude"), done],
+        "the job": [done],
+        "again": [bash(&run_command("record")), done],
+    });
+    let session = Noted::new(&steps, vec![]);
+    let mut pi = session.pi();
+    pi.work_on("go");
+    pi.request("new_session");
+    pi.work_on("again");
+    let ids = session.acp_sessions();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert_eq!(sessions_of(&session.run()), ids[2..]);
+}
+
+#[test]
+fn a_fork_names_the_sessions_of_its_past() {
+    let done = json!({"text": "done"});
+    let steps = json!({
+        "go": [done, bash(&writes_variable("second")), done],
+        // The first message of the fork is the summary.
+        "Some work was done.": [bash(&writes_variable("forked")), done],
+    });
+    let session = Noted::new(&steps, vec![]);
+    session.project.compact_beyond(16_384);
+    let mut pi = session.pi();
+    pi.work_on("go");
+    pi.request("compact");
+    pi.work_on("next");
+    pi.fork_before("next");
+    pi.work_on("instead");
+    let ids = session.acp_sessions();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert_eq!(session.read("second"), ids[..2].join(","));
+    assert_eq!(session.read("forked"), [&*ids[0], &*ids[2]].join(","));
+}

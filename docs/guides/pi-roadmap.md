@@ -51,7 +51,7 @@ Read the summary in the log. `rdm run list --roadmap <roadmap>` lists the runs, 
 | `tool-failure (<phase>)` | Remove the cause, such as a usage limit, and start again |
 | `unparseable` | Run `rdm next --roadmap <roadmap>` and look at what it says |
 
-[When it stops](../specs/lane/autopilot.md#when-it-stops) explains each. `rdm cost` cannot count what a run of pi used.
+[When it stops](../specs/lane/autopilot.md#when-it-stops) explains each. `rdm cost report --roadmap <roadmap>` shows what Claude used in the runs, on the computer where they ran, and [which runs it could not count](../specs/lane/roadmap-costs.md#runs-that-cannot-be-joined).
 
 **The exit status says only how pi ended:**
 

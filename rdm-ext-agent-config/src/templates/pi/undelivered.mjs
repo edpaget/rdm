@@ -4,7 +4,8 @@
 // An agent behind pi, such as Claude Code, can give up on a call because of its
 // own time limit or a lost connection. pi is not told, so it runs the call to
 // its end, and the result is dropped on the way to the agent.
-import {ACP_PROVIDER, described} from './agent.mjs';
+import {described} from './agent.mjs';
+import {ACP_PROVIDER} from './sessions.mjs';
 
 /** For the descriptions of the tools, so that it also holds for a call that no skill asks for. */
 const REPEAT = 'If a call comes back as cancelled or timed out although nobody cancelled it, and its text does not begin '

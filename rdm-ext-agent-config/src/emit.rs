@@ -493,6 +493,7 @@ pub fn generate_pi_extension() -> Vec<WorkflowFile> {
         ("index.js", include_str!("templates/pi/index.js")),
         ("workflow.mjs", include_str!("templates/pi/workflow.mjs")),
         ("role.mjs", include_str!("templates/pi/role.mjs")),
+        ("sessions.mjs", include_str!("templates/pi/sessions.mjs")),
         ("skills.mjs", include_str!("templates/pi/skills.mjs")),
         (
             "undelivered.mjs",

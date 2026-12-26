@@ -6,6 +6,7 @@ import {AGENT_VARIABLE} from './agent.mjs';
 import {registerAgent} from './child.mjs';
 import {restoreSkills} from './compaction.mjs';
 import {createAgentTool} from './role.mjs';
+import {keepSessions} from './sessions.mjs';
 import {registerSkills} from './skills.mjs';
 import {keepUndelivered} from './undelivered.mjs';
 import {createWorkflowTool} from './workflow.mjs';
@@ -40,11 +41,12 @@ export default function rdm(pi) {
     registerAgent(pi, shared.agent);
     return;
   }
+  const onSession = keepSessions(pi);
   const session = new AbortController();
   const calls = new Set();
   const keep = keepUndelivered(pi);
   for (const create of [createWorkflowTool, createAgentTool]) {
-    const tool = keep(create({signal: session.signal}));
+    const tool = keep(create({signal: session.signal, onSession}));
     pi.registerTool({
       ...tool,
       execute(...parameters) {

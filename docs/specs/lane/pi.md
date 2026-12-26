@@ -53,9 +53,32 @@ Two skills whose work could go on are not named: one that a person stopped befor
 
 The message does not say where the work stood. That is read from rdm, which has the plan, the reviews, the status and [the record of the run](../plan-data/run-file.md).
 
+## The sessions of a run
+
+For [the costs of a run](roadmap-costs.md), rdm's extension notes each session in which a model is asked, before it is. It names them to every command that pi runs, in `RDM_RUN_SESSION_UUIDS`, and the `rdm run` commands [add them to their run](../plan-data/run-file.md#session). So an agent is in the record from the next of these commands on.
+
+| Who asks the model | Noted is |
+|---|---|
+| An agent behind pi that is connected over ACP, such as Claude Code | The id of its ACP session. For Claude Code that is the name of the transcript |
+| pi itself, for a model of any other provider | The id of pi's session, for which there is no transcript of Claude Code |
+
+This holds for the main session and for every agent that pi starts.
+
+- **The ids are kept with pi's session.** One that is resumed has all of them, a fork those of its past, and a new one none. An id stays as long as the session, so a run can also name a session that was used only before it.
+- **The variable has the last 1,000.** The earlier ones are in the record by then.
+- **Only commands that pi runs see the current list.** An agent that runs commands in a shell of its own, as Codex can, sees the list as it was when that agent started.
+
+No work stops because a session could not be noted.
+
+Only what Claude Code used is counted. When other agents or models worked on a run too, the report [says so of the run](roadmap-costs.md#runs-that-cannot-be-joined). It does not say so of:
+
+- the summary that pi has written when a session gets long;
+- the sessions since the last `rdm run` command, if pi was killed and nobody resumes its session. The run then stays `open (incomplete)`;
+- an id that pi could not store or pass on, for example because the disk is full;
+- an agent with a shell of its own that goes on with a run of Claude Code, if pi runs no `rdm run` command after it.
+
 ## What pi does not get
 
-- **[Costs](run-costs.md).** They are counted from the files of Claude Code. A run that was driven from pi [is listed without any](roadmap-costs.md#runs-that-cannot-be-joined).
 - **A sandbox.** pi asks nobody before an agent runs a command.
 
 ## Settings for Claude behind pi

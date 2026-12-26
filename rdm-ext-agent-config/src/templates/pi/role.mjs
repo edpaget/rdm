@@ -53,8 +53,9 @@ async function trustIn(directory, ctx) {
  * @param {object} [options]
  * @param {AbortSignal} [options.signal] cancels every call, besides the signal pi passes for each
  * @param {string[]} [options.command] starts pi; by default the pi this runs in
+ * @param {(id: string) => void} [options.onSession] gets the id of each session an agent runs in, as from `runAgent`
  */
-export function createAgentTool({signal: sessionSignal, command} = {}) {
+export function createAgentTool({signal: sessionSignal, command, onSession} = {}) {
   return {
     name: 'Agent',
     label: 'Agent',
@@ -106,6 +107,7 @@ export function createAgentTool({signal: sessionSignal, command} = {}) {
             latest = beginning(text);
             show();
           },
+          onSession,
         });
       };
 

@@ -859,6 +859,7 @@ fn pi_skills_writes_the_skills_the_scripts_and_the_extension() {
         "output.mjs",
         "processes.mjs",
         "role.mjs",
+        "sessions.mjs",
         "skills.mjs",
         "undelivered.mjs",
         "workflow.mjs",

@@ -1,6 +1,7 @@
 // The side of the extension that runs inside an agent's own pi process.
 import {validateSchema} from './json-schema.mjs';
 import {createRelease, held} from './processes.mjs';
+import {tellSessions} from './sessions.mjs';
 import {registerSkills} from './skills.mjs';
 
 /** The tool an agent gives its answer with. */
@@ -41,9 +42,11 @@ export function followAnswers() {
 /**
  * Registers what `runAgent` configured for this agent: the answer tool, when it
  * asked for an answer of a given shape, rdm's skills, when the agent is a role,
- * and shell commands whose processes `stopAgent` can find.
+ * shell commands whose processes `stopAgent` can find, and word of the sessions
+ * in which the agent runs.
  */
 export function registerAgent(pi, {schema, hold, role}) {
+  tellSessions(pi);
   if (role) registerSkills(pi);
   if (schema) {
     const follow = followAnswers();

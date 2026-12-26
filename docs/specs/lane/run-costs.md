@@ -26,7 +26,7 @@ main  11111111-2222-4333-8444-555555555555  main session  2026-01-05T10:00:00Z  
 | `rdm cost --workflow-run <run>` | One workflow run, in whichever session it was. The `wf_` before its id may be left out |
 | `rdm cost` | The session in `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for its own commands |
 
-What a roadmap cost is [a report of its own](roadmap-costs.md). Sessions of Codex and pi are not counted.
+What a roadmap cost is [a report of its own](roadmap-costs.md). A session of Codex is not counted. Of one of pi, that report counts what Claude Code used behind it.
 
 ## What is counted
 

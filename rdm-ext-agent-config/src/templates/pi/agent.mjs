@@ -9,16 +9,10 @@ import {fileURLToPath} from 'node:url';
 import {ANSWER_TOOL, ATTEMPTS, followAnswers} from './child.mjs';
 import {checkSchema} from './json-schema.mjs';
 import {createHold, stopAgent} from './processes.mjs';
+import {ACP_PROVIDER, SESSION_ENTRY} from './sessions.mjs';
 
 /** Names the configuration of an agent's process, for the extension loaded in it. */
 export const AGENT_VARIABLE = 'RDM_PI_AGENT';
-
-/**
- * The provider under which pi-acp-provider offers its models. An agent behind
- * it, such as Claude Code, reads the project's instruction files itself, so pi
- * must not send them as well.
- */
-export const ACP_PROVIDER = 'acp';
 
 const EXTENSION = fileURLToPath(new URL('index.js', import.meta.url));
 const MODEL_LIST_HELP = 'https://github.com/edpaget/rdm/blob/main/docs/guides/pi-support.md#the-model-list';
@@ -94,13 +88,15 @@ class Connection {
   #requests = 0;
   #prompt;
   #onMessage;
+  #onSession;
   stderr = '';
   /** Rejects when the process can no longer answer. */
   lost;
 
-  constructor(child, onMessage) {
+  constructor(child, onMessage, onSession) {
     this.#child = child;
     this.#onMessage = onMessage;
+    this.#onSession = onSession;
     const output = new StringDecoder('utf8');
     let rest = '';
     child.stdout.on('data', bytes => {
@@ -160,6 +156,12 @@ class Connection {
           this.#prompt.last = record.message;
           const text = textOf(record.message);
           if (text.trim()) this.#onMessage?.(text);
+        }
+        break;
+      case 'entry_appended':
+        // Where the agent's own side of the extension tells of a session.
+        if (record.entry?.customType === SESSION_ENTRY && typeof record.entry.data?.id === 'string') {
+          this.#onSession?.(record.entry.data.id);
         }
         break;
       case 'turn_end':
@@ -261,9 +263,11 @@ export function described(ms) {
  * @param {string[]} [options.command] starts pi; by default the pi this runs in
  * @param {(text: string) => void} [options.onStderr] gets the end of the process's stderr
  * @param {(text: string) => void} [options.onMessage] gets the text of each message of the model
+ * @param {(id: string) => void} [options.onSession] gets the id of each session in which a model is
+ *   asked, before it is, and the same one again and again
  */
 export async function runAgent({prompt, label, model, thinking, tools, cwd, sessionId, trusted,
-  schema, signal, timeoutMs, timeoutHelp, command = runningPi(), onStderr, onMessage}) {
+  schema, signal, timeoutMs, timeoutHelp, command = runningPi(), onStderr, onMessage, onSession}) {
   const failed = (cause, Kind = Error) => new Kind(`agent '${label}': ${cause}`);
   if (schema) {
     try {checkSchema(schema);}
@@ -283,7 +287,7 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
       '--no-prompt-templates', ...model.startsWith(`${ACP_PROVIDER}/`) ? ['--no-context-files'] : [],
       ...trusted === undefined ? [] : [trusted ? '--approve' : '--no-approve'], '--extension', EXTENSION],
     {cwd, env: {...process.env, [AGENT_VARIABLE]: configuration}, detached: true, stdio: ['pipe', 'pipe', 'pipe']});
-    connection = new Connection(child, onMessage);
+    connection = new Connection(child, onMessage, onSession);
 
     const stopped = new Promise((_, reject) => {
       onAbort = () => reject(new Error('cancelled'));

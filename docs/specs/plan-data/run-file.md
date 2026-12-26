@@ -100,9 +100,13 @@ rdm does not check that the numbers grow, and compares no rounds. In JSON every 
 | `session_uuid` | The session of Claude Code that recorded the run | `--session-uuid` of `rdm run record`, else `CLAUDE_CODE_SESSION_ID` |
 | `session_uuids` | The sessions that the host of the run noted, in the order first seen | `--session-uuids`, else `RDM_RUN_SESSION_UUIDS`, both separated by commas |
 
-Each names a transcript of Claude Code, from which [run costs](../lane/run-costs.md#what-is-counted) are counted. None is the id of [rdm's own session](sessions.md). Claude Code notes no sessions, so a run in it has only the first field.
+Where Claude Code ran in a session, the id is the name of its transcript, from which [run costs](../lane/run-costs.md#what-is-counted) are counted. It is not the id of [rdm's own session](sessions.md).
+
+Claude Code notes no sessions, so a run in it has only the first field. A run in pi, whose [extension notes them](../lane/pi.md#the-sessions-of-a-run), has only the second. A run has both when Claude Code recorded it and it went on in pi, and when Claude Code was started from a command of pi.
 
 `rdm run record`, `unit-start`, `round`, `unit-end` and `close` each add the noted sessions that the run does not name yet. An empty id is left out. Any other is kept, and one without a transcript is [reported as not counted](../lane/roadmap-costs.md#runs-that-cannot-be-joined). When a run names no session at all, nothing of it can be counted, and `rdm run record` warns of that.
+
+Every program that a command of pi starts inherits `RDM_RUN_SESSION_UUIDS`, but for another pi with the extension. A run of a Claude Code started there therefore names the sessions of that pi too. What they use meanwhile counts for it, unless a run that started later names them as well, and one without a transcript makes it `partial`. `env -u RDM_RUN_SESSION_UUIDS claude` starts one without them.
 
 ## Completeness
 

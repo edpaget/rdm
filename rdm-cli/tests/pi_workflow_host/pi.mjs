@@ -6,8 +6,10 @@
 // last one again after that. A turn is one message of the model, as a list of
 // steps: `{text}`, `{cut}`, a text cut off at the model's output limit,
 // `{answer}`, `{error}`, `{bash}`, `{stderr}`, `{sleep}` (seconds), `{exit}` (a code), `{hang}`, `{start}`, a command that pi itself
-// starts, in a process group of its own, as a model provider can, and
-// `{gather}`, which waits until so many agents have started, and a second more.
+// starts, in a process group of its own, as a model provider can,
+// `{gather}`, which waits until so many agents have started, and a second more,
+// `{acp}`, a prompt to an agent behind pi in the ACP session of that id, and
+// `{unstored}`, the same while pi cannot write its session.
 // A turn that called a tool is followed by the next one, as in pi, unless it
 // only gave an accepted answer. Any other ends the prompt.
 //
@@ -37,10 +39,21 @@ const configuration = JSON.parse(readFileSync(process.env.RDM_PI_AGENT, 'utf8'))
 const {registerAgent} = await import(new URL('child.mjs', pathToFileURL(configuration.extension)));
 const tools = new Map();
 const handlers = new Map();
-registerAgent({registerTool: tool => tools.set(tool.name, tool), on: (event, handler) => handlers.set(event, handler)},
-  configuration);
-
 const send = record => process.stdout.write(`${JSON.stringify(record)}\n`);
+let writable = true;
+registerAgent({
+  registerTool: tool => tools.set(tool.name, tool),
+  on: (event, handler) => handlers.set(event, handler),
+  appendEntry: (customType, data) => {
+    if (!writable) throw new Error('no space left on device');
+    send({type: 'entry_appended', entry: {type: 'custom', customType, data}});
+  },
+}, configuration);
+
+const [, provider, model] = /^(.*?)\/(.*)$/.exec(option('--model'));
+const context = {model: {provider, id: model}, sessionManager: {getSessionId: () => option('--session-id')}};
+const askAgent = sessionId => handlers.get('before_provider_request')?.({payload: {sessionId, prompt: []}}, context);
+
 const say = message => send({type: 'message_end', message: {role: 'assistant', content: [], stopReason: 'stop', ...message}});
 
 let toolCalls = 0;
@@ -78,6 +91,12 @@ const steps = {
     while (readdirSync(calls).length < count) await sleep(20);
     await sleep(1000);
   },
+  acp: askAgent,
+  unstored: async id => {
+    writable = false;
+    await askAgent(id);
+    writable = true;
+  },
   exit: code => process.exit(code),
   hang: () => new Promise(() => {}),
 };
@@ -92,6 +111,7 @@ async function play(message) {
     const turn = agent.turns[Math.min(turns, agent.turns.length - 1)];
     writeFileSync(join(call, 'turns'), String(++turns));
     toolResults = [];
+    await handlers.get('context')?.({messages: []}, context);
     for (const step of turn) {
       const [[kind, value]] = Object.entries(step);
       await steps[kind](value);
@@ -111,7 +131,6 @@ lines.on('line', line => {
   const {id, type, message} = JSON.parse(line);
   const respond = data => send({type: 'response', id, command: type, success: true, data});
   if (type === 'get_state') {
-    const [, provider, model] = /^(.*?)\/(.*)$/.exec(option('--model'));
     respond({model: {provider, id: model}, thinkingLevel: option('--thinking')});
   } else if (type === 'prompt') {
     respond({});
