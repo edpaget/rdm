@@ -1,5 +1,6 @@
 //! The run kind's typed view: the frontmatter of a run record.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -232,8 +233,8 @@ impl RunUnit {
 /// Frontmatter for a run record (`runs/<id>.md`).
 ///
 /// A run records **what ran, where, when**: which driver drove which
-/// roadmap or task, in which Claude Code session, and — per dispatched unit
-/// — over which time window with what outcome, plus optional round entries
+/// roadmap or task, in which sessions, and — per dispatched unit — over
+/// which time window with what outcome, plus optional round entries
 /// ([`RunRound`]) naming the profile each of the unit's rounds ran on. It
 /// carries no prose: the body is always empty. Timestamps keep sub-second
 /// precision, because spend is attributed to units by time window.
@@ -252,11 +253,17 @@ pub struct Run {
     /// The roadmap or task the run drives (a `roadmap:` or `task:` key).
     #[serde(flatten)]
     pub target: RunTarget,
-    /// The raw Claude Code session uuid the run executed in, when known.
-    /// Absent when neither `--session-uuid` nor `CLAUDE_CODE_SESSION_ID`
-    /// supplied one — such a run cannot be joined to spend.
+    /// The raw uuid of the Claude Code session that recorded the run, when
+    /// known. Absent when neither `--session-uuid` nor
+    /// `CLAUDE_CODE_SESSION_ID` supplied one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_uuid: Option<String>,
+    /// The sessions of the run that its host noted, in the order first seen;
+    /// see [`add_sessions`](Self::add_sessions). Omitted from the file when
+    /// empty, as in a run recorded before the key existed.
+    /// [`sessions`](Self::sessions) reads both keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_uuids: Vec<String>,
     /// Free-form invocation arguments of the driver, when given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<String>,
@@ -285,6 +292,7 @@ const RUN_KEYS: &[&str] = &[
     "roadmap",
     "task",
     "session_uuid",
+    "session_uuids",
     "args",
     "status",
     "started",
@@ -324,12 +332,91 @@ impl Run {
     pub fn is_complete(&self) -> bool {
         self.status.is_terminal()
     }
+
+    /// Every session the run names, each once: the one that recorded it, then
+    /// those its host noted. A run with none cannot be joined to spend.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_ext_runs::model::{Run, RunDriver, RunStatus, RunTarget};
+    ///
+    /// let run = Run {
+    ///     id: "r1".into(),
+    ///     project: "demo".into(),
+    ///     driver: RunDriver::Autopilot,
+    ///     target: RunTarget::Roadmap("auth".into()),
+    ///     session_uuid: Some("main".into()),
+    ///     session_uuids: vec!["planner".into(), "main".into()],
+    ///     args: None,
+    ///     status: RunStatus::Open,
+    ///     started: rdm_kernel::Timestamp::now(),
+    ///     ended: None,
+    ///     stop_reason: None,
+    ///     units: vec![],
+    /// };
+    /// assert_eq!(run.sessions(), ["main", "planner"]);
+    /// ```
+    #[must_use]
+    pub fn sessions(&self) -> Vec<&str> {
+        let mut seen = HashSet::new();
+        self.session_uuid
+            .iter()
+            .chain(&self.session_uuids)
+            .map(String::as_str)
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+
+    /// Adds the sessions of `ids` that the run does not name yet, in their
+    /// order. Returns whether there was one.
+    ///
+    /// An id that can name no transcript, such as `../x`, is added like any
+    /// other: the cost report then says that it was not counted, which nothing
+    /// would if it were dropped here.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_ext_runs::model::{Run, RunDriver, RunStatus, RunTarget};
+    ///
+    /// let mut run = Run {
+    ///     id: "r1".into(),
+    ///     project: "demo".into(),
+    ///     driver: RunDriver::Autopilot,
+    ///     target: RunTarget::Roadmap("auth".into()),
+    ///     session_uuid: None,
+    ///     session_uuids: vec!["main".into()],
+    ///     args: None,
+    ///     status: RunStatus::Open,
+    ///     started: rdm_kernel::Timestamp::now(),
+    ///     ended: None,
+    ///     stop_reason: None,
+    ///     units: vec![],
+    /// };
+    /// assert!(run.add_sessions(&["main".into(), "planner".into()]));
+    /// assert_eq!(run.session_uuids, ["main", "planner"]);
+    /// assert!(!run.add_sessions(&["planner".into(), String::new()]));
+    /// ```
+    pub fn add_sessions(&mut self, ids: &[String]) -> bool {
+        // docs/specs/plan-data/run-file.md#session
+        // This decides which of the ids that a host noted a run gets: each
+        // that is not empty and that neither key names already.
+        let before = self.session_uuids.len();
+        for id in ids {
+            if !id.is_empty()
+                && self.session_uuid.as_ref() != Some(id)
+                && !self.session_uuids.contains(id)
+            {
+                self.session_uuids.push(id.clone());
+            }
+        }
+        self.session_uuids.len() != before
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use rdm_kernel::frontmatter::{from_frontmatter as from_str, to_string};
 
     use super::*;
@@ -360,6 +447,7 @@ mod tests {
             driver: RunDriver::Autopilot,
             target,
             session_uuid: None,
+            session_uuids: vec![],
             args: None,
             status: RunStatus::Open,
             started: "2026-09-24T15:30:12.345Z".parse().unwrap(),
@@ -517,6 +605,44 @@ mod tests {
     }
 
     #[test]
+    fn a_run_names_each_of_its_sessions_once() {
+        let ids = |ids: &[&str]| -> Vec<String> { ids.iter().map(ToString::to_string).collect() };
+        let mut run = sample_run(RunTarget::Roadmap("auth".to_string()));
+        assert!(run.sessions().is_empty());
+
+        // In the order first seen, without a repeat or an empty id. One that
+        // can name no transcript is kept.
+        assert!(run.add_sessions(&ids(&["b", "", "a", "b", "../x"])));
+        assert_eq!(run.session_uuids, ["b", "a", "../x"]);
+        assert_eq!(run.sessions(), ["b", "a", "../x"]);
+        assert!(!run.add_sessions(&ids(&["a", "", "b"])));
+        assert!(run.add_sessions(&ids(&["a", "c"])));
+        assert_eq!(run.sessions(), ["b", "a", "../x", "c"]);
+
+        // The session that recorded the run comes first and is not repeated.
+        run.session_uuid = Some("a".to_string());
+        assert_eq!(run.sessions(), ["a", "b", "../x", "c"]);
+        let mut run = sample_run(RunTarget::Roadmap("auth".to_string()));
+        run.session_uuid = Some("main".to_string());
+        assert_eq!(run.sessions(), ["main"]);
+        assert!(!run.add_sessions(&ids(&["main"])));
+        assert!(run.session_uuids.is_empty());
+    }
+
+    #[test]
+    fn a_run_without_noted_sessions_writes_no_list() {
+        for session in ["", "session_uuid: s1\n"] {
+            let yaml = format!(
+                "id: r1\nproject: rdm\ndriver: autopilot\nroadmap: auth\n{session}\
+                 status: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n"
+            );
+            let run: Run = from_str(&yaml).unwrap();
+            assert!(run.session_uuids.is_empty());
+            assert_eq!(to_string(&run).unwrap(), yaml);
+        }
+    }
+
+    #[test]
     fn describe_run_fields_match() {
         // `roadmap` and `task` are mutually exclusive keys, so one sample of
         // each target kind together covers every described field.
@@ -527,6 +653,7 @@ mod tests {
         ] {
             let run = Run {
                 session_uuid: Some("sess".to_string()),
+                session_uuids: vec!["agent".to_string()],
                 args: Some("alpha".to_string()),
                 status: RunStatus::Closed,
                 ended: Some(Timestamp::now()),

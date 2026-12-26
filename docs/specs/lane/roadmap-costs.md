@@ -4,7 +4,7 @@
 
 ## Joining runs to spend
 
-A run names its session and the time at which each phase began and ended. Here is one, for the session of the [example](README.md#the-example-plan-repo):
+A run names its sessions and the time at which each phase began and ended. Here is one, for the session of the [example](README.md#the-example-plan-repo):
 
 ```markdown projects/demo/runs/2026-01-05-0959-a1b2.md
 ---
@@ -58,11 +58,20 @@ design  1         3m30s       1         100    20      200             0        
 
 What was used is placed by time:
 
-- **A request of the main session** goes to the phase that was open when it was made.
-- **An agent** goes, with all it used, to the phase that was open when the main session started it. That is how it counts for one phase, however long it ran.
+- **A request of a session that the run names** goes to the phase that was open when it was made. An agent with a session of its own, which the run names too, is placed like that as well.
+- **An agent that Claude Code started** goes, with all it used, to the phase that was open when its session started it. That is how it counts for one phase, however long it ran.
 - **An agent of a workflow** goes in the same way by the time at which the workflow returned.
 
-A run that is still open goes on until the next run in the same session, or without end. No request is counted for two phases or two runs.
+A run that is still open goes on until the next run in the same session, or without end. When it names several sessions, each has an end of its own, and the report shows the earliest. No request of a session is counted for two phases or two runs.
+
+## The same request in two sessions
+
+A run can name [several sessions](../plan-data/run-file.md#session), and two of them can hold the same request. Which one counts it depends on the runs that name them:
+
+- **The sessions of runs without `session_uuids`** come first, and count all they hold. So the numbers of such a run do not depend on runs that have the list. When two of these sessions hold the same request, both count it.
+- **A session that only runs with `session_uuids` name** leaves out each request that is in the total already. A warning says how many, and which session counted them. These sessions come in the order of the runs, and of the ids in a run.
+
+A request outside every run of the roadmap is in no total, and takes nothing from another session.
 
 ## Buckets
 
@@ -84,13 +93,16 @@ One line for each phase that was worked on, the most expensive first. `attempts`
 
 | State | Meaning |
 |---|---|
-| `joined` | The session was found |
-| `missing` | It was not. Claude Code may have deleted it, or the run took place on another computer. The report gives the reason |
-| `unjoinable` | The run has no `session_uuid`, as when it was [driven from pi](../plan-data/run-file.md#session) |
+| `joined` | The sessions were found |
+| `partial` | Something was counted, and some of the sessions were not found |
+| `missing` | The session was not found. A run with `session_uuids` is also `missing` when its sessions were found, and none was used in the time of the run |
+| `unjoinable` | The run names no session |
 
-A run that is `missing` or `unjoinable` adds nothing to any number, and the others are reported all the same. An open run is joined and marked `open (incomplete)`.
+`## Not counted` lists every run that is not `joined`, with the reason. A `missing` or `unjoinable` run adds nothing to any number, and its total reads `not counted`. That of a `partial` one is what was counted. The others are reported all the same. An open run is marked `open (incomplete)`.
 
-With `--format json` there is one object with the same parts, and with `runs`, `sessions` and `warnings`.
+Why a session was not found is not known. Another agent than Claude Code may have run in it, Claude Code may have deleted its transcript, or the run took place on another computer.
+
+With `--format json` there is one object with the same parts, and with `runs`, `sessions` and `warnings`. A `partial` run has the sessions that were not found in `join.missing`.
 
 ## Refusals
 

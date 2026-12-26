@@ -1075,6 +1075,7 @@ impl Builder {
             driver: RunDriver::DispatchPhase,
             target,
             session_uuid: Some(format!("{id}-session")),
+            session_uuids: vec![],
             args: None,
             status: RunStatus::Closed,
             started: units[0].started,

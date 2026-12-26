@@ -61,7 +61,7 @@ pub const RUN_KIND: KindSpec = KindSpec {
 pub fn run_entity() -> EntityInfo {
     EntityInfo {
         name: "run",
-        description: "A record of one autonomous-lane run: which driver drove which roadmap or task, in which session, and each dispatched unit's time window and outcome.",
+        description: "A record of one autonomous-lane run: which driver drove which roadmap or task, in which sessions, and each dispatched unit's time window and outcome.",
         fields: vec![
             FieldInfo {
                 name: "id",
@@ -108,7 +108,15 @@ pub fn run_entity() -> EntityInfo {
                 type_name: "string",
                 required: false,
                 enum_values: &[],
-                description: "Raw Claude Code session uuid (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set; such a run cannot be joined to spend.",
+                description: "Raw uuid of the Claude Code session that recorded the run (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "session_uuids",
+                type_name: "list of string",
+                required: false,
+                enum_values: &[],
+                description: "Sessions of the run that its host noted (from --session-uuids, else RDM_RUN_SESSION_UUIDS), in the order first seen. One without a transcript of Claude Code is reported as not counted. A run with neither this nor session_uuid cannot be joined to spend.",
                 ..FieldInfo::default()
             },
             FieldInfo {

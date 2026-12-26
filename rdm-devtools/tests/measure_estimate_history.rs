@@ -504,6 +504,7 @@ fn a_mined_item_takes_its_tokens_from_the_dispatch_index_file() {
         driver: RunDriver::DispatchPhase,
         target: RunTarget::Task("chore".to_owned()),
         session_uuid: None,
+        session_uuids: vec![],
         args: None,
         status: RunStatus::Closed,
         started,

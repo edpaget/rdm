@@ -229,6 +229,30 @@ fn the_session_uuid_flag_wins_over_the_variable() {
 }
 
 #[test]
+fn the_session_uuids_flag_wins_over_the_variable() {
+    let repo = Repo::new();
+    let id = repo.record();
+    let mut cmd = repo.cmd();
+    cmd.env("RDM_RUN_SESSION_UUIDS", "from-env");
+    let start = ["run", "unit-start", &id, "--unit", "1"];
+    let flags = ["--session-uuids", "one,two", "--project", "demo"];
+    repo.run(&mut cmd, &[&start[..], &flags].concat());
+    let run = repo.show(&id, "demo");
+    assert_eq!(run["session_uuids"], serde_json::json!(["one", "two"]));
+}
+
+#[test]
+fn a_run_with_noted_sessions_does_not_warn() {
+    let repo = Repo::new();
+    let mut cmd = repo.cmd();
+    cmd.env("RDM_RUN_SESSION_UUIDS", "one");
+    let record = ["run", "record", "--driver", "autopilot"];
+    let target = ["--roadmap", "alpha", "--project", "demo"];
+    let (_, stderr) = repo.run(&mut cmd, &[&record[..], &target].concat());
+    assert!(!stderr.contains("cannot be joined"), "{stderr}");
+}
+
+#[test]
 fn a_workflow_run_is_reported_inside_a_claude_code_session() {
     let state = TempDir::new().unwrap();
     let empty = TempDir::new().unwrap();

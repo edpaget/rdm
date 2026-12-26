@@ -1,6 +1,6 @@
 # Run file
 
-`projects/<project>/runs/<id>.md` records one autonomous run: which driver worked on what, in which session, and when each unit of the work began and ended. `rdm run record` writes it, and the other `rdm run` commands fill it in. It has no body.
+`projects/<project>/runs/<id>.md` records one autonomous run: which driver worked on what, in which sessions, and when each unit of the work began and ended. `rdm run record` writes it, and the other `rdm run` commands fill it in. It has no body.
 
 ## Example
 
@@ -54,6 +54,7 @@ design (attempt 2)  2026-03-14T15:59:02.000Z  2026-03-14T16:20:44.000Z  reviewed
 | `roadmap` | One of the two | Text | The slug of the roadmap it worked on |
 | `task` | One of the two | Text | The slug of the task it worked on |
 | `session_uuid` | No | Text | See [session](#session) |
+| `session_uuids` | No | A list of text | See [session](#session) |
 | `args` | No | Text | What the driver was started with |
 | `status` | Yes | `open`, `closed`, `abandoned` | See [completeness](#completeness) |
 | `started` | Yes | A time | When the run was recorded |
@@ -94,7 +95,14 @@ rdm does not check that the numbers grow, and compares no rounds. In JSON every 
 
 ## Session
 
-`session_uuid` is `--session-uuid`, else the value of `CLAUDE_CODE_SESSION_ID`. It names a transcript of Claude Code, from which [run costs](../lane/run-costs.md#what-is-counted) are counted. It is not the id of [rdm's own session](sessions.md). A run without it has no known cost, and `rdm run record` warns of that. pi does not set that variable, so a run driven from pi has no `session_uuid`, unless one is given or its commands inherit the variable from Claude Code.
+| Field | Holds | Comes from |
+|---|---|---|
+| `session_uuid` | The session of Claude Code that recorded the run | `--session-uuid` of `rdm run record`, else `CLAUDE_CODE_SESSION_ID` |
+| `session_uuids` | The sessions that the host of the run noted, in the order first seen | `--session-uuids`, else `RDM_RUN_SESSION_UUIDS`, both separated by commas |
+
+Each names a transcript of Claude Code, from which [run costs](../lane/run-costs.md#what-is-counted) are counted. None is the id of [rdm's own session](sessions.md). Claude Code notes no sessions, so a run in it has only the first field.
+
+`rdm run record`, `unit-start`, `round`, `unit-end` and `close` each add the noted sessions that the run does not name yet. An empty id is left out. Any other is kept, and one without a transcript is [reported as not counted](../lane/roadmap-costs.md#runs-that-cannot-be-joined). When a run names no session at all, nothing of it can be counted, and `rdm run record` warns of that.
 
 ## Completeness
 

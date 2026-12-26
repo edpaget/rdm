@@ -31,11 +31,12 @@ read_rows! {
 write_rows! {
     run_record(output): [
         "run", "record", "--driver", "dispatch-phase", "--task", "plain-task",
-        "--session-uuid", "11111111-2222-4333-8444-555555555555", "--args", "--auto",
-        "--project", "fbm"
+        "--session-uuid", "11111111-2222-4333-8444-555555555555", "--session-uuids", "one,two",
+        "--args", "--auto", "--project", "fbm"
     ] => "run.record" {
         "project": "fbm", "driver": "dispatch-phase", "task": "plain-task",
-        "session_uuid": "11111111-2222-4333-8444-555555555555", "args": "--auto"
+        "session_uuid": "11111111-2222-4333-8444-555555555555",
+        "session_uuids": ["one", "two"], "args": "--auto"
     },
     run_unit_start(output): [
         "run", "unit-start", meta("run_open"), "--unit", "phase-6-zeta", "--project", "fbm"

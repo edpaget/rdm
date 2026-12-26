@@ -1,5 +1,5 @@
 {
-  "cli-bare/CLAUDE.md": "94a1e42a380b8dec7aa33a06fba7ba9cc192f4384216bfb9817a4810bb9431e6",
+  "cli-bare/CLAUDE.md": "26578b67f17685438321ecd7b2d5d144d8451f92207d7be92c7b67d268ee0407",
   "cli-bare/rdm-autopilot/SKILL.md": "4659b5bae11d908a9fc1085dacee0693838ceead1cdbf5dd0a5078e722b40011",
   "cli-bare/rdm-backlog/SKILL.md": "621d7ad6f571f76918ca8f657a84df28f9ed2139667c7084fcfbb9c2bef7b27c",
   "cli-bare/rdm-dispatch-phase/SKILL.md": "32c1491ab98bf7a7cf1ff7203f7b0c38a3c1700003868b92311a89a88fa6a473",
@@ -12,7 +12,7 @@
   "cli-bare/rdm-revise/SKILL.md": "2845cd9cb98ce08764690b035d7a011d88f41d60c6036649d131bac96059408b",
   "cli-bare/rdm-roadmap/SKILL.md": "4afa53f953dec5922c556bdca4c447c638310a2de83f0b75dd58e665928fee74",
   "cli-bare/rdm-sweep/SKILL.md": "9e8a9bdd75bf41b81a5392a82a5fde01c983ec067d1cfe24359fa77f20e28106",
-  "cli-full/CLAUDE.md": "37306aa42718333d1c60f822fe8c7a2ce5567ce6d48db59090c50ec17d774083",
+  "cli-full/CLAUDE.md": "bf8c7468fb7dca6fab223402f93a647ea037a4fa01c8dbe42c729457830871ac",
   "cli-full/rdm-autopilot/SKILL.md": "45126b32a816e5c51614babb2571bd027b586776688839a5e3cdd7b1fd8af987",
   "cli-full/rdm-backlog/SKILL.md": "5c0d00d8ae09c8ad46daf0471433018448531a662193982eda61710522ca8099",
   "cli-full/rdm-dispatch-phase/SKILL.md": "92d3293c79744f047537d72d5b3f7a614d40bfc2c8a301bee8780d4207d182de",

@@ -74,6 +74,7 @@ fn a_run(id: &str, target: RunTarget, session: Option<&str>, units: Vec<RunUnit>
         driver: RunDriver::Autopilot,
         target,
         session_uuid: session.map(str::to_owned),
+        session_uuids: vec![],
         args: None,
         status: RunStatus::Closed,
         started: ts("09:00"),

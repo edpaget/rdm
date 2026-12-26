@@ -62,9 +62,14 @@ pub struct RunJson {
     /// The task the run drives, when it drives one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// Raw Claude Code session uuid; absent when none was captured.
+    /// Raw uuid of the Claude Code session that recorded the run; absent
+    /// when none was captured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_uuid: Option<String>,
+    /// The sessions of the run that its host noted; absent when there are
+    /// none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub session_uuids: Vec<String>,
     /// Free-form invocation arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<String>,
@@ -95,6 +100,7 @@ pub fn run_to_json(doc: &Document<Run>) -> RunJson {
         roadmap: fm.target.roadmap().map(str::to_string),
         task: fm.target.task().map(str::to_string),
         session_uuid: fm.session_uuid.clone(),
+        session_uuids: fm.session_uuids.clone(),
         args: fm.args.clone(),
         status: fm.status,
         started: fm.started,
@@ -176,6 +182,7 @@ mod tests {
                 driver: RunDriver::Autopilot,
                 target: RunTarget::Roadmap("alpha".to_string()),
                 session_uuid: None,
+                session_uuids: vec![],
                 args: None,
                 status: RunStatus::Open,
                 started: at("2026-09-24T15:30:12.345Z"),
@@ -230,6 +237,7 @@ mod tests {
         assert_eq!(v["roadmap"], "alpha");
         assert!(v.get("task").is_none());
         assert!(v.get("session_uuid").is_none());
+        assert!(v.get("session_uuids").is_none());
         assert_eq!(v["status"], "open");
         assert_eq!(v["driver"], "autopilot");
         assert_eq!(v["complete"], false);

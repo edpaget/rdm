@@ -58,15 +58,18 @@ id                    driver          status             session                
 2026-09-24-1000-aaaa  autopilot       closed             11111111-2222-4333-8444-555555555555  joined      2026-09-24T10:00:00Z  2026-09-24T10:09:30Z  9m30s       23046
 2026-09-24-1009-bbbb  autopilot       abandoned          11111111-2222-4333-8444-555555555555  joined      2026-09-24T10:09:45Z  2026-09-24T10:15:00Z  5m15s       10386
 2026-09-24-1200-cccc  autopilot       open (incomplete)  aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee  joined      2026-09-24T12:00:00Z  -                     -           2851
-2026-09-24-1300-dddd  autopilot       closed             99999999-0000-4000-8000-000000000000  missing     2026-09-24T13:00:00Z  2026-09-24T13:05:00Z  5m00s       0
-2026-09-24-1400-eeee  dispatch-phase  closed             -                                     unjoinable  2026-09-24T14:00:00Z  2026-09-24T14:10:00Z  10m00s      0
+2026-09-24-1300-dddd  autopilot       closed             99999999-0000-4000-8000-000000000000  missing     2026-09-24T13:00:00Z  2026-09-24T13:05:00Z  5m00s       not counted
+2026-09-24-1400-eeee  dispatch-phase  closed             -                                     unjoinable  2026-09-24T14:00:00Z  2026-09-24T14:10:00Z  10m00s      not counted
 
-## Missing sessions
+## Not counted
 
 2026-09-24-1300-dddd: session 99999999-0000-4000-8000-000000000000 was not found; searched 2 project directories under <CLAUDE_CONFIG_DIR>/projects:
   -fixture-proj
   -fixture-proj--worktrees-roadmap-demo
 check the id, or set CLAUDE_CONFIG_DIR if Claude Code keeps its data somewhere other than ~/.claude
+2026-09-24-1400-eeee: it names no session
+
+A session has no transcript here if another agent than Claude Code ran in it, or if the transcript was deleted or is on another computer. A run through pi can also name a session that was only used before the run.
 
 ## Warnings
 

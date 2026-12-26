@@ -136,6 +136,17 @@ impl Repo {
         self.ok_with(session, &args).trim().to_string()
     }
 
+    /// Runs `args` for project `test` as a host does that noted `sessions`,
+    /// joined with commas.
+    fn noting(&self, sessions: &str, args: &[&str]) -> Output {
+        self.cmd(Session::Unset)
+            .env("RDM_RUN_SESSION_UUIDS", sessions)
+            .args(args)
+            .args(["--project", "test"])
+            .output()
+            .unwrap()
+    }
+
     fn show(&self, id: &str) -> Value {
         self.json(&["run", "show", id])
     }
@@ -725,6 +736,111 @@ fn every_run_mutation_is_staged_and_listed_by_status() {
             "after {step:?}"
         );
         repo.ok(&["commit", "-m", "run step"]);
+    }
+}
+
+/// What `run` names in `session_uuids`.
+fn noted(run: &Value) -> Vec<&str> {
+    let ids = run["session_uuids"].as_array();
+    ids.into_iter()
+        .flatten()
+        .map(|id| id.as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn each_run_command_adds_the_sessions_of_the_variable() {
+    let repo = Repo::new();
+    let noting = |sessions: &str, args: &[&str]| {
+        let out = repo.noting(sessions, args);
+        assert!(out.status.success(), "rdm {args:?} failed: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let record = ["run", "record", "--driver", "autopilot"];
+    let record = [&record[..], &["--roadmap", "alpha"]].concat();
+    let other = repo.record(Session::Unset, &["--roadmap", "alpha"]);
+    repo.ok(&["commit", "-m", "another open run"]);
+
+    let id = noting("main", &record).trim().to_string();
+    assert_eq!(noted(&repo.show(&id)), ["main"]);
+    let round = round_args(&id, "implement", "opus", "medium", "0");
+    let steps: [(&str, &[&str]); 4] = [
+        ("main,a", &["run", "unit-start", &id, "--unit", "1"]),
+        ("main,a,b", &round),
+        (
+            "main,a,b,c",
+            &["run", "unit-end", &id, "--outcome", "reviewed"],
+        ),
+        (
+            "main,a,b,c,d",
+            &["run", "close", &id, "--stop-reason", "done"],
+        ),
+    ];
+    for (sessions, args) in steps {
+        noting(sessions, args);
+        let named = noted(&repo.show(&id)).join(",");
+        assert_eq!(named, sessions, "after {args:?}");
+    }
+    let run = repo.show(&id);
+    assert_eq!(run["status"], "closed");
+    assert_eq!(run["units"][0]["rounds"][0]["step"], "implement");
+
+    // Only the run that the commands named has them, and its file is all that
+    // the session changed.
+    assert!(repo.show(&other).get("session_uuids").is_none());
+    assert_eq!(
+        repo.status_lines(),
+        [format!("added: projects/test/runs/{id}.md")]
+    );
+
+    let late = repo.noting("late", &["run", "unit-start", &id, "--unit", "2"]);
+    assert!(!late.status.success());
+    assert_eq!(repo.show(&id), run);
+}
+
+#[test]
+fn sessions_of_the_variable_join_an_older_record() {
+    let repo = Repo::new();
+    let id = repo.record(Session::Set("old"), &["--roadmap", "alpha"]);
+    repo.human(&["run", "unit-start", &id, "--unit", "1"]);
+    let run = repo.show(&id);
+    assert_eq!(run["session_uuid"], "old");
+    assert!(run.get("session_uuids").is_none(), "{run}");
+
+    let round = round_args(&id, "implement", "opus", "medium", "0");
+    assert!(repo.noting("old,new", &round).status.success());
+    let run = repo.show(&id);
+    assert_eq!(run["session_uuid"], "old");
+    assert_eq!(noted(&run), ["new"]);
+    repo.human(&["run", "unit-end", &id, "--outcome", "reviewed"]);
+    let run = repo.show(&id);
+    assert_eq!(run["session_uuid"], "old");
+    assert_eq!(noted(&run), ["new"]);
+
+    // As when Claude Code was started from a command of pi.
+    let recorded = repo
+        .cmd(Session::Set("claude"))
+        .env("RDM_RUN_SESSION_UUIDS", "pi-1,pi-2")
+        .args(["run", "record", "--driver", "autopilot"])
+        .args(["--roadmap", "alpha", "--project", "test"])
+        .output()
+        .unwrap();
+    assert!(recorded.status.success(), "{recorded:?}");
+    let run = repo.show(String::from_utf8(recorded.stdout).unwrap().trim());
+    assert_eq!(run["session_uuid"], "claude");
+    assert_eq!(noted(&run), ["pi-1", "pi-2"]);
+}
+
+#[test]
+fn a_wrong_id_does_not_fail_the_command() {
+    let repo = Repo::new();
+    let record = ["run", "record", "--driver", "autopilot"];
+    let record = [&record[..], &["--roadmap", "alpha"]].concat();
+    for (sessions, named) in [("../x,,ok", &["../x", "ok"][..]), ("", &[])] {
+        let out = repo.noting(sessions, &record);
+        assert!(out.status.success(), "{sessions:?}: {out:?}");
+        let id = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(noted(&repo.show(id.trim())), named, "{sessions:?}");
     }
 }
 

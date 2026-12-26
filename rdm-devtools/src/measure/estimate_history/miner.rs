@@ -1531,6 +1531,7 @@ mod tests {
                 driver: rdm_ext_runs::model::RunDriver::Autopilot,
                 target,
                 session_uuid: Some("s1".to_owned()),
+                session_uuids: vec![],
                 args: None,
                 status: rdm_ext_runs::model::RunStatus::Closed,
                 started: units[0].started,

@@ -23,7 +23,7 @@ const RUN_PATH: &str = "projects/p/runs/2026-09-24-1530-a1b2.md";
 const CANONICAL: &str = "---\nid: r1\nproject: rdm\ndriver: autopilot\nroadmap: auth\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n";
 
 /// The frontmatter of a run with every field set, as rdm writes it.
-const FULL: &str = "id: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\n";
+const FULL: &str = "id: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nsession_uuids:\n- s\n- t\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\n";
 
 /// Keys no run declares, `tags` among them, as another tool might write
 /// them.
@@ -234,6 +234,7 @@ fn a_string_that_looks_like_another_yaml_type_stays_a_string() {
             driver: RunDriver::DispatchPhase,
             target: RunTarget::Task(s()),
             session_uuid: Some(s()),
+            session_uuids: vec![s()],
             args: Some(s()),
             status: RunStatus::Closed,
             started,

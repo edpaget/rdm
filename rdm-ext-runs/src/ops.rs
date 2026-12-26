@@ -2,7 +2,7 @@
 //! and list a project's runs.
 //!
 //! A [`Run`] records **what ran, where, when** — the lane driver, the
-//! roadmap or task it drove, the Claude Code session it ran in, and one
+//! roadmap or task it drove, the sessions it ran in, and one
 //! [`RunUnit`] entry per dispatched unit with its time window and outcome.
 //! While a unit is open, [`record_round`] appends [`RunRound`] entries to it
 //! naming the profile (step, model, effort, round, provider) each of its
@@ -10,7 +10,8 @@
 //! Every operation here is commit-free and takes the clock as a parameter:
 //! the runs extension never reads the clock or the environment for run data,
 //! so the caller (the CLI, or the extension's operation) supplies `now` and
-//! the session uuid.
+//! the session uuids. [`name_sessions`] adds the ones a host noted to the run
+//! that another operation has just written.
 //!
 //! The run record's typed view ([`Run`]) is [`crate::model`]'s and its `run`
 //! kind [`crate::kind`]'s; reading and writing a run file ([`load_run`],
@@ -105,6 +106,48 @@ pub fn write_run(
     let content = doc.render()?;
     store.write(&path, content)?;
     Ok(())
+}
+
+/// Adds the sessions of `ids` that the run does not name yet, and writes it
+/// if there was one.
+///
+/// `doc` is the run as the operation before this one wrote it, which may
+/// have closed it: the sessions of a run are complete only with its last
+/// write.
+///
+/// # Errors
+///
+/// Those of [`write_run`].
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::document::Document;
+/// use rdm_ext_runs::model::Run;
+/// use rdm_ext_runs::ops::{load_run, name_sessions, write_run};
+/// use rdm_kernel::store::MemoryStore;
+///
+/// let mut store = MemoryStore::new();
+/// let doc = Document::<Run>::parse(
+///     "---\nid: r1\nproject: demo\ndriver: autopilot\nroadmap: auth\nstatus: open\n\
+///      started: 2026-01-01T10:00:00Z\nunits: []\n---\n",
+/// )?;
+/// write_run(&mut store, "demo", "r1", &doc)?;
+/// name_sessions(&mut store, "demo", doc, &["main".into(), "planner".into()])?;
+/// assert_eq!(load_run(&store, "demo", "r1")?.frontmatter.sessions(), ["main", "planner"]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn name_sessions(
+    store: &mut impl Store,
+    project: &str,
+    mut doc: Document<Run>,
+    ids: &[String],
+) -> Result<Document<Run>> {
+    if doc.frontmatter.add_sessions(ids) {
+        let id = doc.frontmatter.id.clone();
+        write_run(store, project, &id, &doc)?;
+    }
+    Ok(doc)
 }
 
 /// Request describing a new run to record.
@@ -213,6 +256,7 @@ pub fn create_run<S: Store + Calls>(store: &mut S, req: CreateRun<'_>) -> Result
             driver,
             target,
             session_uuid: non_empty(session_uuid),
+            session_uuids: vec![],
             args: non_empty(args),
             status: RunStatus::Open,
             started: now,
@@ -1443,6 +1487,7 @@ mod tests {
                 driver: RunDriver::Autopilot,
                 target: RunTarget::Roadmap("alpha".to_string()),
                 session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666".to_string()),
+                session_uuids: vec![],
                 args: Some("alpha --max 3".to_string()),
                 status: RunStatus::Closed,
                 started: at("2026-09-24T15:30:12.345Z"),
@@ -1488,6 +1533,7 @@ mod tests {
                 driver: RunDriver::DispatchPhase,
                 target: RunTarget::Task("fix-bug".to_string()),
                 session_uuid: None,
+                session_uuids: vec![],
                 args: None,
                 status: RunStatus::Open,
                 started: at("2026-09-24T15:30:12.345Z"),
@@ -1574,6 +1620,7 @@ units: []
                 driver: RunDriver::Autopilot,
                 target: RunTarget::Roadmap("alpha".to_string()),
                 session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666".to_string()),
+                session_uuids: vec![],
                 args: Some("alpha --max 3".to_string()),
                 status: RunStatus::Closed,
                 started: at("2026-09-24T15:30:12.345Z"),
@@ -1612,6 +1659,7 @@ units: []
                 driver: RunDriver::DispatchPhase,
                 target: RunTarget::Task("fix-login".to_string()),
                 session_uuid: None,
+                session_uuids: vec![],
                 args: Some(String::new()),
                 status: RunStatus::Open,
                 started: at("2026-09-24T15:30:12.345Z"),

@@ -15,7 +15,7 @@ What a phase cost is found by comparing times: when the phase began and ended, a
 - **A phase is worked on alone.** The driver starts one, waits for it, and starts the next. So a moment belongs to one phase at most.
 - **An agent counts whole,** where the main session started it. It need not be cut in pieces, and appears once in the report.
 
-The requests of the main session are placed one by one instead. That session drives every phase, and as a whole it would fall to a single one.
+The requests of the main session are placed one by one instead. That session drives every phase, and as a whole it would fall to a single one. Those of an agent with a session of its own, such as one behind pi, are placed one by one too, because nothing records when it was started.
 
 ## Rejected
 

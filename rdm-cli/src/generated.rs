@@ -3521,11 +3521,11 @@ mod tests {
         &["cost", "report"],
     ];
 
-    /// The interface every `rdm run` command had as a derived command, which
-    /// the generated ones keep: see [`interface_of`]. The derived `--driver`
-    /// parsed with a `FromStr` accepting exactly the values listed here, and
-    /// `--roadmap` and `--task` formed one required group, which the
-    /// generated `run record` states as a conflict.
+    /// The interface of every `rdm run` command, see [`interface_of`]: that of
+    /// the derived commands, and `--session-uuids` on those that write. The
+    /// derived `--driver` parsed with a `FromStr` accepting exactly the values
+    /// listed here, and `--roadmap` and `--task` formed one required group,
+    /// which the generated `run record` states as a conflict.
     #[cfg(feature = "ext-runs")]
     const RUN_INTERFACE: &[(&str, &[&str])] = &[
         (
@@ -3533,6 +3533,7 @@ mod tests {
             &[
                 "#1 required takes 1",
                 "--project takes 1",
+                "--session-uuids takes 1 repeatable split ','",
                 "--status takes 1 default closed one of closed|abandoned",
                 "--stop-reason required takes 1 hyphen-values",
             ],
@@ -3549,6 +3550,7 @@ mod tests {
                 "--project takes 1",
                 "--roadmap takes 1",
                 "--session-uuid takes 1",
+                "--session-uuids takes 1 repeatable split ','",
                 "--task takes 1",
                 "--roadmap × --task",
             ],
@@ -3562,6 +3564,7 @@ mod tests {
                 "--project takes 1",
                 "--provider takes 1",
                 "--round required takes 1",
+                "--session-uuids takes 1 repeatable split ','",
                 "--step required takes 1",
             ],
         ),
@@ -3572,6 +3575,7 @@ mod tests {
                 "#1 required takes 1",
                 "--outcome required takes 1",
                 "--project takes 1",
+                "--session-uuids takes 1 repeatable split ','",
             ],
         ),
         (
@@ -3579,6 +3583,7 @@ mod tests {
             &[
                 "#1 required takes 1",
                 "--project takes 1",
+                "--session-uuids takes 1 repeatable split ','",
                 "--unit required takes 1",
             ],
         ),

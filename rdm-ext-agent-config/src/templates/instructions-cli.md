@@ -245,7 +245,7 @@ rdm cost --session <uuid> --format json   # the full report; warnings are inside
 rdm cost report --roadmap <slug> {proj_flag}   # a roadmap's runs joined to spend: per phase, overhead, unattributed
 ```
 
-Unlike bare `rdm cost`, `rdm cost report` reads the plan repo: it joins the roadmap's run records (below) to their sessions by time window and reports totals, tokens by class, attempts and wall clock per phase, run overhead, itemised unattributed spend, and missing or unjoinable runs.
+Unlike bare `rdm cost`, `rdm cost report` reads the plan repo: it joins the roadmap's run records (below) to their sessions by time window and reports totals, tokens by class, attempts and wall clock per phase, run overhead, itemised unattributed spend, and the runs that were not counted, in whole or in part.
 
 ## Model profiles
 
@@ -258,7 +258,7 @@ rdm model show --host pi                              # the whole table for a ho
 
 ## Run records
 
-A run record (`projects/<project>/runs/<id>.md`) notes what an autonomous-lane run drove, in which Claude Code session, and each dispatched unit's time window and outcome. `rdm run record` prints only the new id, so capture it; it stores the raw `CLAUDE_CODE_SESSION_ID` (or `--session-uuid`) and the CLI's own timestamps.
+A run record (`projects/<project>/runs/<id>.md`) notes what an autonomous-lane run drove, in which sessions, and each dispatched unit's time window and outcome. `rdm run record` prints only the new id, so capture it; it stores the raw `CLAUDE_CODE_SESSION_ID` (or `--session-uuid`) and the CLI's own timestamps. A host that notes the sessions of a run itself names them in `RDM_RUN_SESSION_UUIDS`, and each command that writes to the run adds the new ones.
 
 ```bash
 id=$(rdm run record --driver autopilot --roadmap <slug> {proj_flag})   # or --driver dispatch-phase, --task <slug>

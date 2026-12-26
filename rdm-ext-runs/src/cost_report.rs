@@ -7,6 +7,20 @@
 //! attributes every spend source of those sessions by time. Tokens only: no
 //! dollars.
 //!
+//! # Runs with several sessions
+//!
+//! A run names the session that recorded it, those its host noted
+//! ([`Run::session_uuids`]), or both. All are joined by the same windows, so
+//! an agent that had a session of its own is placed request by request, as
+//! the main session is.
+//!
+//! Two of these sessions can hold the same request. The sessions of the runs
+//! **without** `session_uuids` are joined first, as they were read: such a
+//! run is reported with what it was reported with before there were others.
+//! From each session that only runs with the list name, a request that is in
+//! the total already is then dropped, with a warning. An excluded request is
+//! in no total and takes nothing from another session.
+//!
 //! # What is attributed, and by which timestamp
 //!
 //! - An `agent` or `workflow_agent` source is attributed **whole**, by its
@@ -19,8 +33,9 @@
 //! Every window is half-open, `start <= ts < end`.
 //!
 //! - A run's window is `[started, ended)`. A run with no `ended` (an `open`
-//!   run) ends at the `started` of the next run, of any target, recorded in
-//!   the same session, and is unbounded when there is none.
+//!   run) ends at the `started` of the next run, of any target, that names
+//!   the same session, and is unbounded when there is none. With several
+//!   sessions this is decided for each, and the end shown is the earliest.
 //! - A unit entry's window is `[started, ended)`. An entry with no `ended` is
 //!   incomplete: it ends at the next entry's `started` in the same run, or
 //!   else at the run window's end.
@@ -40,10 +55,10 @@
 //! | excluded | owned by no run of this roadmap; reported, never totalled |
 //!
 //! For each joined run, the per-unit, overhead and unattributed figures sum
-//! to the run's total. For each joined session, its runs' totals, its
+//! to the run's total. For each joined session, what the runs used in it, its
 //! session-unattributed figure and its excluded figure sum to the session's
-//! total. The roadmap total is the sum of the joined runs' totals and every
-//! session's unattributed figure.
+//! total; a run's own total can span several sessions. The roadmap total is
+//! the sum of the runs' totals and every session's unattributed figure.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -52,8 +67,8 @@ use rdm_kernel::Timestamp;
 use serde::Serialize;
 
 use rdm_transcript::transcript::{
-    ModelRow, SessionReport, SourceKind, SourceReport, TranscriptError, TranscriptSource,
-    UsageSummary, locate_session, model_rows, reap_session,
+    CountedRequests, ModelRow, SessionReport, SourceKind, SourceReport, TranscriptError,
+    TranscriptSource, UsageSummary, locate_session, model_rows, reap_session,
 };
 use rdm_transcript::usage::{RequestUsage, UsageLedger};
 
@@ -84,7 +99,9 @@ pub struct RoadmapCostReport {
     pub excluded: ExcludedCost,
     /// Every run targeting the roadmap, by `started`, then id.
     pub runs: Vec<RunCost>,
-    /// Every joined session, in the order its first run appears.
+    /// Every joined session: first those that a run without
+    /// [`session_uuids`](Run::session_uuids) names, then the others, each in
+    /// the order its first run appears and names it.
     pub sessions: Vec<SessionCost>,
     /// The joined sessions' reap warnings, each prefixed with its session
     /// uuid.
@@ -96,14 +113,24 @@ pub struct RoadmapCostReport {
 pub struct RunCounts {
     /// Every run targeting the roadmap.
     pub runs: u64,
-    /// Runs whose session was located and reaped.
+    /// Runs all of whose sessions were located and reaped.
     pub joined: u64,
-    /// Runs whose session could not be located or read.
+    /// Runs of which some sessions were counted and others could not be read.
+    /// Not serialized when there are none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub partial: u64,
+    /// Runs whose session could not be located or read, and runs with noted
+    /// sessions for which nothing was counted.
     pub missing: u64,
-    /// Runs with no session uuid.
+    /// Runs that name no session.
     pub unjoinable: u64,
     /// Runs still `open`, whatever their join state.
     pub incomplete: u64,
+}
+
+/// For serde, which passes a reference.
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// The four buckets a roadmap's attributed spend falls into.
@@ -229,15 +256,39 @@ pub struct ExcludedCost {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum RunJoin {
-    /// Its session was located and reaped.
+    /// Its sessions were located and reaped.
     Joined,
-    /// Its session could not be located or read; the run contributes nothing.
+    /// Something was counted for the run, and some of its sessions could not
+    /// be located or read.
+    Partial {
+        /// Those sessions, in the order the run names them.
+        missing: Vec<MissingSession>,
+    },
+    /// The run contributes nothing: its session could not be located or
+    /// read, or it has [`session_uuids`](Run::session_uuids) and nothing was
+    /// counted in its time, also when its sessions were read.
     Missing {
-        /// The locate or reap error.
+        /// The locate or reap error, or that nothing was counted, with each
+        /// session that was not read.
         reason: String,
     },
-    /// The run has no session uuid; it contributes nothing.
+    /// The run names no session; it contributes nothing.
     Unjoinable,
+}
+
+/// A session of a run that could not be located or read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MissingSession {
+    /// The session, as the run names it.
+    pub session_uuid: String,
+    /// Why it was not counted.
+    pub reason: String,
+}
+
+impl fmt::Display for MissingSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.session_uuid, self.reason)
+    }
 }
 
 /// One run targeting the roadmap and what it spent.
@@ -253,8 +304,12 @@ pub struct RunCost {
     pub status_label: String,
     /// `false` while the run is still `open`.
     pub complete: bool,
-    /// The session the run executed in.
+    /// The session that recorded the run.
     pub session_uuid: Option<String>,
+    /// The sessions of the run that its host noted. Not serialized when there
+    /// are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub session_uuids: Vec<String>,
     /// How the run joined to spend.
     pub join: RunJoin,
     /// When the run was recorded.
@@ -411,6 +466,7 @@ fn unit_windows(units: &[RunUnit], run_end: Option<Timestamp>) -> UnitWindows {
 ///     driver: RunDriver::Autopilot,
 ///     target: RunTarget::Roadmap("auth".into()),
 ///     session_uuid: Some("s1".into()),
+///     session_uuids: vec![],
 ///     args: None,
 ///     status: RunStatus::Open,
 ///     started: t(started),
@@ -562,6 +618,8 @@ struct RunAcc {
 
 #[derive(Default)]
 struct SessionAcc {
+    /// What the warnings of other sessions call this one.
+    name: String,
     attributed: UsageLedger,
     unattributed: UsageLedger,
     excluded_sources: u64,
@@ -579,6 +637,8 @@ struct Join<'a> {
     target_pos: Vec<Option<usize>>,
     accs: Vec<RunAcc>,
     totals: UsageLedger,
+    /// The requests in `totals`, each with its session.
+    counted: CountedRequests,
     phases: BTreeMap<String, UsageLedger>,
     phases_total: UsageLedger,
     overhead: UsageLedger,
@@ -605,13 +665,19 @@ impl Join<'_> {
         }
     }
 
+    /// Counts one request in the total.
+    fn count(&mut self, session: &SessionAcc, r: &RequestUsage) {
+        self.totals.record(r);
+        self.counted.note(&r.request_id, &session.name);
+    }
+
     /// Books one request into every ledger `place` implies.
     fn book(&mut self, place: Place, session: &mut SessionAcc, r: &RequestUsage) {
         if let Place::Excluded = place {
             session.excluded.record(r);
             return;
         }
-        self.totals.record(r);
+        self.count(session, r);
         session.attributed.record(r);
         match place {
             Place::Excluded => {}
@@ -639,7 +705,7 @@ impl Join<'_> {
     }
 
     fn book_session_unattributed(&mut self, session: &mut SessionAcc, r: &RequestUsage) {
-        self.totals.record(r);
+        self.count(session, r);
         self.session_unattributed.record(r);
         session.unattributed.record(r);
     }
@@ -791,18 +857,74 @@ impl Join<'_> {
     }
 }
 
+/// Whether the run has sessions that its host noted. What a run without them
+/// is reported with never depends on another run that has some.
+fn has_noted(run: &Run) -> bool {
+    !run.session_uuids.is_empty()
+}
+
+/// How `run` joined, for which `total` was counted. `reaped` has each of its
+/// sessions, or why it was not read.
+fn run_join(
+    run: &Run,
+    total: &UsageLedger,
+    reaped: &[(&str, Result<SessionReport, TranscriptError>)],
+) -> RunJoin {
+    // docs/specs/lane/roadmap-costs.md#runs-that-cannot-be-joined
+    // This decides which runs the report says were not counted, in whole or
+    // in part, and why.
+    let sessions = run.sessions();
+    if sessions.is_empty() {
+        return RunJoin::Unjoinable;
+    }
+    let errors = sessions.iter().filter_map(|uuid| {
+        let (uuid, result) = reaped.iter().find(|(reaped, _)| reaped == uuid)?;
+        Some((*uuid, result.as_ref().err()?))
+    });
+    if !has_noted(run) {
+        return match errors.map(|(_, error)| error.to_string()).next() {
+            Some(reason) => RunJoin::Missing { reason },
+            None => RunJoin::Joined,
+        };
+    }
+    let missing: Vec<MissingSession> = errors
+        .map(|(uuid, error)| MissingSession {
+            session_uuid: uuid.to_owned(),
+            reason: match error {
+                // Its text lists every project directory, for each session.
+                TranscriptError::SessionNotFound { .. } => "no transcript here".to_owned(),
+                other => other.to_string(),
+            },
+        })
+        .collect();
+    if total.total().requests > 0 {
+        return if missing.is_empty() {
+            RunJoin::Joined
+        } else {
+            RunJoin::Partial { missing }
+        };
+    }
+    let mut reason = "nothing was counted in its time".to_owned();
+    if !missing.is_empty() {
+        let missing: Vec<String> = missing.iter().map(ToString::to_string).collect();
+        reason.push_str(&format!("; not read: {}", missing.join(", ")));
+    }
+    RunJoin::Missing { reason }
+}
+
 /// Joins the runs targeting `roadmap` to their sessions' spend by time
 /// window.
 ///
 /// `runs` is every run record of the project, of any target: runs of other
 /// targets are needed because they own the items recorded inside their own
-/// windows, and they clip an `open` run of this roadmap that shares their
-/// session. Each distinct session uuid of this roadmap's runs is located and
-/// reaped through `src` exactly once. A session that cannot be located or
-/// read marks its runs [`RunJoin::Missing`] with the error as the reason, and
-/// the rest of the report still proceeds; a run with no session uuid is
-/// [`RunJoin::Unjoinable`]. See the [module docs](self) for the windows and
-/// buckets.
+/// windows, and they clip an `open` run of this roadmap that shares a
+/// session with them. Each distinct session of this roadmap's runs is located
+/// and reaped through `src` exactly once. One that cannot be located or read
+/// leaves its run [`RunJoin::Missing`], or [`RunJoin::Partial`] when another
+/// session of the run was counted, and the rest of the report still proceeds;
+/// a run that names no session is [`RunJoin::Unjoinable`]. See the
+/// [module docs](self) for the windows, the buckets and what is counted of
+/// several sessions.
 ///
 /// # Examples
 ///
@@ -823,6 +945,7 @@ impl Join<'_> {
 ///     driver: RunDriver::Autopilot,
 ///     target: RunTarget::Roadmap("auth".into()),
 ///     session_uuid: Some("s1".into()),
+///     session_uuids: vec![],
 ///     args: None,
 ///     status: RunStatus::Closed,
 ///     started: t("2026-01-01T10:00:00Z"),
@@ -867,7 +990,7 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
     // Every run of every target, grouped by session.
     let mut by_session: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, run) in runs.iter().enumerate() {
-        if let Some(uuid) = run.session_uuid.as_deref() {
+        for uuid in run.sessions() {
             by_session.entry(uuid).or_default().push(i);
         }
     }
@@ -877,15 +1000,20 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
         .collect();
 
     // Each distinct session of this roadmap's runs, located and reaped once.
+    let (listed, unlisted): (Vec<usize>, Vec<usize>) =
+        targeted.iter().partition(|&&i| has_noted(&runs[i]));
     let mut session_order: Vec<&str> = Vec::new();
-    for &i in &targeted {
-        if let Some(uuid) = runs[i].session_uuid.as_deref()
-            && !session_order.contains(&uuid)
-        {
-            session_order.push(uuid);
+    let mut add_sessions_of = |some: &[usize]| {
+        for uuid in some.iter().flat_map(|&i| runs[i].sessions()) {
+            if !session_order.contains(&uuid) {
+                session_order.push(uuid);
+            }
         }
-    }
-    let reaped: Vec<(&str, Result<SessionReport, TranscriptError>)> = session_order
+        session_order.len()
+    };
+    let joined_as_read = add_sessions_of(&unlisted);
+    add_sessions_of(&listed);
+    let mut reaped: Vec<(&str, Result<SessionReport, TranscriptError>)> = session_order
         .iter()
         .map(|&uuid| {
             (
@@ -907,6 +1035,7 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
         targeted,
         target_pos,
         totals: UsageLedger::new(),
+        counted: CountedRequests::default(),
         phases: BTreeMap::new(),
         phases_total: UsageLedger::new(),
         overhead: UsageLedger::new(),
@@ -917,12 +1046,23 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
     let mut sessions = Vec::new();
     let mut session_items = Vec::new();
     let mut warnings = Vec::new();
-    for (uuid, result) in &reaped {
+    for (k, (uuid, result)) in reaped.iter_mut().enumerate() {
+        let uuid = *uuid;
         let Ok(report) = result else { continue };
         let Some(session_runs) = by_session.get(uuid) else {
             continue;
         };
-        let mut acc = SessionAcc::default();
+        // docs/specs/lane/roadmap-costs.md#the-same-request-in-two-sessions
+        // This decides which of two sessions counts a request that both hold:
+        // the one joined first, where only runs with noted sessions name the
+        // later one. What any other run names stays as it was read.
+        if k >= joined_as_read {
+            report.drop_counted(&join.counted);
+        }
+        let mut acc = SessionAcc {
+            name: format!("session {uuid}"),
+            ..SessionAcc::default()
+        };
         join.join_session(report, session_runs, &mut acc);
         let mut items = std::mem::take(&mut acc.items);
         if let Some((label, ledger)) = acc.untimestamped_main.take() {
@@ -949,7 +1089,7 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
             run_ids: join
                 .targeted
                 .iter()
-                .filter(|&&i| runs[i].session_uuid.as_deref() == Some(uuid))
+                .filter(|&i| session_runs.runs.contains(i))
                 .map(|&i| runs[i].id.clone())
                 .collect(),
             totals: report.totals,
@@ -979,18 +1119,11 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
     for (pos, &i) in join.targeted.iter().enumerate() {
         let run = &runs[i];
         let acc = &mut join.accs[pos];
-        let state = match run.session_uuid.as_deref() {
-            None => RunJoin::Unjoinable,
-            Some(uuid) => match reaped.iter().find(|(u, _)| *u == uuid) {
-                Some((_, Err(e))) => RunJoin::Missing {
-                    reason: e.to_string(),
-                },
-                _ => RunJoin::Joined,
-            },
-        };
+        let state = run_join(run, &acc.total, &reaped);
         counts.runs += 1;
         match state {
             RunJoin::Joined => counts.joined += 1,
+            RunJoin::Partial { .. } => counts.partial += 1,
             RunJoin::Missing { .. } => counts.missing += 1,
             RunJoin::Unjoinable => counts.unjoinable += 1,
         }
@@ -999,15 +1132,26 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
         }
         // A run with no session has only itself to be bounded by.
         let alone;
-        let session_runs = match run.session_uuid.as_deref().and_then(|u| by_session.get(u)) {
-            Some(session_runs) => session_runs,
-            None => {
-                alone = SessionRuns::new(runs, vec![i]);
-                &alone
-            }
+        let mut in_sessions: Vec<&SessionRuns> = run
+            .sessions()
+            .iter()
+            .filter_map(|uuid| by_session.get(uuid))
+            .collect();
+        if in_sessions.is_empty() {
+            alone = SessionRuns::new(runs, vec![i]);
+            in_sessions.push(&alone);
+        }
+        // The earliest end that a session gives; one without an end gives
+        // none.
+        let earliest = |end: &dyn Fn(&SessionWindows, usize) -> Option<Timestamp>| {
+            in_sessions
+                .iter()
+                .filter_map(|session| {
+                    let at = session.runs.iter().position(|&r| r == i)?;
+                    end(&session.windows, at)
+                })
+                .min()
         };
-        let windows = &session_runs.windows;
-        let at = session_runs.runs.iter().position(|&r| r == i).unwrap_or(0);
         let units = run
             .units
             .iter()
@@ -1017,14 +1161,14 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
                 attempt: u.attempt,
                 started: u.started,
                 ended: u.ended,
-                window_end: windows.unit_end(at, ui),
+                window_end: earliest(&|windows, at| windows.unit_end(at, ui)),
                 complete: u.is_complete(),
                 outcome: u.outcome.clone(),
                 wall_clock_ms: u.ended.map(|e| millis(u.started, e)),
                 usage: summary(&acc.units[ui]),
             })
             .collect();
-        if state == RunJoin::Joined {
+        if matches!(state, RunJoin::Joined | RunJoin::Partial { .. }) {
             for u in &run.units {
                 let meta = phase_meta.entry(u.unit.clone()).or_default();
                 meta.0 += 1;
@@ -1042,10 +1186,11 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
             status_label: crate::display::status_label(run),
             complete: run.is_complete(),
             session_uuid: run.session_uuid.clone(),
+            session_uuids: run.session_uuids.clone(),
             join: state,
             started: run.started,
             ended: run.ended,
-            window_end: windows.run_end(at),
+            window_end: earliest(&|windows, at| windows.run_end(at)),
             wall_clock_ms: run.ended.map(|e| millis(run.started, e)),
             totals: summary(&acc.total),
             models: model_rows(&acc.total),
@@ -1202,6 +1347,7 @@ mod tests {
             driver: RunDriver::Autopilot,
             target,
             session_uuid: session.map(str::to_owned),
+            session_uuids: vec![],
             args: None,
             status: if ended.is_some() {
                 RunStatus::Closed
@@ -1237,14 +1383,28 @@ mod tests {
     }
 
     fn assert_session_conservation(report: &RoadmapCostReport) {
+        let all_runs: Vec<UsageSummary> = report.runs.iter().map(|r| r.totals).collect();
+        let attributed: Vec<UsageSummary> = report
+            .sessions
+            .iter()
+            .map(|s| s.attributed_to_runs)
+            .collect();
+        assert_eq!(sum(&all_runs), sum(&attributed));
         for s in &report.sessions {
-            let runs: Vec<UsageSummary> = report
+            let runs: Vec<&RunCost> = report
                 .runs
                 .iter()
                 .filter(|r| s.run_ids.contains(&r.id))
-                .map(|r| r.totals)
                 .collect();
-            assert_eq!(sum(&runs), s.attributed_to_runs);
+            // The total of a run that names another session spans both.
+            let only = [s.session_uuid.clone()];
+            if runs.iter().all(|r| {
+                r.session_uuid.iter().all(|id| *id == only[0])
+                    && (r.session_uuids.is_empty() || r.session_uuids == only)
+            }) {
+                let runs: Vec<UsageSummary> = runs.iter().map(|r| r.totals).collect();
+                assert_eq!(sum(&runs), s.attributed_to_runs);
+            }
             assert_eq!(
                 sum(&[s.attributed_to_runs, s.unattributed, s.excluded.usage]),
                 s.totals,
@@ -1773,6 +1933,369 @@ mod tests {
                 .iter()
                 .all(|r| r.totals == UsageSummary::default())
         );
+    }
+
+    /// What a run without `session_uuids` is reported with does not depend on
+    /// what other sessions hold.
+    #[test]
+    fn runs_without_noted_sessions_both_count_a_request_they_share() {
+        let src = MemoryTranscriptSource::new()
+            .with_file(
+                "-p/s1.jsonl",
+                line("shared", Some(&at(1, 0)), "opus", 1, None),
+            )
+            .with_file(
+                "-p/s2.jsonl",
+                line("shared", Some(&at(11, 0)), "opus", 1, None),
+            );
+        let runs = [
+            run(
+                "r1",
+                roadmap("demo"),
+                Some("s1"),
+                t(0, 0),
+                Some(t(5, 0)),
+                vec![],
+            ),
+            run(
+                "r2",
+                roadmap("demo"),
+                Some("s2"),
+                t(10, 0),
+                Some(t(15, 0)),
+                vec![],
+            ),
+        ];
+        let report = cost_report("demo", &runs, &src);
+        let of_runs: Vec<u64> = report.runs.iter().map(|r| r.totals.requests).collect();
+        assert_eq!(of_runs, [1, 1]);
+        let of_sessions: Vec<u64> = report.sessions.iter().map(|s| s.totals.requests).collect();
+        assert_eq!(of_sessions, [1, 1]);
+        assert_eq!(report.totals.requests, 2);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+
+    /// A run with `session_uuids`, as a host that notes its sessions leaves
+    /// it.
+    fn noting(mut run: Run, sessions: &[&str]) -> Run {
+        run.session_uuids = sessions.iter().map(ToString::to_string).collect();
+        run
+    }
+
+    /// A closed run of `target` without units, over these minutes.
+    fn over(id: &str, target: RunTarget, session: Option<&str>, minutes: (u32, u32)) -> Run {
+        let (from, to) = minutes;
+        run(id, target, session, t(from, 0), Some(t(to, 0)), vec![])
+    }
+
+    /// A request of a main transcript: its id, minute and size.
+    type Request<'a> = (&'a str, u32, u64);
+
+    /// One main transcript for each session.
+    fn transcripts(sessions: &[(&str, &[Request<'_>])]) -> MemoryTranscriptSource {
+        let mut src = MemoryTranscriptSource::new();
+        for (session, requests) in sessions {
+            let lines: Vec<String> = requests
+                .iter()
+                .map(|(id, min, n)| line(id, Some(&at(*min, 0)), "opus", *n, None))
+                .collect();
+            src = src.with_file(&format!("-p/{session}.jsonl"), lines.join("\n"));
+        }
+        src
+    }
+
+    fn assert_identities(report: &RoadmapCostReport) {
+        report.runs.iter().for_each(assert_run_identity);
+        assert_session_conservation(report);
+        assert_roadmap_identity(report);
+    }
+
+    fn inputs_of_runs(report: &RoadmapCostReport) -> Vec<u64> {
+        report.runs.iter().map(|r| r.totals.usage.input).collect()
+    }
+
+    #[test]
+    fn a_run_with_three_sessions_counts_all_of_them() {
+        // In the first unit, in the second, between them, and after the run.
+        let src = transcripts(&[
+            (
+                "m",
+                &[("m1", 1, 1), ("m2", 5, 2), ("m3", 4, 3), ("m4", 12, 4)],
+            ),
+            (
+                "a",
+                &[("a1", 2, 10), ("a2", 6, 20), ("a3", 3, 30), ("a4", 13, 40)],
+            ),
+            (
+                "b",
+                &[
+                    ("b1", 1, 100),
+                    ("b2", 5, 200),
+                    ("b3", 4, 300),
+                    ("b4", 14, 400),
+                ],
+            ),
+        ]);
+        let units = vec![
+            unit("phase-1-a", 1, t(1, 0), Some(t(3, 0))),
+            unit("phase-2-b", 1, t(5, 0), Some(t(7, 0))),
+        ];
+        let r = run("r1", roadmap("demo"), None, t(0, 0), Some(t(10, 0)), units);
+        let report = cost_report("demo", &[noting(r, &["m", "a", "b"])], &src);
+
+        let phases: Vec<(&str, u64)> = report
+            .phases
+            .iter()
+            .map(|p| (p.stem.as_str(), p.usage.usage.input))
+            .collect();
+        assert_eq!(phases, [("phase-2-b", 222), ("phase-1-a", 111)]);
+        assert_eq!(report.buckets.overhead.usage.input, 333);
+        assert_eq!(report.totals.usage.input, 666);
+        assert_eq!(report.excluded.usage.usage.input, 444);
+        assert_eq!(report.runs[0].join, RunJoin::Joined);
+        assert_eq!(report.runs[0].totals, report.totals);
+        let sessions: Vec<&str> = report
+            .sessions
+            .iter()
+            .map(|s| s.session_uuid.as_str())
+            .collect();
+        assert_eq!(sessions, ["m", "a", "b"]);
+        assert!(report.sessions.iter().all(|s| s.run_ids == ["r1"]));
+        assert_identities(&report);
+    }
+
+    #[test]
+    fn a_request_in_two_transcripts_is_counted_once() {
+        let src = transcripts(&[
+            ("s1", &[("shared", 1, 1), ("m1", 2, 2)]),
+            ("s2", &[("shared", 1, 1), ("m2", 11, 4)]),
+        ]);
+        let within = [noting(
+            over("r1", roadmap("demo"), None, (0, 15)),
+            &["s1", "s2"],
+        )];
+        let across = [
+            noting(over("r1", roadmap("demo"), None, (0, 5)), &["s1"]),
+            noting(over("r2", roadmap("demo"), None, (0, 15)), &["s2"]),
+        ];
+        for runs in [&within[..], &across[..]] {
+            let report = cost_report("demo", runs, &src);
+            assert_eq!(report.totals.requests, 3);
+            assert_eq!(report.totals.usage.input, 1 + 2 + 4);
+            assert_eq!(report.sessions[0].totals.usage.input, 1 + 2);
+            assert_eq!(report.sessions[1].totals.usage.input, 4);
+            assert_eq!(
+                report.warnings,
+                [
+                    "s2: main transcript: dropped 1 request(s) already counted by session s1"
+                        .to_owned()
+                ]
+            );
+            assert_identities(&report);
+        }
+    }
+
+    #[test]
+    fn a_run_without_noted_sessions_keeps_a_request_that_a_newer_run_has_too() {
+        let src = transcripts(&[
+            ("old", &[("shared", 11, 1), ("m1", 12, 2)]),
+            ("new", &[("shared", 1, 1), ("m2", 2, 4)]),
+        ]);
+        let old = over("old-run", roadmap("demo"), Some("old"), (10, 15));
+        // It started first, and is joined last all the same.
+        let new = noting(over("new-run", roadmap("demo"), None, (0, 5)), &["new"]);
+        let alone = cost_report("demo", std::slice::from_ref(&old), &src);
+        let report = cost_report("demo", &[old, new], &src);
+        assert_eq!(report.runs[1], alone.runs[0]);
+        assert_eq!(report.sessions[0], alone.sessions[0]);
+        assert_eq!(inputs_of_runs(&report), [4, 3]);
+        assert_eq!(report.totals.requests, 3);
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+        assert_identities(&report);
+    }
+
+    #[test]
+    fn a_session_that_both_kinds_of_run_name_loses_nothing() {
+        let src = transcripts(&[
+            ("both", &[("shared", 1, 1), ("m1", 2, 2), ("m2", 11, 4)]),
+            ("own", &[("shared", 12, 1), ("m3", 13, 8)]),
+        ]);
+        let runs = [
+            over("r1", roadmap("demo"), Some("both"), (0, 5)),
+            noting(
+                over("r2", roadmap("demo"), None, (10, 15)),
+                &["own", "both"],
+            ),
+        ];
+        let report = cost_report("demo", &runs, &src);
+        assert_eq!(inputs_of_runs(&report), [1 + 2, 4 + 8]);
+        assert_eq!(report.totals.requests, 4);
+        assert_eq!(report.sessions[0].session_uuid, "both");
+        assert_eq!(report.sessions[0].run_ids, ["r1", "r2"]);
+        assert_eq!(report.sessions[0].totals.requests, 3);
+        assert_eq!(report.sessions[1].totals.requests, 1);
+        assert_identities(&report);
+    }
+
+    #[test]
+    fn a_second_run_of_a_pi_session_leaves_the_first_its_sessions() {
+        let src = transcripts(&[
+            ("m", &[("m1", 1, 1), ("m2", 11, 2)]),
+            ("a", &[("a1", 2, 10)]),
+            ("b", &[("b1", 12, 100)]),
+        ]);
+        let runs = |first: &str| {
+            [
+                noting(over("r1", roadmap(first), None, (0, 5)), &["m", "a"]),
+                noting(
+                    over("r2", roadmap("demo"), None, (10, 15)),
+                    &["m", "a", "b"],
+                ),
+            ]
+        };
+        let report = cost_report("demo", &runs("demo"), &src);
+        assert_eq!(inputs_of_runs(&report), [11, 102]);
+        assert_eq!(report.totals.usage.input, 113);
+        assert_eq!(report.counts.joined, 2);
+        assert_identities(&report);
+
+        let report = cost_report("demo", &runs("other"), &src);
+        assert_eq!(inputs_of_runs(&report), [102]);
+        assert_eq!(report.totals.usage.input, 102);
+        assert_eq!(report.excluded.usage.usage.input, 11);
+        assert_identities(&report);
+    }
+
+    #[test]
+    fn a_request_outside_every_run_is_counted_in_another_session() {
+        let src = transcripts(&[
+            ("s1", &[("m1", 1, 1), ("shared", 7, 2)]),
+            ("s2", &[("shared", 11, 2)]),
+        ]);
+        let listed = noting(over("r1", roadmap("demo"), None, (0, 5)), &["s1"]);
+        let unlisted = over("r1", roadmap("demo"), Some("s1"), (0, 5));
+        for first in [listed, unlisted] {
+            let units = vec![unit("phase-2-b", 1, t(10, 0), Some(t(12, 0)))];
+            let second = run("r2", roadmap("demo"), None, t(10, 0), Some(t(15, 0)), units);
+            let report = cost_report("demo", &[first, noting(second, &["s2"])], &src);
+            assert_eq!(report.phases[0].stem, "phase-2-b");
+            assert_eq!(report.phases[0].usage.usage.input, 2);
+            assert_eq!(report.totals.usage.input, 1 + 2);
+            assert_eq!(report.excluded.usage.usage.input, 2);
+            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            assert_identities(&report);
+        }
+    }
+
+    /// What a session that cannot be read is reported with.
+    fn missing(session: &str, reason: &str) -> MissingSession {
+        MissingSession {
+            session_uuid: session.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+
+    const ESCAPES: &str = "invalid id \"../x\": it contains a path separator; pass a bare session \
+                           uuid or Workflow run id";
+
+    #[test]
+    fn a_run_with_some_sessions_missing_is_partial() {
+        let src = transcripts(&[("s1", &[("m1", 1, 1)])]);
+        for (session, noted, not_read) in [
+            (
+                None,
+                &["gone", "s1", "../x"][..],
+                [
+                    missing("gone", "no transcript here"),
+                    missing("../x", ESCAPES),
+                ],
+            ),
+            (
+                Some("../x"),
+                &["s1", "gone"][..],
+                [
+                    missing("../x", ESCAPES),
+                    missing("gone", "no transcript here"),
+                ],
+            ),
+        ] {
+            let units = vec![unit("phase-1-a", 1, t(1, 0), Some(t(3, 0)))];
+            let r = run(
+                "r1",
+                roadmap("demo"),
+                session,
+                t(0, 0),
+                Some(t(5, 0)),
+                units,
+            );
+            let report = cost_report("demo", &[noting(r, noted)], &src);
+            let not_read = not_read.to_vec();
+            assert_eq!(report.runs[0].join, RunJoin::Partial { missing: not_read });
+            let counts = RunCounts {
+                runs: 1,
+                partial: 1,
+                ..RunCounts::default()
+            };
+            assert_eq!(report.counts, counts);
+            assert_eq!(report.phases[0].attempts, 1);
+            assert_eq!(report.phases[0].wall_clock_ms, 120_000);
+            assert_eq!(report.phases[0].usage.usage.input, 1);
+            assert_eq!(report.totals.usage.input, 1);
+            assert_identities(&report);
+        }
+    }
+
+    #[test]
+    fn a_run_with_nothing_counted_is_missing() {
+        // Its one request lies before every run.
+        let src = transcripts(&[("before", &[("m1", 1, 1)])]);
+        let one_unit = || vec![unit("phase-1-a", 1, t(11, 0), Some(t(12, 0)))];
+        let closed = |session| {
+            let (from, to) = (t(10, 0), Some(t(15, 0)));
+            run("r1", roadmap("demo"), session, from, to, one_unit())
+        };
+        for (noted, not_read) in [
+            (&["gone"][..], "; not read: gone (no transcript here)"),
+            (
+                &["gone", "lost"],
+                "; not read: gone (no transcript here), lost (no transcript here)",
+            ),
+            (&["before"], ""),
+            (&["before", "gone"], "; not read: gone (no transcript here)"),
+        ] {
+            let report = cost_report("demo", &[noting(closed(None), noted)], &src);
+            let reason = format!("nothing was counted in its time{not_read}");
+            assert_eq!(report.runs[0].join, RunJoin::Missing { reason });
+            assert_eq!(report.counts.missing, 1);
+            assert_eq!(report.runs[0].totals, UsageSummary::default());
+            assert_eq!(report.totals, UsageSummary::default());
+            assert!(report.phases.is_empty());
+            assert_identities(&report);
+        }
+
+        // The state of a run without the list depends on its session only.
+        let report = cost_report("demo", &[closed(Some("before"))], &src);
+        assert_eq!(report.runs[0].join, RunJoin::Joined);
+        assert_eq!(report.phases[0].attempts, 1);
+        assert_eq!(report.totals, UsageSummary::default());
+    }
+
+    #[test]
+    fn an_open_run_ends_at_the_next_run_that_shares_a_session() {
+        let units = vec![unit("phase-1-a", 1, t(1, 0), None)];
+        let open = run("open", roadmap("demo"), None, t(0, 0), None, units);
+        let runs = [
+            noting(open, &["m", "a", "alone"]),
+            noting(over("r3", roadmap("demo"), None, (8, 9)), &["m"]),
+            noting(over("r2", roadmap("other"), None, (5, 6)), &["a"]),
+        ];
+        let report = cost_report("demo", &runs, &MemoryTranscriptSource::new());
+        assert_eq!(report.runs[0].window_end, Some(t(5, 0)));
+        assert_eq!(report.runs[0].units[0].window_end, Some(t(5, 0)));
+        let report = cost_report("demo", &runs[..2], &MemoryTranscriptSource::new());
+        assert_eq!(report.runs[0].window_end, Some(t(8, 0)));
+        let report = cost_report("demo", &runs[..1], &MemoryTranscriptSource::new());
+        assert_eq!(report.runs[0].window_end, None);
     }
 
     #[test]

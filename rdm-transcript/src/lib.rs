@@ -19,9 +19,9 @@ pub mod usage;
 
 pub use fs::{FsTranscriptSource, ProjectsRootError, projects_root};
 pub use transcript::{
-    EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning, SessionLocation,
-    SessionReport, SourceKind, SourceReport, TranscriptEntry, TranscriptError, TranscriptPath,
-    TranscriptSource, UnanchoredEntry, UnanchoredKind, UsageSummary, WarningScope,
+    CountedRequests, EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning,
+    SessionLocation, SessionReport, SourceKind, SourceReport, TranscriptEntry, TranscriptError,
+    TranscriptPath, TranscriptSource, UnanchoredEntry, UnanchoredKind, UsageSummary, WarningScope,
     WorkflowRunLocation, WorkflowRunReport, list_sessions, locate_session, locate_workflow_run,
     reap_session, reap_workflow_run,
 };

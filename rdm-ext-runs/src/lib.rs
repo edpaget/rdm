@@ -19,7 +19,9 @@
 //! [`rdm_transcript::FsTranscriptSource::from_env`], located by
 //! `CLAUDE_CONFIG_DIR` (else `HOME`). The fallbacks to
 //! `CLAUDE_CODE_SESSION_ID` — `run record`'s session uuid and `cost`'s
-//! session — are adapter defaults, offered as hints.
+//! session — and to `RDM_RUN_SESSION_UUIDS` — the sessions a host noted,
+//! which each command that writes a run adds to it — are adapter defaults,
+//! offered as hints.
 //!
 //! [`RunsExtension`] declares the kind, whose typed view is [`Run`], through
 //! [`Extension::kinds`](rdm_host::Extension::kinds), so a host with the

@@ -53,6 +53,9 @@
 //! the first source that counts it in canonical order (main, then `Agent`
 //! subagents by id, then Workflow runs by run id and each run's agents by id);
 //! a later copy is dropped and recorded in [`SourceReport::duplicates_dropped`].
+//! Across sessions the caller says what is counted already, in a
+//! [`CountedRequests`], and [`SessionReport::drop_counted`] drops it by the same
+//! rule.
 //! A `cached: true` Workflow agent costs zero. The sidecar `tokens` and
 //! `totalTokens` figures are never counted.
 //!
@@ -833,7 +836,8 @@ pub struct SourceReport {
     pub errored: bool,
     /// The Workflow agent reused a cached result and cost nothing.
     pub cached: bool,
-    /// Requests dropped because an earlier source already counted their
+    /// Requests dropped because an earlier source of the session, or what
+    /// [`SessionReport::drop_counted`] was given, already counted their
     /// `requestId`.
     pub duplicates_dropped: u64,
     /// The source's usage summed over every model.
@@ -844,6 +848,53 @@ pub struct SourceReport {
     /// serialized.
     #[serde(skip)]
     pub requests: Vec<RequestUsage>,
+}
+
+impl SourceReport {
+    /// What warnings call the source, and the part of the session they are
+    /// about.
+    fn name(&self) -> (String, WarningScope) {
+        let Self { id, label, .. } = self;
+        match (self.kind, &self.run_id) {
+            (SourceKind::Main, _) => ("main transcript".to_owned(), WarningScope::Source),
+            (SourceKind::WorkflowAgent, Some(run_id)) => (
+                format!("Workflow agent {run_id}/{id} ({label})"),
+                WarningScope::WorkflowRun(run_id.clone()),
+            ),
+            (SourceKind::Agent | SourceKind::WorkflowAgent, _) => {
+                (format!("agent {id} ({label})"), WarningScope::Source)
+            }
+        }
+    }
+
+    /// Drops the requests that `counted` has, and makes the totals anew from
+    /// what is left. Returns the warning about them, if there were any.
+    fn drop_counted(&mut self, counted: &CountedRequests) -> Option<ReportWarning> {
+        // docs/specs/lane/run-costs.md#what-is-counted
+        // This is where a request that something else has counted leaves a
+        // source, within a session and between two.
+        let before = self.requests.len();
+        let mut owners: BTreeSet<&str> = BTreeSet::new();
+        self.requests.retain(|request| {
+            let owner = counted.owners.get(&request.request_id);
+            owners.extend(owner.map(String::as_str));
+            owner.is_none()
+        });
+        let dropped = before - self.requests.len();
+        self.duplicates_dropped += dropped as u64;
+        let ledger = UsageLedger::from_requests(&self.requests);
+        self.totals = ledger.total().into();
+        self.models = model_rows(&ledger);
+        if dropped == 0 {
+            return None;
+        }
+        let (name, scope) = self.name();
+        let owners = owners.into_iter().collect::<Vec<_>>().join(", ");
+        Some(ReportWarning {
+            scope,
+            message: format!("{name}: dropped {dropped} request(s) already counted by {owners}"),
+        })
+    }
 }
 
 /// What an [`UnanchoredEntry`] names.
@@ -967,11 +1018,90 @@ pub struct SessionReport {
     pub unanchored: Vec<UnanchoredEntry>,
     /// The session's Workflow runs, by run id.
     pub workflow_runs: Vec<WorkflowRunReport>,
-    /// Everything the reap tolerated, in a deterministic order.
+    /// Everything the reap tolerated, in a deterministic order, then what
+    /// [`drop_counted`](Self::drop_counted) dropped.
     pub warnings: Vec<ReportWarning>,
 }
 
+/// The requests that are counted already, each with what counted it.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_transcript::transcript::{
+///     CountedRequests, MemoryTranscriptSource, locate_session, reap_session,
+/// };
+///
+/// let line = r#"{"type":"assistant","requestId":"r","message":{"model":"opus","usage":{"output_tokens":5}}}"#;
+/// let src = MemoryTranscriptSource::new()
+///     .with_file("-p/s1.jsonl", line)
+///     .with_file("-p/s2.jsonl", line);
+/// let first = reap_session(&src, &locate_session(&src, "s1")?)?;
+/// let mut counted = CountedRequests::default();
+/// for request in first.sources.iter().flat_map(|source| &source.requests) {
+///     counted.note(&request.request_id, "session s1");
+///     // The first to count a request stays its owner.
+///     counted.note(&request.request_id, "another");
+/// }
+/// let mut second = reap_session(&src, &locate_session(&src, "s2")?)?;
+/// second.drop_counted(&counted);
+/// assert_eq!(
+///     second.warnings.last().map(ToString::to_string).as_deref(),
+///     Some("main transcript: dropped 1 request(s) already counted by session s1"),
+/// );
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct CountedRequests {
+    owners: BTreeMap<String, String>,
+}
+
+impl CountedRequests {
+    /// Notes that `owner` counted the request. Its first owner stays.
+    pub fn note(&mut self, request_id: &str, owner: &str) {
+        self.owners
+            .entry(request_id.to_owned())
+            .or_insert_with(|| owner.to_owned());
+    }
+}
+
 impl SessionReport {
+    /// Drops every request that `counted` has, and brings the figures of the
+    /// sources and of the session in step. Each source that lost one adds a
+    /// warning that names what counted it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_transcript::transcript::{
+    ///     CountedRequests, MemoryTranscriptSource, locate_session, reap_session,
+    /// };
+    ///
+    /// let line = |id: &str| format!(
+    ///     r#"{{"type":"assistant","requestId":"{id}","message":{{"model":"opus","usage":{{"output_tokens":5}}}}}}"#
+    /// );
+    /// let src = MemoryTranscriptSource::new()
+    ///     .with_file("-p/s1.jsonl", line("shared"))
+    ///     .with_file("-p/s2.jsonl", [line("shared"), line("own")].join("\n"));
+    /// let first = reap_session(&src, &locate_session(&src, "s1")?)?;
+    /// let mut counted = CountedRequests::default();
+    /// for request in first.sources.iter().flat_map(|source| &source.requests) {
+    ///     counted.note(&request.request_id, "session s1");
+    /// }
+    /// let mut second = reap_session(&src, &locate_session(&src, "s2")?)?;
+    /// assert_eq!(second.totals.requests, 2);
+    /// second.drop_counted(&counted);
+    /// assert_eq!((second.totals.requests, second.totals.usage.output), (1, 5));
+    /// assert_eq!(second.sources[0].duplicates_dropped, 1);
+    /// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
+    /// ```
+    pub fn drop_counted(&mut self, counted: &CountedRequests) {
+        for source in &mut self.sources {
+            self.warnings.extend(source.drop_counted(counted));
+        }
+        (self.totals, self.models) = aggregate(&self.sources);
+    }
+
     /// This report narrowed to Workflow run `run_id` (with or without its
     /// `wf_` prefix), or `None` when the report has no such run.
     ///
@@ -1161,19 +1291,18 @@ fn agent_anchor(
     None
 }
 
-/// A source before cross-source dedupe.
+/// A source before cross-source dedupe, with what warnings call it.
 struct Pending {
     report: SourceReport,
-    requests: Vec<RequestUsage>,
     context: String,
     scope: WarningScope,
 }
 
 impl Pending {
-    fn new(report: SourceReport, context: String, scope: WarningScope) -> Self {
+    fn new(report: SourceReport) -> Self {
+        let (context, scope) = report.name();
         Pending {
             report,
-            requests: Vec::new(),
             context,
             scope,
         }
@@ -1233,7 +1362,7 @@ fn parse_into(pending: &mut Pending, raw: &str, warnings: &mut Warnings) {
     for w in parsed.warnings {
         warnings.push(pending.scope.clone(), format!("{}: {w}", pending.context));
     }
-    pending.requests = parsed.requests;
+    pending.report.requests = parsed.requests;
 }
 
 /// Builds the anchored ledger of the session at `location`: every spend
@@ -1300,7 +1429,7 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
         let mut report = blank_source(SourceKind::Main, session_id, "main session".to_owned());
         report.anchor = index.first_timestamp;
         report.anchored = report.anchor.is_some();
-        let mut p = Pending::new(report, "main transcript".to_owned(), WarningScope::Source);
+        let mut p = Pending::new(report);
         parse_into(&mut p, &raw, &mut warnings);
         pending.push(p);
         index
@@ -1345,7 +1474,7 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
         let label = meta
             .and_then(|m| m.description.clone())
             .unwrap_or_else(|| id.clone());
-        let mut report = blank_source(SourceKind::Agent, id, label.clone());
+        let mut report = blank_source(SourceKind::Agent, id, label);
         if let Some(m) = meta {
             report.agent_type = m.agent_type.clone();
             report.parent_agent_id = m.parent_agent_id.clone();
@@ -1356,11 +1485,7 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
             report.anchor_tool_use_id = Some(tool_use_id);
         }
         report.anchored = report.anchor.is_some();
-        let mut p = Pending::new(
-            report,
-            format!("agent {id} ({label})"),
-            WarningScope::Source,
-        );
+        let mut p = Pending::new(report);
         match src.read(&location.agent_transcript(id)?) {
             Ok(raw) => parse_into(&mut p, &raw, &mut warnings),
             Err(err) => warnings.push(
@@ -1448,7 +1573,6 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
 
     let mut run_reports = Vec::new();
     for (run_id, sidecar) in &runs {
-        let scope = WarningScope::WorkflowRun(run_id.clone());
         let anchor = index.run_results.get(run_id).copied();
         let run_dir = child(&run_transcripts, run_id);
         let transcripts: BTreeSet<String> = src
@@ -1477,14 +1601,11 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
                 Some(l) => format!("{name} / {l}"),
                 None => format!("{name} / {id}"),
             };
-            let mut report = blank_source(SourceKind::WorkflowAgent, id, label.clone());
+            let mut report = blank_source(SourceKind::WorkflowAgent, id, label);
+            report.run_id = Some(run_id.clone());
             report.errored = entry.get("state").and_then(Value::as_str) == Some("error");
             report.cached = entry.get("cached").and_then(Value::as_bool) == Some(true);
-            let mut p = Pending::new(
-                report,
-                format!("Workflow agent {run_id}/{id} ({label})"),
-                scope.clone(),
-            );
+            let mut p = Pending::new(report);
             if !p.report.cached {
                 let path = child(&run_dir, &format!("agent-{id}.jsonl"));
                 let read = if transcripts.contains(id) {
@@ -1495,7 +1616,7 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
                 match read {
                     Ok(raw) => parse_into(&mut p, &raw, &mut warnings),
                     Err(err) => warnings.push(
-                        scope.clone(),
+                        p.scope.clone(),
                         format!(
                             "{}: counted as zero (its sidecar tokens figure is not used): {err}",
                             p.context
@@ -1510,16 +1631,13 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
                 continue;
             }
             let label = format!("{name} / {id}");
-            let report = blank_source(SourceKind::WorkflowAgent, id, label.clone());
-            let mut p = Pending::new(
-                report,
-                format!("Workflow agent {run_id}/{id} ({label})"),
-                scope.clone(),
-            );
+            let mut report = blank_source(SourceKind::WorkflowAgent, id, label);
+            report.run_id = Some(run_id.clone());
+            let mut p = Pending::new(report);
             match src.read(&child(&run_dir, &format!("agent-{id}.jsonl"))) {
                 Ok(raw) => parse_into(&mut p, &raw, &mut warnings),
                 Err(err) => warnings.push(
-                    scope.clone(),
+                    p.scope.clone(),
                     format!("{}: counted as zero: {err}", p.context),
                 ),
             }
@@ -1534,7 +1652,6 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
             sidecar_total_tokens: sidecar.total_tokens,
         });
         for (_, mut p) in agents {
-            p.report.run_id = Some(run_id.clone());
             p.report.workflow_name = sidecar.workflow_name.clone();
             p.report.anchor = anchor;
             p.report.anchored = anchor.is_some();
@@ -1543,40 +1660,18 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
     }
 
     // 4. Cross-source dedupe by requestId, in canonical order.
-    let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    let mut counted = CountedRequests::default();
     let mut sources = Vec::with_capacity(pending.len());
-    for p in pending {
-        let Pending {
-            mut report,
-            requests,
-            context,
-            scope,
-        } = p;
-        let mut kept = Vec::with_capacity(requests.len());
-        let mut owned_by: BTreeSet<String> = BTreeSet::new();
-        for r in requests {
-            if let Some(owner) = owners.get(&r.request_id) {
-                report.duplicates_dropped += 1;
-                owned_by.insert(owner.clone());
-            } else {
-                owners.insert(r.request_id.clone(), context.clone());
-                kept.push(r);
-            }
+    for Pending {
+        mut report,
+        context,
+        ..
+    } in pending
+    {
+        warnings.0.extend(report.drop_counted(&counted));
+        for request in &report.requests {
+            counted.note(&request.request_id, &context);
         }
-        if report.duplicates_dropped > 0 {
-            warnings.push(
-                scope,
-                format!(
-                    "{context}: dropped {} request(s) already counted by {}",
-                    report.duplicates_dropped,
-                    owned_by.into_iter().collect::<Vec<_>>().join(", ")
-                ),
-            );
-        }
-        let ledger = UsageLedger::from_requests(&kept);
-        report.totals = ledger.total().into();
-        report.models = model_rows(&ledger);
-        report.requests = kept;
         sources.push(report);
     }
 
@@ -2366,6 +2461,105 @@ mod tests {
             &report,
             "agent a (a): dropped 1 request(s) already counted by main transcript"
         ));
+    }
+
+    #[test]
+    fn dropping_counted_requests_keeps_every_figure_in_step() {
+        let src = MemoryTranscriptSource::new()
+            .with_file(
+                "-p/sess-1.jsonl",
+                main_with(&[
+                    asst("main-shared", "only-shared", 500),
+                    tool_use("2026-01-01T00:05:00Z", "tu-a"),
+                    run_result("2026-01-01T01:00:00Z", "wf_r1"),
+                ]),
+            )
+            .with_file(
+                "-p/sess-1/subagents/agent-a.jsonl",
+                lines(&[
+                    asst("agent-shared", "haiku", 300),
+                    asst("a1", "haiku", 3),
+                    // Within the session, main counts it.
+                    asst("m1", "opus", 10),
+                ]),
+            )
+            .with_file(
+                "-p/sess-1/subagents/agent-a.meta.json",
+                meta("tu-a", None, "look"),
+            )
+            .with_file(
+                "-p/sess-1/workflows/wf_r1.json",
+                r#"{"runId":"wf_r1","workflowName":"review","workflowProgress":[{"type":"workflow_agent","label":"find","agentId":"w1","state":"done"}]}"#,
+            )
+            .with_file(
+                "-p/sess-1/subagents/workflows/wf_r1/agent-w1.jsonl",
+                lines(&[asst("flow-shared", "opus", 200), asst("w1r", "opus", 2)]),
+            );
+        let whole = reap(&src);
+
+        let mut report = whole.clone();
+        report.drop_counted(&CountedRequests::default());
+        assert_eq!(report, whole, "nothing was counted elsewhere");
+
+        let mut counted = CountedRequests::default();
+        for id in ["main-shared", "agent-shared", "flow-shared", "elsewhere"] {
+            counted.note(id, "session one");
+            counted.note(id, "session two");
+        }
+        report.drop_counted(&counted);
+
+        for (id, kept, dropped, output) in
+            [(S, "m1", 1, 10), ("a", "a1", 2, 3), ("w1", "w1r", 1, 2)]
+        {
+            let source = source(&report, id);
+            let ids: Vec<&str> = source
+                .requests
+                .iter()
+                .map(|r| r.request_id.as_str())
+                .collect();
+            assert_eq!(ids, [kept], "{id}");
+            assert_eq!(source.duplicates_dropped, dropped, "{id}");
+            assert_eq!(
+                (source.totals.requests, source.totals.usage.output),
+                (1, output),
+                "{id}"
+            );
+            let of_models = source.models.iter().map(|m| m.usage);
+            let of_models = of_models.fold(UsageSummary::default(), Add::add);
+            assert_eq!(of_models, source.totals, "{id}");
+        }
+        let models: Vec<(&str, u64)> = report
+            .models
+            .iter()
+            .map(|m| (m.model.as_str(), m.usage.usage.output))
+            .collect();
+        assert_eq!(models, [("haiku", 3), ("opus", 12)]);
+        assert_eq!(
+            (report.totals.requests, report.totals.usage.output),
+            (3, 15)
+        );
+
+        let new: Vec<(&str, &WarningScope)> = report.warnings[whole.warnings.len()..]
+            .iter()
+            .map(|w| (w.message.as_str(), &w.scope))
+            .collect();
+        assert_eq!(
+            new,
+            [
+                (
+                    "main transcript: dropped 1 request(s) already counted by session one",
+                    &WarningScope::Source
+                ),
+                (
+                    "agent a (look): dropped 1 request(s) already counted by session one",
+                    &WarningScope::Source
+                ),
+                (
+                    "Workflow agent wf_r1/w1 (review / find): dropped 1 request(s) already counted by session one",
+                    &WarningScope::WorkflowRun("wf_r1".to_owned())
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -425,7 +425,7 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
     "name": "review"
   },
   {
-    "description": "A record of one autonomous-lane run: which driver drove which roadmap or task, in which session, and each dispatched unit's time window and outcome.",
+    "description": "A record of one autonomous-lane run: which driver drove which roadmap or task, in which sessions, and each dispatched unit's time window and outcome.",
     "fields": [
       {
         "description": "Timestamp-based identifier, unique within the project (also the file stem under runs/).",
@@ -466,11 +466,18 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
         "type_name": "string"
       },
       {
-        "description": "Raw Claude Code session uuid (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set; such a run cannot be joined to spend.",
+        "description": "Raw uuid of the Claude Code session that recorded the run (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set.",
         "enum_values": [],
         "name": "session_uuid",
         "required": false,
         "type_name": "string"
+      },
+      {
+        "description": "Sessions of the run that its host noted (from --session-uuids, else RDM_RUN_SESSION_UUIDS), in the order first seen. One without a transcript of Claude Code is reported as not counted. A run with neither this nor session_uuid cannot be joined to spend.",
+        "enum_values": [],
+        "name": "session_uuids",
+        "required": false,
+        "type_name": "list of string"
       },
       {
         "description": "Free-form invocation arguments of the driver.",

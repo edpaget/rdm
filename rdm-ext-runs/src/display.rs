@@ -24,6 +24,7 @@ use crate::model::Run;
 ///     driver: RunDriver::Autopilot,
 ///     target: RunTarget::Roadmap("auth".into()),
 ///     session_uuid: None,
+///     session_uuids: vec![],
 ///     args: None,
 ///     status: RunStatus::Open,
 ///     started: rdm_kernel::Timestamp::now(),
@@ -48,6 +49,8 @@ pub fn status_label(run: &Run) -> String {
 /// what `rdm run …` and `rdm cost …` print in their text and Markdown
 /// formats, built from the operations' JSON output.
 pub mod view {
+    use std::collections::HashSet;
+
     use rdm_extkit::with_contributed_fields;
     use rdm_host::View;
     use rdm_kernel::Timestamp;
@@ -63,8 +66,6 @@ pub mod view {
         roadmap: Option<String>,
         #[serde(default)]
         task: Option<String>,
-        #[serde(default)]
-        session_uuid: Option<String>,
         #[serde(default)]
         args: Option<String>,
         status: String,
@@ -143,6 +144,18 @@ pub mod view {
 
     fn run(output: &Value) -> Result<Run, serde_json::Error> {
         serde_json::from_value(output.clone())
+    }
+
+    /// The sessions a run names, in its JSON or in a cost report's: each
+    /// once, whichever key names it, as `Run::sessions` has them.
+    fn sessions(run: &Value) -> Vec<&str> {
+        let noted = run["session_uuids"].as_array().into_iter().flatten();
+        let mut seen = HashSet::new();
+        std::iter::once(&run["session_uuid"])
+            .chain(noted)
+            .filter_map(Value::as_str)
+            .filter(|id| seen.insert(*id))
+            .collect()
     }
 
     /// `run.record`: the bare id, so `id=$(rdm run record …)` captures it.
@@ -266,12 +279,11 @@ pub mod view {
         let mut fields = vec![
             ("Driver", run.driver.clone()),
             ("Target", run.target()),
-            (
-                "Session",
-                run.session_uuid
-                    .clone()
-                    .unwrap_or_else(|| "none (cannot be joined to spend)".to_string()),
-            ),
+            match sessions(output)[..] {
+                [] => ("Session", "none (cannot be joined to spend)".to_string()),
+                [one] => ("Session", one.to_string()),
+                ref several => ("Sessions", several.len().to_string()),
+            },
         ];
         if let Some(args) = &run.args {
             fields.push(("Args", args.clone()));
@@ -557,9 +569,46 @@ pub mod view {
         (columns.iter().map(ToString::to_string).collect(), rows)
     }
 
+    /// Why `run` of a cost report was not counted, in whole or in part;
+    /// `None` when it was.
+    fn not_counted(run: &Value) -> Option<String> {
+        let join = &run["join"];
+        match text(join, "state").as_str() {
+            "missing" => Some(text(join, "reason")),
+            "unjoinable" => Some("it names no session".to_string()),
+            "partial" => {
+                let missing = items(join, "missing");
+                let named: Vec<String> = missing
+                    .iter()
+                    .map(|session| {
+                        format!(
+                            "{} ({})",
+                            text(session, "session_uuid"),
+                            text(session, "reason")
+                        )
+                    })
+                    .collect();
+                Some(format!(
+                    "{} of its {} sessions: {}",
+                    missing.len(),
+                    sessions(run).len(),
+                    named.join(", ")
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// What is known of a session that the report could not read.
+    const NO_TRANSCRIPT: &str = "A session has no transcript here if another agent than Claude \
+                                 Code ran in it, or if the transcript was deleted or is on \
+                                 another computer. A run through pi can also name a session that \
+                                 was only used before the run.";
+
     /// `cost.report`: the run counts, tokens by model, the buckets, the
     /// phases by total tokens, what went unattributed, what was excluded,
-    /// the runs, any missing sessions, then the report's warnings.
+    /// the runs, those that were not counted, in whole or in part, then the
+    /// report's warnings.
     ///
     /// # Errors
     ///
@@ -579,10 +628,14 @@ pub mod view {
             view = view.paragraph("No runs recorded for this roadmap.");
             return Ok(warnings(view, report));
         }
+        let partial = match counts["partial"].as_u64() {
+            Some(partial) => format!("{partial} partial, "),
+            None => String::new(),
+        };
         view = view.fields(vec![(
             "Runs",
             format!(
-                "{} ({} joined, {} missing, {} unjoinable; {} open (incomplete))",
+                "{} ({} joined, {partial}{} missing, {} unjoinable; {} open (incomplete))",
                 text(counts, "runs"),
                 text(counts, "joined"),
                 text(counts, "missing"),
@@ -668,18 +721,28 @@ pub mod view {
         let rows = runs
             .iter()
             .map(|run| {
+                let state = text(&run["join"], "state");
+                let total = match state.as_str() {
+                    // Not `0`, which would say that the run cost nothing.
+                    "missing" | "unjoinable" => "not counted".to_string(),
+                    _ => text(&run["totals"], "total"),
+                };
                 vec![
                     text(run, "id"),
                     text(run, "driver"),
                     text(run, "status_label"),
-                    or_dash(run, "session_uuid"),
-                    text(&run["join"], "state"),
+                    match sessions(run)[..] {
+                        [] => "-".to_string(),
+                        [one] => one.to_string(),
+                        ref several => format!("{} sessions", several.len()),
+                    },
+                    state,
                     text(run, "started"),
                     or_dash(run, "ended"),
                     run["wall_clock_ms"]
                         .as_u64()
                         .map_or_else(|| "-".to_string(), duration),
-                    text(&run["totals"], "total"),
+                    total,
                 ]
             })
             .collect();
@@ -688,13 +751,15 @@ pub mod view {
             rows,
             None,
         );
-        let missing: Vec<String> = runs
+        let lines: Vec<String> = runs
             .iter()
-            .filter(|run| text(&run["join"], "state") == "missing")
-            .map(|run| format!("{}: {}", text(run, "id"), text(&run["join"], "reason")))
+            .filter_map(|run| Some(format!("{}: {}", text(run, "id"), not_counted(run)?)))
             .collect();
-        if !missing.is_empty() {
-            view = view.heading(2, "Missing sessions").list(missing);
+        if !lines.is_empty() {
+            view = view
+                .heading(2, "Not counted")
+                .list(lines)
+                .paragraph(NO_TRANSCRIPT);
         }
         Ok(warnings(view, report))
     }
@@ -798,6 +863,22 @@ pub mod view {
             );
             assert!(shown.contains("round 0 implement: opus @ high"), "{shown}");
             assert!(shown.contains("one (attempt 2)"), "{shown}");
+        }
+
+        #[test]
+        fn a_shown_run_names_its_session_or_counts_several() {
+            let shown = |uuid: Value, uuids: Value| {
+                let mut run = run_output(true);
+                run["session_uuid"] = uuid;
+                run["session_uuids"] = uuids;
+                text_of(&show(&run).unwrap())
+            };
+            let recorded = shown(json!("s1"), Value::Null);
+            assert!(recorded.contains("\nSession: s1\n"), "{recorded}");
+            let noted = shown(Value::Null, json!(["s2"]));
+            assert!(noted.contains("\nSession: s2\n"), "{noted}");
+            let several = shown(json!("s1"), json!(["s2", "s1", "s3"]));
+            assert!(several.contains("\nSessions: 3\n"), "{several}");
         }
 
         #[test]

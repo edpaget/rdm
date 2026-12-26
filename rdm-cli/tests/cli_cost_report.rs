@@ -1,6 +1,8 @@
 //! `rdm cost report --roadmap <slug>` over the checked-in fixture plan repo
 //! `tests/fixtures/cost-report/plan/`, joined to Phase 2's session fixture
 //! `tests/fixtures/cost-session/home/.claude/`, which is read, never written.
+//! The tests of runs with several sessions write their own runs and
+//! transcripts.
 //!
 //! Each test copies the fixture plan repo into a temp dir and initialises it
 //! as a git repository, so no read touches the checked-in tree. Every
@@ -292,6 +294,168 @@ fn human_report_prints_its_warnings_in_the_report() {
         assert!(warning.starts_with(&format!("{S1}: ")), "{warning}");
         assert!(warnings.contains(warning), "{warning}: {warnings}");
     }
+}
+
+/// A run of roadmap `several` that was closed after its two units, with
+/// these lines of frontmatter for its sessions.
+fn write_run(repo: &PlanRepo, id: &str, sessions: &str) {
+    let text = format!(
+        "---\nid: {id}\nproject: fixture\ndriver: autopilot\nroadmap: several\n{sessions}\
+         status: closed\nstarted: 2026-10-01T10:00:00Z\nended: 2026-10-01T10:30:00Z\n\
+         stop_reason: done\nunits:\n\
+         - unit: one\n  attempt: 1\n  started: 2026-10-01T10:01:00Z\n  \
+         ended: 2026-10-01T10:10:00Z\n  outcome: reviewed\n\
+         - unit: two\n  attempt: 1\n  started: 2026-10-01T10:11:00Z\n  \
+         ended: 2026-10-01T10:20:00Z\n  outcome: reviewed\n---\n"
+    );
+    let file = format!("projects/fixture/runs/{id}.md");
+    fs::write(repo.root().join(file), text).expect("write run");
+}
+
+/// Writes a main transcript with requests of (id, minute, output tokens).
+fn write_transcript(claude: &Path, session: &str, requests: &[(&str, u32, u64)]) {
+    let dir = claude.join("projects/-p");
+    fs::create_dir_all(&dir).expect("create dir");
+    let line = |(id, minute, output): &(&str, u32, u64)| {
+        serde_json::json!({
+            "type": "assistant", "requestId": id,
+            "timestamp": format!("2026-10-01T10:{minute:02}:00Z"),
+            "message": {"model": "claude-opus-5", "usage": {"output_tokens": output}},
+        })
+        .to_string()
+    };
+    let lines: Vec<String> = requests.iter().map(line).collect();
+    fs::write(dir.join(format!("{session}.jsonl")), lines.join("\n")).expect("write transcript");
+}
+
+const SEVERAL: [&str; 6] = [
+    "cost",
+    "report",
+    "--roadmap",
+    "several",
+    "--project",
+    "fixture",
+];
+
+#[test]
+fn a_run_with_three_sessions_reports_each_phase() {
+    let repo = PlanRepo::new();
+    let claude = TempDir::new().expect("tempdir");
+    write_run(
+        &repo,
+        "r1",
+        "session_uuids:\n- main\n- planner\n- reviewer\n",
+    );
+    write_transcript(
+        claude.path(),
+        "main",
+        &[("m1", 2, 1), ("m2", 12, 2), ("m3", 25, 4)],
+    );
+    write_transcript(claude.path(), "planner", &[("p1", 3, 10), ("m2", 12, 2)]);
+    write_transcript(
+        claude.path(),
+        "reviewer",
+        &[("r1", 4, 100), ("r2", 13, 200), ("r3", 50, 400)],
+    );
+    let r = run(repo
+        .rdm()
+        .env("CLAUDE_CONFIG_DIR", claude.path())
+        .args(SEVERAL)
+        .args(["--format", "json"]));
+    assert!(r.ok, "{}", r.stderr);
+    let report: Value = serde_json::from_str(&r.stdout).expect("JSON");
+    let phases: Vec<(&str, u64)> = array(&report, "phases")
+        .iter()
+        .map(|p| {
+            (
+                p["stem"].as_str().expect("stem"),
+                class(&p["usage"], "output"),
+            )
+        })
+        .collect();
+    assert_eq!(phases, [("two", 202), ("one", 111)]);
+    assert_eq!(class(&report["totals"], "output"), 202 + 111 + 4);
+    assert_eq!(class(&report["totals"], "requests"), 6);
+    let run = run_by_id(&report, "r1");
+    assert_eq!(
+        run["session_uuids"],
+        serde_json::json!(["main", "planner", "reviewer"])
+    );
+    assert_eq!(run["join"], serde_json::json!({"state": "joined"}));
+    assert!(report["counts"].get("partial").is_none());
+    assert_eq!(
+        report["warnings"],
+        serde_json::json!([
+            "planner: main transcript: dropped 1 request(s) already counted by session main"
+        ])
+    );
+}
+
+/// The section `heading` of a printed report.
+fn section<'a>(report: &'a str, heading: &str) -> &'a str {
+    let (_, rest) = report
+        .split_once(&format!("## {heading}\n"))
+        .unwrap_or_else(|| panic!("no section {heading}: {report}"));
+    rest.split("\n## ").next().unwrap_or(rest)
+}
+
+#[test]
+fn a_run_without_transcripts_is_listed_as_not_counted() {
+    let repo = PlanRepo::new();
+    let claude = TempDir::new().expect("tempdir");
+    write_run(&repo, "r1", "session_uuids:\n- gone\n- lost\n");
+    write_run(&repo, "r2", "");
+    // One session behind pi and, of an agent on another model, pi's own.
+    write_run(&repo, "r3", "session_uuids:\n- claude\n- 019b-pi\n");
+    write_transcript(claude.path(), "claude", &[("c1", 2, 77)]);
+    let report = |format: &str| {
+        let r = run(repo
+            .rdm()
+            .env("CLAUDE_CONFIG_DIR", claude.path())
+            .args(SEVERAL)
+            .args(["--format", format]));
+        assert!(r.ok, "{format}: {}", r.stderr);
+        r.stdout
+    };
+
+    for format in ["human", "markdown"] {
+        let printed = report(format);
+        let counts = "3 (0 joined, 1 partial, 1 missing, 1 unjoinable; 0 open (incomplete))";
+        assert!(printed.contains(counts), "{printed}");
+        let not_counted = section(&printed, "Not counted");
+        for line in [
+            "r1: nothing was counted in its time; not read: gone (no transcript here), lost (no \
+             transcript here)",
+            "r2: it names no session",
+            "r3: 1 of its 2 sessions: 019b-pi (no transcript here)",
+        ] {
+            assert!(not_counted.contains(line), "{line:?}: {not_counted}");
+        }
+        let runs = section(&printed, "Runs");
+        let row = |id: &str| {
+            let of_run = runs.lines().find(|line| line.contains(id));
+            of_run.unwrap_or_else(|| panic!("no row {id}: {runs}"))
+        };
+        for (id, session, total) in [
+            ("r1", "2 sessions", "not counted"),
+            ("r2", " - ", "not counted"),
+            ("r3", "2 sessions", "77"),
+        ] {
+            let row = row(id);
+            assert!(row.contains(session), "{row}");
+            assert!(row.trim_end_matches([' ', '|']).ends_with(total), "{row}");
+        }
+    }
+
+    let json: Value = serde_json::from_str(&report("json")).expect("JSON");
+    assert_eq!(
+        run_by_id(&json, "r3")["join"],
+        serde_json::json!({
+            "state": "partial",
+            "missing": [{"session_uuid": "019b-pi", "reason": "no transcript here"}],
+        })
+    );
+    assert_eq!(json["counts"]["partial"], 1);
 }
 
 #[test]

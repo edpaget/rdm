@@ -46,6 +46,10 @@ const KIT: Kit = Kit::new(RunsExtension::NAME);
 /// The variable the commands fall back to for a session uuid.
 const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
+/// The variable in which a host, such as rdm's extension for pi, names the
+/// sessions that it noted.
+const SESSIONS_ENV: &str = "RDM_RUN_SESSION_UUIDS";
+
 /// The keys every run (`run show --format json`) carries.
 fn run_schema() -> Value {
     object_with(&["id", "project", "driver", "status", "started", "units"])
@@ -92,7 +96,7 @@ fn run_command(verb: &str, about: &str) -> CommandHint {
 }
 
 /// `rdm run`'s help line.
-const RUN_ABOUT: &str = "Record what an autonomous-lane run drove, in which session, and each \
+const RUN_ABOUT: &str = "Record what an autonomous-lane run drove, in which sessions, and each \
                          dispatched unit's time window and outcome";
 
 /// `rdm cost`'s help line and long help.
@@ -109,6 +113,14 @@ reads the plan repo.";
 /// A run id, as the run commands take it.
 fn run_id() -> Value {
     described(slug(), "Run id")
+}
+
+/// The sessions that every command adds which writes a run.
+fn noted_sessions() -> Value {
+    described(
+        array_of(string()),
+        "Session uuids to add to the run, as its host noted them",
+    )
 }
 
 /// The project a run belongs to.
@@ -137,6 +149,7 @@ fn operations() -> Vec<OperationSpec> {
                         "The Claude Code session uuid to record (overrides \
                          `CLAUDE_CODE_SESSION_ID`)"
                     ),
+                    "session_uuids": noted_sessions(),
                     "args": described(string(), "Free-form invocation arguments of the driver")
                 }),
             ),
@@ -148,12 +161,14 @@ fn operations() -> Vec<OperationSpec> {
                     "record",
                     "The human output is the bare id on its own line, so `id=$(rdm run record \
                      ...)` captures it. The session uuid is `--session-uuid` if given, else the \
-                     raw `CLAUDE_CODE_SESSION_ID`, else none (the run then cannot be joined to \
-                     spend).",
+                     raw `CLAUDE_CODE_SESSION_ID`. A host that notes the sessions of a run \
+                     itself names them in `RDM_RUN_SESSION_UUIDS`. A run without any session \
+                     cannot be joined to spend.",
                 )
                 .warnings_on_stderr(),
             )
             .env("session_uuid", SESSION_ENV)
+            .env("session_uuids", SESSIONS_ENV)
             .flag("session_uuid", FlagHint::default().value_name("UUID"))
             .flag(
                 "args",
@@ -174,7 +189,8 @@ fn operations() -> Vec<OperationSpec> {
                     "unit": described(
                         slug(),
                         "Phase stem or number on a roadmap run; the task slug on a task run"
-                    )
+                    ),
+                    "session_uuids": noted_sessions()
                 }),
             ),
             run_schema(),
@@ -186,7 +202,8 @@ fn operations() -> Vec<OperationSpec> {
                     "Refused while another unit of the run is still open. A second start of \
                      the same unit records the next attempt.",
                 ),
-            ),
+            )
+            .env("session_uuids", SESSIONS_ENV),
         ),
         spec(
             "run.unit-end",
@@ -199,12 +216,14 @@ fn operations() -> Vec<OperationSpec> {
                     "outcome": described(
                         string(),
                         "The unit's outcome (free-form, e.g. reviewed, rework, escalated)"
-                    )
+                    ),
+                    "session_uuids": noted_sessions()
                 }),
             ),
             run_schema(),
             true,
-            command(&["id"], CommandHint::default().path(&["run", "unit-end"])),
+            command(&["id"], CommandHint::default().path(&["run", "unit-end"]))
+                .env("session_uuids", SESSIONS_ENV),
         ),
         spec(
             "run.round",
@@ -237,7 +256,8 @@ fn operations() -> Vec<OperationSpec> {
                     "provider": described(
                         string(),
                         "The provider the round was routed to, when known"
-                    )
+                    ),
+                    "session_uuids": noted_sessions()
                 }),
             ),
             run_schema(),
@@ -250,7 +270,8 @@ fn operations() -> Vec<OperationSpec> {
                      revise/rework rounds. The entry is plain data — rdm does not compare \
                      rounds.",
                 ),
-            ),
+            )
+            .env("session_uuids", SESSIONS_ENV),
         ),
         spec(
             "run.close",
@@ -265,12 +286,14 @@ fn operations() -> Vec<OperationSpec> {
                         json!({ "enum": ["closed", "abandoned"], "default": "closed" }),
                         "Terminal status: `closed` (default) or `abandoned` for an interrupted \
                          run"
-                    )
+                    ),
+                    "session_uuids": noted_sessions()
                 }),
             ),
             run_schema(),
             true,
             command(&["id"], CommandHint::default().path(&["run", "close"]))
+                .env("session_uuids", SESSIONS_ENV)
                 .flag("stop_reason", FlagHint::default().hyphen_values()),
         ),
         spec(
@@ -345,11 +368,11 @@ fn operations() -> Vec<OperationSpec> {
             command(
                 &[],
                 CommandHint::default().path(&["cost", "report"]).about(
-                    "Joins every run record targeting the roadmap to its Claude Code session by \
+                    "Joins every run record targeting the roadmap to its Claude Code sessions by \
                      time window. A source launched inside a unit's window counts toward that \
-                     phase; main-session turns count by their own timestamps. A run whose \
-                     session is gone is reported as missing, and the rest of the report still \
-                     prints. Tokens only. `--format json` prints the full report on stdout \
+                     phase; the turns of the sessions themselves count by their own timestamps. \
+                     `Not counted` lists each run that was not counted, in whole or in part, with \
+                     the reason; the rest of the report still prints. Tokens only. `--format json` prints the full report on stdout \
                      (warnings inside it).",
                 ),
             ),
@@ -365,6 +388,8 @@ struct RecordInput {
     roadmap: Option<String>,
     task: Option<String>,
     session_uuid: Option<String>,
+    #[serde(default)]
+    session_uuids: Vec<String>,
     args: Option<String>,
 }
 
@@ -374,6 +399,8 @@ struct UnitStartInput {
     project: String,
     id: String,
     unit: String,
+    #[serde(default)]
+    session_uuids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -382,6 +409,8 @@ struct UnitEndInput {
     project: String,
     id: String,
     outcome: String,
+    #[serde(default)]
+    session_uuids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -394,6 +423,8 @@ struct RoundInput {
     effort: String,
     round: u32,
     provider: Option<String>,
+    #[serde(default)]
+    session_uuids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +434,8 @@ struct CloseInput {
     id: String,
     stop_reason: String,
     status: Option<String>,
+    #[serde(default)]
+    session_uuids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -512,6 +545,7 @@ impl Extension for RunsExtension {
                     roadmap,
                     task,
                     session_uuid,
+                    session_uuids,
                     args,
                 } = KIT.input(raw)?;
                 let driver = driver
@@ -536,21 +570,25 @@ impl Extension for RunsExtension {
                         now: Timestamp::now(),
                     },
                 )
+                .and_then(|doc| runs::name_sessions(&mut store, &project, doc, &session_uuids))
                 .map_err(|e| e.into_extension_error(KIT))?;
-                if doc.frontmatter.session_uuid.is_none() {
+                if doc.frontmatter.sessions().is_empty() {
                     store.host().warn(Warning::new(
                         "runs.no-session-uuid",
-                        format!(
-                            "no session uuid recorded (pass --session-uuid or set \
-                             {SESSION_ENV}) — this run cannot be joined to spend"
-                        ),
+                        "no session recorded, so what this run uses cannot be joined to spend",
                     ));
                 }
                 run_json(&doc)
             }
             "run.unit-start" => {
-                let UnitStartInput { project, id, unit } = KIT.input(raw)?;
+                let UnitStartInput {
+                    project,
+                    id,
+                    unit,
+                    session_uuids,
+                } = KIT.input(raw)?;
                 let doc = runs::start_unit(&mut store, &project, &id, &unit, Timestamp::now())
+                    .and_then(|doc| runs::name_sessions(&mut store, &project, doc, &session_uuids))
                     .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
@@ -559,8 +597,10 @@ impl Extension for RunsExtension {
                     project,
                     id,
                     outcome,
+                    session_uuids,
                 } = KIT.input(raw)?;
                 let doc = runs::end_unit(&mut store, &project, &id, &outcome, Timestamp::now())
+                    .and_then(|doc| runs::name_sessions(&mut store, &project, doc, &session_uuids))
                     .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
@@ -573,6 +613,7 @@ impl Extension for RunsExtension {
                     effort,
                     round,
                     provider,
+                    session_uuids,
                 } = KIT.input(raw)?;
                 let step = checked_step(store.host(), &step)?;
                 let effort = effort
@@ -590,6 +631,7 @@ impl Extension for RunsExtension {
                         provider: provider.as_deref(),
                     },
                 )
+                .and_then(|doc| runs::name_sessions(&mut store, &project, doc, &session_uuids))
                 .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
@@ -599,6 +641,7 @@ impl Extension for RunsExtension {
                     id,
                     stop_reason,
                     status,
+                    session_uuids,
                 } = KIT.input(raw)?;
                 let end = match status.as_deref() {
                     None | Some("closed") => RunEnd::Closed,
@@ -617,6 +660,7 @@ impl Extension for RunsExtension {
                     &stop_reason,
                     Timestamp::now(),
                 )
+                .and_then(|doc| runs::name_sessions(&mut store, &project, doc, &session_uuids))
                 .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
