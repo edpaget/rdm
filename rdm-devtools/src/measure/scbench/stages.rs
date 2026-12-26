@@ -30,14 +30,24 @@
 //!      with `rdm-effort-`: its role stage, `planning` when its `prompt`
 //!      contains `plan create` (the dispatch-phase planner brief), else
 //!      `triage` when a code-review `Workflow` call came earlier in the same
-//!      transcript, else `implementation`;
+//!      phase, else `implementation`;
 //!    - `Workflow` whose `name`, after the last `:`, is `rdm-wf-plan-review`:
 //!      `plan_review`; `rdm-wf-review-refute-fix`: `code_review`; any other:
 //!      `other`;
 //!    - `Bash` whose `command` contains `verify run`: `verification`;
 //!    - `Skill` whose `skill`, after the last `:`, is `land` or `rdm-land`:
-//!      `other`;
+//!      `other`; `roadmap` or `rdm-roadmap`: `planning`; `dispatch-phase` or
+//!      `rdm-dispatch-phase`: `other` when it is the first one after a
+//!      `roadmap`, which ends that skill's work;
 //!    - any other `tool_use` leaves it unchanged.
+//!
+//!    A session can drive several phases one after another. A phase ends when
+//!    the main thread marks it `done`, with a `Bash` call whose `command`
+//!    contains `phase update` and `--status done`: `land` writes that once the
+//!    phase is on the main branch. No other call ends one. A `land` can abort,
+//!    or be called while a review still runs, and the same phase goes on after
+//!    it. A session can load `dispatch-phase` again in the middle of a phase,
+//!    and a planner can plan a phase anew after its code review.
 //!
 //!    A request counts toward the stage current after its own `tool_use`s,
 //!    so a dispatching turn counts toward the stage it opens, and every turn
@@ -90,7 +100,8 @@ pub const PROJECTS_DIR: &str = "agent/workspace/projects";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
-    /// The dispatch-phase planner.
+    /// The dispatch-phase planner, and the `roadmap` skill, which divides the
+    /// work into phases.
     Planning,
     /// The plan-review workflow.
     PlanReview,
@@ -100,7 +111,7 @@ pub enum Stage {
     Verification,
     /// The code-review workflow.
     CodeReview,
-    /// Fix dispatches after a code review.
+    /// Fix dispatches after a code review of the same phase.
     Triage,
     /// Everything else the rule places (setup, landing, other subagents).
     Other,
@@ -213,7 +224,10 @@ pub fn attribute(report: &SessionReport) -> Vec<(Stage, &RequestUsage)> {
     let mut out = Vec::new();
     for source in report.sources.iter().filter(|s| s.kind == SourceKind::Main) {
         let mut current = Stage::Other;
+        // Whether the current phase had a code review.
         let mut reviewed = false;
+        // Whether the `roadmap` skill's work is still open.
+        let mut dividing = false;
         for request in &source.requests {
             for tu in &request.tool_uses {
                 match tu.name.as_str() {
@@ -238,12 +252,27 @@ pub fn attribute(report: &SessionReport) -> Vec<(Stage, &RequestUsage)> {
                         }
                         current = stage;
                     }
-                    "Bash" if input_str(tu, "command").contains("verify run") => {
-                        current = Stage::Verification;
+                    "Bash" => {
+                        let command = input_str(tu, "command");
+                        if command.contains("verify run") {
+                            current = Stage::Verification;
+                        }
+                        if command.contains("phase update") && command.contains("--status done") {
+                            reviewed = false;
+                        }
                     }
-                    "Skill" if matches!(bare(input_str(tu, "skill")), "land" | "rdm-land") => {
-                        current = Stage::Other;
-                    }
+                    "Skill" => match bare(input_str(tu, "skill")) {
+                        "land" | "rdm-land" => current = Stage::Other,
+                        "roadmap" | "rdm-roadmap" => {
+                            current = Stage::Planning;
+                            dividing = true;
+                        }
+                        "dispatch-phase" | "rdm-dispatch-phase" if dividing => {
+                            current = Stage::Other;
+                            dividing = false;
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -670,6 +699,138 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
         assert_eq!(got, want);
+    }
+
+    /// A `Skill` call `id` of `skill`.
+    fn skill(id: &'static str, skill: &str) -> Call {
+        (id, "Skill", json!({ "skill": skill }))
+    }
+
+    /// A code-review `Workflow` call `id`.
+    fn code_review(id: &'static str) -> Call {
+        (
+            id,
+            "Workflow",
+            json!({ "name": "rdm:rdm-wf-review-refute-fix" }),
+        )
+    }
+
+    /// A `Bash` call `id` of `command`.
+    fn bash(id: &'static str, command: &str) -> Call {
+        (id, "Bash", json!({ "command": command }))
+    }
+
+    /// The main thread making `calls`, one request each, under the call's id.
+    fn one_request_each(calls: &[Call]) -> Vec<String> {
+        calls
+            .iter()
+            .map(|call| line(call.0, 1, std::slice::from_ref(call)))
+            .collect()
+    }
+
+    const DONE_1: &str = "rdm phase update 1 --status done --commit abc123 --no-edit \
+                          --roadmap cp-1 --project bench";
+
+    #[test]
+    fn each_phase_of_a_session_has_its_own_implementation_and_rework() {
+        use Stage::*;
+        let main = one_request_each(&[
+            skill("dispatch-1", "rdm:dispatch-phase"),
+            rdm_agent("plan-1", "Write the plan; run rdm plan create ..."),
+            rdm_agent("implement-1", "Implement the approved plan."),
+            code_review("review-1"),
+            rdm_agent("rework-1", "Fix the review comments."),
+            code_review("re-review-1"),
+            skill("land-1", "rdm:land"),
+            bash("done-1", DONE_1),
+            skill("dispatch-2", "rdm:dispatch-phase"),
+            rdm_agent("plan-2", "Write the plan; run rdm plan create ..."),
+            rdm_agent("implement-2", "Implement the approved plan."),
+            code_review("review-2"),
+            rdm_agent("rework-2", "Fix the review comments."),
+            code_review("re-review-2"),
+            skill("land-2", "rdm:land"),
+        ]);
+        let mut tree = Tree::new(&main);
+        for call in ["implement-1", "rework-1", "implement-2", "rework-2"] {
+            let request = line(&format!("{call}-agent"), 1, &[]);
+            tree = tree.agent(call, meta(call, None), &[request]);
+        }
+        let got = stages_by_id(&tree.reap());
+        for (id, want) in [
+            ("dispatch-1", Other),
+            ("plan-1", Planning),
+            ("implement-1", Implementation),
+            ("implement-1-agent", Implementation),
+            ("review-1", CodeReview),
+            ("rework-1", Triage),
+            ("rework-1-agent", Triage),
+            ("re-review-1", CodeReview),
+            ("land-1", Other),
+            ("done-1", Other),
+            ("dispatch-2", Other),
+            ("plan-2", Planning),
+            ("implement-2", Implementation),
+            ("implement-2-agent", Implementation),
+            ("review-2", CodeReview),
+            ("rework-2", Triage),
+            ("rework-2-agent", Triage),
+            ("re-review-2", CodeReview),
+            ("land-2", Other),
+        ] {
+            assert_eq!(got[id], want, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_reviewed_phase_is_reworked_until_it_is_marked_done() {
+        for between in [
+            skill("x", "rdm:dispatch-phase"),
+            rdm_agent("x", "Plan it anew; run rdm plan create ..."),
+            // A landing that aborts, or is called while a review still runs.
+            skill("x", "rdm:land"),
+            bash("x", "rdm phase update 1 --status in-progress --no-edit"),
+            bash("x", "rdm task list --status done"),
+        ] {
+            let ctx = format!("{between:?}");
+            let report = Tree::new(&one_request_each(&[
+                code_review("review"),
+                between,
+                rdm_agent("next", "Implement the approved plan."),
+            ]))
+            .reap();
+            assert_eq!(stages_by_id(&report)["next"], Stage::Triage, "{ctx}");
+        }
+    }
+
+    #[test]
+    fn the_roadmap_skill_is_planning_until_the_dispatch_after_it() {
+        use Stage::*;
+        for prefix in ["rdm:", "rdm-"] {
+            let named = |id, name: &str| skill(id, &format!("{prefix}{name}"));
+            let report = Tree::new(&one_request_each(&[
+                bash("setup", "git init -b main"),
+                named("roadmap", "roadmap"),
+                bash("create", "rdm phase create parser --number 1"),
+                named("dispatch", "dispatch-phase"),
+                bash("worktree", "rdm worktree add cp-1"),
+                rdm_agent("implement", "Implement the approved plan."),
+                named("reload", "dispatch-phase"),
+            ]))
+            .reap();
+            let got = stages_by_id(&report);
+            for (id, want) in [
+                ("setup", Other),
+                ("roadmap", Planning),
+                ("create", Planning),
+                ("dispatch", Other),
+                ("worktree", Other),
+                ("implement", Implementation),
+                ("reload", Implementation),
+            ] {
+                assert_eq!(got[id], want, "{prefix}: {id}");
+            }
+        }
     }
 
     #[test]

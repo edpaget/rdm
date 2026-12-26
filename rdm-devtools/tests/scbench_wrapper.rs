@@ -986,6 +986,17 @@ fn a_continuation_is_settled_by_its_own_roadmap_only() {
 }
 
 #[test]
+fn a_roadmap_whose_slug_is_part_of_an_earlier_one_is_the_checkpoints_own() {
+    let old = ("todo-cli", vec![(1, "done")]);
+    let mut s = calls_leaving(vec![vec![old.clone(), ("todo", vec![(1, "done")])]]);
+    s.initial_roadmaps = vec![old];
+    s.initialized = true;
+    let (h, out) = run_per_checkpoint(s);
+    ok_status(&out);
+    assert_eq!(h.calls(), 1, "{}", stderr(&out));
+}
+
+#[test]
 fn a_checkpoint_without_a_phase_resumes() {
     for before in [vec![], vec![("cp-1", vec![])]] {
         let (h, out) = run_per_checkpoint(calls_leaving(vec![
@@ -1215,6 +1226,30 @@ fn the_cap_bounds_the_resumes_since_the_last_landed_phase() {
     ok_status(&out);
     assert_eq!(h.calls(), 3, "each landed phase renews the budget");
     assert!(!stderr(&out).contains("not settled"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_count_of_landed_phases_that_drops_and_recovers_does_not_renew_the_budget() {
+    let mut s = calls_leaving(vec![vec![("cp-1", vec![(1, "done"), (2, "in-progress")])]]);
+    s.env = vec![("RDM_RESUME_MAX", "2")];
+    // The listing fails after the second call only, so the wrapper counts
+    // one landed phase, then none, then one again.
+    s.call_scripts = vec![
+        "",
+        "touch \"$r/fail-phase-list.cp-1\"\n",
+        "rm \"$r/fail-phase-list.cp-1\"\n",
+    ];
+    let (h, out) = run_per_checkpoint(s);
+    ok_status(&out);
+    let err = stderr(&out);
+    assert_eq!(h.calls(), 3, "{err}");
+    for line in [
+        "claude-rdm: 1/2 phases landed; resuming (1/2)",
+        "claude-rdm: the checkpoint's phases could not be read; resuming (2/2)",
+        "claude-rdm: checkpoint not settled after 2 resume(s) without a newly landed phase",
+    ] {
+        assert!(err.contains(line), "{line}: {err}");
+    }
 }
 
 #[test]

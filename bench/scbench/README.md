@@ -840,13 +840,21 @@ defined once in `rdm-devtools/src/measure/scbench/stages.rs`:
 - A main-thread message counts toward the most recently opened stage, a
   dispatching turn toward the stage it opens. An `rdm-effort-*` `Agent`
   opens `planning` when its prompt contains `plan create`, `triage` after a
-  code-review workflow, else `implementation`; the `rdm-wf-plan-review` and
-  `rdm-wf-review-refute-fix` workflows open `plan_review` and `code_review`;
-  a `Bash` call running `verify run` opens `verification`; the `land` skill
-  opens `other`. So verification counts only when the lane runs
-  `rdm verify run`: a fallback verification counts toward the stage that was
-  open, and the main thread's triage of review comments before the first
-  fix dispatch counts as `code_review`.
+  code-review workflow of the same phase, else `implementation`; the
+  `rdm-wf-plan-review` and `rdm-wf-review-refute-fix` workflows open
+  `plan_review` and `code_review`; a `Bash` call running `verify run` opens
+  `verification`; the `land` skill opens `other`; the `roadmap` skill opens
+  `planning`, and the first `dispatch-phase` skill after it `other`. So
+  verification counts only when the lane runs `rdm verify run`: a fallback
+  verification counts toward the stage that was open, and the main thread's
+  triage of review comments before the first fix dispatch counts as
+  `code_review`.
+- A phase ends when the main thread marks it `done`, with a `Bash` call that
+  contains `phase update` and `--status done`. `rdm:land` does that once the
+  phase is on `main`. So in a session that drives several phases, as in
+  `roadmap-lane`, each phase has its own `implementation` and `triage`. No
+  other call ends a phase: a landing can abort, `dispatch-phase` can be loaded
+  again in the middle of a phase, and a reviewed phase can be planned anew.
 - A subagent takes the stage of the main-thread `Agent` call core anchors
   it to (another subagent type from the main thread is `other`; one spawned
   inside a subagent is anchored through its `parentAgentId` chain and so
@@ -1557,10 +1565,11 @@ with an error and does not run `claude`.
 **The cap.** `RDM_RESUME_MAX` (default 6) bounds the resumes since the last
 newly `done` phase, not those of the whole checkpoint. A checkpoint with n
 phases therefore gets at most n × 6 resumes, and one that makes no progress
-stops after 6. Each `claude` process has the arm's 1000 turns. SCBench's
-session timeout applies on top (see "Session timeout"). The rest of "Headless
-resumes" above holds for this arm too, except that the wrapper's lines count
-phases: `claude-rdm: <done>/<total> phases landed; resuming (<k>/<max>)`.
+stops after 6. Each `claude` process has the arm's 1000 turns, so the
+checkpoint can run up to (1 + n × 6) × 1000. SCBench's session timeout applies
+on top (see "Session timeout"). The rest of "Headless resumes" above holds for
+this arm too, except that the wrapper's lines count phases:
+`claude-rdm: <done>/<total> phases landed; resuming (<k>/<max>)`.
 
 **Classification.** The outcomes and reasons are those of "Full-lane arm". One
 phase decides, and the lane record names it as `<roadmap>/<stem>`: the first
