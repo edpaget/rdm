@@ -64,10 +64,50 @@ fn phases_json(phases: &[(u32, &str)]) -> String {
     serde_json::to_string_pretty(&rows).expect("phases json")
 }
 
+/// `rdm roadmap list --format json`'s shape for `roadmaps`.
+fn roadmaps_json(roadmaps: &[Roadmap]) -> String {
+    let rows: Vec<serde_json::Value> = roadmaps
+        .iter()
+        .map(|(slug, phases)| {
+            serde_json::json!({
+                "done_phases": phases.iter().filter(|p| p.1 == "done").count(),
+                "progress": "n/n done",
+                "ref": slug,
+                "review_ref": format!("roadmap/{slug}"),
+                "slug": slug,
+                "status": "in-progress",
+                "title": format!("A title that quotes \"slug\": \"not-{slug}\""),
+                "total_phases": phases.len(),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&rows).expect("roadmaps json")
+}
+
+/// Writes what the fake `rdm` lists for `roadmaps` into `dir`.
+fn write_roadmaps(dir: &Path, roadmaps: &[Roadmap]) {
+    std::fs::create_dir_all(dir).expect("mkdir");
+    std::fs::write(dir.join("roadmaps.json"), roadmaps_json(roadmaps)).expect("roadmaps");
+    for (slug, phases) in roadmaps {
+        std::fs::write(dir.join(format!("phases.{slug}.json")), phases_json(phases))
+            .expect("roadmap phases");
+    }
+}
+
+/// A roadmap's slug and its `(number, status)` phases.
+type Roadmap = (&'static str, Vec<(u32, &'static str)>);
+
 /// One scenario: the plan repo's phases before the first call, the phases
 /// each call leaves (`None` leaves them as they are) and each call's exit.
 #[derive(Default)]
 struct Scenario {
+    /// The plan repo's roadmaps before the first call, for a wrapper that
+    /// looks for each checkpoint's own roadmap.
+    initial_roadmaps: Vec<Roadmap>,
+    /// All roadmaps each call leaves; `None` leaves them as they are.
+    roadmaps_after_call: Vec<Option<Vec<Roadmap>>>,
+    /// Shell each call runs, with `$r` as the harness's root.
+    call_scripts: Vec<&'static str>,
     initial: Option<Vec<(u32, &'static str)>>,
     after_call: Vec<Option<Vec<(u32, &'static str)>>>,
     exits: Vec<i32>,
@@ -103,6 +143,18 @@ impl Harness {
                 .expect("phases script");
             }
         }
+        if !s.initial_roadmaps.is_empty() {
+            write_roadmaps(&root.join("plan"), &s.initial_roadmaps);
+        }
+        for (i, roadmaps) in s.roadmaps_after_call.iter().enumerate() {
+            if let Some(roadmaps) = roadmaps {
+                write_roadmaps(&root.join(format!("script/repo.{}", i + 1)), roadmaps);
+            }
+        }
+        for (i, script) in s.call_scripts.iter().enumerate() {
+            std::fs::write(root.join(format!("script/call.{}.sh", i + 1)), script)
+                .expect("call script");
+        }
         for (i, e) in s.exits.iter().enumerate() {
             std::fs::write(root.join(format!("script/exit.{}", i + 1)), e.to_string())
                 .expect("exit script");
@@ -129,6 +181,12 @@ printf 'CEILING=%s\nFORCE=%s\n' "${{CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-unset}}
 : >"$r/plan/call-$k"
 if [ -f "$r/script/phases.$k.json" ]; then
     cp "$r/script/phases.$k.json" "$r/plan/phases.json"
+fi
+if [ -d "$r/script/repo.$k" ]; then
+    cp "$r/script/repo.$k/"* "$r/plan/"
+fi
+if [ -f "$r/script/call.$k.sh" ]; then
+    . "$r/script/call.$k.sh" >&2
 fi
 echo '{{"type":"result","call":'"$k"'}}'
 e=0
@@ -174,6 +232,22 @@ if [ "$*" = "--root $r/plan phase list --roadmap solution --project bench --form
     echo "error: failed to list phases: roadmap not found: solution" >&2
     exit 1
 fi
+if [ "$*" = "--root $r/plan roadmap list --project bench --format json" ]; then
+    if [ -f "$r/fail-roadmap-list" ]; then
+        echo "error: cannot list roadmaps" >&2
+        exit 1
+    fi
+    cat "$r/plan/roadmaps.json" 2>/dev/null || echo "[]"
+    exit 0
+fi
+if [ "$*" = "--root $r/plan phase list --roadmap $6 --project bench --format json" ]; then
+    if [ -f "$r/plan/phases.$6.json" ] && [ ! -f "$r/fail-phase-list.$6" ]; then
+        cat "$r/plan/phases.$6.json"
+        exit 0
+    fi
+    echo "error: cannot list the phases of $6" >&2
+    exit 1
+fi
 echo "fake rdm: unexpected arguments: $*" >&2
 exit 2
 "#
@@ -183,6 +257,7 @@ exit 2
     }
 
     fn run(&self, args: &[String], s: &Scenario) -> Output {
+        let before = self.calls();
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../bench/scbench/agent/claude-rdm.sh");
         let mut cmd = Command::new("sh");
@@ -213,7 +288,7 @@ exit 2
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!stdout.contains(TOKEN), "stdout leaks the token: {stdout}");
         assert!(!stderr.contains(TOKEN), "stderr leaks the token: {stderr}");
-        let want: String = (1..=self.calls())
+        let want: String = (before + 1..=self.calls())
             .map(|k| format!("{{\"type\":\"result\",\"call\":{k}}}\n"))
             .collect();
         assert_eq!(
@@ -743,4 +818,320 @@ fn a_later_call_appends_no_models_document() {
         std::fs::read_to_string(h.root.join("plan/rdm.toml")).expect("rdm.toml"),
         "# committed\n"
     );
+}
+
+// --- One roadmap per checkpoint ---------------------------------------------
+
+/// `s` run as the roadmap-lane arm's wrapper: one roadmap per checkpoint, and
+/// no fixed roadmap in the environment.
+fn per_checkpoint(mut s: Scenario) -> Scenario {
+    s.env.push(("RDM_SCBENCH_ROADMAP_PER", "checkpoint"));
+    s.unset.push("RDM_ROADMAP");
+    s
+}
+
+/// Runs `s` as [`per_checkpoint`] and returns its harness and output.
+fn run_per_checkpoint(s: Scenario) -> (Harness, Output) {
+    let s = per_checkpoint(s);
+    let h = Harness::new(&s);
+    let out = h.run(&scbench_args(), &s);
+    (h, out)
+}
+
+/// A checkpoint whose calls leave `roadmaps`, each with exit 0.
+fn calls_leaving(roadmaps: Vec<Vec<Roadmap>>) -> Scenario {
+    Scenario {
+        roadmaps_after_call: roadmaps.into_iter().map(Some).collect(),
+        ..Scenario::default()
+    }
+}
+
+#[test]
+fn without_the_checkpoint_mode_the_resume_prompt_names_the_fixed_roadmap() {
+    let want = "Continue this SlopCodeBench checkpoint. Your previous claude process exited \
+        before the checkpoint settled: its phase of roadmap `solution` has not reached `done`, \
+        `blocked` or `wont-fix`. Any background task, subagent or Workflow that process was \
+        running was stopped when it exited, and no result or notification from it will arrive. \
+        This is the same checkpoint: if you already created its phase, do not create another. \
+        Keep following every rule and step of this session's first prompt. Check where the \
+        checkpoint stands with `rdm phase list --roadmap solution --project bench --format \
+        json` and the phase's plans and reviews, redo in the foreground any step whose result \
+        you never received, and carry on from there. Do not end a turn while a background task \
+        you started is still running; wait for its result first. If the first prompt's rules \
+        tell you to stop, end with the same one-line summary.";
+    for env in [vec![], vec![("RDM_SCBENCH_ROADMAP_PER", "problem")]] {
+        let s = Scenario {
+            after_call: vec![Some(vec![(1, "in-progress")]), Some(vec![(1, "done")])],
+            env,
+            ..Scenario::default()
+        };
+        let h = Harness::new(&s);
+        ok_status(&h.run(&scbench_args(), &s));
+        assert_eq!(h.calls(), 2);
+        assert_eq!(h.argv(2).last().map(String::as_str), Some(want));
+    }
+}
+
+#[test]
+fn a_checkpoint_resumes_until_every_phase_of_its_roadmap_is_done() {
+    let (h, out) = run_per_checkpoint(calls_leaving(vec![
+        vec![("cp-1", vec![(1, "done"), (2, "done"), (3, "not-started")])],
+        vec![("cp-1", vec![(1, "done"), (2, "done"), (3, "done")])],
+    ]));
+    ok_status(&out);
+    assert_eq!(h.calls(), 2);
+    assert_resume_argv(&h.argv(2), &scbench_args(), true);
+    assert!(
+        stderr(&out).contains("claude-rdm: 2/3 phases landed; resuming (1/6)"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// The identity and configuration git runs with inside a scenario.
+const GIT_ENV: [(&str, &str); 6] = [
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_AUTHOR_NAME", "Bench Test"),
+    ("GIT_AUTHOR_EMAIL", "bench@example.invalid"),
+    ("GIT_COMMITTER_NAME", "Bench Test"),
+    ("GIT_COMMITTER_EMAIL", "bench@example.invalid"),
+];
+
+#[test]
+fn a_parked_phase_ends_the_checkpoint_and_the_landed_commit_stays_on_main() {
+    let mut s = calls_leaving(vec![vec![(
+        "cp-1",
+        vec![(1, "done"), (2, "blocked"), (3, "not-started")],
+    )]]);
+    s.call_scripts = vec![
+        r#"set -e
+mkdir "$r/workspace"
+cd "$r/workspace"
+git init -q -b main
+git commit -q --allow-empty -m setup
+git checkout -q -b roadmap/cp-1
+git commit -q --allow-empty -m landed-phase
+git checkout -q main
+git merge -q --ff-only roadmap/cp-1
+git checkout -q roadmap/cp-1
+git commit -q --allow-empty -m parked-phase
+git checkout -q main
+"#,
+    ];
+    s.env = GIT_ENV.to_vec();
+    let (h, out) = run_per_checkpoint(s);
+    ok_status(&out);
+    assert_eq!(h.calls(), 1);
+    assert!(!stderr(&out).contains("resuming"), "{}", stderr(&out));
+    let subjects = |branch: &str| -> Vec<String> {
+        let log = Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", h.root.join("home"))
+            .envs(GIT_ENV)
+            .arg("-C")
+            .arg(h.root.join("workspace"))
+            .args(["log", "--format=%s", branch])
+            .output()
+            .expect("git log");
+        assert!(log.status.success(), "{}", stderr(&log));
+        String::from_utf8_lossy(&log.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(subjects("main"), ["landed-phase", "setup"]);
+    assert_eq!(
+        subjects("roadmap/cp-1"),
+        ["parked-phase", "landed-phase", "setup"]
+    );
+}
+
+#[test]
+fn a_continuation_is_settled_by_its_own_roadmap_only() {
+    for earlier in [
+        vec![(1, "done"), (2, "done")],
+        vec![(1, "done"), (2, "blocked"), (3, "not-started")],
+        vec![(1, "done"), (2, "in-progress")],
+    ] {
+        let ctx = format!("{earlier:?}");
+        let old = ("cp-1", earlier);
+        let with = |new: Vec<(u32, &'static str)>| vec![old.clone(), ("cp-2", new)];
+
+        let mut s = calls_leaving(vec![with(vec![(1, "done"), (2, "done")])]);
+        s.initial_roadmaps = vec![old.clone()];
+        s.initialized = true;
+        let (h, out) = run_per_checkpoint(s);
+        ok_status(&out);
+        assert_eq!(h.calls(), 1, "{ctx}: a done roadmap settles");
+
+        let mut s = calls_leaving(vec![
+            vec![old.clone()],
+            with(vec![(1, "done"), (2, "reviewed")]),
+            with(vec![(1, "done"), (2, "done")]),
+        ]);
+        s.initial_roadmaps = vec![old.clone()];
+        s.initialized = true;
+        let (h, out) = run_per_checkpoint(s);
+        ok_status(&out);
+        assert_eq!(h.calls(), 3, "{ctx}: {}", stderr(&out));
+        let prompt = |k| h.argv(k).pop().expect("prompt");
+        for k in [2, 3] {
+            assert!(!prompt(k).contains("cp-1"), "{ctx}: {}", prompt(k));
+        }
+        assert!(!prompt(2).contains("cp-2"), "{ctx}: {}", prompt(2));
+        assert!(prompt(3).contains("`cp-2`"), "{ctx}: {}", prompt(3));
+    }
+}
+
+#[test]
+fn a_checkpoint_without_a_phase_resumes() {
+    for before in [vec![], vec![("cp-1", vec![])]] {
+        let (h, out) = run_per_checkpoint(calls_leaving(vec![
+            before,
+            vec![("cp-1", vec![(1, "done")])],
+        ]));
+        ok_status(&out);
+        assert_eq!(h.calls(), 2);
+        assert!(
+            stderr(&out).contains("claude-rdm: no phase yet; resuming (1/6)"),
+            "{}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn the_phases_of_two_new_roadmaps_count_together() {
+    let (h, out) = run_per_checkpoint(calls_leaving(vec![
+        vec![
+            ("cp-1", vec![(1, "done")]),
+            ("cp-1b", vec![(1, "in-progress")]),
+        ],
+        vec![("cp-1", vec![(1, "done")]), ("cp-1b", vec![(1, "done")])],
+    ]));
+    ok_status(&out);
+    assert_eq!(h.calls(), 2);
+    assert!(
+        stderr(&out).contains("claude-rdm: 1/2 phases landed; resuming (1/6)"),
+        "{}",
+        stderr(&out)
+    );
+
+    let (h, out) = run_per_checkpoint(calls_leaving(vec![vec![
+        ("cp-1", vec![(1, "done")]),
+        ("stray", vec![]),
+    ]]));
+    ok_status(&out);
+    assert_eq!(h.calls(), 1, "a stray empty roadmap holds nothing open");
+}
+
+#[test]
+fn a_wont_fix_phase_settles_only_with_no_open_phase_left() {
+    let (h, out) = run_per_checkpoint(calls_leaving(vec![
+        vec![("cp-1", vec![(1, "wont-fix"), (2, "not-started")])],
+        vec![("cp-1", vec![(1, "wont-fix"), (2, "done")])],
+    ]));
+    ok_status(&out);
+    assert_eq!(h.calls(), 2);
+}
+
+#[test]
+fn a_listing_that_fails_after_a_call_does_not_settle() {
+    let mut s = calls_leaving(vec![vec![
+        ("cp-1", vec![(1, "done")]),
+        ("cp-1b", vec![(1, "not-started")]),
+    ]]);
+    s.roadmaps_after_call.push(None);
+    s.roadmaps_after_call
+        .push(Some(vec![("cp-1b", vec![(1, "done")])]));
+    s.call_scripts = vec![
+        // The listing of one of the two roadmaps fails.
+        "touch \"$r/fail-phase-list.cp-1b\"\n",
+        "touch \"$r/fail-roadmap-list\"\n",
+        "rm \"$r/fail-phase-list.cp-1b\" \"$r/fail-roadmap-list\"\n",
+    ];
+    let (h, out) = run_per_checkpoint(s);
+    ok_status(&out);
+    assert_eq!(h.calls(), 3, "{}", stderr(&out));
+}
+
+#[test]
+fn scbench_retry_keeps_the_roadmap_baseline() {
+    // The attempt before the retry made cp-2, so a baseline taken now would
+    // hold it and never see it settle.
+    let mut s = per_checkpoint(calls_leaving(vec![vec![
+        ("cp-1", vec![(1, "blocked")]),
+        ("cp-2", vec![(1, "done")]),
+    ]]));
+    s.initial_roadmaps = vec![
+        ("cp-1", vec![(1, "blocked")]),
+        ("cp-2", vec![(1, "in-progress")]),
+    ];
+    s.baseline = Some("cp-1");
+    let h = Harness::new(&s);
+    ok_status(&h.run(&scbench_retry_args(), &s));
+    assert_eq!(h.calls(), 1);
+}
+
+#[test]
+fn a_failing_first_listing_stops_the_wrapper_and_leaves_no_old_baseline() {
+    // The file an earlier checkpoint left lacks that checkpoint's own cp-1.
+    let mut s = per_checkpoint(calls_leaving(vec![
+        vec![("cp-1", vec![(1, "done")])],
+        vec![("cp-1", vec![(1, "done")]), ("cp-2", vec![(1, "done")])],
+    ]));
+    s.initial_roadmaps = vec![("cp-1", vec![(1, "done")])];
+    s.initialized = true;
+    s.baseline = Some("");
+    let h = Harness::new(&s);
+    let fail = h.root.join("fail-roadmap-list");
+    std::fs::write(&fail, "").expect("fail the listing");
+    let out = h.run(&scbench_args(), &s);
+    assert!(!out.status.success(), "{}", stderr(&out));
+    assert_eq!(h.calls(), 0, "claude never runs");
+
+    // The retry takes its own baseline, so cp-1 does not settle cp-2's
+    // checkpoint.
+    std::fs::remove_file(&fail).expect("listing works again");
+    let out = h.run(&scbench_retry_args(), &s);
+    ok_status(&out);
+    assert_eq!(h.calls(), 2, "{}", stderr(&out));
+}
+
+#[test]
+fn the_cap_bounds_the_resumes_since_the_last_landed_phase() {
+    let mut s = calls_leaving(vec![vec![("cp-1", vec![(1, "done"), (2, "in-progress")])]]);
+    s.env = vec![("RDM_RESUME_MAX", "2")];
+    s.exits = vec![0, 0, 5];
+    let (h, out) = run_per_checkpoint(s);
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(h.calls(), 3, "no progress after the first call");
+
+    let mut s = calls_leaving(vec![
+        vec![(
+            "cp-1",
+            vec![(1, "done"), (2, "not-started"), (3, "not-started")],
+        )],
+        vec![("cp-1", vec![(1, "done"), (2, "done"), (3, "not-started")])],
+        vec![("cp-1", vec![(1, "done"), (2, "done"), (3, "done")])],
+    ]);
+    s.env = vec![("RDM_RESUME_MAX", "1")];
+    let (h, out) = run_per_checkpoint(s);
+    ok_status(&out);
+    assert_eq!(h.calls(), 3, "each landed phase renews the budget");
+    assert!(!stderr(&out).contains("not settled"), "{}", stderr(&out));
+}
+
+#[test]
+fn an_unknown_roadmap_mode_stops_the_wrapper_before_init_and_claude() {
+    let s = Scenario {
+        env: vec![("RDM_SCBENCH_ROADMAP_PER", "phase")],
+        ..Scenario::default()
+    };
+    let h = Harness::new(&s);
+    let out = h.run(&scbench_args(), &s);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(h.events(), Vec::<String>::new());
 }

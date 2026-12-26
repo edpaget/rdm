@@ -205,6 +205,37 @@ pub struct Arm {
     /// inherit it from its base, and a sweep's applies to every arm it
     /// generates.
     pub opt_in: bool,
+    /// What one roadmap of the plan repo covers. It says how the wrapper and
+    /// the lane record find a checkpoint's phases, so it must match what the
+    /// arm's prompt has the agent do (rdm image only).
+    #[serde(skip_serializing_if = "RoadmapPer::is_problem")]
+    pub roadmap_per: RoadmapPer,
+}
+
+/// What one roadmap of an arm's plan repo covers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoadmapPer {
+    /// The whole problem: each checkpoint is one phase of the roadmap
+    /// [`super::lane::ROADMAP`].
+    #[default]
+    Problem,
+    /// One checkpoint, which has as many phases as its roadmap was given.
+    Checkpoint,
+}
+
+impl RoadmapPer {
+    /// The value as the manifest and the wrapper's environment spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Problem => "problem",
+            Self::Checkpoint => "checkpoint",
+        }
+    }
+
+    fn is_problem(&self) -> bool {
+        *self == Self::Problem
+    }
 }
 
 /// The rdm config keys an arm may override: only keys `rdm config set`
@@ -588,6 +619,7 @@ struct ArmSpec {
     models: Option<toml::Table>,
     #[serde(default)]
     opt_in: bool,
+    roadmap_per: Option<RoadmapPer>,
     sweep: Option<Sweep>,
 }
 
@@ -693,6 +725,7 @@ fn plain_arm(spec: &ArmSpec) -> Result<Arm, String> {
         dispatch: spec.dispatch.clone(),
         models: spec.models.clone(),
         opt_in: spec.opt_in,
+        roadmap_per: spec.roadmap_per.unwrap_or_default(),
     })
 }
 
@@ -726,6 +759,7 @@ fn expand(specs: &[ArmSpec]) -> Result<Vec<Arm>, String> {
             ("prompt_from", spec.prompt_from.is_some()),
             ("image", spec.image.is_some()),
             ("group", spec.group.is_some()),
+            ("roadmap_per", spec.roadmap_per.is_some()),
         ]
         .into_iter()
         .filter_map(|(f, set)| set.then_some(f))
@@ -1173,6 +1207,13 @@ impl Manifest {
                     ));
                 }
                 validate_models(&arm.name, models)?;
+            }
+            if arm.roadmap_per == RoadmapPer::Checkpoint && arm.image != ArmImage::Rdm {
+                return Err(format!(
+                    "arm {}: roadmap_per = \"checkpoint\" needs image = \"rdm\" (only the rdm \
+                     wrapper follows it); it runs in the stock image",
+                    arm.name
+                ));
             }
             if !arm.dispatch.is_empty() && arm.prompt_from != PromptFrom::Manifest {
                 return Err(format!(
@@ -1863,6 +1904,41 @@ prompt = "configs/prompts/anti_slop.jinja"
         assert_eq!(v.config_lines(), None, "the gate has a variable of its own");
         assert_eq!(v.verify(m.rdm.as_ref()), Some("pytest"));
         assert_eq!(arm(&m, "just-solve").config_lines(), None);
+    }
+
+    #[test]
+    fn roadmap_per_defaults_to_the_problem_and_is_recorded_only_for_a_checkpoint() {
+        let m = parse(&variants(
+            "[[arm]]\nname = \"own\"\nprompt = \"p.jinja\"\nimage = \"rdm\"\n\
+             roadmap_per = \"checkpoint\"\n[[arm]]\nname = \"v\"\nbase = \"own\"\n",
+        ))
+        .expect("valid");
+        let recorded = |name: &str| {
+            let v = serde_json::to_value(arm(&m, name)).expect("serialize");
+            v.get("roadmap_per").cloned()
+        };
+        assert_eq!(arm(&m, "full-lane").roadmap_per, RoadmapPer::Problem);
+        assert_eq!(recorded("full-lane"), None);
+        assert_eq!(recorded("own"), Some("checkpoint".into()));
+        assert_eq!(recorded("v"), Some("checkpoint".into()), "inherited");
+        assert_eq!(arm(&m, "own").roadmap_per.as_str(), "checkpoint");
+    }
+
+    #[test]
+    fn a_variant_setting_roadmap_per_fails() {
+        variant_fails(
+            "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\nroadmap_per = \"checkpoint\"\n",
+            &["arm v", "roadmap_per"],
+        );
+    }
+
+    #[test]
+    fn a_roadmap_per_checkpoint_on_a_stock_arm_fails() {
+        let t = text().replace(
+            "prompt = \"configs/prompts/anti_slop.jinja\"\n",
+            "prompt = \"configs/prompts/anti_slop.jinja\"\nroadmap_per = \"checkpoint\"\n",
+        );
+        fails_naming(&t, "arm anti_slop: roadmap_per");
     }
 
     #[test]

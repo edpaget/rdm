@@ -16,7 +16,9 @@ dropped rungs are listed below.
 
 Arms run in this order. The manifest's `plan-floor.*` and `model-mix.*` arms
 are opt-in variants of `full-lane` for model-policy sweeps, not rungs: the
-ladder never runs them.
+ladder never runs them. Nor does it run the opt-in arm `roadmap-lane`, which
+plans each checkpoint as a roadmap (see
+[`README.md`](README.md#roadmap-arm)).
 
 | arm | `group` | image | prompt | shipped entrypoints | limits (step / cost / net cost) |
 |---|---|---|---|---|---|
@@ -154,7 +156,9 @@ Confounds to keep in mind:
 ## How checkpoints are classified
 
 Every `image = "rdm"` arm gets the plan-repo copy and the classification in
-README.md § "Full-lane arm". The classifier has no arm-specific code. A
+README.md § "Full-lane arm". The classifier treats every rung alike. (For
+`roadmap-lane`, which is no rung, all phases of the checkpoint's own roadmap
+count: see [`README.md`](README.md#roadmap-arm).) A
 checkpoint is `landed` when its new phase reached `done`. For `tracked` and
 `planned`, that is the agent's own `done` write after committing to `main`.
 For `full-lane`, it is `rdm:land`'s. The other states map the same way for

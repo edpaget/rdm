@@ -1843,22 +1843,19 @@ struct PlanRepo {
 
 impl PlanRepo {
     fn new(home: &Path, dir: &Path) -> Self {
+        let mut repo = Self::without_roadmap(home, dir);
+        repo.add_roadmap("solution");
+        repo
+    }
+
+    /// A plan repo as the wrapper's first call leaves it.
+    fn without_roadmap(home: &Path, dir: &Path) -> Self {
         use rdm_kernel::store::Store;
         std::fs::create_dir_all(dir).expect("mkdir plan repo");
         git(home, dir, &["init", "-q", "-b", "main"]);
         let mut store = rdm_store_fs::FsStore::new(dir);
         rdm_core::ops::init::init(&mut store).expect("init");
         rdm_core::ops::project::create_project(&mut store, "bench", "bench").expect("project");
-        rdm_extkit::test_support::seed::seed_roadmap(
-            &mut store,
-            rdm_extkit::test_support::seed::SeedRoadmap {
-                project: "bench",
-                slug: "solution",
-                title: "SlopCodeBench solution",
-                ..Default::default()
-            },
-        )
-        .expect("roadmap");
         store.commit().expect("flush");
         git(home, dir, &["add", "-A"]);
         git(home, dir, &["commit", "-q", "-m", "init"]);
@@ -1869,14 +1866,41 @@ impl PlanRepo {
         }
     }
 
-    /// Creates phase `n` (`phase-<n>-checkpoint-<n>`) at `status`.
+    fn add_roadmap(&mut self, slug: &str) {
+        use rdm_kernel::store::Store;
+        rdm_extkit::test_support::seed::seed_roadmap(
+            &mut self.store,
+            rdm_extkit::test_support::seed::SeedRoadmap {
+                project: "bench",
+                slug,
+                title: "SlopCodeBench solution",
+                ..Default::default()
+            },
+        )
+        .expect("roadmap");
+        self.store.commit().expect("flush");
+    }
+
+    /// Creates phase `n` (`phase-<n>-checkpoint-<n>`) of `solution` at
+    /// `status`.
     fn add(&mut self, n: u32, status: rdm_ext_roadmaps::model::PhaseStatus, reason: Option<&str>) {
+        self.add_to("solution", n, status, reason);
+    }
+
+    /// [`PlanRepo::add`] in `roadmap`.
+    fn add_to(
+        &mut self,
+        roadmap: &str,
+        n: u32,
+        status: rdm_ext_roadmaps::model::PhaseStatus,
+        reason: Option<&str>,
+    ) {
         let (slug, title) = (format!("checkpoint-{n}"), format!("Checkpoint {n}"));
         rdm_extkit::test_support::seed::seed_phase(
             &mut self.store,
             rdm_extkit::test_support::seed::SeedPhase {
                 project: "bench",
-                roadmap: "solution",
+                roadmap,
                 slug: &slug,
                 title: &title,
                 number: Some(n),
@@ -1884,11 +1908,23 @@ impl PlanRepo {
             },
         )
         .expect("phase");
-        self.set(n, status, reason);
+        self.set_in(roadmap, n, status, reason);
     }
 
-    /// Moves phase `n` to `status`, recording `reason` when given.
+    /// Moves phase `n` of `solution` to `status`, recording `reason` when
+    /// given.
     fn set(&mut self, n: u32, status: rdm_ext_roadmaps::model::PhaseStatus, reason: Option<&str>) {
+        self.set_in("solution", n, status, reason);
+    }
+
+    /// [`PlanRepo::set`] in `roadmap`.
+    fn set_in(
+        &mut self,
+        roadmap: &str,
+        n: u32,
+        status: rdm_ext_roadmaps::model::PhaseStatus,
+        reason: Option<&str>,
+    ) {
         use rdm_extkit::test_support::seed::{edit_phase, set_phase_status};
         use rdm_kernel::store::Store;
         let stem = format!("phase-{n}-checkpoint-{n}");
@@ -1897,7 +1933,7 @@ impl PlanRepo {
             &mut self.store,
             kinds,
             "bench",
-            "solution",
+            roadmap,
             &stem,
             &status.to_string(),
         )
@@ -1907,7 +1943,7 @@ impl PlanRepo {
                 &mut self.store,
                 kinds,
                 "bench",
-                "solution",
+                roadmap,
                 &stem,
                 &[("blocked_reason", Some(json!(reason)))],
                 None,
@@ -4674,6 +4710,160 @@ fn committed_plan_floor_arms_load_and_set_their_models_tables() {
     assert!(!cache.exists() && !out.exists());
 }
 
+// --- The committed roadmap-lane arm ------------------------------------------
+
+#[test]
+fn roadmap_lane_differs_from_full_lane_only_in_planning_and_landing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    let default = committed_plan(&cache, &out);
+    assert!(
+        !plan_arm_names_of(&default).contains(&"roadmap-lane"),
+        "roadmap-lane runs without --arms"
+    );
+
+    let body = committed_plan_for(&cache, &out, "full-lane,roadmap-lane");
+    assert_eq!(plan_arm_names_of(&body), ["full-lane", "roadmap-lane"]);
+    let mut full = plan_arm(&body, "full-lane").clone();
+    let mut own = plan_arm(&body, "roadmap-lane").clone();
+    assert_eq!(full["opt_in"], false);
+    assert_eq!(own["opt_in"], true);
+    for key in ["image", "group", "verify", "overrides"] {
+        assert!(!own[key].is_null(), "{key}");
+        assert_eq!(own[key], full[key], "{key}");
+    }
+
+    let own_env = &own["agent_config"]["env"];
+    assert_eq!(own_env["RDM_SCBENCH_ROADMAP_PER"], "checkpoint");
+    assert!(own_env.get("RDM_ROADMAP").is_none(), "{own_env}");
+    assert_eq!(
+        plan_arm(&body, "full-lane")["agent_config"]["env"]["RDM_ROADMAP"],
+        "solution"
+    );
+    assert_ne!(own["run_config"]["prompt"], full["run_config"]["prompt"]);
+    for arm in [&mut full, &mut own] {
+        let agent = arm["agent_config"].as_object_mut().expect("agent config");
+        // The path of the arm's own copy of the same template.
+        agent.remove("docker_template").expect("template path");
+        let env = agent["env"].as_object_mut().expect("env");
+        env.remove("RDM_ROADMAP");
+        env.remove("RDM_SCBENCH_ROADMAP_PER");
+        let run = arm["run_config"].as_object_mut().expect("run config");
+        for path in ["prompt", "agent", "save_dir"] {
+            run.remove(path);
+        }
+    }
+    assert_eq!(own["agent_config"], full["agent_config"]);
+    assert_eq!(own["run_config"], full["run_config"]);
+    assert_eq!(own["docker_template"], full["docker_template"]);
+
+    let prompt = own["prompt"].as_str().expect("rendered prompt");
+    assert_ne!(prompt, full["prompt"].as_str().expect("rendered prompt"));
+    assert_ne!(jinja(prompt, false), jinja(prompt, true));
+    assert!(!cache.exists() && !out.exists());
+}
+
+fn plan_arm_names_of(body: &Value) -> Vec<&str> {
+    body["plan"]["arms"]
+        .as_array()
+        .expect("arms")
+        .iter()
+        .map(|a| a["name"].as_str().expect("name"))
+        .collect()
+}
+
+/// An arm with a roadmap per checkpoint on the stand-in manifest's prompt.
+const ROADMAP_LANE_ARM: &str = "\n[[arm]]\nname = \"roadmap-lane\"\n\
+     prompt = \"prompts/full-lane.jinja\"\nprompt_from = \"manifest\"\nimage = \"rdm\"\n\
+     roadmap_per = \"checkpoint\"\nopt_in = true\n";
+
+fn roadmap_lane_bench() -> Bench {
+    Bench::new(&Spec {
+        extra_arms: ROADMAP_LANE_ARM,
+        ..Spec::default()
+    })
+}
+
+/// Runs the roadmap-lane arm so that it leaves mvvault's checkpoints with
+/// one export each, and returns their entries in the run's lane record.
+fn roadmap_lane_rows(b: &Bench, exports: Vec<PathBuf>) -> Vec<Value> {
+    let checkpoints: Vec<Checkpoint> = ["checkpoint_1", "checkpoint_2", "checkpoint_3"]
+        .into_iter()
+        .zip(1..)
+        .zip(exports)
+        .map(|((name, order), tar)| Checkpoint {
+            problem: "mvvault",
+            name,
+            order,
+            tars: vec![("000001.tar", tar)],
+        })
+        .collect();
+    lane_bench(b, "roadmap-lane", &[(1, &checkpoints)]);
+    ok(&b.run(&["--arms", "roadmap-lane"]));
+    let record = arm_record(&b.record(), "roadmap-lane");
+    record["lane"]["problems"][0]["checkpoints"]
+        .as_array()
+        .expect("checkpoints")
+        .clone()
+}
+
+#[test]
+fn roadmap_lane_records_each_checkpoints_phase_counts() {
+    use rdm_ext_roadmaps::model::PhaseStatus::{Blocked, Done, NotStarted};
+    let b = roadmap_lane_bench();
+    let tars = b.root.join("tars");
+    let mut repo = PlanRepo::without_roadmap(&b.home(), &b.root.join("fixture/mvvault"));
+    repo.add_roadmap("cp-1");
+    for n in 1..=3 {
+        repo.add_to("cp-1", n, Done, None);
+    }
+    let first = repo.snapshot(&tars.join("1.tar"), "M1", &[]);
+    repo.add_roadmap("cp-2");
+    repo.add_to("cp-2", 1, Done, None);
+    repo.add_to("cp-2", 2, Blocked, Some("[code] rework budget exhausted"));
+    repo.add_to("cp-2", 3, NotStarted, None);
+    let second = repo.snapshot(&tars.join("2.tar"), "M2", &[]);
+    let third = repo.snapshot(&tars.join("3.tar"), "M3", &[]);
+
+    let rows = roadmap_lane_rows(&b, vec![first, second, third]);
+    let phases = |total: u64, landed: u64, parked: u64| json!({ "total": total, "landed": landed, "parked": parked });
+    assert_eq!(rows[0]["outcome"], "landed");
+    assert_eq!(rows[0]["phase"], "cp-1/phase-3-checkpoint-3");
+    assert_eq!(rows[0]["phases"], phases(3, 3, 0));
+    assert_eq!(rows[1]["reason"], "parked");
+    assert_eq!(rows[1]["phase"], "cp-2/phase-2-checkpoint-2");
+    assert_eq!(rows[1]["detail"], "[code] rework budget exhausted");
+    assert_eq!(rows[1]["phases"], phases(3, 1, 1));
+    // No roadmap is new, so the parked phase of the second does not count.
+    assert_eq!(rows[2]["reason"], "phase-missing");
+    assert_eq!(rows[2]["phases"], phases(0, 0, 0));
+}
+
+#[test]
+fn an_unreadable_plan_repo_keeps_the_previous_roadmaps() {
+    use rdm_ext_roadmaps::model::PhaseStatus::Done;
+    let b = roadmap_lane_bench();
+    let tars = b.root.join("tars");
+    let mut repo = PlanRepo::without_roadmap(&b.home(), &b.root.join("fixture/mvvault"));
+    repo.add_roadmap("cp-1");
+    repo.add_to("cp-1", 1, Done, None);
+    let first = repo.snapshot(&tars.join("1.tar"), "M1", &[]);
+    let corrupt = repo
+        .dir
+        .join("projects/bench/roadmaps/cp-1/phase-2-corrupt.md");
+    write(&corrupt, "---\nphase: [not a number\n---\n");
+    let second = repo.snapshot(&tars.join("2.tar"), "M2", &[]);
+    std::fs::remove_file(&corrupt).expect("remove corrupt phase");
+    let third = repo.snapshot(&tars.join("3.tar"), "M3", &[]);
+
+    let rows = roadmap_lane_rows(&b, vec![first, second, third]);
+    assert_eq!(rows[1]["reason"], "plan-repo-unreadable");
+    let detail = rows[1]["detail"].as_str().expect("detail");
+    assert!(detail.contains("phase-2-corrupt"), "{detail}");
+    assert!(rows[1].get("phases").is_none(), "{}", rows[1]);
+    assert_eq!(rows[2]["reason"], "phase-missing", "cp-1 is not new");
+}
+
 // --- The committed model-mix arms -------------------------------------------
 
 /// Each model-mix arm with its planning, building and reviewing model.
@@ -4861,7 +5051,8 @@ fn a_run_records_its_models_and_a_resume_keeps_them() {
 // --- The efforts and the auto-compact window --------------------------------
 
 /// Every committed arm that runs only when `--arms` names it.
-const OPT_IN_ARMS: [&str; 8] = [
+const OPT_IN_ARMS: [&str; 9] = [
+    "roadmap-lane",
     "plan-floor.low-escalating",
     "plan-floor.shipped",
     "plan-floor.low-flat",

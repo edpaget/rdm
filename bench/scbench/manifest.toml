@@ -134,6 +134,22 @@ step_limit = 1000
 cost_limit = 0
 net_cost_limit = 0
 
+# The full rdm lane with a roadmap for each checkpoint (README.md § "Roadmap
+# arm"), planned by rdm:roadmap; every phase is landed before the next one
+# starts. It is not a variant, because a variant keeps its base's prompt. All
+# other settings are full-lane's.
+[[arm]]
+name = "roadmap-lane"
+group = "rdm"
+prompt = "prompts/roadmap-lane.jinja"
+prompt_from = "manifest"
+image = "rdm"
+roadmap_per = "checkpoint"
+opt_in = true
+step_limit = 1000
+cost_limit = 0
+net_cost_limit = 0
+
 # The plan-floor arms (opt_in: not ladder rungs; they run only when --arms
 # names them). Three variants of full-lane that differ only in [models]: no
 # dispatch flags, so every arm keeps full-lane's revise and rework

@@ -71,6 +71,10 @@
 //! Schema 11 adds the effort of the rdm arms' main thread
 //! ([`Pins::session_effort`]) and the auto-compact window
 //! ([`Pins::auto_compact_window`]) to the pins.
+//!
+//! Schema 12 counts the phases of each checkpoint, and how many of them were
+//! landed and parked, for an arm that gives each checkpoint a roadmap of its
+//! own ([`CheckpointReport::phases`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -80,7 +84,7 @@ use serde::{Deserialize, Serialize};
 
 use super::baseline::{self, BaselineComparison};
 use super::exec::write_file;
-use super::lane::{Outcome, Reason};
+use super::lane::{Outcome, PhaseCounts, Reason};
 use super::manifest::{self, ArmGroup, ArmImage};
 use super::models::RunModels;
 use super::outputs::{self, EROSION, PassPolicy, ProblemOutput};
@@ -97,7 +101,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 11;
+pub const REPORT_SCHEMA: u32 = 12;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -333,6 +337,22 @@ pub struct CheckpointReport {
     /// empty otherwise.
     #[serde(default)]
     pub stages: BTreeMap<String, StageCheckpoint>,
+    /// Its phases, for an arm with a roadmap per checkpoint; `null` for any
+    /// other arm, and when no seed has a readable plan repo of it.
+    #[serde(default)]
+    pub phases: Option<PhaseStats>,
+}
+
+/// The phases of one checkpoint ([`super::lane::PhaseCounts`]) over an arm's
+/// seeds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhaseStats {
+    /// All of them.
+    pub total: Stat,
+    /// Those landed on `main`.
+    pub landed: Stat,
+    /// Those parked.
+    pub parked: Stat,
 }
 
 /// One lane stage at one checkpoint, over an arm's seeds.
@@ -873,11 +893,16 @@ struct LaneView {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 struct LaneProblemView {
+    problem: String,
     checkpoints: Vec<LaneCheckpointView>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct LaneCheckpointView {
+    #[serde(default)]
+    checkpoint: String,
+    #[serde(default)]
+    phases: Option<PhaseCounts>,
     outcome: Outcome,
     #[serde(default)]
     reason: Option<Reason>,
@@ -889,6 +914,16 @@ impl LaneView {
             .iter()
             .flat_map(|p| &p.checkpoints)
             .filter(|c| c.outcome == Outcome::LaneFailure)
+    }
+
+    /// The phase counts of `problem`'s `checkpoint`, when it has them.
+    fn phases(&self, problem: &str, checkpoint: &str) -> Option<PhaseCounts> {
+        self.problems
+            .iter()
+            .filter(|p| p.problem == problem)
+            .flat_map(|p| &p.checkpoints)
+            .find(|c| c.checkpoint == checkpoint)?
+            .phases
     }
 }
 
@@ -1478,6 +1513,21 @@ fn checkpoint_values(problem: &ProblemOutput) -> Vec<(String, i64, CheckpointVal
     out
 }
 
+/// The [`CheckpointValues`] keys of a checkpoint's phase counts: all, landed
+/// and parked.
+const PHASE_COUNTS: [&str; 3] = ["phases.total", "phases.landed", "phases.parked"];
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a checkpoint has a handful of phases"
+)]
+fn phase_values(n: PhaseCounts) -> impl Iterator<Item = (String, f64)> {
+    PHASE_COUNTS
+        .into_iter()
+        .zip([n.total, n.landed, n.parked])
+        .map(|(key, count)| (key.to_owned(), count as f64))
+}
+
 fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
     let mut out = Vec::new();
     for problem in subset {
@@ -1487,7 +1537,10 @@ fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
             let Some(p) = unit.problems.iter().find(|p| &p.problem == problem) else {
                 continue;
             };
-            for (name, order, values) in checkpoint_values(p) {
+            for (name, order, mut values) in checkpoint_values(p) {
+                if let Some(n) = unit.lane.as_ref().and_then(|l| l.phases(problem, &name)) {
+                    values.1.extend(phase_values(n));
+                }
                 rows.entry((order, name))
                     .or_default()
                     .push((unit.seed, values));
@@ -1571,6 +1624,15 @@ fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
             } else {
                 BTreeMap::new()
             };
+            let phases = PHASE_COUNTS.map(|k| of(k, k));
+            let phases = match phases {
+                [Some(total), Some(landed), Some(parked)] => Some(PhaseStats {
+                    total,
+                    landed,
+                    parked,
+                }),
+                _ => None,
+            };
             let mut take = |field: &str| maps.remove(field).unwrap_or_default();
             out.push(CheckpointReport {
                 problem: problem.clone(),
@@ -1587,6 +1649,7 @@ fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
                 regressions_new,
                 regressions_open,
                 stages,
+                phases,
             });
         }
     }
@@ -2830,6 +2893,39 @@ fn render_cost_corrections(out: &mut String, report: &Report) {
     );
 }
 
+/// The `## Phases per checkpoint` section: for each arm with phase counts, how
+/// many phases each of its checkpoints had and how many were landed and
+/// parked. Left out when no arm has any.
+fn render_phases(out: &mut String, report: &Report) {
+    let rows: Vec<Vec<String>> = report
+        .arms
+        .iter()
+        .filter(|a| a.checkpoints.iter().any(|c| c.phases.is_some()))
+        .flat_map(|a| {
+            a.checkpoints.iter().map(|c| {
+                let n = c.phases.as_ref();
+                vec![
+                    a.name.clone(),
+                    c.problem.clone(),
+                    c.checkpoint.clone(),
+                    cell(n.map(|n| &n.total)),
+                    cell(n.map(|n| &n.landed)),
+                    cell(n.map(|n| &n.parked)),
+                ]
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    out.push_str("## Phases per checkpoint\n\n");
+    table(
+        out,
+        &strings(&["arm", "problem", "checkpoint", "phases", "landed", "parked"]),
+        &rows,
+    );
+}
+
 /// The `## Cost by lane stage` section: per rdm arm, a table of the stages
 /// and one of the models that ran in each.
 fn render_stage_costs(out: &mut String, report: &Report) {
@@ -3275,6 +3371,8 @@ pub fn render_markdown(report: &Report) -> String {
         }
         table(&mut out, &header, &rows);
     }
+
+    render_phases(&mut out, report);
 
     if !report.comparisons.is_empty() {
         out.push_str("## rdm vs control\n\n");

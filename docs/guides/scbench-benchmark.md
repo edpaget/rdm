@@ -84,7 +84,10 @@ names them) and a
 20-problem subset with 97 checkpoints per arm and seed (7 Easy, 7 Medium and
 6 Hard problems; `manifest.toml` gives the selection rule). At 3 seeds that
 is 8 × 3 × 97 = **2,328 checkpoint runs** in 8 × 3 × 20 = **480 problem
-sessions**. `scbench ladder --problems mvvault,xjq` keeps the earlier
+sessions**. The opt-in arm `roadmap-lane`, the full lane with a roadmap for
+each checkpoint, is no rung either: see
+[Roadmap arm](../../bench/scbench/README.md#roadmap-arm).
+`scbench ladder --problems mvvault,xjq` keeps the earlier
 two-problem subset (11 checkpoints): 8 × 3 × 11 = **264 checkpoint runs** in
 **48 problem sessions**.
 

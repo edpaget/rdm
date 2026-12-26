@@ -670,6 +670,12 @@ manifest's values, and work the same way for a run that recorded none.
 `[agent] thinking`, the controls' effort, is not a pin, so a difference in it
 is not flagged.
 
+For an arm with a roadmap per checkpoint, each checkpoint also has `phases`
+(report schema 12): how many phases it had, and how many of them were landed
+and parked, over the seeds. The markdown shows them as "Phases per checkpoint".
+`phases` is `null` for every other arm, and for a checkpoint whose plan repo
+could not be read on any seed. See "Roadmap arm".
+
 ### The dependency trap in the report
 
 The report (schema 6) gives every arm a `dependency_trap` entry, a failure
@@ -1171,8 +1177,8 @@ the rdm lane without a hand-written prompt or arm. It copies its base's
   order (` --max-plan-revise 1 --models fable`), or as nothing when none is set. A variant's `dispatch`
   merges into its base's. It needs `prompt_from = "manifest"`, and the run
   refuses an arm whose prompt has no `@RDM_DISPATCH_FLAGS@`, before
-  anything is spawned. `full-lane.jinja` and `planned.jinja` carry the
-  placeholder; `tracked.jinja` and `just-solve-lint.jinja` invoke no
+  anything is spawned. `full-lane.jinja`, `roadmap-lane.jinja` and
+  `planned.jinja` carry the placeholder; `tracked.jinja` and `just-solve-lint.jinja` invoke no
   dispatch and do not.
 - **`models`**: a table written into the arm plan repo's `rdm.toml` as its
   `[models]` section (the model policy: `plan_floor`, `escalation`,
@@ -1205,8 +1211,15 @@ its base, and a sweep's `opt_in` applies to every arm it generates. A
 manifest whose every arm is opt-in refuses a run without `--arms`, listing
 its arms. The dry-run plan and the run record carry `opt_in` per arm.
 
+A plain arm in the rdm image may set **`roadmap_per = "checkpoint"`**. It
+tells the wrapper and the lane record that the arm's prompt gives each
+checkpoint a roadmap of its own (see "Roadmap arm"). The default, `"problem"`,
+is one roadmap with a phase for each checkpoint. The manifest in the dry-run
+plan and the run record holds the setting only when it is `checkpoint`. A
+variant inherits it.
+
 A plain arm may set `config`, `dispatch` and `models` too. A variant may
-not set `prompt`, `prompt_from`, `image` or `group`, and its `base` must be
+not set `prompt`, `prompt_from`, `image`, `group` or `roadmap_per`, and its `base` must be
 a plain arm (one without `base`), declared anywhere in the manifest. A base that is
 itself a variant is refused, so a variant chain or a cycle cannot be
 written. Any other key in `config` or `dispatch` is refused, naming the
@@ -1301,6 +1314,9 @@ its 8 rungs:
   | `model-mix.fable-plans` | fable | opus | opus |
   | `model-mix.fable-plans-sonnet-builds` | fable | sonnet | opus |
   | `model-mix.sonnet-reviews` | opus | opus | sonnet |
+
+The committed arm `roadmap-lane` is opt-in too. It is a plain arm, because it
+has a prompt of its own (see "Roadmap arm").
 
 The main thread runs on the session's model in every arm, so an arm that
 builds on Sonnet still has Opus usage in its implementation stage. Tiers are
@@ -1498,6 +1514,67 @@ run confirms the rest:
 - whether Claude Code denies a tool call the lane needs. It denies some even
   under bypass permissions when nobody can be asked, and lists them as
   `permission_denials` in the final `result`
+
+## Roadmap arm
+
+`roadmap-lane` is the full lane with a roadmap for each checkpoint. It is
+opt-in, and differs from `full-lane` only in how a checkpoint is planned and
+when it is landed. The image, the models, the efforts, the verify command, the
+dispatch flags and the limits are the same.
+
+**Planning.** The agent gives the checkpoint's specification to the shipped
+plugin's `rdm:roadmap`, which makes one new roadmap with a few phases, each
+with criteria of its own. The prompt leaves the division to the skill, with one
+exception: the last phase checks the whole program against this specification
+and the earlier ones, by adding end-to-end tests and correcting what they show.
+The specification goes into the roadmap's body, so later checkpoints can read
+it. Nobody can be interviewed, so the Intent is `(not captured)`.
+
+**Landing.** The agent drives the phases in order with `rdm:dispatch-phase`,
+and lands each one with `rdm:land` before it starts the next. All phases share
+the branch `roadmap/<slug>`, so landing only at the end would carry a parked
+phase's commits along. When a phase is parked, the session ends. The phases
+landed before it stay on `main`, and its own commits stay on the branch.
+
+**The settle rule.** The agent config sets `RDM_SCBENCH_ROADMAP_PER=checkpoint`
+instead of `RDM_ROADMAP`. Before a checkpoint's first `claude` call, the
+wrapper notes the slugs of all roadmaps in the baseline file. The checkpoint's
+phases are those of every roadmap that is not in it, so an earlier parked or
+unfinished phase plays no part.
+
+| The checkpoint's phases | Settled |
+|---|---|
+| one is `blocked` | yes |
+| at least one, and all are `done` or `wont-fix` | yes |
+| any other case, no roadmap or phase included | no, so the session is resumed |
+
+When the roadmaps cannot be listed before the first call, the wrapper exits
+with an error and does not run `claude`.
+
+**The cap.** `RDM_RESUME_MAX` (default 6) bounds the resumes since the last
+newly `done` phase, not those of the whole checkpoint. A checkpoint with n
+phases therefore gets at most n × 6 resumes, and one that makes no progress
+stops after 6. Each `claude` process has the arm's 1000 turns. SCBench's
+session timeout applies on top (see "Session timeout"). The rest of "Headless
+resumes" above holds for this arm too, except that the wrapper's lines count
+phases: `claude-rdm: <done>/<total> phases landed; resuming (<k>/<max>)`.
+
+**Classification.** The outcomes and reasons are those of "Full-lane arm". One
+phase decides, and the lane record names it as `<roadmap>/<stem>`: the first
+`blocked` one, else the first `reviewed`, else the first that is still open,
+else the first `wont-fix`. When all are `done`, the checkpoint is `landed`. So
+a checkpoint that landed two phases and parked the third is a lane failure
+(`parked`). Its `phases` entry, `{ "total": 3, "landed": 2, "parked": 1 }`,
+shows what it delivered.
+
+**After `scbench run --resume`,** a restarted problem has a fresh plan repo.
+The earlier roadmaps are gone, and their specifications with them. The last
+phase of a later checkpoint can then check only against its own specification
+and the tests already under `tests/`.
+
+Only a live run shows whether the skill divides a specification well without a
+person, whether the agent lands each phase before it starts the next, and
+whether 6 resumes for each landed phase are enough.
 
 ## Cost figures under a subscription
 

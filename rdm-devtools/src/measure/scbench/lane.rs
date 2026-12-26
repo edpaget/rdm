@@ -12,19 +12,26 @@
 //! `<out>/<arm>/plan-repos/<problem>/<checkpoint>/`, reads its phases through
 //! rdm-core ([`read_phases`]), [`classify`]s the checkpoint and records the
 //! rdm config the plan repo resolved to ([`resolved_config`]).
+//!
+//! An arm with a roadmap per checkpoint ([`RoadmapPer::Checkpoint`]) goes the
+//! same way, but its checkpoint is every phase of the roadmaps that are new
+//! in its plan repo ([`read_roadmaps`], [`classify_roadmaps`]), and its record
+//! also counts them ([`PhaseCounts`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use rdm_ext_roadmaps::model::PhaseStatus;
+use rdm_core::document::Document;
+use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use serde::{Deserialize, Serialize};
 
 use super::exec::Ran;
-use super::manifest::{Arm, DispatchFlags, Rdm};
+use super::manifest::{Arm, DispatchFlags, Rdm, RoadmapPer};
 use super::plan::CommandSpec;
-use super::rdm_image::PLAN_EXPORT_SUBDIR;
+use super::rdm_image::{PLAN_EXPORT_SUBDIR, ROADMAP_PER_ENV};
 
-/// The roadmap every problem's plan repo holds (one plan repo per problem).
+/// The roadmap every problem's plan repo holds (one plan repo per problem),
+/// unless the arm has a roadmap per checkpoint.
 pub const ROADMAP: &str = "solution";
 /// SCBench's per-checkpoint config file (`CHECKPOINT_CONFIG_NAME`), which
 /// carries the checkpoint's `order`.
@@ -99,7 +106,7 @@ pub fn resolved_config(
     Some(out)
 }
 
-/// One phase of [`ROADMAP`], as a checkpoint's plan repo records it.
+/// One phase, as a checkpoint's plan repo records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseState {
     /// The phase number.
@@ -110,6 +117,26 @@ pub struct PhaseState {
     pub status: PhaseStatus,
     /// Why the phase is blocked, when recorded.
     pub blocked_reason: Option<String>,
+}
+
+/// One roadmap with its phases, as a checkpoint's plan repo records them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoadmapState {
+    /// The roadmap's slug.
+    pub slug: String,
+    /// Its phases, by number.
+    pub phases: Vec<PhaseState>,
+}
+
+/// How many phases a checkpoint had, of an arm with a roadmap per checkpoint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseCounts {
+    /// Every phase of the checkpoint's roadmaps.
+    pub total: u64,
+    /// Those that are `done`.
+    pub landed: u64,
+    /// Those that are `blocked`.
+    pub parked: u64,
 }
 
 /// Whether a checkpoint's phase landed.
@@ -198,6 +225,11 @@ pub fn classify(prev: &[PhaseState], cur: &[PhaseState]) -> Classification {
     let Some(phase) = new else {
         return failure(Reason::PhaseMissing, None, None);
     };
+    classify_phase(phase)
+}
+
+/// The classification of the checkpoint that `phase` decides.
+fn classify_phase(phase: &PhaseState) -> Classification {
     match phase.status {
         PhaseStatus::Done => Classification {
             phase: Some(phase.stem.clone()),
@@ -221,6 +253,58 @@ pub fn classify(prev: &[PhaseState], cur: &[PhaseState]) -> Classification {
     }
 }
 
+/// Classifies a checkpoint of an arm with a roadmap per checkpoint, whose plan
+/// repo holds `cur`, and counts its phases. The checkpoint's phases are those
+/// of every roadmap that `prev`, the previous checkpoint's slugs, lacks; none
+/// is [`Reason::PhaseMissing`].
+///
+/// One phase decides, as in [`classify`]: the first `blocked` one, else the
+/// first `reviewed`, else the first other open one, else the first `wont-fix`,
+/// else the last, which is `done` like all others. [`Classification::phase`]
+/// names it `<roadmap>/<stem>`. The counts show what a checkpoint delivered
+/// that is a lane failure because of a later phase.
+///
+/// This decides the order that `bench/scbench/README.md#roadmap-arm` gives.
+pub fn classify_roadmaps(
+    prev: &BTreeSet<String>,
+    cur: &[RoadmapState],
+) -> (Classification, PhaseCounts) {
+    let new: Vec<(&str, &PhaseState)> = cur
+        .iter()
+        .filter(|r| !prev.contains(&r.slug))
+        .flat_map(|r| r.phases.iter().map(|p| (r.slug.as_str(), p)))
+        .collect();
+    let mut counts = PhaseCounts::default();
+    for (_, phase) in &new {
+        counts.total += 1;
+        match phase.status {
+            PhaseStatus::Done => counts.landed += 1,
+            PhaseStatus::Blocked => counts.parked += 1,
+            _ => {}
+        }
+    }
+    let rank = |s: PhaseStatus| match s {
+        PhaseStatus::Blocked => 0,
+        PhaseStatus::Reviewed => 1,
+        PhaseStatus::NotStarted | PhaseStatus::InProgress | PhaseStatus::NeedsReview => 2,
+        PhaseStatus::WontFix => 3,
+        PhaseStatus::Done => 4,
+    };
+    let deciding = new
+        .iter()
+        .filter(|(_, p)| p.status != PhaseStatus::Done)
+        .min_by_key(|(_, p)| rank(p.status))
+        .or(new.last());
+    let classification = match deciding {
+        None => failure(Reason::PhaseMissing, None, None),
+        Some((roadmap, phase)) => Classification {
+            phase: Some(format!("{roadmap}/{}", phase.stem)),
+            ..classify_phase(phase)
+        },
+    };
+    (classification, counts)
+}
+
 /// Reads [`ROADMAP`]'s phases from the plan repo at `dir` through rdm-core
 /// (as `rdm phase list` does); a plan repo without the roadmap has none.
 ///
@@ -230,18 +314,45 @@ pub fn classify(prev: &[PhaseState], cur: &[PhaseState]) -> Classification {
 pub fn read_phases(dir: &Path, project: &str) -> Result<Vec<PhaseState>, String> {
     let store = rdm_store_fs::FsStore::new(dir).with_kinds(crate::kinds());
     match rdm_ext_roadmaps::io::list_phases(&store, project, ROADMAP) {
-        Ok(phases) => Ok(phases
-            .into_iter()
-            .map(|(stem, doc)| PhaseState {
-                number: doc.frontmatter.phase,
-                stem,
-                status: doc.frontmatter.status,
-                blocked_reason: doc.frontmatter.blocked_reason,
-            })
-            .collect()),
+        Ok(phases) => Ok(phase_states(phases)),
         Err(rdm_ext_roadmaps::Error::RoadmapNotFound(_)) => Ok(Vec::new()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn phase_states(phases: Vec<(String, Document<Phase>)>) -> Vec<PhaseState> {
+    phases
+        .into_iter()
+        .map(|(stem, doc)| PhaseState {
+            number: doc.frontmatter.phase,
+            stem,
+            status: doc.frontmatter.status,
+            blocked_reason: doc.frontmatter.blocked_reason,
+        })
+        .collect()
+}
+
+/// Reads every roadmap of the plan repo at `dir` with its phases through
+/// rdm-core, as `rdm roadmap list` and `rdm phase list` do.
+///
+/// # Errors
+///
+/// rdm-core's error when the project or any roadmap or phase cannot be read.
+pub fn read_roadmaps(dir: &Path, project: &str) -> Result<Vec<RoadmapState>, String> {
+    use rdm_ext_roadmaps::io::{list_phases, list_roadmaps};
+    let store = rdm_store_fs::FsStore::new(dir).with_kinds(crate::kinds());
+    let roadmaps = list_roadmaps(&store, project).map_err(|e| e.to_string())?;
+    roadmaps
+        .into_iter()
+        .map(|doc| {
+            let slug = doc.frontmatter.roadmap;
+            let phases = list_phases(&store, project, &slug).map_err(|e| e.to_string())?;
+            Ok(RoadmapState {
+                slug,
+                phases: phase_states(phases),
+            })
+        })
+        .collect()
 }
 
 /// The lane record of one rdm arm (`ArmRecord.lane`).
@@ -296,6 +407,10 @@ pub struct CheckpointRecord {
     /// classified against no earlier phases. Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plan_repo_fresh: bool,
+    /// How many phases it had, for an arm with a roadmap per checkpoint. Left
+    /// out for any other arm, and without a readable plan repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phases: Option<PhaseCounts>,
 }
 
 #[derive(Deserialize)]
@@ -356,7 +471,8 @@ fn latest_export(checkpoint_dir: &Path) -> Result<Option<PathBuf>, String> {
 /// `run_dir` is SCBench's output directory for the arm, `plan_repos_dir`
 /// receives `<problem>/<checkpoint>/`, `project` is the plan repo's project
 /// `env` is the agent's environment (the agent config's `env`), which each
-/// checkpoint's resolved rdm config ([`resolved_config`]) is read under,
+/// checkpoint's resolved rdm config ([`resolved_config`]) is read under and
+/// whose [`ROADMAP_PER_ENV`] says how a checkpoint's phases are found,
 /// `restarts` maps a problem to the checkpoints that began on a fresh plan
 /// repo (a resume restarted the problem there; each is classified against no
 /// earlier phases and marked [`CheckpointRecord::plan_repo_fresh`]), and
@@ -378,9 +494,12 @@ pub(super) fn collect(
     restarts: &BTreeMap<String, Vec<String>>,
     spawn: &mut dyn FnMut(&CommandSpec) -> Result<Ran, String>,
 ) -> Result<LaneRecord, String> {
+    let per_checkpoint =
+        env.get(ROADMAP_PER_ENV).map(String::as_str) == Some(RoadmapPer::Checkpoint.as_str());
     let mut records = Vec::new();
     for problem in problems {
         let mut prev: Vec<PhaseState> = Vec::new();
+        let mut prev_roadmaps: BTreeSet<String> = BTreeSet::new();
         let mut plan_repo = None;
         let mut out = Vec::new();
         let restarted = restarts.get(problem);
@@ -388,6 +507,7 @@ pub(super) fn collect(
             let plan_repo_fresh = restarted.is_some_and(|r| r.contains(&name));
             if plan_repo_fresh {
                 prev.clear();
+                prev_roadmaps.clear();
             }
             let Some(tar) = latest_export(&dir)? else {
                 out.push(CheckpointRecord {
@@ -397,6 +517,7 @@ pub(super) fn collect(
                     rdm_config: None,
                     classification: failure(Reason::PlanRepoMissing, None, None),
                     plan_repo_fresh,
+                    phases: None,
                 });
                 continue;
             };
@@ -422,14 +543,21 @@ pub(super) fn collect(
                     ran.describe()
                 ));
             }
-            let classification = match read_phases(&dest, project) {
-                Ok(cur) => {
+            let classified = if per_checkpoint {
+                read_roadmaps(&dest, project).map(|cur| {
+                    let (c, counts) = classify_roadmaps(&prev_roadmaps, &cur);
+                    prev_roadmaps = cur.into_iter().map(|r| r.slug).collect();
+                    (c, Some(counts))
+                })
+            } else {
+                read_phases(&dest, project).map(|cur| {
                     let c = classify(&prev, &cur);
                     prev = cur;
-                    c
-                }
-                Err(e) => failure(Reason::PlanRepoUnreadable, None, Some(e)),
+                    (c, None)
+                })
             };
+            let (classification, phases) = classified
+                .unwrap_or_else(|e| (failure(Reason::PlanRepoUnreadable, None, Some(e)), None));
             plan_repo = Some(dest.clone());
             out.push(CheckpointRecord {
                 checkpoint: name,
@@ -438,6 +566,7 @@ pub(super) fn collect(
                 plan_repo: Some(dest),
                 classification,
                 plan_repo_fresh,
+                phases,
             });
         }
         records.push(ProblemRecord {
@@ -491,6 +620,7 @@ mod tests {
             dispatch: DispatchFlags::default(),
             models: None,
             opt_in: false,
+            roadmap_per: RoadmapPer::Problem,
         }
     }
 
@@ -632,6 +762,98 @@ mod tests {
         assert_eq!(c.phase.as_deref(), Some("phase-3-checkpoint-3"));
     }
 
+    fn roadmap(slug: &str, statuses: &[PhaseStatus]) -> RoadmapState {
+        RoadmapState {
+            slug: slug.to_owned(),
+            phases: (1..)
+                .zip(statuses)
+                .map(|(n, &s)| phase(n, s, (s == PhaseStatus::Blocked).then_some("[code] why")))
+                .collect(),
+        }
+    }
+
+    /// The classification of a checkpoint that made one roadmap, `new`.
+    fn classify_new(statuses: &[PhaseStatus]) -> (Classification, PhaseCounts) {
+        classify_roadmaps(&BTreeSet::new(), &[roadmap("new", statuses)])
+    }
+
+    #[test]
+    fn a_roadmap_with_every_phase_done_is_landed() {
+        let (c, n) = classify_new(&[PhaseStatus::Done, PhaseStatus::Done]);
+        assert_eq!((c.outcome, c.reason), (Outcome::Landed, None));
+        assert_eq!(c.phase.as_deref(), Some("new/phase-2-checkpoint-2"));
+        assert_eq!(c.status.as_deref(), Some("done"));
+        assert_eq!((n.total, n.landed, n.parked), (2, 2, 0));
+    }
+
+    #[test]
+    fn the_first_phase_of_the_worst_kind_decides_a_roadmaps_checkpoint() {
+        use PhaseStatus::*;
+        for (statuses, reason, number, counts) in [
+            (
+                &[Done, WontFix, InProgress, Reviewed, Blocked][..],
+                Reason::Parked,
+                5,
+                (5, 1, 1),
+            ),
+            (
+                &[Done, WontFix, InProgress, Reviewed],
+                Reason::Escalated,
+                4,
+                (4, 1, 0),
+            ),
+            (
+                &[Done, WontFix, NeedsReview, NotStarted],
+                Reason::Unfinished,
+                3,
+                (4, 1, 0),
+            ),
+            (&[WontFix, WontFix, Done], Reason::Abandoned, 1, (3, 1, 0)),
+        ] {
+            let (c, n) = classify_new(statuses);
+            assert_eq!(c.outcome, Outcome::LaneFailure, "{statuses:?}");
+            assert_eq!(c.reason, Some(reason), "{statuses:?}");
+            let want = format!("new/phase-{number}-checkpoint-{number}");
+            assert_eq!(c.phase, Some(want), "{statuses:?}");
+            assert_eq!((n.total, n.landed, n.parked), counts, "{statuses:?}");
+        }
+        let (c, _) = classify_new(&[Done, Blocked, NotStarted]);
+        assert_eq!(c.detail.as_deref(), Some("[code] why"));
+    }
+
+    #[test]
+    fn an_earlier_roadmap_never_decides_a_later_checkpoint() {
+        use PhaseStatus::*;
+        let prev = BTreeSet::from(["old".to_owned()]);
+        for old in [Done, Blocked, InProgress] {
+            let earlier = roadmap("old", &[Done, old]);
+            let (c, n) =
+                classify_roadmaps(&prev, &[earlier.clone(), roadmap("new", &[Done, Done])]);
+            assert_eq!(c.outcome, Outcome::Landed, "{old}");
+            assert_eq!((n.total, n.landed, n.parked), (2, 2, 0), "{old}");
+
+            for cur in [vec![earlier.clone()], vec![earlier, roadmap("new", &[])]] {
+                let (c, n) = classify_roadmaps(&prev, &cur);
+                assert_eq!(c.reason, Some(Reason::PhaseMissing), "{old}");
+                assert_eq!(c.phase, None, "{old}");
+                assert_eq!(n, PhaseCounts::default(), "{old}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_phases_of_two_new_roadmaps_are_counted_together() {
+        let (c, n) = classify_roadmaps(
+            &BTreeSet::new(),
+            &[
+                roadmap("a", &[PhaseStatus::Done, PhaseStatus::NotStarted]),
+                roadmap("b", &[PhaseStatus::Blocked]),
+            ],
+        );
+        assert_eq!(c.phase.as_deref(), Some("b/phase-1-checkpoint-1"));
+        assert_eq!((n.total, n.landed, n.parked), (3, 1, 1));
+    }
+
     #[test]
     fn each_reason_names_itself_as_its_record_does() {
         use Reason::*;
@@ -654,9 +876,9 @@ mod tests {
         }
     }
 
-    /// A plan repo at `dir` holding roadmap [`ROADMAP`] with each `(n,
-    /// status)` as `phase-<n>-checkpoint-<n>`.
-    fn plan_repo(dir: &Path, phases: &[(u32, PhaseStatus)]) {
+    /// A plan repo at `dir` holding `roadmap` with each `(n, status)` as
+    /// `phase-<n>-checkpoint-<n>`.
+    fn plan_repo(dir: &Path, roadmap: &str, phases: &[(u32, PhaseStatus)]) {
         use rdm_extkit::test_support::seed::{
             SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
         };
@@ -669,7 +891,7 @@ mod tests {
             &mut store,
             SeedRoadmap {
                 project: "bench",
-                slug: ROADMAP,
+                slug: roadmap,
                 title: "Solution",
                 ..Default::default()
             },
@@ -681,7 +903,7 @@ mod tests {
                 &mut store,
                 SeedPhase {
                     project: "bench",
-                    roadmap: ROADMAP,
+                    roadmap,
                     slug: &slug,
                     title: &slug,
                     number: Some(n),
@@ -693,7 +915,7 @@ mod tests {
                 &mut store,
                 crate::kinds(),
                 "bench",
-                ROADMAP,
+                roadmap,
                 &format!("phase-{n}-checkpoint-{n}"),
                 &status.to_string(),
             )
@@ -702,8 +924,13 @@ mod tests {
         store.commit().expect("flush");
     }
 
-    #[test]
-    fn collect_classifies_a_restart_checkpoint_against_a_fresh_plan_repo() {
+    /// Collects problem `p`, whose two checkpoints each left a plan repo with
+    /// phase 1 of `roadmap` landed, without a restart and then with one at
+    /// `checkpoint_2`.
+    fn collect_around_a_restart(
+        roadmap: &str,
+        env: &BTreeMap<String, String>,
+    ) -> [Vec<CheckpointRecord>; 2] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let run_dir = tmp.path().join("output");
         let repos = tmp.path().join("sources");
@@ -714,7 +941,7 @@ mod tests {
             ("checkpoint_2", 2, repos.join("cp2")),
         ];
         for (name, order, source) in &sources {
-            plan_repo(source, &[(1, PhaseStatus::Done)]);
+            plan_repo(source, roadmap, &[(1, PhaseStatus::Done)]);
             let cp = run_dir.join("p").join(name);
             std::fs::create_dir_all(cp.join(AGENT_WORKSPACE).join(PLAN_EXPORT_SUBDIR))
                 .expect("mkdir");
@@ -750,20 +977,29 @@ mod tests {
                     &run_dir,
                     &tmp.path().join(out),
                     "bench",
-                    &BTreeMap::new(),
+                    env,
                     restarts,
                     extract,
                 )
                 .expect("collected")
+                .problems
+                .remove(0)
+                .checkpoints
             };
-        let plain = collect_with(&BTreeMap::new(), "plain", &mut extract);
-        let cp2 = &plain.problems[0].checkpoints[1];
+        let restarts = BTreeMap::from([("p".to_owned(), vec!["checkpoint_2".to_owned()])]);
+        [
+            collect_with(&BTreeMap::new(), "plain", &mut extract),
+            collect_with(&restarts, "resumed", &mut extract),
+        ]
+    }
+
+    #[test]
+    fn collect_classifies_a_restart_checkpoint_against_a_fresh_plan_repo() {
+        let [plain, cps] = collect_around_a_restart(ROADMAP, &BTreeMap::new());
+        let cp2 = &plain[1];
         assert_eq!(cp2.classification.reason, Some(Reason::PhaseMissing));
         assert!(!cp2.plan_repo_fresh);
 
-        let restarts = BTreeMap::from([("p".to_owned(), vec!["checkpoint_2".to_owned()])]);
-        let resumed = collect_with(&restarts, "resumed", &mut extract);
-        let cps = &resumed.problems[0].checkpoints;
         assert!(!cps[0].plan_repo_fresh);
         assert_eq!(cps[1].classification.outcome, Outcome::Landed);
         assert_eq!(
@@ -775,6 +1011,25 @@ mod tests {
         assert_eq!(spelled["plan_repo_fresh"], true);
         let first = serde_json::to_value(&cps[0]).expect("serialize");
         assert!(first.get("plan_repo_fresh").is_none(), "{first}");
+        assert!(first.get("phases").is_none(), "{first}");
+    }
+
+    #[test]
+    fn a_restart_clears_the_previous_roadmaps_of_an_arm_with_one_per_checkpoint() {
+        let env = BTreeMap::from([(ROADMAP_PER_ENV.to_owned(), "checkpoint".to_owned())]);
+        // The fresh plan repo of the resumed checkpoint may hold the slug an
+        // earlier checkpoint used.
+        let [plain, resumed] = collect_around_a_restart("cp", &env);
+        assert_eq!(plain[1].classification.reason, Some(Reason::PhaseMissing));
+        assert_eq!(plain[1].phases, Some(PhaseCounts::default()));
+        assert_eq!(resumed[1].classification.outcome, Outcome::Landed);
+        assert_eq!(
+            resumed[1].classification.phase.as_deref(),
+            Some("cp/phase-1-checkpoint-1")
+        );
+        let n = resumed[1].phases.expect("counts");
+        assert_eq!((n.total, n.landed, n.parked), (1, 1, 0));
+        assert!(resumed[1].plan_repo_fresh);
     }
 
     #[test]

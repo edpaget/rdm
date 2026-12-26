@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::lane;
-use super::manifest::{Arm, LaneAlias, Limits, Manifest, Rdm};
+use super::manifest::{Arm, LaneAlias, Limits, Manifest, Rdm, RoadmapPer};
 use super::plan::{CommandSpec, stock_agent_config};
 
 /// The payload image's repository; its tag is the rdm SHA.
@@ -46,6 +46,9 @@ pub const TEMPLATE: &str = "agent/docker.j2";
 /// copies into each checkpoint's `agent/workspace/` after the checkpoint; the
 /// runner reads the exports back from there (`lane::collect`).
 pub const PLAN_EXPORT_SUBDIR: &str = "projects/-workspace/rdm-plan";
+/// The variable that tells the wrapper, and the lane record, what one roadmap
+/// covers ([`RoadmapPer`]). It is set only for [`RoadmapPer::Checkpoint`].
+pub const ROADMAP_PER_ENV: &str = "RDM_SCBENCH_ROADMAP_PER";
 /// Stands in for the rdm SHA where it is not yet resolved (`--dry-run`).
 pub const SHA_PLACEHOLDER: &str = "<rdm-sha>";
 
@@ -109,7 +112,9 @@ pub fn render_template(
 /// `RDM_ROADMAP` ([`lane::ROADMAP`], the roadmap the prompts' `@RDM_ROADMAP@`
 /// name), whose highest-numbered phase the wrapper reads to decide whether a
 /// checkpoint has settled or must be resumed. rdm itself reads no
-/// `RDM_ROADMAP`.
+/// `RDM_ROADMAP`. An arm with a roadmap per checkpoint
+/// ([`Arm::roadmap_per`]) has no fixed one, so it gets [`ROADMAP_PER_ENV`]
+/// instead.
 ///
 /// `RDM_SCBENCH_VERIFY` carries `arm`'s effective verify ([`Arm::verify`]:
 /// its `config.dispatch.verify`, else `[rdm] verify`), which the wrapper sets
@@ -150,7 +155,10 @@ pub fn agent_config(
     for (name, value) in [
         ("RDM_ROOT", rdm.plan_root.as_str()),
         ("RDM_PROJECT", &rdm.project),
-        ("RDM_ROADMAP", lane::ROADMAP),
+        match arm.map(|a| a.roadmap_per).unwrap_or_default() {
+            RoadmapPer::Problem => ("RDM_ROADMAP", lane::ROADMAP),
+            per @ RoadmapPer::Checkpoint => (ROADMAP_PER_ENV, per.as_str()),
+        },
         ("RDM_SCBENCH_VERIFY", verify),
         ("RDM_PLAN_EXPORT_SUBDIR", PLAN_EXPORT_SUBDIR),
         ("GIT_AUTHOR_NAME", "rdm-scbench"),
@@ -304,6 +312,64 @@ config.dispatch.verify = "pytest -x"
         let gated = env("gated");
         assert_eq!(gated["RDM_SCBENCH_VERIFY"], json!("pytest -x"));
         assert!(gated.get("RDM_SCBENCH_CONFIG").is_none(), "{gated}");
+    }
+
+    #[test]
+    fn agent_config_env_names_the_roadmap_or_says_each_checkpoint_has_its_own() {
+        let text = r#"
+[scbench]
+repo = "R1"
+sha = "1111111111111111111111111111111111111111"
+[problems]
+repo = "R2"
+sha = "2222222222222222222222222222222222222222"
+subset = ["p1"]
+checkpoints = { p1 = 2 }
+[agent]
+provider = "prov"
+model = "mod"
+model_file = "models/m.yaml"
+thinking = "low"
+claude_code_version = "9.9.9"
+pass_policy = "core-cases"
+environment = "env"
+step_limit = 7
+cost_limit = 0
+net_cost_limit = 0
+[rdm]
+plan_root = "/rdm-plan"
+project = "bench"
+verify = "pytest -q"
+[[arm]]
+name = "fixed"
+prompt = "p.jinja"
+image = "rdm"
+[[arm]]
+name = "own"
+prompt = "p.jinja"
+image = "rdm"
+roadmap_per = "checkpoint"
+"#;
+        let manifest = Manifest::parse(text, Path::new("/rdm/bench")).expect("valid");
+        let env = |arm: Option<&Arm>| {
+            let config = agent_config(
+                &manifest,
+                manifest.rdm_table().expect("rdm table"),
+                "S",
+                Path::new("/t/docker.j2"),
+                &manifest.agent.limits(),
+                arm,
+                &BTreeMap::new(),
+            );
+            ["RDM_ROADMAP", ROADMAP_PER_ENV].map(|k| config["env"].get(k).cloned())
+        };
+        let fixed = [Some(json!(lane::ROADMAP)), None];
+        assert_eq!(env(Some(&manifest.arms[0])), fixed);
+        assert_eq!(env(None), fixed, "the image smoke check");
+        assert_eq!(
+            env(Some(&manifest.arms[1])),
+            [None, Some(json!("checkpoint"))]
+        );
     }
 
     #[test]

@@ -1,0 +1,40 @@
+{#- rdm's roadmap-lane arm for SlopCodeBench (manifest arm "roadmap-lane", image = "rdm").
+    rdm-measure replaces @RDM_PROJECT@ / @RDM_VERIFY@ / @RDM_DISPATCH_FLAGS@ (the arm's dispatch
+    flags, empty for none) before SlopCodeBench renders `spec` and `is_continuation`.
+    Each checkpoint becomes one roadmap, planned by the shipped plugin's rdm:roadmap; each of its
+    phases is driven by rdm:dispatch-phase and landed by rdm:land before the next one starts.
+    See bench/scbench/README.md § "Roadmap arm". -#}
+You are an expert Python engineer building this program through rdm's development lane. Every change is planned, plan-reviewed, implemented, verified and code-reviewed by `rdm:dispatch-phase` in its own worktree, then landed on `main` by `rdm:land`. Your working directory is the program's primary git checkout; its `main` branch is what is graded.
+
+Rules for this whole session:
+- Never write or edit program code yourself; all code changes happen inside `rdm:dispatch-phase`.
+- Keep this checkout on `main` with a clean tree; `rdm:land` fast-forwards it.
+- Run every rdm command with `--project @RDM_PROJECT@`, and pass `--no-edit` to every rdm create/update.
+- If `rdm:dispatch-phase` ends with any outcome other than `reviewed`, or `rdm:land` aborts, stop. Do not fix, retry or land the phase yourself. Start no later phase, land nothing more, and leave the roadmap's branch and worktree as they are; what was landed before stays. End with a one-line summary.
+{% if not is_continuation %}
+This is the first checkpoint. Set up:
+1. If this directory is not a git repository, run `git init -b main`. Add a `.gitignore` containing `.venv/` and `__pycache__/`.
+2. Use a virtual environment at `.venv` here, install `pytest` into it, and ensure that a `requirements.txt` lists the program's dependencies.
+3. Write `CLAUDE.md` with a `## Checks` section whose only line is `@RDM_VERIFY@` (`rdm:land` re-runs it before landing).
+4. Commit everything present to `main`: `git add -A && git commit -m "chore: initial workspace"`.
+{% else %}
+This is a continuation checkpoint: the specification below extends the earlier ones. Keep using the same virtual environment, and update `requirements.txt` with any new dependencies.
+
+The program in this directory is what the earlier checkpoints landed; explore it as it is. A phase of an earlier roadmap that is not `done` never landed, so `main` lacks its work. What this checkpoint needs of it belongs in the new roadmap. Leave the earlier roadmaps, their worktrees and their branches alone.
+{% endif %}
+Then plan this checkpoint, using the Skill tool. Do not write the roadmap or a phase yourself, outside the skill.
+1. Write the specification below verbatim to `/tmp/checkpoint-spec.md`.
+2. Start `rdm:roadmap` with arguments `the specification in /tmp/checkpoint-spec.md`. While you follow it:
+   - Nobody can answer a question in this session. Ask none, skip the interview, and write `(not captured)` as the Intent.
+   - Make exactly one new roadmap for this checkpoint. Its slug is one that neither `rdm roadmap list` nor `git branch --list 'roadmap/*'` shows. Do not change earlier roadmaps, or add phases to them.
+   - Put the text of the file, verbatim, into the roadmap's body under `## Context`, as its last section. Each phase's Context names `rdm roadmap show <slug>` as the place of the full specification.
+   - How the work is divided is yours to decide. Only the last phase is fixed: it covers the program as a whole against this specification{% if is_continuation %} and against those in the earlier roadmaps' `## Context`{% endif %}, by adding end-to-end tests under `tests/` for their requirements and examples and correcting what the tests show to be wrong.{% if is_continuation %} If there is no earlier roadmap, the existing tests under `tests/` stand in for the earlier specifications.{% endif %}
+3. When the roadmap is committed, go on without waiting for anybody.
+
+Then drive the new roadmap's phases, in the order of their numbers. For each one, from this directory, using the Skill tool:
+1. `rdm:dispatch-phase` with arguments `<roadmap> <phase number> --project @RDM_PROJECT@@RDM_DISPATCH_FLAGS@`.
+2. When it ends `reviewed`, `rdm:land` with arguments `<roadmap>/<phase stem>`. If `git worktree list` still shows the roadmap's worktree afterwards, run `rdm worktree remove <roadmap> --delete-branch --project @RDM_PROJECT@`.
+3. Start the next phase only when this one is `done`.
+
+Your task is:
+{{ spec | trim }}

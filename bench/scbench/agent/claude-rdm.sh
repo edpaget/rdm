@@ -31,11 +31,22 @@
 # It has settled when its status is done, blocked or wont-fix. The phase
 # status, read through rdm, is the only thing that decides.
 #
+# With RDM_SCBENCH_ROADMAP_PER=checkpoint (default problem) the checkpoint has
+# a roadmap of its own instead, and $RDM_ROADMAP is not used. This is the
+# settle rule of bench/scbench/README.md#roadmap-arm: the baseline file holds
+# the slugs of all earlier roadmaps, one per line, and every phase of every
+# other roadmap is the checkpoint's. It has settled when one of them is
+# blocked, or when there is at least one and all are done or wont-fix. A
+# listing that fails settles nothing; when the one for the baseline fails, the
+# wrapper exits before claude runs.
+#
 # Resume loop. It runs claude with SlopCodeBench's arguments. While the
 # checkpoint has not settled, it resumes the same session up to
 # $RDM_RESUME_MAX times (default 6; 0 disables): every argument before --,
 # with --continue added unless present, then -- and a fixed continuation
-# prompt. It exits with the last claude's status.
+# prompt. It exits with the last claude's status. With a roadmap per
+# checkpoint, $RDM_RESUME_MAX bounds the resumes since the last newly done
+# phase, so a roadmap with more phases gets more of them.
 #
 # Export. After every claude exit, resumes included, it tars the plan repo,
 # working tree and .git, to a new, counting-up name under
@@ -54,6 +65,14 @@ case "$RDM_RESUME_MAX" in
     '' | *[!0-9]*)
         echo "claude-rdm: RDM_RESUME_MAX=$RDM_RESUME_MAX is not a non-negative integer; not resuming" >&2
         RDM_RESUME_MAX=0
+        ;;
+esac
+RDM_SCBENCH_ROADMAP_PER="${RDM_SCBENCH_ROADMAP_PER:-problem}"
+case "$RDM_SCBENCH_ROADMAP_PER" in
+    problem | checkpoint) ;;
+    *)
+        echo "claude-rdm: RDM_SCBENCH_ROADMAP_PER=$RDM_SCBENCH_ROADMAP_PER is neither problem nor checkpoint" >&2
+        exit 2
         ;;
 esac
 export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-7200000}"
@@ -103,11 +122,11 @@ export_plan() {
         echo "claude-rdm: plan repo export failed" >&2
 }
 
-# Prints "<number> <status>" of $RDM_ROADMAP's highest-numbered phase, or
-# nothing when rdm fails (no roadmap yet) or there are no phases.
-current_phase() {
-    rdm --root "$RDM_ROOT" phase list --roadmap "$RDM_ROADMAP" \
-        --project "$RDM_PROJECT" --format json | awk '
+# Prints "<number> <status>" of each phase of roadmap $1; fails when rdm does.
+phase_rows() {
+    json=$(rdm --root "$RDM_ROOT" phase list --roadmap "$1" \
+        --project "$RDM_PROJECT" --format json) || return 1
+    printf '%s\n' "$json" | awk '
         {
             line = $0
             while (match(line, /"(number|status)"[[:space:]]*:[[:space:]]*("[^"]*"|[0-9]+)/)) {
@@ -118,30 +137,95 @@ current_phase() {
                 gsub(/"/, "", v)
                 if (m ~ /^"number"/) {
                     cur = v + 0
-                    if (!seen || cur > max) max = cur
                     seen = 1
                 } else if (seen) {
-                    status[cur] = v
+                    print cur, v
                 }
             }
-        }
-        END { if (seen) print max, status[max] }'
+        }'
 }
 
-# True when the checkpoint's phase has settled; sets phase_num and
-# phase_status for the resume message either way.
-settled() {
+# Prints "<number> <status>" of $RDM_ROADMAP's highest-numbered phase, or
+# nothing when rdm fails (no roadmap yet) or there are no phases.
+current_phase() {
+    phase_rows "$RDM_ROADMAP" | awk '
+        !seen || $1 + 0 >= max { max = $1 + 0; status = $2; seen = 1 }
+        END { if (seen) print max, status }'
+}
+
+# Prints the slug of every roadmap; fails when rdm does.
+roadmap_slugs() {
+    json=$(rdm --root "$RDM_ROOT" roadmap list --project "$RDM_PROJECT" \
+        --format json) || return 1
+    printf '%s\n' "$json" | awk '
+        {
+            line = $0
+            while (match(line, /"slug"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+                v = substr(line, RSTART, RLENGTH)
+                line = substr(line, RSTART + RLENGTH)
+                sub(/^"slug"[[:space:]]*:[[:space:]]*"/, "", v)
+                sub(/"$/, "", v)
+                print v
+            }
+        }'
+}
+
+# Prints the slugs of the roadmaps this checkpoint made: those the baseline
+# file does not hold. They are compared one at a time, because grep -f with an
+# empty file differs between systems.
+own_roadmaps() {
+    slugs=$(roadmap_slugs) || return 1
+    for slug in $slugs; do
+        grep -Fxq -- "$slug" "$base_file" || printf '%s\n' "$slug"
+    done
+}
+
+# Prints phase_rows of every roadmap in $own; fails when one listing does.
+own_phases() {
+    for slug in $own; do
+        phase_rows "$slug" || return 1
+    done
+}
+
+# True when the checkpoint's phase has settled; sets state for the messages
+# either way.
+phase_settled() {
     cur=$(current_phase)
-    phase_num=none
-    phase_status=missing
+    state="phase none is missing"
     [ -n "$cur" ] || return 1
     [ "${cur%% *}" -gt "$baseline" ] || return 1
-    phase_num=${cur%% *}
-    phase_status=${cur#* }
-    case "$phase_status" in
+    state="phase ${cur%% *} is ${cur#* }"
+    case "${cur#* }" in
         done | blocked | wont-fix) return 0 ;;
     esac
     return 1
+}
+
+# True when the checkpoint's own roadmap has settled; sets state for the
+# messages, own to the checkpoint's roadmaps and landed to its done phases.
+roadmap_settled() {
+    state="the checkpoint's phases could not be read"
+    landed=0
+    own=$(own_roadmaps) || return 1
+    rows=$(own_phases) || return 1
+    state="no phase yet"
+    [ -n "$rows" ] || return 1
+    counts=$(printf '%s\n' "$rows" | awk '
+        $2 == "done" { landed++ }
+        $2 == "blocked" { parked++ }
+        $2 != "done" && $2 != "wont-fix" { open++ }
+        END { print landed + 0, NR, (parked || !open) ? "yes" : "no" }')
+    landed=${counts%% *}
+    counts=${counts#* }
+    state="$landed/${counts% *} phases landed"
+    [ "${counts#* }" = yes ]
+}
+
+checkpoint_settled() {
+    case "$RDM_SCBENCH_ROADMAP_PER" in
+        checkpoint) roadmap_settled ;;
+        *) phase_settled ;;
+    esac
 }
 
 # Scan the incoming arguments before --: a --continue there is
@@ -159,22 +243,38 @@ for a in "$@"; do
 done
 
 base_file="${TMPDIR:-/tmp}/claude-rdm.baseline"
-if [ "$has_continue" -eq 0 ] || [ ! -f "$base_file" ]; then
-    cur=$(current_phase)
-    baseline=${cur%% *}
-    printf '%s\n' "${baseline:-0}" >"$base_file"
+if [ "$RDM_SCBENCH_ROADMAP_PER" = checkpoint ]; then
+    # The checkpoints of a problem share this file. An earlier one's must not
+    # outlive a listing that fails here: a --continue retry would reuse it and
+    # count that checkpoint's roadmap as this one's.
+    if [ "$has_continue" -eq 0 ]; then
+        rm -f "$base_file"
+    fi
+    if [ ! -f "$base_file" ]; then
+        slugs=$(roadmap_slugs) || {
+            echo "claude-rdm: cannot list the roadmaps before the checkpoint; not running claude" >&2
+            exit 1
+        }
+        printf '%s\n' "$slugs" >"$base_file"
+    fi
+else
+    if [ "$has_continue" -eq 0 ] || [ ! -f "$base_file" ]; then
+        cur=$(current_phase)
+        baseline=${cur%% *}
+        printf '%s\n' "${baseline:-0}" >"$base_file"
+    fi
+    baseline=$(cat "$base_file")
+    case "$baseline" in
+        '' | *[!0-9]*) baseline=0 ;;
+    esac
 fi
-baseline=$(cat "$base_file")
-case "$baseline" in
-    '' | *[!0-9]*) baseline=0 ;;
-esac
 
 status=0
 claude "$@" || status=$?
 export_plan
 
 # The resume arguments: every argument before --, --continue first unless
-# present, then -- and the continuation prompt.
+# present. Each resume adds -- and the continuation prompt.
 count=$#
 seen_sep=0
 for a in "$@"; do
@@ -189,34 +289,76 @@ shift "$count"
 if [ "$has_continue" -eq 0 ]; then
     set -- --continue "$@"
 fi
-prompt="Continue this SlopCodeBench checkpoint. Your previous claude process \
-exited before the checkpoint settled: its phase of roadmap \`$RDM_ROADMAP\` has \
-not reached \`done\`, \`blocked\` or \`wont-fix\`. Any background task, subagent \
-or Workflow that process was running was stopped when it exited, and no result \
-or notification from it will arrive. This is the same checkpoint: if you \
-already created its phase, do not create another. Keep following every rule \
-and step of this session's first prompt. Check where the checkpoint stands \
-with \`rdm phase list --roadmap $RDM_ROADMAP --project $RDM_PROJECT --format \
-json\` and the phase's plans and reviews, redo in the foreground any step whose \
-result you never received, and carry on from there. Do not end a turn while a \
-background task you started is still running; wait for its result first. If \
-the first prompt's rules tell you to stop, end with the same one-line summary."
-set -- "$@" -- "$prompt"
+
+# What every continuation prompt says, whatever the checkpoint's phases are.
+stopped="Any background task, subagent or Workflow that process was running \
+was stopped when it exited, and no result or notification from it will arrive."
+follow="Keep following every rule and step of this session's first prompt."
+carry_on="redo in the foreground any step whose result you never received, and \
+carry on from there. Do not end a turn while a background task you started is \
+still running; wait for its result first. If the first prompt's rules tell you \
+to stop, end with the same one-line summary."
+
+# Prints the continuation prompt for the checkpoint as checkpoint_settled last
+# found it.
+resume_prompt() {
+    if [ "$RDM_SCBENCH_ROADMAP_PER" = problem ]; then
+        printf '%s' "Continue this SlopCodeBench checkpoint. Your previous \
+claude process exited before the checkpoint settled: its phase of roadmap \
+\`$RDM_ROADMAP\` has not reached \`done\`, \`blocked\` or \`wont-fix\`. \
+$stopped This is the same checkpoint: if you already created its phase, do not \
+create another. $follow Check where the checkpoint stands with \`rdm phase \
+list --roadmap $RDM_ROADMAP --project $RDM_PROJECT --format json\` and the \
+phase's plans and reviews, $carry_on"
+        return
+    fi
+    if [ -n "$own" ]; then
+        names=
+        for slug in $own; do
+            names="$names \`$slug\`"
+        done
+        where="You already made its roadmap,$names: do not make another. If its \
+phases are not all created yet, finish the planning step first."
+    else
+        where="No roadmap for it was found. Check with \`rdm roadmap list \
+--project $RDM_PROJECT\` whether you made one: if so, use it and do not make \
+another; if not, go on with the planning step."
+    fi
+    printf '%s' "Continue this SlopCodeBench checkpoint. Your previous claude \
+process exited before the checkpoint settled: its roadmap still has open \
+phases, or none yet. $stopped This is the same checkpoint. $where $follow \
+Check where the checkpoint stands with \`rdm phase list --roadmap <its \
+roadmap> --project $RDM_PROJECT --format json\` and the phases' plans and \
+reviews, $carry_on"
+}
 
 k=0
-while ! settled; do
+own=
+landed=0
+most_landed=0
+capped="$RDM_RESUME_MAX resume(s)"
+if [ "$RDM_SCBENCH_ROADMAP_PER" = checkpoint ]; then
+    capped="$capped without a newly landed phase"
+fi
+while ! checkpoint_settled; do
+    # Only roadmap_settled sets landed, so elsewhere one cap covers the whole
+    # checkpoint.
+    if [ "$landed" -gt "$most_landed" ]; then
+        most_landed=$landed
+        k=0
+    fi
     if [ "$has_sep" -eq 0 ]; then
-        echo "claude-rdm: phase $phase_num is $phase_status; no -- in the arguments, not resuming" >&2
+        echo "claude-rdm: $state; no -- in the arguments, not resuming" >&2
         break
     fi
     if [ "$k" -ge "$RDM_RESUME_MAX" ]; then
-        echo "claude-rdm: checkpoint not settled after $RDM_RESUME_MAX resume(s)" >&2
+        echo "claude-rdm: checkpoint not settled after $capped" >&2
         break
     fi
     k=$((k + 1))
-    echo "claude-rdm: phase $phase_num is $phase_status; resuming ($k/$RDM_RESUME_MAX)" >&2
+    echo "claude-rdm: $state; resuming ($k/$RDM_RESUME_MAX)" >&2
     status=0
-    claude "$@" || status=$?
+    claude "$@" -- "$(resume_prompt)" || status=$?
     export_plan
 done
 exit "$status"

@@ -896,7 +896,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 11);
+    assert_eq!(report["schema"], 12);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1720,7 +1720,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 11);
+    assert_eq!(r["schema"], 12);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -3559,7 +3559,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 11);
+    assert_eq!(r["schema"], 12);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()
@@ -4329,6 +4329,106 @@ fn a_cut_off_checkpoint_is_named_as_incomplete() {
         }
     }
     assert_eq!(r, want);
+}
+
+#[test]
+fn the_report_counts_each_checkpoints_phases() {
+    let f = Fixture::new();
+    // (total, landed, parked) of each checkpoint; None has no plan repo.
+    type Counts = Option<(u64, u64, u64)>;
+    let lane_with = |counts: [Counts; 3]| {
+        let rows: Vec<Value> = counts
+            .into_iter()
+            .zip(1..)
+            .map(|(n, k)| {
+                let mut row = json!({
+                    "checkpoint": format!("checkpoint_{k}"),
+                    "outcome": "lane-failure",
+                    "reason": "parked",
+                });
+                if let Some((total, landed, parked)) = n {
+                    row["phases"] = json!({ "total": total, "landed": landed, "parked": parked });
+                }
+                row
+            })
+            .collect();
+        json!({ "problems": [{ "problem": "xjq", "checkpoints": rows }] })
+    };
+    let unit = |arm, seed, lane: Option<Value>| UnitSpec {
+        arm,
+        group: Some(if lane.is_some() { "rdm" } else { "control" }),
+        image: if lane.is_some() { "rdm" } else { "stock" },
+        seed: Some(seed),
+        finished: true,
+        checkpoints: (1..=3)
+            .map(|k| scbench_support::simple("xjq", &format!("checkpoint_{k}"), k))
+            .collect(),
+        lane,
+        interrupted: None,
+    };
+    let run = |name: &str, units: &[UnitSpec]| {
+        f.write_run_over(name, true, &RecordPins::default(), units, &[("xjq", 3)])
+    };
+    let without = [None, None, None];
+    let own = run(
+        "own",
+        &[
+            unit("just-solve", 1, None),
+            unit("full-lane", 1, Some(lane_with(without))),
+            unit(
+                "roadmap-lane",
+                1,
+                Some(lane_with([Some((3, 3, 0)), Some((3, 1, 1)), None])),
+            ),
+            unit(
+                "roadmap-lane",
+                2,
+                Some(lane_with([Some((5, 5, 0)), None, None])),
+            ),
+        ],
+    );
+    let r = report_json(&own, &[]);
+    let phases = |name: &str| -> Vec<Value> {
+        arm(&r, name)["checkpoints"]
+            .as_array()
+            .expect("checkpoints")
+            .iter()
+            .map(|c| c["phases"].clone())
+            .collect()
+    };
+    for name in ["just-solve", "full-lane"] {
+        assert_eq!(phases(name), [Value::Null, Value::Null, Value::Null]);
+    }
+    let rows = phases("roadmap-lane");
+    for (row, want) in [
+        (&rows[0], [vec![3.0, 5.0], vec![3.0, 5.0], vec![0.0, 0.0]]),
+        (&rows[1], [vec![3.0], vec![1.0], vec![1.0]]),
+    ] {
+        for (key, want) in ["total", "landed", "parked"].into_iter().zip(want) {
+            assert_eq!(values(&row[key]), want, "{key}: {row}");
+        }
+    }
+    assert_eq!(rows[2], Value::Null);
+
+    let md = |run: &Path| std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md");
+    let text = md(&own);
+    let (_, section) = text
+        .split_once("## Phases per checkpoint\n")
+        .expect("section");
+    let section = section.split("\n## ").next().expect("body");
+    for row in [
+        "| arm | problem | checkpoint | phases | landed | parked |",
+        "| roadmap-lane | xjq | checkpoint_1 | 4 [3, 5] | 4 [3, 5] | 0 [0, 0] |",
+        "| roadmap-lane | xjq | checkpoint_2 | 3 | 1 | 1 |",
+        "| roadmap-lane | xjq | checkpoint_3 | — | — | — |",
+    ] {
+        assert!(section.contains(row), "missing {row} in {section}");
+    }
+    assert!(!section.contains("full-lane"), "{section}");
+
+    let other = run("other", &[unit("full-lane", 1, Some(lane_with(without)))]);
+    ok(&report(&other, &[]));
+    assert!(!md(&other).contains("## Phases per checkpoint"));
 }
 
 #[test]
