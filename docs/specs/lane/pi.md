@@ -4,7 +4,7 @@ rdm brings [the lane](README.md) to the coding agent pi: with a version of most 
 
 ## Skills
 
-`rdm agent-config pi --skills` [installs](distribution.md) nine of them: `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`, `rdm-autopilot`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`. A person starts one with `/skill:rdm-do`, for example, or asks for what it does.
+`rdm agent-config pi --skills` [installs](distribution.md) ten of them: `rdm-roadmap`, `rdm-do`, `rdm-dispatch-phase`, `rdm-autopilot`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise`, `rdm-land` and `rdm-sweep`. A person starts one with `/skill:rdm-do`, for example, or asks for what it does.
 
 `rdm-backlog` and `rdm-document` are withheld, because pi cannot run them. If a copy from an older version of rdm is there, the command names it and leaves it, since it may have been changed. pi offers it until someone deletes it.
 

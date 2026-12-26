@@ -2,6 +2,8 @@
 
 With the [pi coding agent](https://github.com/earendil-works/pi) you can plan, implement, review, estimate and land, and [work through a whole roadmap](pi-roadmap.md), with any model that pi offers. That can also be another agent, such as Claude Code. What rdm brings to pi, and what it leaves out, is in [pi](../specs/lane/pi.md).
 
+`/skill:rdm-sweep` looks through code that nobody is changing for [broken rules](../specs/lane/sweep.md) and proposes tasks, of which you choose.
+
 **pi asks nobody before it runs a command,** and neither do its agents. If you do not trust a change, or let pi work unwatched, [run it in a container](pi-in-a-container.md).
 
 ## Installing

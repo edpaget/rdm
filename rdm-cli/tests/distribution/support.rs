@@ -16,7 +16,7 @@ use tempfile::TempDir;
 use crate::sandbox::Sandbox;
 
 /// The skills `agent-config claude --skills` ships, by directory.
-pub const SKILLS: [&str; 11] = [
+pub const SKILLS: [&str; 12] = [
     "rdm-autopilot",
     "rdm-backlog",
     "rdm-dispatch-phase",
@@ -28,6 +28,7 @@ pub const SKILLS: [&str; 11] = [
     "rdm-review",
     "rdm-revise",
     "rdm-roadmap",
+    "rdm-sweep",
 ];
 
 /// The command that regenerates the checked-in plugin tree.

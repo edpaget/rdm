@@ -63,7 +63,7 @@ fn every_withheld_skill_is_named_in_the_notice() {
         "{emitted:?}"
     );
     let withheld: BTreeSet<&String> = shipped.difference(&emitted).collect();
-    assert_eq!(withheld.len(), 7, "{withheld:?}");
+    assert_eq!(withheld.len(), 8, "{withheld:?}");
     let notice = String::from_utf8_lossy(&out.stderr);
     for skill in withheld {
         assert!(

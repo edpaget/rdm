@@ -12,6 +12,7 @@ The caller states that every commit under review was written by someone who can 
 | The skill `rdm-review` | `--run-reproductions`, or a yes to its question | Only then |
 | A direct call of `rdm-wf-review-refute-fix` for a phase or task | `worktreeId` | Only then |
 | The same without a phase or task | Nothing. `worktreeId` is refused | Never |
+| The skill `rdm-sweep` | `--run-reproductions` | Only then |
 | A direct call of `rdm-wf-standards-sweep` | `worktreeId` | Only then |
 | A code review on Codex | `executeReproductions: true` | Only then |
 | The review of a document | Nothing | Never. Its refuters read |

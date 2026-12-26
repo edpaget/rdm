@@ -455,7 +455,7 @@ fn rdm_skills(commands: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn pi_offers_exactly_the_nine_skills() {
+fn pi_offers_exactly_the_skills_rdm_ships_for_it() {
     let project = Project::new(vec![]);
     let commands = project.pi().request("get_commands");
     assert_eq!(
@@ -470,6 +470,7 @@ fn pi_offers_exactly_the_nine_skills() {
             "skill:rdm-review",
             "skill:rdm-revise",
             "skill:rdm-roadmap",
+            "skill:rdm-sweep",
         ]
     );
 }
@@ -945,7 +946,7 @@ fn a_user_and_a_project_install_load_together() {
     .unwrap();
 
     let mut pi = project.pi();
-    assert_eq!(rdm_skills(&pi.request("get_commands")).len(), 9);
+    assert_eq!(rdm_skills(&pi.request("get_commands")).len(), 10);
     assert_eq!(pi.workflow_result(), json!({"count": 1}));
     let session = &project.models.requests("go")[0];
     let offered = tool_names(session);

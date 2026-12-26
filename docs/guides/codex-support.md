@@ -70,7 +70,7 @@ Codex has nothing that runs workflow scripts, so the skills that need one are wi
 | `rdm-land` | Text | Lands a reviewed item when you ask for it |
 | `rdm-review`, `rdm-plan-review` | A workflow | Withheld. Use the runtime, a person or another host |
 | `rdm-estimate` | A workflow | Withheld. Use the runtime, or rate by hand |
-| `rdm-backlog`, `rdm-document` | A workflow | Withheld. Do it by hand |
+| `rdm-sweep`, `rdm-backlog`, `rdm-document` | A workflow | Withheld. Do it by hand |
 | `rdm-dispatch-phase`, `rdm-autopilot` | Text that starts workflows | Withheld. Do one item at a time with `rdm-do` |
 
 Codex's `rdm-do` has fewer steps than that of Claude Code. Codex's own review and its own agents do not stand in for the withheld skills. A result of the runtime is a report: to count as a review, someone has to record it.

@@ -57,6 +57,7 @@ fn codex_project_emits_instructions_and_supported_skills() {
         "rdm-document",
         "rdm-dispatch-phase",
         "rdm-autopilot",
+        "rdm-sweep",
     ] {
         assert!(String::from_utf8_lossy(&emission.stderr).contains(withheld));
         assert!(!dir.path().join(".agents/skills").join(withheld).exists());
@@ -376,7 +377,7 @@ fn agent_config_contains_status_transitions() {
 }
 
 #[test]
-fn agent_config_skills_generates_ten_files() {
+fn agent_config_skills_generates_every_file() {
     let dir = TempDir::new().unwrap();
     rdm()
         .arg("agent-config")
@@ -386,13 +387,13 @@ fn agent_config_skills_generates_ten_files() {
         .arg(dir.path())
         .assert()
         .success()
-        // 11 skill files + 6 workflow files + 6 agent definitions
+        // 12 skill files + 6 workflow files + 6 agent definitions
         // ("rdm-mechanical.md" and the five "rdm-effort-<level>.md") emitted
         // for Claude + --out. See
         // agent_config_workflows_written_under_out,
         // agent_config_workflows_are_byte_identical_to_source, and
         // agent_config_agents_written_under_out below.
-        .stdout(predicate::str::contains("Wrote").count(23));
+        .stdout(predicate::str::contains("Wrote").count(24));
 
     let skills_dir = dir.path().join(".claude/skills");
     assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
@@ -406,6 +407,7 @@ fn agent_config_skills_generates_ten_files() {
     assert!(skills_dir.join("rdm-revise/SKILL.md").exists());
     assert!(skills_dir.join("rdm-plan-review/SKILL.md").exists());
     assert!(skills_dir.join("rdm-backlog/SKILL.md").exists());
+    assert!(skills_dir.join("rdm-sweep/SKILL.md").exists());
 }
 
 #[test]
@@ -738,7 +740,7 @@ fn agent_config_user_skills_writes_to_claude_skills() {
         .arg("--user")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Wrote").count(11));
+        .stdout(predicate::str::contains("Wrote").count(12));
 
     let skills_dir = home.path().join(".claude/skills");
     assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
@@ -752,6 +754,7 @@ fn agent_config_user_skills_writes_to_claude_skills() {
     assert!(skills_dir.join("rdm-revise/SKILL.md").exists());
     assert!(skills_dir.join("rdm-plan-review/SKILL.md").exists());
     assert!(skills_dir.join("rdm-backlog/SKILL.md").exists());
+    assert!(skills_dir.join("rdm-sweep/SKILL.md").exists());
 }
 
 #[test]
@@ -814,7 +817,7 @@ fn agent_config_pi_user_writes_to_dot_pi_agent() {
 }
 
 /// The skills pi gets, in alphabetical order.
-const PI_SKILLS: [&str; 9] = [
+const PI_SKILLS: [&str; 10] = [
     "rdm-autopilot",
     "rdm-dispatch-phase",
     "rdm-do",
@@ -824,6 +827,7 @@ const PI_SKILLS: [&str; 9] = [
     "rdm-review",
     "rdm-revise",
     "rdm-roadmap",
+    "rdm-sweep",
 ];
 
 /// Every file under `dir`, relative to it, in alphabetical order.
@@ -845,7 +849,7 @@ fn files_under(dir: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
-fn pi_skills_writes_nine_skills_the_scripts_and_the_extension() {
+fn pi_skills_writes_the_skills_the_scripts_and_the_extension() {
     let mut expected: Vec<String> = [
         "agent.mjs",
         "child.mjs",
@@ -906,6 +910,7 @@ fn pi_skills_names_withheld_and_leftover_skills() {
             "{name}: {fresh}"
         );
     }
+    assert!(!fresh.contains("Withheld rdm-sweep"), "{fresh}");
     assert!(!fresh.contains(path_str(&leftover)), "{fresh}");
 
     std::fs::create_dir_all(leftover.parent().unwrap()).unwrap();
@@ -972,8 +977,8 @@ fn agent_config_plugin_writes_manifest_skills_and_workflows() {
         .arg("distro-check")
         .assert()
         .success()
-        // manifest + 11 skills + 6 workflows + 5 effort agent definitions.
-        .stdout(predicate::str::contains("Wrote").count(23));
+        // manifest + 12 skills + 6 workflows + 5 effort agent definitions.
+        .stdout(predicate::str::contains("Wrote").count(24));
 
     let manifest_path = dir.path().join(".claude-plugin/plugin.json");
     assert!(
@@ -1000,6 +1005,7 @@ fn agent_config_plugin_writes_manifest_skills_and_workflows() {
         "revise",
         "plan-review",
         "backlog",
+        "sweep",
     ] {
         let path = skills_dir.join(name).join("SKILL.md");
         assert!(path.exists(), "expected {}", path.display());
@@ -1041,7 +1047,7 @@ fn agent_config_skills_and_user_still_works_unaffected_by_plugin() {
         .arg("--user")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Wrote").count(11));
+        .stdout(predicate::str::contains("Wrote").count(12));
 
     assert!(!home.path().join(".claude/workflows").exists());
 }

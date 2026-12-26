@@ -11,7 +11,7 @@ rdm installs six workflow scripts, which its skills start with the `Workflow` to
 | [`rdm-wf-estimate`](batch-engines.md#estimating-a-roadmap) | Rates how hard phases are | `rdm-estimate`, [`rdm-autopilot`](autopilot.md) |
 | [`rdm-wf-backlog`](batch-engines.md#grooming-the-backlog) | Proposes how to tidy up the tasks | `rdm-backlog` |
 | [`rdm-wf-document`](batch-engines.md#documenting-a-roadmap) | Drafts documentation of a finished roadmap | `rdm-document` |
-| [`rdm-wf-standards-sweep`](sweep.md) | Looks for broken rules in existing code, and proposes tasks | None |
+| [`rdm-wf-standards-sweep`](sweep.md) | Looks for broken rules in existing code, and proposes tasks | `rdm-sweep` |
 
 Another skill, or a person, can start them too. [Distribution](distribution.md) says which host gets which. On Codex there are no workflow scripts, and [a runtime of rdm's](codex-runtime.md) reviews and estimates instead.
 

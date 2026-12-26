@@ -1,6 +1,6 @@
 # Sweeps
 
-A sweep looks for places where existing code breaks a written rule of the project, whether or not anybody is changing that code. The script `rdm-wf-standards-sweep` runs it over some [units](../review/sweep-units.md), each one rule and some files of one module. It returns the breaches that a second agent confirmed, as commands that file them as tasks. It files nothing itself, because [a person accepts or declines each task](../../decisions/standing-deviations-become-proposed-tasks.md).
+A sweep looks for places where existing code breaks a written rule of the project, whether or not anybody is changing that code. The script `rdm-wf-standards-sweep` runs it over some [units](../review/sweep-units.md), each one rule and some files of one module. It returns the breaches that a second agent confirmed, as commands that file them as tasks. The skill `rdm-sweep` starts it, shows what it proposes, and files what the user chooses. The script files nothing itself, because [a person accepts or declines each task](../../decisions/standing-deviations-become-proposed-tasks.md).
 
 What a review of a change does with a breach that was there before is in [old violations](old-violations.md).
 

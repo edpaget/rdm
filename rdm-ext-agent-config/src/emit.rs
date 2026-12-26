@@ -304,8 +304,8 @@ pub struct SkillOptions {
 /// and content for a skill definition. Skills are reusable agent behaviors
 /// triggered by slash commands in Claude Code.
 ///
-/// The returned vector always holds the same 11 skills, identified by
-/// `relative_path`; `generate_skills_returns_eleven_files` asserts the count
+/// The returned vector always holds the same 12 skills, identified by
+/// `relative_path`; `generate_skills_returns_twelve_files` asserts the count
 /// so a one-sided addition fails CI.
 ///
 /// # Panics
@@ -321,7 +321,7 @@ pub struct SkillOptions {
 /// let skills = generate_skills(&SkillOptions {
 ///     project: Some("myproj".to_string()),
 /// });
-/// assert_eq!(skills.len(), 11);
+/// assert_eq!(skills.len(), 12);
 /// assert!(skills[0].content.contains("--project myproj"));
 /// ```
 pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
@@ -338,6 +338,7 @@ pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
         skill_revise(SkillHost::Claude, &proj_flag),
         skill_plan_review(SkillHost::Claude, &proj_flag),
         skill_backlog(&proj_flag),
+        skill_sweep(SkillHost::Claude, &proj_flag),
     ]
 }
 
@@ -367,7 +368,7 @@ pub const PI_WITHHELD_SKILLS: [&str; 2] = ["rdm-backlog", "rdm-document"];
 /// use rdm_ext_agent_config::{SkillOptions, generate_pi_skills};
 ///
 /// let skills = generate_pi_skills(&SkillOptions { project: None });
-/// assert_eq!(skills.len(), 9);
+/// assert_eq!(skills.len(), 10);
 /// assert_eq!(skills[0].relative_path, "rdm-roadmap/SKILL.md");
 /// ```
 pub fn generate_pi_skills(opts: &SkillOptions) -> Vec<SkillFile> {
@@ -382,11 +383,12 @@ pub fn generate_pi_skills(opts: &SkillOptions) -> Vec<SkillFile> {
         skill_estimate(SkillHost::Pi, &proj_flag),
         skill_revise(SkillHost::Pi, &proj_flag),
         skill_land(SkillHost::Pi, &proj_flag),
+        skill_sweep(SkillHost::Pi, &proj_flag),
     ]
 }
 
 /// Capability notice shared by Codex instructions and skill emission.
-pub const CODEX_SUPPORT_NOTE: &str = "Available: rdm-roadmap, rdm-do (manual implementation ending at needs-review), rdm-revise, rdm-land (explicit landing). Not emitted: rdm-review, rdm-plan-review, rdm-estimate, rdm-backlog, rdm-document, rdm-dispatch-phase, rdm-autopilot. These automated skill integrations remain unsupported. Codex --skills also installs the explicit Node runtime at .agents/rdm-runtime (under the user home for --user): invoke rdm-codex.mjs with an explicit run specification. Reviews are report-only; estimate application requires apply: true. Node and an authenticated Codex CLI are runtime prerequisites, not requirements for ordinary rdm CLI use. No Claude Workflow engine or plugin is installed. Hand plan/code review to an independent human or a working review host, and use rdm-do one item at a time instead of dispatch/autopilot. Select the project .agents/skills copy explicitly if user or plugin copies share a name; duplicates are not merged.";
+pub const CODEX_SUPPORT_NOTE: &str = "Available: rdm-roadmap, rdm-do (manual implementation ending at needs-review), rdm-revise, rdm-land (explicit landing). Not emitted: rdm-review, rdm-plan-review, rdm-estimate, rdm-backlog, rdm-document, rdm-dispatch-phase, rdm-autopilot, rdm-sweep. These automated skill integrations remain unsupported. Codex --skills also installs the explicit Node runtime at .agents/rdm-runtime (under the user home for --user): invoke rdm-codex.mjs with an explicit run specification. Reviews are report-only; estimate application requires apply: true. Node and an authenticated Codex CLI are runtime prerequisites, not requirements for ordinary rdm CLI use. No Claude Workflow engine or plugin is installed. Hand plan/code review to an independent human or a working review host, and use rdm-do one item at a time instead of dispatch/autopilot. Select the project .agents/skills copy explicitly if user or plugin copies share a name; duplicates are not merged.";
 
 /// Generates the supported Codex manual skills, without Claude workflow dependencies.
 pub fn generate_codex_skills(opts: &SkillOptions) -> Vec<SkillFile> {
@@ -1162,7 +1164,7 @@ pub fn resolve_superseded_workflows(
 //
 //     <plugin-root>/
 //       .claude-plugin/plugin.json
-//       skills/<name>/SKILL.md          (11)
+//       skills/<name>/SKILL.md          (12)
 //       workflows/rdm-wf-*.js           (6)
 //
 // Everything below runs as a POST-processing pass over `generate_skills`'s and
@@ -1184,8 +1186,8 @@ pub const PLUGIN_NAME: &str = "rdm";
 /// that one describes this crate ("rdm's built-in agent-config extension: …"),
 /// which is the wrong thing to show a user browsing installable plugins.
 const PLUGIN_DESCRIPTION: &str = "rdm's planning lane for Claude Code: skills for creating roadmaps, implementing and \
-     reviewing phases and tasks, and landing finished work, plus the Workflow engines they \
-     dispatch.";
+     reviewing phases and tasks, landing finished work, and sweeping existing code for broken \
+     rules, plus the Workflow engines they dispatch.";
 
 /// Maps each raw emitted skill directory name onto its plugin-mode name, in
 /// [`generate_skills`] emission order.
@@ -1200,7 +1202,7 @@ const PLUGIN_DESCRIPTION: &str = "rdm's planning lane for Claude Code: skills fo
 /// agent type, and prose tokens like `rdm-next`/`rdm-side` all share the
 /// prefix but are absent from the table, so [`rewrite_skill_names`] copies
 /// them through untouched.
-const PLUGIN_SKILL_NAMES: [(&str, &str); 11] = [
+const PLUGIN_SKILL_NAMES: [(&str, &str); 12] = [
     ("rdm-roadmap", "roadmap"),
     ("rdm-do", "do"),
     ("rdm-review", "review"),
@@ -1212,6 +1214,7 @@ const PLUGIN_SKILL_NAMES: [(&str, &str); 11] = [
     ("rdm-revise", "revise"),
     ("rdm-plan-review", "plan-review"),
     ("rdm-backlog", "backlog"),
+    ("rdm-sweep", "sweep"),
 ];
 
 /// The plugin-mode note appended to every emitted skill body that needs an
@@ -1249,7 +1252,7 @@ fn is_token_boundary_blocker(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
-/// Rewrites the eleven emitted skill names in `body` to their plugin-mode
+/// Rewrites the twelve emitted skill names in `body` to their plugin-mode
 /// form, leaving every other `rdm-`-prefixed identifier byte-for-byte alone.
 ///
 /// The scan is token-exact rather than substring-based: an occurrence of
@@ -1494,7 +1497,7 @@ pub fn generate_plugin_manifest() -> String {
     out
 }
 
-/// Generates the plugin-layout skill files: the same eleven skills
+/// Generates the plugin-layout skill files: the same twelve skills
 /// [`generate_skills`] emits, re-rooted at `skills/<plugin-name>/SKILL.md`
 /// and passed through the plugin-mode content transforms.
 ///
@@ -1505,7 +1508,7 @@ pub fn generate_plugin_manifest() -> String {
 ///
 /// Panics if [`generate_skills`] emits a skill whose directory name is absent
 /// from [`PLUGIN_SKILL_NAMES`]. That is a programmer error meaning the two
-/// have drifted — a twelfth skill was added without a plugin-mode name —
+/// have drifted — a skill was added without a plugin-mode name —
 /// and panicking is preferable to silently shipping a plugin directory that
 /// still carries the `rdm-` prefix. Panics as [`generate_skills`] does, too.
 ///
@@ -1517,7 +1520,7 @@ pub fn generate_plugin_manifest() -> String {
 /// let skills = generate_plugin_skills(&SkillOptions {
 ///     project: Some("myproj".to_string()),
 /// });
-/// assert_eq!(skills.len(), 11);
+/// assert_eq!(skills.len(), 12);
 /// assert_eq!(skills[0].relative_path, "skills/roadmap/SKILL.md");
 /// ```
 pub fn generate_plugin_skills(opts: &SkillOptions) -> Vec<PluginFile> {
@@ -1614,9 +1617,9 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
         .collect()
 }
 
-/// Generates the complete `rdm` plugin tree: the manifest, then the eleven
+/// Generates the complete `rdm` plugin tree: the manifest, then the twelve
 /// plugin-layout skills, then the six workflow engines, then the five
-/// effort agent definitions — 23 files, all paths relative to the plugin root.
+/// effort agent definitions — 24 files, all paths relative to the plugin root.
 ///
 /// # Panics
 ///
@@ -1630,7 +1633,7 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
 /// let files = generate_plugin_files(&SkillOptions {
 ///     project: None,
 /// });
-/// assert_eq!(files.len(), 23);
+/// assert_eq!(files.len(), 24);
 /// assert_eq!(files[0].relative_path, ".claude-plugin/plugin.json");
 /// ```
 pub fn generate_plugin_files(opts: &SkillOptions) -> Vec<PluginFile> {
@@ -1812,6 +1815,18 @@ fn skill_backlog(proj_flag: &str) -> SkillFile {
         content: render_skill(
             include_str!("templates/skill-backlog-cli.md"),
             SkillHost::Claude,
+            "{proj_flag}",
+            proj_flag,
+        ),
+    }
+}
+
+fn skill_sweep(host: SkillHost, proj_flag: &str) -> SkillFile {
+    SkillFile {
+        relative_path: "rdm-sweep/SKILL.md",
+        content: render_skill(
+            include_str!("templates/skill-sweep-cli.md"),
+            host,
             "{proj_flag}",
             proj_flag,
         ),
@@ -2083,12 +2098,12 @@ mod tests {
     // --- Skill generation tests ---
 
     #[test]
-    fn generate_skills_returns_eleven_files() {
+    fn generate_skills_returns_twelve_files() {
         let skills = generate_skills(&SkillOptions { project: None });
         // Workflows are a separate emission surface (see `generate_workflows`)
         // and are not counted here — this assertion should not grow when the
         // workflow lane gains or loses files.
-        assert_eq!(skills.len(), 11);
+        assert_eq!(skills.len(), 12);
     }
 
     #[test]
@@ -2105,6 +2120,7 @@ mod tests {
         assert_eq!(skills[8].relative_path, "rdm-revise/SKILL.md");
         assert_eq!(skills[9].relative_path, "rdm-plan-review/SKILL.md");
         assert_eq!(skills[10].relative_path, "rdm-backlog/SKILL.md");
+        assert_eq!(skills[11].relative_path, "rdm-sweep/SKILL.md");
     }
 
     #[test]
@@ -2137,7 +2153,7 @@ mod tests {
                 .collect()
         };
         let pi = generate_pi_skills(&opts);
-        assert_eq!(pi.len(), 9);
+        assert_eq!(pi.len(), 10);
         let mut all = names(&pi);
         for withheld in PI_WITHHELD_SKILLS {
             assert!(all.insert(withheld.to_string()), "{withheld} is emitted");
@@ -3143,6 +3159,7 @@ mod tests {
                 "skills/revise/SKILL.md",
                 "skills/plan-review/SKILL.md",
                 "skills/backlog/SKILL.md",
+                "skills/sweep/SKILL.md",
                 "workflows/rdm-wf-review-refute-fix.js",
                 "workflows/rdm-wf-plan-review.js",
                 "workflows/rdm-wf-estimate.js",
@@ -3156,7 +3173,7 @@ mod tests {
                 "agents/rdm-effort-max.md",
             ]
         );
-        assert_eq!(files.len(), 23);
+        assert_eq!(files.len(), 24);
 
         for path in &paths {
             let p = std::path::Path::new(path);
@@ -3180,7 +3197,7 @@ mod tests {
             generate_skills(&opts).len(),
             "plugin/raw skill count parity"
         );
-        assert_eq!(generate_plugin_skills(&opts).len(), 11);
+        assert_eq!(generate_plugin_skills(&opts).len(), 12);
     }
 
     #[test]
@@ -3198,8 +3215,8 @@ mod tests {
         raw.dedup();
         table.sort_unstable();
         table.dedup();
-        assert_eq!(raw.len(), 11);
-        assert_eq!(table.len(), 11);
+        assert_eq!(raw.len(), 12);
+        assert_eq!(table.len(), 12);
     }
 
     #[test]
@@ -3671,7 +3688,7 @@ mod tests {
         }
 
         // And the rename is total in the other direction: not one of the
-        // eleven raw skill names survives anywhere in a plugin body.
+        // twelve raw skill names survives anywhere in a plugin body.
         for (raw_name, _) in PLUGIN_SKILL_NAMES {
             assert_eq!(
                 count_of(&plugin_counts, raw_name),
@@ -3776,7 +3793,8 @@ mod tests {
         // 61 -> 58: `outcome-based-review-bar` phase 5 removed the autopilot
         // `--max-refutations` flag, which had named `rdm-dispatch-phase`
         // three times.
-        let expected = 58;
+        // 58 -> 59: `rdm-sweep` names itself in its frontmatter.
+        let expected = 59;
         assert_eq!(
             renamed_total, expected,
             "expected {expected} skill-name occurrences per surface"
@@ -3825,9 +3843,9 @@ mod tests {
             }
         }
         assert_eq!(
-            noted, 8,
-            "expected the 8 rdmBin-carrying shims (autopilot, backlog, dispatch-phase, do, \
-             document, estimate, plan-review, review)"
+            noted, 9,
+            "expected the 9 rdmBin-carrying shims (autopilot, backlog, dispatch-phase, do, \
+             document, estimate, plan-review, review, sweep)"
         );
     }
 
@@ -3901,7 +3919,7 @@ mod tests {
                         .to_string()
                 })
                 .collect();
-        assert_eq!(skill_names.len(), 11);
+        assert_eq!(skill_names.len(), 12);
 
         let engine_names: std::collections::BTreeSet<String> = generate_plugin_workflows()
             .iter()
