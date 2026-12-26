@@ -14,9 +14,13 @@
 //! rdm config the plan repo resolved to ([`resolved_config`]).
 //!
 //! An arm with a roadmap per checkpoint ([`RoadmapPer::Checkpoint`]) goes the
-//! same way, but its checkpoint is every phase of the roadmaps that are new
-//! in its plan repo ([`read_roadmaps`], [`classify_roadmaps`]), and its record
-//! also counts them ([`PhaseCounts`]).
+//! same way, but its checkpoint is every phase of the roadmaps it made
+//! ([`read_roadmaps`], [`classify_roadmaps`]), and its record also counts them
+//! ([`PhaseCounts`]). Which roadmaps are older comes from the wrapper alone: it
+//! lists them before the checkpoint, decides by that list when the checkpoint
+//! has settled, and exports it beside each tar
+//! (`<n>.`[`BASELINE_EXTENSION`]). The previous checkpoint's plan repo cannot
+//! say it, because its export may be missing or unreadable.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -39,6 +43,10 @@ pub const CHECKPOINT_FILE: &str = "checkpoint.yaml";
 /// Where SCBench copies the Claude trace files inside a checkpoint's output
 /// directory (`<checkpoint>/agent/workspace/projects/-workspace/...`).
 pub const AGENT_WORKSPACE: &str = "agent/workspace";
+/// The extension of the file the wrapper writes beside a plan-repo tar for an
+/// arm with a roadmap per checkpoint: the slugs of the roadmaps that were
+/// there before the checkpoint, one per line.
+pub const BASELINE_EXTENSION: &str = "baseline";
 
 /// The placeholder a manifest prompt marks the `rdm:dispatch-phase`
 /// invocation's flags with ([`dispatch_flags`]).
@@ -139,21 +147,26 @@ pub struct PhaseCounts {
     pub parked: u64,
 }
 
-/// Whether a checkpoint's phase landed.
+/// Whether a checkpoint landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Outcome {
-    /// The checkpoint's phase reached `done`.
+    /// The checkpoint's phase reached `done`; for an arm with a roadmap per
+    /// checkpoint, every phase of the checkpoint did.
     Landed,
     /// The lane did not finish the checkpoint; see [`Reason`].
     LaneFailure,
 }
 
-/// Why a checkpoint is a lane failure.
+/// Why a checkpoint is a lane failure. "The phase" is the one that decides:
+/// the checkpoint's only one, or, for an arm with a roadmap per checkpoint,
+/// the one [`classify_roadmaps`] picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
-    /// No new phase appeared in the checkpoint's plan repo.
+    /// No new phase appeared in the checkpoint's plan repo; for an arm with a
+    /// roadmap per checkpoint, the checkpoint made no roadmap, or none with a
+    /// phase.
     PhaseMissing,
     /// The phase is `blocked` (dispatch-phase parked it).
     Parked,
@@ -168,6 +181,10 @@ pub enum Reason {
     PlanRepoMissing,
     /// The checkpoint's plan repo could not be read.
     PlanRepoUnreadable,
+    /// For an arm with a roadmap per checkpoint: no readable baseline
+    /// ([`BASELINE_EXTENSION`]) came with the plan repo, so the checkpoint's
+    /// roadmaps cannot be told from earlier ones. How it ended is unknown.
+    RoadmapsUnknown,
 }
 
 impl Reason {
@@ -181,6 +198,7 @@ impl Reason {
             Self::Abandoned => "abandoned",
             Self::PlanRepoMissing => "plan-repo-missing",
             Self::PlanRepoUnreadable => "plan-repo-unreadable",
+            Self::RoadmapsUnknown => "roadmaps-unknown",
         }
     }
 }
@@ -188,11 +206,12 @@ impl Reason {
 /// One checkpoint's classification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Classification {
-    /// The checkpoint's phase stem, when one was found.
+    /// The phase that decides the checkpoint, when one was found: its stem,
+    /// or `<roadmap>/<stem>` for an arm with a roadmap per checkpoint.
     pub phase: Option<String>,
     /// That phase's status.
     pub status: Option<String>,
-    /// Whether it landed.
+    /// Whether the checkpoint landed.
     pub outcome: Outcome,
     /// Why it did not, for a lane failure.
     pub reason: Option<Reason>,
@@ -255,8 +274,8 @@ fn classify_phase(phase: &PhaseState) -> Classification {
 
 /// Classifies a checkpoint of an arm with a roadmap per checkpoint, whose plan
 /// repo holds `cur`, and counts its phases. The checkpoint's phases are those
-/// of every roadmap that `prev`, the previous checkpoint's slugs, lacks; none
-/// is [`Reason::PhaseMissing`].
+/// of every roadmap that `earlier`, the slugs from before the checkpoint,
+/// lacks; none is [`Reason::PhaseMissing`].
 ///
 /// One phase decides, as in [`classify`]: the first `blocked` one, else the
 /// first `reviewed`, else the first other open one, else the first `wont-fix`,
@@ -266,12 +285,12 @@ fn classify_phase(phase: &PhaseState) -> Classification {
 ///
 /// This decides the order that `bench/scbench/README.md#roadmap-arm` gives.
 pub fn classify_roadmaps(
-    prev: &BTreeSet<String>,
+    earlier: &BTreeSet<String>,
     cur: &[RoadmapState],
 ) -> (Classification, PhaseCounts) {
     let new: Vec<(&str, &PhaseState)> = cur
         .iter()
-        .filter(|r| !prev.contains(&r.slug))
+        .filter(|r| !earlier.contains(&r.slug))
         .flat_map(|r| r.phases.iter().map(|p| (r.slug.as_str(), p)))
         .collect();
     let mut counts = PhaseCounts::default();
@@ -403,12 +422,12 @@ pub struct CheckpointRecord {
     #[serde(flatten)]
     pub classification: Classification,
     /// Whether the checkpoint began on a fresh plan repo because a resume
-    /// restarted the problem there (`ArmRecord.plan_repo_restarts`): it was
-    /// classified against no earlier phases. Left out when false.
+    /// restarted the problem there (`ArmRecord.plan_repo_restarts`): no
+    /// earlier phase was there to classify it against. Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plan_repo_fresh: bool,
     /// How many phases it had, for an arm with a roadmap per checkpoint. Left
-    /// out for any other arm, and without a readable plan repo.
+    /// out for any other arm, and without a readable plan repo and baseline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phases: Option<PhaseCounts>,
 }
@@ -467,6 +486,35 @@ fn latest_export(checkpoint_dir: &Path) -> Result<Option<PathBuf>, String> {
     Ok(tars.pop())
 }
 
+/// The slugs in the baseline exported beside `tar`.
+fn read_baseline(tar: &Path) -> Result<BTreeSet<String>, String> {
+    let path = tar.with_extension(BASELINE_EXTENSION);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(text
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Classifies the checkpoint of an arm with a roadmap per checkpoint whose
+/// export `tar` was extracted to `dir`, and counts its phases when its
+/// roadmaps are known.
+fn classify_export(tar: &Path, dir: &Path, project: &str) -> (Classification, Option<PhaseCounts>) {
+    let cur = match read_roadmaps(dir, project) {
+        Ok(cur) => cur,
+        Err(e) => return (failure(Reason::PlanRepoUnreadable, None, Some(e)), None),
+    };
+    match read_baseline(tar) {
+        Ok(earlier) => {
+            let (classification, counts) = classify_roadmaps(&earlier, &cur);
+            (classification, Some(counts))
+        }
+        Err(e) => (failure(Reason::RoadmapsUnknown, None, Some(e)), None),
+    }
+}
+
 /// Copies and classifies every checkpoint of `problems` for arm `arm`:
 /// `run_dir` is SCBench's output directory for the arm, `plan_repos_dir`
 /// receives `<problem>/<checkpoint>/`, `project` is the plan repo's project
@@ -474,9 +522,9 @@ fn latest_export(checkpoint_dir: &Path) -> Result<Option<PathBuf>, String> {
 /// checkpoint's resolved rdm config ([`resolved_config`]) is read under and
 /// whose [`ROADMAP_PER_ENV`] says how a checkpoint's phases are found,
 /// `restarts` maps a problem to the checkpoints that began on a fresh plan
-/// repo (a resume restarted the problem there; each is classified against no
-/// earlier phases and marked [`CheckpointRecord::plan_repo_fresh`]), and
-/// `spawn` runs (and records) each `tar -xf` extraction.
+/// repo (a resume restarted the problem there; each is marked
+/// [`CheckpointRecord::plan_repo_fresh`], and [`classify`] compares it with no
+/// earlier phases), and `spawn` runs (and records) each `tar -xf` extraction.
 ///
 /// # Errors
 ///
@@ -499,7 +547,6 @@ pub(super) fn collect(
     let mut records = Vec::new();
     for problem in problems {
         let mut prev: Vec<PhaseState> = Vec::new();
-        let mut prev_roadmaps: BTreeSet<String> = BTreeSet::new();
         let mut plan_repo = None;
         let mut out = Vec::new();
         let restarted = restarts.get(problem);
@@ -507,7 +554,6 @@ pub(super) fn collect(
             let plan_repo_fresh = restarted.is_some_and(|r| r.contains(&name));
             if plan_repo_fresh {
                 prev.clear();
-                prev_roadmaps.clear();
             }
             let Some(tar) = latest_export(&dir)? else {
                 out.push(CheckpointRecord {
@@ -543,21 +589,19 @@ pub(super) fn collect(
                     ran.describe()
                 ));
             }
-            let classified = if per_checkpoint {
-                read_roadmaps(&dest, project).map(|cur| {
-                    let (c, counts) = classify_roadmaps(&prev_roadmaps, &cur);
-                    prev_roadmaps = cur.into_iter().map(|r| r.slug).collect();
-                    (c, Some(counts))
-                })
+            let (classification, phases) = if per_checkpoint {
+                classify_export(&tar, &dest, project)
             } else {
-                read_phases(&dest, project).map(|cur| {
-                    let c = classify(&prev, &cur);
-                    prev = cur;
-                    (c, None)
-                })
+                let classification = match read_phases(&dest, project) {
+                    Ok(cur) => {
+                        let c = classify(&prev, &cur);
+                        prev = cur;
+                        c
+                    }
+                    Err(e) => failure(Reason::PlanRepoUnreadable, None, Some(e)),
+                };
+                (classification, None)
             };
-            let (classification, phases) = classified
-                .unwrap_or_else(|e| (failure(Reason::PlanRepoUnreadable, None, Some(e)), None));
             plan_repo = Some(dest.clone());
             out.push(CheckpointRecord {
                 checkpoint: name,
@@ -824,16 +868,16 @@ mod tests {
     #[test]
     fn an_earlier_roadmap_never_decides_a_later_checkpoint() {
         use PhaseStatus::*;
-        let prev = BTreeSet::from(["old".to_owned()]);
+        let before = BTreeSet::from(["old".to_owned()]);
         for old in [Done, Blocked, InProgress] {
             let earlier = roadmap("old", &[Done, old]);
             let (c, n) =
-                classify_roadmaps(&prev, &[earlier.clone(), roadmap("new", &[Done, Done])]);
+                classify_roadmaps(&before, &[earlier.clone(), roadmap("new", &[Done, Done])]);
             assert_eq!(c.outcome, Outcome::Landed, "{old}");
             assert_eq!((n.total, n.landed, n.parked), (2, 2, 0), "{old}");
 
             for cur in [vec![earlier.clone()], vec![earlier, roadmap("new", &[])]] {
-                let (c, n) = classify_roadmaps(&prev, &cur);
+                let (c, n) = classify_roadmaps(&before, &cur);
                 assert_eq!(c.reason, Some(Reason::PhaseMissing), "{old}");
                 assert_eq!(c.phase, None, "{old}");
                 assert_eq!(n, PhaseCounts::default(), "{old}");
@@ -865,6 +909,7 @@ mod tests {
             Abandoned,
             PlanRepoMissing,
             PlanRepoUnreadable,
+            RoadmapsUnknown,
         ] {
             let spelled = serde_json::to_value(r).expect("serialize");
             assert_eq!(spelled, r.as_str(), "{r:?}");
@@ -924,35 +969,35 @@ mod tests {
         store.commit().expect("flush");
     }
 
-    /// Collects problem `p`, whose two checkpoints each left a plan repo with
-    /// phase 1 of `roadmap` landed, without a restart and then with one at
-    /// `checkpoint_2`.
+    /// What a checkpoint left: a plan repo with phase 1 of the named roadmap
+    /// landed, and the baseline exported beside it.
+    struct Left {
+        roadmap: &'static str,
+        baseline: Option<&'static str>,
+    }
+
+    /// Collects problem `p`, whose checkpoints left `left` (`None` is a
+    /// checkpoint without an export), without a restart and then with one at
+    /// the last checkpoint.
     fn collect_around_a_restart(
-        roadmap: &str,
+        left: &[Option<Left>],
         env: &BTreeMap<String, String>,
     ) -> [Vec<CheckpointRecord>; 2] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let run_dir = tmp.path().join("output");
-        let repos = tmp.path().join("sources");
-        // checkpoint_1 landed phase 1; the resumed checkpoint_2 began on a
-        // fresh plan repo and landed its own phase 1.
-        let sources = [
-            ("checkpoint_1", 1, repos.join("cp1")),
-            ("checkpoint_2", 2, repos.join("cp2")),
-        ];
-        for (name, order, source) in &sources {
-            plan_repo(source, roadmap, &[(1, PhaseStatus::Done)]);
-            let cp = run_dir.join("p").join(name);
-            std::fs::create_dir_all(cp.join(AGENT_WORKSPACE).join(PLAN_EXPORT_SUBDIR))
-                .expect("mkdir");
+        for (order, left) in (1..).zip(left) {
+            let cp = run_dir.join(format!("p/checkpoint_{order}"));
+            let exports = cp.join(AGENT_WORKSPACE).join(PLAN_EXPORT_SUBDIR);
+            std::fs::create_dir_all(&exports).expect("mkdir");
             std::fs::write(cp.join(CHECKPOINT_FILE), format!("order: {order}\n")).expect("yaml");
-            std::fs::write(
-                cp.join(AGENT_WORKSPACE)
-                    .join(PLAN_EXPORT_SUBDIR)
-                    .join("000001.tar"),
-                source.display().to_string(),
-            )
-            .expect("tar stand-in");
+            let Some(left) = left else { continue };
+            let source = tmp.path().join(format!("sources/{order}"));
+            plan_repo(&source, left.roadmap, &[(1, PhaseStatus::Done)]);
+            std::fs::write(exports.join("000001.tar"), source.display().to_string())
+                .expect("tar stand-in");
+            if let Some(baseline) = left.baseline {
+                std::fs::write(exports.join("000001.baseline"), baseline).expect("baseline");
+            }
         }
         // The stand-in "tar" copies the plan repo its tar file names.
         let mut extract = |spec: &CommandSpec| -> Result<Ran, String> {
@@ -986,7 +1031,8 @@ mod tests {
                 .remove(0)
                 .checkpoints
             };
-        let restarts = BTreeMap::from([("p".to_owned(), vec!["checkpoint_2".to_owned()])]);
+        let last = format!("checkpoint_{}", left.len());
+        let restarts = BTreeMap::from([("p".to_owned(), vec![last])]);
         [
             collect_with(&BTreeMap::new(), "plain", &mut extract),
             collect_with(&restarts, "resumed", &mut extract),
@@ -995,7 +1041,15 @@ mod tests {
 
     #[test]
     fn collect_classifies_a_restart_checkpoint_against_a_fresh_plan_repo() {
-        let [plain, cps] = collect_around_a_restart(ROADMAP, &BTreeMap::new());
+        // checkpoint_1 landed phase 1; the resumed checkpoint_2 began on a
+        // fresh plan repo and landed its own phase 1.
+        let left = || {
+            Some(Left {
+                roadmap: ROADMAP,
+                baseline: None,
+            })
+        };
+        let [plain, cps] = collect_around_a_restart(&[left(), left()], &BTreeMap::new());
         let cp2 = &plain[1];
         assert_eq!(cp2.classification.reason, Some(Reason::PhaseMissing));
         assert!(!cp2.plan_repo_fresh);
@@ -1015,21 +1069,30 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_clears_the_previous_roadmaps_of_an_arm_with_one_per_checkpoint() {
+    fn a_restart_after_a_gap_counts_a_roadmap_whose_slug_was_used_before() {
         let env = BTreeMap::from([(ROADMAP_PER_ENV.to_owned(), "checkpoint".to_owned())]);
-        // The fresh plan repo of the resumed checkpoint may hold the slug an
-        // earlier checkpoint used.
-        let [plain, resumed] = collect_around_a_restart("cp", &env);
-        assert_eq!(plain[1].classification.reason, Some(Reason::PhaseMissing));
-        assert_eq!(plain[1].phases, Some(PhaseCounts::default()));
-        assert_eq!(resumed[1].classification.outcome, Outcome::Landed);
+        // The resumed checkpoint_3 began on a fresh plan repo, so nothing kept
+        // it from the slug of checkpoint_1.
+        let left = || {
+            Some(Left {
+                roadmap: "cp",
+                baseline: Some("\n"),
+            })
+        };
+        let [_, resumed] = collect_around_a_restart(&[left(), None, left()], &env);
         assert_eq!(
-            resumed[1].classification.phase.as_deref(),
+            resumed[1].classification.reason,
+            Some(Reason::PlanRepoMissing)
+        );
+        let last = &resumed[2];
+        assert!(last.plan_repo_fresh);
+        assert_eq!(last.classification.outcome, Outcome::Landed);
+        assert_eq!(
+            last.classification.phase.as_deref(),
             Some("cp/phase-1-checkpoint-1")
         );
-        let n = resumed[1].phases.expect("counts");
+        let n = last.phases.expect("counts");
         assert_eq!((n.total, n.landed, n.parked), (1, 1, 0));
-        assert!(resumed[1].plan_repo_fresh);
     }
 
     #[test]

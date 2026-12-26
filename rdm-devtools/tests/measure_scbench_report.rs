@@ -4336,9 +4336,9 @@ fn the_report_counts_each_checkpoints_phases() {
     let f = Fixture::new();
     // (total, landed, parked) of each checkpoint; None has no plan repo.
     type Counts = Option<(u64, u64, u64)>;
-    let lane_with = |counts: [Counts; 3]| {
+    let problem_with = |problem: &str, counts: &[Counts]| {
         let rows: Vec<Value> = counts
-            .into_iter()
+            .iter()
             .zip(1..)
             .map(|(n, k)| {
                 let mut row = json!({
@@ -4352,57 +4352,70 @@ fn the_report_counts_each_checkpoints_phases() {
                 row
             })
             .collect();
-        json!({ "problems": [{ "problem": "xjq", "checkpoints": rows }] })
+        json!({ "problem": problem, "checkpoints": rows })
     };
+    let lane_with = |xjq: [Counts; 3], mvvault: Counts| json!({ "problems": [problem_with("xjq", &xjq), problem_with("mvvault", &[mvvault])] });
     let unit = |arm, seed, lane: Option<Value>| UnitSpec {
         arm,
         group: Some(if lane.is_some() { "rdm" } else { "control" }),
         image: if lane.is_some() { "rdm" } else { "stock" },
         seed: Some(seed),
         finished: true,
-        checkpoints: (1..=3)
-            .map(|k| scbench_support::simple("xjq", &format!("checkpoint_{k}"), k))
-            .collect(),
+        checkpoints: [("xjq", 1), ("xjq", 2), ("xjq", 3), ("mvvault", 1)]
+            .map(|(p, k)| scbench_support::simple(p, &format!("checkpoint_{k}"), k))
+            .into(),
         lane,
         interrupted: None,
     };
     let run = |name: &str, units: &[UnitSpec]| {
-        f.write_run_over(name, true, &RecordPins::default(), units, &[("xjq", 3)])
+        let problems = [("xjq", 3), ("mvvault", 1)];
+        f.write_run_over(name, true, &RecordPins::default(), units, &problems)
     };
-    let without = [None, None, None];
+    let without = || lane_with([None, None, None], None);
     let own = run(
         "own",
         &[
             unit("just-solve", 1, None),
-            unit("full-lane", 1, Some(lane_with(without))),
+            unit("full-lane", 1, Some(without())),
             unit(
                 "roadmap-lane",
                 1,
-                Some(lane_with([Some((3, 3, 0)), Some((3, 1, 1)), None])),
+                Some(lane_with(
+                    [Some((3, 3, 0)), Some((3, 1, 1)), None],
+                    Some((4, 2, 1)),
+                )),
             ),
             unit(
                 "roadmap-lane",
                 2,
-                Some(lane_with([Some((5, 5, 0)), None, None])),
+                Some(lane_with([Some((5, 5, 0)), None, None], Some((6, 2, 1)))),
             ),
         ],
     );
     let r = report_json(&own, &[]);
-    let phases = |name: &str| -> Vec<Value> {
+    let phases = |name: &str, problem: &str| -> Vec<Value> {
         arm(&r, name)["checkpoints"]
             .as_array()
             .expect("checkpoints")
             .iter()
+            .filter(|c| c["problem"] == problem)
             .map(|c| c["phases"].clone())
             .collect()
     };
     for name in ["just-solve", "full-lane"] {
-        assert_eq!(phases(name), [Value::Null, Value::Null, Value::Null]);
+        assert_eq!(phases(name, "xjq"), [Value::Null, Value::Null, Value::Null]);
+        assert_eq!(phases(name, "mvvault"), [Value::Null]);
     }
-    let rows = phases("roadmap-lane");
+    let rows = phases("roadmap-lane", "xjq");
+    let other_problem = phases("roadmap-lane", "mvvault");
+    assert_eq!((rows.len(), other_problem.len()), (3, 1));
     for (row, want) in [
         (&rows[0], [vec![3.0, 5.0], vec![3.0, 5.0], vec![0.0, 0.0]]),
         (&rows[1], [vec![3.0], vec![1.0], vec![1.0]]),
+        (
+            &other_problem[0],
+            [vec![4.0, 6.0], vec![2.0, 2.0], vec![1.0, 1.0]],
+        ),
     ] {
         for (key, want) in ["total", "landed", "parked"].into_iter().zip(want) {
             assert_eq!(values(&row[key]), want, "{key}: {row}");
@@ -4421,12 +4434,13 @@ fn the_report_counts_each_checkpoints_phases() {
         "| roadmap-lane | xjq | checkpoint_1 | 4 [3, 5] | 4 [3, 5] | 0 [0, 0] |",
         "| roadmap-lane | xjq | checkpoint_2 | 3 | 1 | 1 |",
         "| roadmap-lane | xjq | checkpoint_3 | — | — | — |",
+        "| roadmap-lane | mvvault | checkpoint_1 | 5 [4, 6] | 2 [2, 2] | 1 [1, 1] |",
     ] {
         assert!(section.contains(row), "missing {row} in {section}");
     }
     assert!(!section.contains("full-lane"), "{section}");
 
-    let other = run("other", &[unit("full-lane", 1, Some(lane_with(without)))]);
+    let other = run("other", &[unit("full-lane", 1, Some(without()))]);
     ok(&report(&other, &[]));
     assert!(!md(&other).contains("## Phases per checkpoint"));
 }

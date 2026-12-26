@@ -4784,18 +4784,35 @@ fn roadmap_lane_bench() -> Bench {
     })
 }
 
-/// Runs the roadmap-lane arm so that it leaves mvvault's checkpoints with
-/// one export each, and returns their entries in the run's lane record.
-fn roadmap_lane_rows(b: &Bench, exports: Vec<PathBuf>) -> Vec<Value> {
-    let checkpoints: Vec<Checkpoint> = ["checkpoint_1", "checkpoint_2", "checkpoint_3"]
+/// What the wrapper exported in one checkpoint: each file's name and source.
+type Exported = Vec<(&'static str, PathBuf)>;
+
+/// The export of a checkpoint that `earlier` roadmaps came before: the plan
+/// repo's tar and the baseline beside it.
+fn exported(tar: PathBuf, earlier: &[&str]) -> Exported {
+    let baseline = tar.with_extension("baseline");
+    write(&baseline, &format!("{}\n", earlier.join("\n")));
+    vec![("000001.tar", tar), ("000001.baseline", baseline)]
+}
+
+/// Runs the roadmap-lane arm so that mvvault's checkpoints leave `exports`,
+/// and returns their entries in the run's lane record.
+fn roadmap_lane_rows(b: &Bench, exports: Vec<Exported>) -> Vec<Value> {
+    let names = [
+        "checkpoint_1",
+        "checkpoint_2",
+        "checkpoint_3",
+        "checkpoint_4",
+    ];
+    let checkpoints: Vec<Checkpoint> = names
         .into_iter()
         .zip(1..)
         .zip(exports)
-        .map(|((name, order), tar)| Checkpoint {
+        .map(|((name, order), tars)| Checkpoint {
             problem: "mvvault",
             name,
             order,
-            tars: vec![("000001.tar", tar)],
+            tars,
         })
         .collect();
     lane_bench(b, "roadmap-lane", &[(1, &checkpoints)]);
@@ -4805,6 +4822,11 @@ fn roadmap_lane_rows(b: &Bench, exports: Vec<PathBuf>) -> Vec<Value> {
         .as_array()
         .expect("checkpoints")
         .clone()
+}
+
+/// A lane record's `phases` entry.
+fn phase_counts(total: u64, landed: u64, parked: u64) -> Value {
+    json!({ "total": total, "landed": landed, "parked": parked })
 }
 
 #[test]
@@ -4825,43 +4847,127 @@ fn roadmap_lane_records_each_checkpoints_phase_counts() {
     let second = repo.snapshot(&tars.join("2.tar"), "M2", &[]);
     let third = repo.snapshot(&tars.join("3.tar"), "M3", &[]);
 
-    let rows = roadmap_lane_rows(&b, vec![first, second, third]);
-    let phases = |total: u64, landed: u64, parked: u64| json!({ "total": total, "landed": landed, "parked": parked });
+    let rows = roadmap_lane_rows(
+        &b,
+        vec![
+            exported(first, &[]),
+            exported(second, &["cp-1"]),
+            exported(third, &["cp-1", "cp-2"]),
+        ],
+    );
     assert_eq!(rows[0]["outcome"], "landed");
     assert_eq!(rows[0]["phase"], "cp-1/phase-3-checkpoint-3");
-    assert_eq!(rows[0]["phases"], phases(3, 3, 0));
+    assert_eq!(rows[0]["phases"], phase_counts(3, 3, 0));
     assert_eq!(rows[1]["reason"], "parked");
     assert_eq!(rows[1]["phase"], "cp-2/phase-2-checkpoint-2");
     assert_eq!(rows[1]["detail"], "[code] rework budget exhausted");
-    assert_eq!(rows[1]["phases"], phases(3, 1, 1));
+    assert_eq!(rows[1]["phases"], phase_counts(3, 1, 1));
     // No roadmap is new, so the parked phase of the second does not count.
     assert_eq!(rows[2]["reason"], "phase-missing");
-    assert_eq!(rows[2]["phases"], phases(0, 0, 0));
+    assert_eq!(rows[2]["phases"], phase_counts(0, 0, 0));
 }
 
 #[test]
-fn an_unreadable_plan_repo_keeps_the_previous_roadmaps() {
-    use rdm_ext_roadmaps::model::PhaseStatus::Done;
+fn a_checkpoint_after_a_gap_is_not_charged_with_the_gaps_roadmaps() {
+    use rdm_ext_roadmaps::model::PhaseStatus::{Blocked, Done};
+    #[derive(Clone, Copy, PartialEq)]
+    enum Gap {
+        Missing,
+        Unreadable,
+    }
+    // Every checkpoint of a gap parks a roadmap of its own.
+    for gaps in [
+        &[Gap::Missing][..],
+        &[Gap::Unreadable],
+        &[Gap::Missing, Gap::Unreadable],
+    ] {
+        for makes_a_roadmap in [true, false] {
+            let b = roadmap_lane_bench();
+            let tars = b.root.join("tars");
+            let mut repo = PlanRepo::without_roadmap(&b.home(), &b.root.join("fixture/mvvault"));
+            repo.add_roadmap("cp-1");
+            repo.add_to("cp-1", 1, Done, None);
+            let mut exports = vec![exported(repo.snapshot(&tars.join("1.tar"), "M1", &[]), &[])];
+            let mut earlier = vec!["cp-1"];
+            for (gap, slug) in gaps.iter().zip(["cp-2", "cp-3"]) {
+                repo.add_roadmap(slug);
+                repo.add_to(slug, 1, Blocked, Some("[code] why"));
+                exports.push(match gap {
+                    Gap::Missing => vec![],
+                    Gap::Unreadable => {
+                        let phases = repo.dir.join("projects/bench/roadmaps").join(slug);
+                        let corrupt = phases.join("phase-2-corrupt.md");
+                        write(&corrupt, "---\nphase: [not a number\n---\n");
+                        let tar = tars.join(format!("{slug}.tar"));
+                        let export = exported(repo.snapshot(&tar, "M2", &[]), &earlier);
+                        std::fs::remove_file(&corrupt).expect("remove corrupt phase");
+                        export
+                    }
+                });
+                earlier.push(slug);
+            }
+            if makes_a_roadmap {
+                repo.add_roadmap("own");
+                repo.add_to("own", 1, Done, None);
+            }
+            let last = repo.snapshot(&tars.join("last.tar"), "M3", &[]);
+            exports.push(exported(last, &earlier));
+
+            let rows = roadmap_lane_rows(&b, exports);
+            for (row, gap) in rows[1..].iter().zip(gaps) {
+                let reason = match gap {
+                    Gap::Missing => "plan-repo-missing",
+                    Gap::Unreadable => "plan-repo-unreadable",
+                };
+                assert_eq!(row["reason"], reason);
+                assert!(row.get("phases").is_none(), "{row}");
+            }
+            let last = &rows[gaps.len() + 1];
+            if makes_a_roadmap {
+                assert_eq!(last["outcome"], "landed", "{last}");
+                assert_eq!(last["phase"], "own/phase-1-checkpoint-1");
+                assert_eq!(last["phases"], phase_counts(1, 1, 0));
+            } else {
+                assert_eq!(last["reason"], "phase-missing", "{last}");
+                assert_eq!(last["phase"], Value::Null);
+                assert_eq!(last["phases"], phase_counts(0, 0, 0));
+            }
+        }
+    }
+}
+
+#[test]
+fn without_a_readable_baseline_a_checkpoints_roadmaps_are_unknown() {
+    use rdm_ext_roadmaps::model::PhaseStatus::{Blocked, Done};
     let b = roadmap_lane_bench();
     let tars = b.root.join("tars");
     let mut repo = PlanRepo::without_roadmap(&b.home(), &b.root.join("fixture/mvvault"));
     repo.add_roadmap("cp-1");
     repo.add_to("cp-1", 1, Done, None);
     let first = repo.snapshot(&tars.join("1.tar"), "M1", &[]);
-    let corrupt = repo
-        .dir
-        .join("projects/bench/roadmaps/cp-1/phase-2-corrupt.md");
-    write(&corrupt, "---\nphase: [not a number\n---\n");
+    repo.add_roadmap("cp-2");
+    repo.add_to("cp-2", 1, Blocked, Some("[code] why"));
     let second = repo.snapshot(&tars.join("2.tar"), "M2", &[]);
-    std::fs::remove_file(&corrupt).expect("remove corrupt phase");
-    let third = repo.snapshot(&tars.join("3.tar"), "M3", &[]);
+    let garbled = tars.join("garbled");
+    std::fs::write(&garbled, b"cp-1\n\xff\n").expect("write baseline");
 
-    let rows = roadmap_lane_rows(&b, vec![first, second, third]);
-    assert_eq!(rows[1]["reason"], "plan-repo-unreadable");
-    let detail = rows[1]["detail"].as_str().expect("detail");
-    assert!(detail.contains("phase-2-corrupt"), "{detail}");
-    assert!(rows[1].get("phases").is_none(), "{}", rows[1]);
-    assert_eq!(rows[2]["reason"], "phase-missing", "cp-1 is not new");
+    let rows = roadmap_lane_rows(
+        &b,
+        vec![
+            vec![("000001.tar", first)],
+            vec![("000001.tar", second), ("000001.baseline", garbled)],
+        ],
+    );
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row["outcome"], "lane-failure", "{row}");
+        assert_eq!(row["reason"], "roadmaps-unknown", "{row}");
+        assert_eq!(row["phase"], Value::Null, "{row}");
+        assert_eq!(row["status"], Value::Null, "{row}");
+        assert!(row.get("phases").is_none(), "{row}");
+        let detail = row["detail"].as_str().expect("detail");
+        assert!(detail.contains("000001.baseline"), "{detail}");
+    }
 }
 
 // --- The committed model-mix arms -------------------------------------------

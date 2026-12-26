@@ -673,8 +673,8 @@ is not flagged.
 For an arm with a roadmap per checkpoint, each checkpoint also has `phases`
 (report schema 12): how many phases it had, and how many of them were landed
 and parked, over the seeds. The markdown shows them as "Phases per checkpoint".
-`phases` is `null` for every other arm, and for a checkpoint whose plan repo
-could not be read on any seed. See "Roadmap arm".
+`phases` is `null` for every other arm, and for a checkpoint whose phases are
+not known on any seed. See "Roadmap arm".
 
 ### The dependency trap in the report
 
@@ -1528,7 +1528,10 @@ with criteria of its own. The prompt leaves the division to the skill, with one
 exception: the last phase checks the whole program against this specification
 and the earlier ones, by adding end-to-end tests and correcting what they show.
 The specification goes into the roadmap's body, so later checkpoints can read
-it. Nobody can be interviewed, so the Intent is `(not captured)`.
+it. Nobody can be interviewed, so the Intent is `(not captured)`. What
+`full-lane` asks for in its Intent, maintainable Python with tests that the
+verify command runs, therefore stands in the Context of the roadmap and of each
+phase.
 
 **Landing.** The agent drives the phases in order with `rdm:dispatch-phase`,
 and lands each one with `rdm:land` before it starts the next. All phases share
@@ -1566,6 +1569,15 @@ else the first `wont-fix`. When all are `done`, the checkpoint is `landed`. So
 a checkpoint that landed two phases and parked the third is a lane failure
 (`parked`). Its `phases` entry, `{ "total": 3, "landed": 2, "parked": 1 }`,
 shows what it delivered.
+
+The lane record takes the checkpoint's roadmaps from the wrapper too. Beside
+every plan-repo tar, the wrapper writes the baseline as `<n>.baseline`, one slug
+per line, and the runner reads the one beside the tar it extracts. So a
+checkpoint whose export is missing or unreadable changes nothing for the next
+one. When that file itself is missing or cannot be read, the checkpoint's own
+roadmaps cannot be told from earlier ones. The outcome is then `lane-failure`
+with the reason `roadmaps-unknown`, which does not say how the checkpoint ended,
+and there is no `phases` entry. Only this arm's exports have the file.
 
 **After `scbench run --resume`,** a restarted problem has a fresh plan repo.
 The earlier roadmaps are gone, and their specifications with them. The last

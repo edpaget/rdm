@@ -1075,6 +1075,70 @@ fn scbench_retry_keeps_the_roadmap_baseline() {
     assert_eq!(h.calls(), 1);
 }
 
+/// The names and texts of the baselines the wrapper exported, in order.
+fn exported_baselines(h: &Harness) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = std::fs::read_dir(h.export_dir())
+        .expect("export dir")
+        .map(|e| e.expect("entry"))
+        .filter(|e| e.path().extension().is_some_and(|x| x == "baseline"))
+        .map(|e| {
+            let text = std::fs::read_to_string(e.path()).expect("baseline");
+            (e.file_name().to_string_lossy().into_owned(), text)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn every_export_has_the_roadmaps_from_before_its_checkpoint_beside_it() {
+    let cp1 = || ("cp-1", vec![(1, "blocked")]);
+    let cp2 = |status| ("cp-2", vec![(1, status)]);
+    let mut s = per_checkpoint(calls_leaving(vec![
+        vec![cp1()],
+        vec![cp1(), cp2("in-progress")],
+        vec![cp1(), cp2("in-progress")],
+        vec![cp1(), cp2("done")],
+        vec![cp1(), cp2("done"), ("cp-3", vec![(1, "done")])],
+    ]));
+    s.env.push(("RDM_RESUME_MAX", "1"));
+    let h = Harness::new(&s);
+    // The second checkpoint stops at the cap in call 3, and its retry in call
+    // 4 finds the roadmap that it made before.
+    for args in [
+        scbench_args(),
+        scbench_args(),
+        scbench_retry_args(),
+        scbench_args(),
+    ] {
+        ok_status(&h.run(&args, &s));
+    }
+    assert_eq!(h.calls(), 5);
+    let want = ["\n", "cp-1\n", "cp-1\n", "cp-1\n", "cp-1\ncp-2\n"];
+    let want: Vec<(String, String)> = (1..)
+        .zip(want)
+        .map(|(k, text)| (format!("{k:06}.baseline"), text.to_owned()))
+        .collect();
+    assert_eq!(exported_baselines(&h), want);
+}
+
+#[test]
+fn a_session_that_empties_the_temp_directory_does_not_lose_the_baseline() {
+    let old = || ("cp-1", vec![(1, "blocked")]);
+    let mut s = per_checkpoint(calls_leaving(vec![
+        vec![old(), ("cp-2", vec![(1, "in-progress")])],
+        vec![old(), ("cp-2", vec![(1, "done")])],
+    ]));
+    s.initial_roadmaps = vec![old()];
+    s.initialized = true;
+    s.call_scripts = vec!["rm \"$r/tmp/\"*\n"];
+    let h = Harness::new(&s);
+    ok_status(&h.run(&scbench_args(), &s));
+    assert_eq!(h.calls(), 2, "cp-1 is not the checkpoint's");
+    let texts: Vec<String> = exported_baselines(&h).into_iter().map(|b| b.1).collect();
+    assert_eq!(texts, ["cp-1\n", "cp-1\n"]);
+}
+
 #[test]
 fn a_failing_first_listing_stops_the_wrapper_and_leaves_no_old_baseline() {
     // The file an earlier checkpoint left lacks that checkpoint's own cp-1.

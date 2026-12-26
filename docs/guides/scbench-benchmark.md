@@ -361,9 +361,10 @@ two dozen metrics per pair and several pairs, so some intervals will exclude
 For an rdm arm, `lane_failures` counts the checkpoints whose phase did not
 reach `done`. `lane_failure_reasons` counts them per reason (`parked`,
 `escalated`, `phase-missing`, `unfinished`, `abandoned`, `plan-repo-missing`,
-`plan-repo-unreadable`), summed over seeds. See
-[`bench/scbench/README.md`](../../bench/scbench/README.md) § "Full-lane arm" for
-each reason. A lane failure separates "the lane produced worse code" from
+`plan-repo-unreadable`, and `roadmaps-unknown` for `roadmap-lane` only), summed
+over seeds. See
+[`bench/scbench/README.md`](../../bench/scbench/README.md) § "Full-lane arm" and
+§ "Roadmap arm" for each reason. A lane failure separates "the lane produced worse code" from
 "the lane did not finish". File each one a live run exposes as an rdm task
 tagged `benchmark`, and fix it in rdm proper, never in bench config.
 A checkpoint marked `plan_repo_fresh` in the lane record began on a fresh

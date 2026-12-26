@@ -53,8 +53,10 @@
 # $HOME/.claude/$RDM_PLAN_EXPORT_SUBDIR. That directory lies under the Claude
 # trace directory SlopCodeBench copies new files from after each checkpoint,
 # so each export lands in the checkpoint it was written during; the runner
-# reads the greatest name back (README.md § "Full-lane arm"). An export
-# failure is reported on stderr and never changes claude's exit status.
+# reads the greatest name back (README.md § "Full-lane arm"). With a roadmap
+# per checkpoint, <n>.baseline beside <n>.tar holds the baseline's slugs, and
+# the runner takes the checkpoint's own roadmaps from it. An export failure is
+# reported on stderr and never changes claude's exit status.
 #
 # Stdout. SlopCodeBench parses stdout as stream-json, so stdout carries only
 # claude's stream; everything the wrapper and rdm print goes to stderr.
@@ -113,12 +115,25 @@ if [ ! -d "$RDM_ROOT/.git" ]; then
     rdm --root "$RDM_ROOT" commit -m "chore(bench): initialize plan repo" >&2
 fi
 
-# Tars the plan repo to the next export name; never fails the wrapper.
+# Writes the checkpoint's baseline to $1, in the mode that has one of slugs.
+# After a failure no file is left: a cut-off list would make earlier roadmaps
+# look new.
+export_baseline() {
+    [ "$RDM_SCBENCH_ROADMAP_PER" = checkpoint ] || return 0
+    printf '%s\n' "$earlier" >"$1" && return 0
+    rm -f "$1"
+    echo "claude-rdm: baseline export failed" >&2
+}
+
+# Tars the plan repo to the next export name, with the baseline beside it;
+# never fails the wrapper.
 export_plan() {
     dir="$HOME/.claude/$RDM_PLAN_EXPORT_SUBDIR"
     mkdir -p "$dir" &&
         n=$(find "$dir" -name '*.tar' | wc -l) &&
-        tar -C "$RDM_ROOT" -cf "$dir/$(printf '%06d' $((n + 1))).tar" . >&2 ||
+        name=$(printf '%06d' $((n + 1))) &&
+        export_baseline "$dir/$name.baseline" &&
+        tar -C "$RDM_ROOT" -cf "$dir/$name.tar" . >&2 ||
         echo "claude-rdm: plan repo export failed" >&2
 }
 
@@ -170,13 +185,12 @@ roadmap_slugs() {
         }'
 }
 
-# Prints the slugs of the roadmaps this checkpoint made: those the baseline
-# file does not hold. They are compared one at a time, because grep -f with an
-# empty file differs between systems.
+# Prints the slugs of the roadmaps this checkpoint made: those that $earlier
+# does not hold.
 own_roadmaps() {
     slugs=$(roadmap_slugs) || return 1
     for slug in $slugs; do
-        grep -Fxq -- "$slug" "$base_file" || printf '%s\n' "$slug"
+        printf '%s\n' "$earlier" | grep -Fxq -- "$slug" || printf '%s\n' "$slug"
     done
 }
 
@@ -257,6 +271,9 @@ if [ "$RDM_SCBENCH_ROADMAP_PER" = checkpoint ]; then
         }
         printf '%s\n' "$slugs" >"$base_file"
     fi
+    # Read once: the session may empty $TMPDIR, and what settles the
+    # checkpoint must be what is exported.
+    earlier=$(cat "$base_file")
 else
     if [ "$has_continue" -eq 0 ] || [ ! -f "$base_file" ]; then
         cur=$(current_phase)

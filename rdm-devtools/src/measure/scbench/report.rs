@@ -338,7 +338,7 @@ pub struct CheckpointReport {
     #[serde(default)]
     pub stages: BTreeMap<String, StageCheckpoint>,
     /// Its phases, for an arm with a roadmap per checkpoint; `null` for any
-    /// other arm, and when no seed has a readable plan repo of it.
+    /// other arm, and when no seed has them ([`super::lane::CheckpointRecord`]).
     #[serde(default)]
     pub phases: Option<PhaseStats>,
 }

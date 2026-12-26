@@ -27,7 +27,7 @@ Then plan this checkpoint, using the Skill tool. Do not write the roadmap or a p
 2. Start `rdm:roadmap` with arguments `the specification in /tmp/checkpoint-spec.md`. While you follow it:
    - Nobody can answer a question in this session. Ask none, skip the interview, and write `(not captured)` as the Intent.
    - Make exactly one new roadmap for this checkpoint. Its slug is one that neither `rdm roadmap list` nor `git branch --list 'roadmap/*'` shows. Do not change earlier roadmaps, or add phases to them.
-   - Put the text of the file, verbatim, into the roadmap's body under `## Context`, as its last section. Each phase's Context names `rdm roadmap show <slug>` as the place of the full specification.
+   - `## Context` is the last section of the roadmap's body. It says first: implement the specification as maintainable Python, with tests under `tests/` that the verify command runs. The text of the file follows, verbatim. Each phase's Context says the same about maintainable Python and tests, and names `rdm roadmap show <slug>` as the place of the full specification.
    - How the work is divided is yours to decide. Only the last phase is fixed: it covers the program as a whole against this specification{% if is_continuation %} and against those in the earlier roadmaps' `## Context`{% endif %}, by adding end-to-end tests under `tests/` for their requirements and examples and correcting what the tests show to be wrong.{% if is_continuation %} If there is no earlier roadmap, the existing tests under `tests/` stand in for the earlier specifications.{% endif %}
 3. When the roadmap is committed, go on without waiting for anybody.
 
