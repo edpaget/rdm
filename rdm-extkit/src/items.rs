@@ -465,7 +465,8 @@ pub struct ReviewRecord {
     /// When it was submitted.
     #[serde(default)]
     pub submitted: Option<rdm_kernel::Timestamp>,
-    /// The plan a `change/` review's change implements.
+    /// The plan a `change/` review's change implements, or the roadmap whose
+    /// rebased commits it reviews.
     #[serde(default)]
     pub implements: Option<ItemRef>,
     /// The id of the change review this one follows.

@@ -10,7 +10,7 @@ Some frontmatter fields name another document. rdm writes them as [`rdm:` links]
 | `dependencies` | Roadmap | The roadmaps to finish first: `rdm:roadmap/accounts` | `accounts` |
 | `implements` | Plan | One phase or task: `rdm:task/fix-login` | `task/fix-login` |
 | `supersedes` | Plan | An earlier plan: `rdm:plan/first-try` | `plan/first-try` |
-| `implements` | Review of a change | A plan: `rdm:plan/first-try` | `plan/first-try` |
+| `implements` | Review of a change | A plan: `rdm:plan/first-try`, or a roadmap: `rdm:roadmap/auth` | `plan/first-try` |
 | `document` | Comment of a change review | A roadmap, phase, task or plan | `task/fix-login` |
 
 A list can mix both spellings. Its order is kept.

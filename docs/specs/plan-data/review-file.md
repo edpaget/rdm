@@ -47,7 +47,7 @@ Say how many wrong passwords lock the account.
 | `created` | Yes | A time | When it was started |
 | `submitted` | No | A time | When it was submitted |
 | `created_commit` | No | A git commit | The commit of the plan repo when the review was started. The comments are about the documents as they were there |
-| `implements` | No | A [reference](reference-fields.md) to a plan | The plan the reviewed code was written against. Only with a `change` |
+| `implements` | No | A [reference](reference-fields.md) to a plan or a roadmap | The plan the reviewed code was written against, or [the roadmap it belongs to](../review/change-reviews.md#a-roadmap-instead). Only with a `change` |
 | `change_branch` | No | A branch | The branch that was checked out where the review was started. Only with a `change` |
 | `follows` | No | The id of a review | See [follow-ups](#follow-ups) |
 | `rechecked` | No | A list of `rdm:review/<id>#c<n>` | See [follow-ups](#follow-ups) |

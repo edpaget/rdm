@@ -33,7 +33,8 @@ fn review_identity(path: &RelPath, text: &str) -> rdm_core::error::Result<()> {
 
 /// The review kind: a review file under the project's `reviews/`, named by
 /// its id, whose comments are its parts and whose `implements` is a
-/// reference to the plan its change implements.
+/// reference to the plan its change implements, or to the roadmap whose
+/// rebased commits it reviews.
 pub const REVIEW_KIND: KindSpec = KindSpec {
     name: REVIEW,
     id: "{review}",

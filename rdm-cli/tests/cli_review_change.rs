@@ -1616,7 +1616,8 @@ fn implements_rejects_a_non_plan_reference_and_a_missing_plan() {
 
     for (arg, needle) in [
         ("rdm:task/nope", "is not an implementation plan"),
-        ("rdm:plan/absent", "not found"),
+        ("rdm:plan/absent", "plan 'absent' not found"),
+        ("roadmap/absent", "roadmap 'absent' not found"),
     ] {
         let out = rdm()
             .arg("--root")
@@ -1641,6 +1642,62 @@ fn implements_rejects_a_non_plan_reference_and_a_missing_plan() {
         let text = String::from_utf8_lossy(&out);
         assert!(text.contains(needle), "for {arg}, got: {text}");
     }
+}
+
+/// The one review of the commits a rebase changed names the roadmap. It is
+/// found through the roadmap, a follow-up of it inherits the roadmap, and
+/// `--implements` is not inferred in the roadmap's worktree.
+#[test]
+fn implements_can_name_a_roadmap_which_a_follow_up_inherits() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    let id = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/HEAD",
+        &["--implements", "roadmap/auth"],
+    );
+    let review = review_json(plan.path(), src.path(), &id);
+    assert_eq!(review["implements"], "rdm:roadmap/auth");
+    let backlinks = rdm()
+        .arg("--root")
+        .arg(plan.path())
+        .args(["backlinks", "roadmap/auth", "--project", "demo"])
+        .current_dir(src.path())
+        .assert()
+        .success();
+    let backlinks = String::from_utf8_lossy(&backlinks.get_output().stdout).into_owned();
+    assert!(backlinks.contains(&format!("review/{id}")), "{backlinks}");
+
+    git_out(
+        src.path(),
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Correct the resolution",
+        ],
+    );
+    let next = start_change_review(plan.path(), src.path(), "change/HEAD", &["--follows", &id]);
+    let next = review_json(plan.path(), src.path(), &next);
+    assert_eq!(next["implements"], "rdm:roadmap/auth");
+    assert_eq!(next["target"]["base"], review["target"]["head"]);
+
+    git_out(src.path(), &["checkout", "-q", "-b", "roadmap/auth"]);
+    let refused = rdm()
+        .arg("--root")
+        .arg(plan.path())
+        .args(["review", "start", "--on", "change/HEAD", "--no-edit"])
+        .args(["--project", "demo"])
+        .current_dir(src.path())
+        .assert()
+        .code(1);
+    let refused = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+    assert!(
+        refused.contains("rdm:plan/<slug>") && refused.contains("rdm:roadmap/auth"),
+        "{refused}"
+    );
 }
 
 #[test]

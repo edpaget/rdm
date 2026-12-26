@@ -373,8 +373,9 @@ fn operations() -> Vec<OperationSpec> {
                 "implements": described(
                     slug(),
                     "For a `change/` review: the implementation plan this change implements \
-                     (`rdm:plan/<slug>` or `plan/<slug>`). When omitted inside a recognized \
-                     worktree, inferred from the item's single `approved` plan"
+                     (`rdm:plan/<slug>` or `plan/<slug>`), or `roadmap/<slug>` for the one \
+                     review of the commits a rebase changed in a roadmap. When omitted inside a \
+                     recognized worktree, inferred from the item's single `approved` plan"
                 ),
                 "follows": described(
                     slug(),

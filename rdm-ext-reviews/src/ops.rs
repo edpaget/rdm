@@ -208,10 +208,12 @@ pub struct CreateReview<'a> {
     /// non-empty summary by submit time).
     pub body: Option<&'a str>,
     /// The implementation plan the reviewed change implements, as a
-    /// `plan/<slug>` reference ([`ItemRef::Plan`]).
+    /// `plan/<slug>` reference ([`ItemRef::Plan`]), or the roadmap whose
+    /// rebased commits are reviewed, as `roadmap/<slug>`
+    /// ([`ItemRef::Roadmap`]).
     ///
     /// Only accepted on a [`ReviewTarget::Change`] review, and only when
-    /// the named plan exists. Restricting it to change targets keeps the
+    /// the named plan or roadmap exists. Restricting it to change targets keeps the
     /// field from accumulating meanings: on a document review the target
     /// *is* the thing under review, so "which plan does this implement"
     /// has no answer.
@@ -341,8 +343,10 @@ fn validate_rechecked(
 /// [`Error::ReviewTargetMissing`] if the target roadmap/phase/task doesn't
 /// exist, [`Error::ReviewImplementsNotApplicable`] if `implements` is set on
 /// anything but a change review, [`Error::ReviewImplementsInvalidKind`] if
-/// it names something other than `plan/<slug>`,
-/// [`Error::ReviewImplementsMissing`] if that plan doesn't exist,
+/// it names something other than `plan/<slug>` or `roadmap/<slug>`,
+/// [`Error::ReviewImplementsMissing`] or
+/// [`Error::ReviewImplementsRoadmapMissing`] if that plan or roadmap doesn't
+/// exist,
 /// [`Error::ReviewFollowsNotApplicable`] if `follows` is set on anything but
 /// a change review, [`Error::ReviewNotFound`] if the followed review doesn't
 /// exist, [`Error::ReviewFollowsNotAChange`] if it does not review a change,
@@ -380,17 +384,29 @@ pub fn create_review<S: VersionedStore + Calls>(
     validate_target_exists(store, project, &target)?;
     let implements = match implements {
         None => None,
-        Some(plan_ref) => {
+        // docs/specs/review/change-reviews.md#the-plan-it-implements
+        // The one place that decides what a change review can stand for.
+        Some(named) => {
             if !matches!(target, ReviewTarget::Change { .. }) {
                 return Err(Error::ReviewImplementsNotApplicable(target.label()));
             }
-            let ReviewTarget::Item(plan @ ItemRef::Plan { slug }) = &plan_ref else {
-                return Err(Error::ReviewImplementsInvalidKind(plan_ref.label()));
+            let (item, missing) = match named {
+                ReviewTarget::Item(ItemRef::Plan { slug }) => (
+                    ItemRef::Plan { slug: slug.clone() },
+                    Error::ReviewImplementsMissing(slug),
+                ),
+                ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => (
+                    ItemRef::Roadmap {
+                        roadmap: roadmap.clone(),
+                    },
+                    Error::ReviewImplementsRoadmapMissing(roadmap),
+                ),
+                other => return Err(Error::ReviewImplementsInvalidKind(other.label())),
             };
-            if !item_exists(store, project, plan) {
-                return Err(Error::ReviewImplementsMissing(slug.clone()));
+            if !item_exists(store, project, &item) {
+                return Err(missing);
             }
-            Some(ItemRef::Plan { slug: slug.clone() })
+            Some(item)
         }
     };
     // A follow-up's base and plan are not the caller's to choose: both come
@@ -2312,8 +2328,9 @@ pub fn change_target(
 pub struct StartRequest<'a> {
     /// The change's base, when given (`--base`).
     pub base: Option<&'a str>,
-    /// The plan the change implements, as given (`--implements`); inferred
-    /// from the invoking checkout when omitted.
+    /// The plan the change implements, or the roadmap whose rebased commits
+    /// it is, as given (`--implements`). A plan is inferred from the
+    /// invoking checkout when omitted; a roadmap never is.
     pub implements: Option<&'a str>,
     /// The id of the change review this one follows (`--follows`).
     pub follows: Option<&'a str>,
@@ -2328,7 +2345,7 @@ pub struct StartTarget {
     pub target: ReviewTarget,
     /// The branch a `change/` target is on, when it is on one.
     pub change_branch: Option<String>,
-    /// The plan a `change/` review implements; `None` for any other target,
+    /// The plan or roadmap a `change/` review names; `None` for any other target,
     /// for a follow-up given no `implements` (it inherits the followed
     /// review's plan), and until [`resolve_implements`] has inferred it
     /// from [`infer_from`](Self::infer_from).
@@ -2551,25 +2568,25 @@ pub fn infer_implemented_plan(
     }
 }
 
-/// Parses an explicit `--implements` reference into the `plan/<slug>` it
-/// must name.
+/// Parses an explicit `--implements` reference into the `plan/<slug>` or
+/// `roadmap/<slug>` it must name.
 ///
-/// Accepts both the canonical `rdm:plan/<slug>` URI and the bare
-/// `plan/<slug>` reference — the `rdm:` prefix is stripped before parsing —
-/// and rejects every other kind, so `--implements phase/x/y` fails with the
+/// Accepts both the canonical `rdm:` URI and the bare reference — the prefix
+/// is stripped before parsing — and rejects every other kind, so `--implements phase/x/y` fails with the
 /// same matchable error as `--implements nonsense`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ReviewImplementsInvalidKind`] when `raw` does not parse
-/// as a reference at all, or parses as any kind other than a plan.
+/// as a reference at all, or parses as any kind other than a plan or a
+/// roadmap.
 pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
     let stripped = raw.strip_prefix("rdm:").unwrap_or(raw);
     let parsed: ReviewTarget = stripped
         .parse()
         .map_err(|_| Error::ReviewImplementsInvalidKind(raw.to_string()))?;
     match parsed {
-        ReviewTarget::Item(plan @ ItemRef::Plan { .. }) => Ok(plan),
+        ReviewTarget::Item(item @ (ItemRef::Plan { .. } | ItemRef::Roadmap { .. })) => Ok(item),
         other => Err(Error::ReviewImplementsInvalidKind(other.label())),
     }
 }
@@ -5854,6 +5871,19 @@ Summary.
     }
 
     #[test]
+    fn parse_implements_reference_accepts_both_spellings_of_a_roadmap() {
+        for raw in ["rdm:roadmap/auth", "roadmap/auth"] {
+            assert_eq!(
+                parse_implements_reference(raw).unwrap(),
+                ItemRef::Roadmap {
+                    roadmap: "auth".to_string()
+                },
+                "{raw} must parse"
+            );
+        }
+    }
+
+    #[test]
     fn parse_implements_reference_accepts_both_spellings_of_a_plan() {
         for raw in ["rdm:plan/impl-login", "plan/impl-login"] {
             assert_eq!(
@@ -5871,7 +5901,7 @@ Summary.
         for raw in [
             "task/fix-login",
             "rdm:phase/auth/phase-2-ship",
-            "roadmap/auth",
+            "change/HEAD",
             "not a reference",
         ] {
             assert!(

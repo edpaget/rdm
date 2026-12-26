@@ -22,7 +22,7 @@ $ next=$(rdm review start --on change/HEAD --follows $first --rechecked rdm:revi
 ## What is inherited
 
 - **The base** is the `head` of the followed review, and cannot be given.
-- **The plan** is the one that the followed review implements. `--implements` may name that plan and no other. If the followed review has none, neither has the follow-up.
+- **The plan**, or [the roadmap](change-reviews.md#a-roadmap-instead), is the one that the followed review names. `--implements` may name that one and no other. If the followed review has none, neither has the follow-up.
 
 The followed `head` has to be an ancestor of the new one. After a rebase or an amended commit it is none, and a full review is needed.
 
@@ -57,7 +57,7 @@ $ [ "$(rdm review show $next --format json | jq -r .target.base)" = "$(rdm revie
 | `review <id> reviews '<target>', not a change …` | It is the review of a document | 1 |
 | `a follow-up of review <id> at <sha> would cover no commits …` | Nothing was committed since | 1 |
 | `review <id> was recorded at HEAD <sha>, which is not an ancestor of <sha> …` | The followed commit was rebased, amended or reset away, or the repository does not have it | 1 |
-| `` `implements` <plan> differs from what review <id> implements … `` | `--implements` names another plan | 1 |
+| `` `implements` <plan or roadmap> differs from what review <id> implements … `` | `--implements` names another one | 1 |
 | `` `follows` records which earlier *change* review … `` | `--follows` for another target than a change | 1 |
 
 `--follows` with `--base` exits with 2.

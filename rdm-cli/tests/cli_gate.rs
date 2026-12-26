@@ -322,6 +322,21 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
         "rung 2 must not fall back to rung 1's remediation: {err}"
     );
 
+    // An approving review of the roadmap, at this very HEAD, is none of the
+    // phase's plan.
+    let roadmap_review = start_review(
+        plan.path(),
+        Some(&wt),
+        "change/HEAD",
+        &["--base", "HEAD", "--implements", "roadmap/auth"],
+    );
+    submit_approve(plan.path(), &roadmap_review);
+    let err = stderr_of(mark_reviewed(plan.path(), &wt, &[]).failure());
+    assert!(
+        err.contains("no approving change review implements plan/design-plan"),
+        "a roadmap review must not count for the phase: {err}"
+    );
+
     // Rung 3: records in place, but the worktree is dirty.
     let change_id = start_review(
         plan.path(),

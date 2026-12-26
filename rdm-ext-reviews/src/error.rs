@@ -26,8 +26,10 @@ pub enum Error {
     Host(ExtensionError),
     /// A review's `--implements` named a plan that does not exist.
     ReviewImplementsMissing(String),
+    /// A review's `--implements` named a roadmap that does not exist.
+    ReviewImplementsRoadmapMissing(String),
     /// A review's `--implements` named a reference kind other than
-    /// `plan/<slug>`.
+    /// `plan/<slug>` or `roadmap/<slug>`.
     ReviewImplementsInvalidKind(String),
     /// A review's `--implements` was given on a target kind that cannot
     /// implement a plan (everything but `change/<sha>`).
@@ -72,10 +74,10 @@ pub enum Error {
     ReviewFollowsImplementsMismatch {
         /// Id of the review that was to be followed.
         followed: String,
-        /// The plan the caller passed, as a `plan/<slug>` label.
+        /// What the caller passed, as a `plan/<slug>` or `roadmap/<slug>`
+        /// label.
         given: String,
-        /// The plan the followed review implements, as a `plan/<slug>`
-        /// label, or `None` when it implements none.
+        /// What the followed review implements, as such a label, or `None` when it implements none.
         recorded: Option<String>,
     },
     /// `--rechecked` was given on a review that follows none: only a
@@ -372,10 +374,16 @@ impl fmt::Display for Error {
                     "plan '{slug}' not found — pass `implements` as `rdm:plan/<slug>` naming an existing plan (see `rdm plan list`)"
                 )
             }
+            Error::ReviewImplementsRoadmapMissing(slug) => {
+                write!(
+                    f,
+                    "roadmap '{slug}' not found — pass `implements` as `rdm:roadmap/<slug>` naming an existing roadmap (see `rdm roadmap list`)"
+                )
+            }
             Error::ReviewImplementsInvalidKind(label) => {
                 write!(
                     f,
-                    "'{label}' is not an implementation plan — pass `implements` as `rdm:plan/<slug>`"
+                    "'{label}' is not an implementation plan or a roadmap — pass `implements` as `rdm:plan/<slug>`, or as `rdm:roadmap/<slug>` for a review of a roadmap's rebased commits"
                 )
             }
             Error::ReviewImplementsNotApplicable(label) => {
@@ -408,7 +416,7 @@ impl fmt::Display for Error {
             ),
             Error::ReviewImplementsWholeRoadmap(roadmap) => write!(
                 f,
-                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass `implements` as `rdm:plan/<slug>`"
+                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass `implements` as `rdm:plan/<slug>`, or as `rdm:roadmap/{roadmap}` for a review of its rebased commits"
             ),
             Error::ReviewBaseNotApplicable => write!(
                 f,
@@ -433,8 +441,8 @@ impl fmt::Display for Error {
             } => {
                 write!(
                     f,
-                    "`implements` {given} differs from what review {followed} implements ({}) — a follow-up inherits the followed review's plan, so drop `implements`, or start a full review without `follows`",
-                    recorded.as_deref().unwrap_or("no plan"),
+                    "`implements` {given} differs from what review {followed} implements ({}) — a follow-up inherits what the followed review implements, so drop `implements`, or start a full review without `follows`",
+                    recorded.as_deref().unwrap_or("nothing"),
                 )
             }
             Error::ReviewRecheckedWithoutFollows => write!(
@@ -800,6 +808,7 @@ impl Error {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
             Error::ReviewImplementsMissing(..)
+            | Error::ReviewImplementsRoadmapMissing(..)
             | Error::ReviewTargetMissing(..)
             | Error::CommentNotFound { .. }
             | Error::RoadmapNotFound(..)

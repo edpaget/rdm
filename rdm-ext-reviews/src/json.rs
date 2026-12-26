@@ -356,7 +356,8 @@ pub struct ReviewJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_commit: Option<String>,
     /// The implementation plan a reviewed change implements, as the
-    /// canonical `rdm:plan/<slug>` URI. Absent on every other review kind.
+    /// canonical `rdm:plan/<slug>` URI, or the roadmap whose rebased commits
+    /// it reviews, as `rdm:roadmap/<slug>`. Absent on every other review kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implements: Option<String>,
     /// Source-repository branch the reviewed change was on, if recorded.
@@ -664,7 +665,8 @@ pub struct ReviewRecordJson {
     /// When it was submitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submitted: Option<Timestamp>,
-    /// The plan a `change/` review's change implements.
+    /// The plan a `change/` review's change implements, or the roadmap whose
+    /// rebased commits it reviews.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implements: Option<rdm_core::item_ref::ItemRef>,
     /// The id of the change review this one follows.

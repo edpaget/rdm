@@ -45,6 +45,23 @@ The base does not tell reviews apart: `rdm review list --on change/<sha>` finds 
 
 The plan is what ties the review to a phase or task. [The gate for `reviewed`](reviewed-gate.md) asks for it.
 
+### A roadmap instead
+
+`--implements roadmap/<roadmap>` names a roadmap. This is for one review of commits that several of its phases share and that were approved before, as after a rebase with conflicts. Such a review belongs to no phase:
+
+- The gate for `reviewed` never counts it.
+- `rdm backlinks roadmap/<roadmap>` lists it, and `rdm plan show` does not.
+- rdm never assumes it, also not in the worktree of a roadmap.
+
+```console
+$ id=$(rdm review start --on change/HEAD --base main --implements roadmap/auth --no-edit --format json | jq -r .id)
+$ rdm review show $id --format json | jq -r .implements
+rdm:roadmap/auth
+$ rdm review start --on change/HEAD --implements task/fix-login --no-edit
+error: 'task/fix-login' is not an implementation plan or a roadmap — …
+# exit 1
+```
+
 ## Recorded guidance
 
 `--guidance <json>` records which [guidance](guidance-selection.md) a review of any target is judged by. It takes what `rdm guidance list --format json` printed, and keeps the revision and the paths. `rdm review show` prints them.
@@ -56,7 +73,7 @@ $ rdm review show $id --format json | jq -c .guidance.documents
 ["docs/guidance/testing.md","docs/guidance/trust.md"]
 ```
 
-What is recorded about the target, the base, the plan and the guidance is written once, and no command changes it.
+What is recorded about the target, the base, the plan or roadmap, and the guidance is written once, and no command changes it.
 
 ## Where it shows
 
@@ -83,7 +100,8 @@ review  review/<id>  implements via rdm:plan/lock
 | `` `base` '<rev>' does not name a commit in the source repository `` | The same for `--base` | 1 |
 | `an empty reviewed range is never a reviewable change …` | The `head` is in the default branch, and there is no `--base` | 1 |
 | `no merge base between <sha> and '<branch>' …` | There is no `--base`, and the source repository has no commit that both share, or no local branch of that name | 1 |
-| `plan '<plan>' not found …`, `'<text>' is not an implementation plan …` | `--implements` names no plan | 1 |
+| `plan '<plan>' not found …`, `roadmap '<roadmap>' not found …` | `--implements` names one that does not exist | 1 |
+| `'<text>' is not an implementation plan or a roadmap …` | `--implements` names something else | 1 |
 | `no approved plan for <item> …` | The item of the worktree has none | 1 |
 | `<item> has <n> approved plans …` | It has more than one. The message lists them | 1 |
 | `this worktree covers the whole roadmap '<roadmap>' …` | The command runs in the worktree of a roadmap, without `--implements` | 1 |

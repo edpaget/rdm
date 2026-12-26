@@ -660,7 +660,8 @@ pub struct Review {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_commit: Option<String>,
     /// The implementation plan this review's change implements, as a
-    /// `rdm:plan/<slug>` reference.
+    /// `rdm:plan/<slug>` reference, or the roadmap whose rebased commits it
+    /// reviews, as `rdm:roadmap/<slug>`.
     ///
     /// Only meaningful on a [`ReviewTarget::Change`] review — it is what
     /// links the reviewed code back to the plan it was written against, and
