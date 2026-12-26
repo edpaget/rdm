@@ -42,8 +42,8 @@ pub fn load_global_config() -> GlobalConfig {
 ///
 /// Used by `rdm ext trust` and `rdm ext untrust`, which rewrite the file:
 /// rewriting one that does not parse would lose what it holds. So does
-/// `rdm init`. `rdm serve` uses it because the file can restrict access
-/// (`[server.access]`).
+/// `rdm init --default-format`. `rdm serve` uses it because the file can
+/// restrict access (`[server.access]`).
 ///
 /// # Errors
 ///

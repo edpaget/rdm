@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use rdm_core::config::GlobalConfig;
+use rdm_core::root::GlobalConfigFile;
 
 use crate::commands;
 use crate::paths;
@@ -56,7 +58,7 @@ pub fn run(
             .commit_changeset(Some("rdm: configure remote.default = origin"), &[])
             .context("failed to commit remote config")?;
 
-        let global_saved = save_global(default_format.as_deref())?;
+        let has_global = save_global(default_format.as_deref())?;
 
         // Print banner and summary.
         let b = "\x1b[38;2;74;144;217m";
@@ -78,7 +80,7 @@ pub fn run(
         println!("Cloned plan repo from {url}");
         println!("  location: {}", root.display());
         println!("  repo config: {}/rdm.toml", root.display());
-        if global_saved && let Some(gp) = paths::global_config_path() {
+        if has_global && let Some(gp) = paths::global_config_path() {
             println!("  global config: {}", gp.display());
         }
         println!("  default remote: origin");
@@ -116,7 +118,7 @@ pub fn run(
         .with_context(|| format!("failed to create project '{proj}'"))?;
     }
 
-    let global_saved = save_global(default_format.as_deref())?;
+    let has_global = save_global(default_format.as_deref())?;
 
     // Print banner and summary.
     let b = "\x1b[38;2;74;144;217m";
@@ -137,7 +139,7 @@ pub fn run(
     );
     println!("Initialized plan repo at {}", root.display());
     println!("  repo config: {}/rdm.toml", root.display());
-    if global_saved && let Some(gp) = paths::global_config_path() {
+    if has_global && let Some(gp) = paths::global_config_path() {
         println!("  global config: {}", gp.display());
     }
     if let Some(ref proj) = default_project {
@@ -156,21 +158,31 @@ pub fn run(
     Ok(())
 }
 
-/// Makes sure the user's configuration exists, with `default_format` when
-/// given, and returns whether it does: only a given format must be saved.
+/// Saves `default_format` in the user's configuration when given, and else
+/// creates that configuration when there is none. Returns whether there is a
+/// usable one afterwards, which does not mean that it was written.
 ///
-/// The file is rewritten whole, so one that cannot be read, or is not valid,
-/// is left as it is: what it holds would be lost.
+/// # Errors
+///
+/// Returns an error if a given format could not be saved. Without one,
+/// nothing that goes wrong here is an error.
 fn save_global(default_format: Option<&str>) -> Result<bool> {
-    let saved = paths::load_global_config_strict().and_then(|mut global| {
-        if let Some(format) = default_format {
-            global.default_format = Some(format.to_string());
-        }
-        paths::save_global_config(&global)
-    });
-    match saved {
-        Ok(()) => Ok(true),
-        Err(err) if default_format.is_some() => Err(err).context("failed to save global config"),
-        Err(_) => Ok(false),
+    if let Some(format) = default_format {
+        return paths::load_global_config_strict()
+            .and_then(|mut global| {
+                global.default_format = Some(format.to_string());
+                paths::save_global_config(&global)
+            })
+            .map(|()| true)
+            .context("failed to save global config");
     }
+    // docs/specs/plan-data/configuration.md#reading-and-setting: a file that
+    // exists is left as it is. Only a missing one is written, because writing
+    // back what was read drops comments and unknown keys, and all of a file
+    // that cannot be read.
+    Ok(match rdm_core::root::read_global_config() {
+        GlobalConfigFile::Loaded(_) => true,
+        GlobalConfigFile::Missing => paths::save_global_config(&GlobalConfig::default()).is_ok(),
+        GlobalConfigFile::Unreadable { .. } | GlobalConfigFile::Invalid { .. } => false,
+    })
 }

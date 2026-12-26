@@ -108,6 +108,8 @@ A key that is nowhere set is shown as `(not set)`, without its default. To remov
 
 `rdm config set` writes the whole file anew. Comments, and keys that rdm does not know, are lost. The table `[models]`, and `[agents]` in the global file, are kept as they are, with keys in them that rdm does not know.
 
+`rdm init` creates the global file when there is none, and leaves one that exists as it is. With `--default-format` it writes the file as `rdm config set --global` does.
+
 `rdm config get` and `rdm config list` read `RDM_DEFAULT_PROJECT`, `RDM_DEFAULT_FORMAT`, `RDM_REMOTE_DEFAULT` and `RDM_MIN_RDM_VERSION`, which no other command does. They do not read `RDM_PROJECT` and `RDM_FORMAT`. `rdm info` reports the project and format that apply.
 
 The path and query of `server.access.hook` can hold a secret, and are shown as `(hidden)`. An address that is not a plain `http://<host>` one, such as one with `https` or a password, is hidden whole.

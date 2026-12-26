@@ -24,7 +24,7 @@ rdm init --default-project myproject --default-format json
 
 This creates:
 - The plan repo directory (with `rdm.toml`)
-- Global config at `~/.config/rdm/config.toml`, which holds the default format
+- Global config at `~/.config/rdm/config.toml`, which holds the default format. Without `--default-format`, one that exists is left as it is
 - The `myproject` project directory
 
 ### Custom repo location

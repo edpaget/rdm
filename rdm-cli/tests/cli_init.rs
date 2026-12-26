@@ -9,8 +9,8 @@ use sandbox::git_test_support::git_command;
 
 /// `rdm` with `xdg_dir` as its config dir.
 ///
-/// `xdg_dir` must be a writable temp directory since `rdm init` always
-/// creates the global config file.
+/// `xdg_dir` must be a writable temp directory since `rdm init`
+/// creates the global config file when there is none.
 fn rdm(xdg_dir: &TempDir) -> Command {
     let mut cmd = sandbox::rdm();
     cmd.env("XDG_CONFIG_HOME", xdg_dir.path());
@@ -513,4 +513,81 @@ fn init_remote_leaves_a_global_config_it_cannot_read() {
         .assert()
         .success();
     assert_eq!(std::fs::read_to_string(&global).unwrap(), broken);
+}
+
+/// Writes a user configuration into `xdg` that rdm would not write back as it
+/// is, last modified on a date long past, and returns its path.
+fn write_own_global_config(xdg: &TempDir) -> std::path::PathBuf {
+    let global = xdg.path().join("rdm/config.toml");
+    std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+    std::fs::write(&global, OWN_GLOBAL_CONFIG).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&global)
+        .unwrap()
+        .set_modified(long_ago())
+        .unwrap();
+    global
+}
+
+const OWN_GLOBAL_CONFIG: &str = "# mine\ndefault_format = \"json\"\nfuture_key = 1\n";
+
+fn long_ago() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000)
+}
+
+fn assert_own_global_config_untouched(global: &std::path::Path) {
+    assert_eq!(std::fs::read_to_string(global).unwrap(), OWN_GLOBAL_CONFIG);
+    assert_eq!(
+        std::fs::metadata(global).unwrap().modified().unwrap(),
+        long_ago()
+    );
+}
+
+#[test]
+fn init_leaves_an_existing_global_config_as_it_is() {
+    let (dir, xdg) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let global = write_own_global_config(&xdg);
+    rdm(&xdg)
+        .arg("--root")
+        .arg(dir.path())
+        .arg("init")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("global config:"));
+    assert_own_global_config_untouched(&global);
+}
+
+#[cfg(feature = "git")]
+#[test]
+fn init_remote_leaves_an_existing_global_config_as_it_is() {
+    let (_source, bare) = setup_remote_source(&TempDir::new().unwrap());
+    let (dir, xdg) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let global = write_own_global_config(&xdg);
+    rdm(&xdg)
+        .arg("--root")
+        .arg(dir.path().join("repo"))
+        .args(["init", "--remote"])
+        .arg(bare.path().join("repo.git"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("global config:"));
+    assert_own_global_config_untouched(&global);
+}
+
+#[test]
+fn init_with_default_format_keeps_other_settings() {
+    let (dir, xdg) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let global = xdg.path().join("rdm/config.toml");
+    std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+    std::fs::write(&global, "default_project = \"demo\"\n").unwrap();
+    rdm(&xdg)
+        .arg("--root")
+        .arg(dir.path())
+        .args(["init", "--default-format", "json"])
+        .assert()
+        .success();
+    let written = std::fs::read_to_string(&global).unwrap();
+    assert!(written.contains("default_project = \"demo\""), "{written}");
+    assert!(written.contains("default_format = \"json\""), "{written}");
 }
