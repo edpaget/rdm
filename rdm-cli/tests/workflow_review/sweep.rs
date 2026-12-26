@@ -2,7 +2,8 @@
 //! and gives back the tasks it proposes, as commands.
 //!
 //! The commands are run against `CARGO_BIN_EXE_rdm` in a temporary plan repo
-//! where a test is about the task. Whether a real finder sees a breach, keeps to
+//! where a test is about the task, and so are those that the agents are told to
+//! run, in a temporary source repository. Whether a real finder sees a breach, keeps to
 //! its rule, or reads its files to the end is not covered here: every agent is
 //! scripted.
 
@@ -12,7 +13,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::driver::PROJECT;
-use crate::guidance::commit;
+use crate::guidance::{commit, doc, handed, markers};
 use crate::plan_fixture::{PlanRepo, Run, Shell};
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
@@ -970,6 +971,41 @@ fn a_sweep_reports_the_claims_of_a_refuter_that_failed_twice() {
     });
 }
 
+/// The claims of a refuter that cannot read the commit keep the error it met.
+#[test]
+fn a_sweep_reports_why_a_refuter_could_not_start() {
+    run_real(|lib| {
+        let list = [unit("RULE-1", 9, &["a/x.rs"])];
+        for (what, claim) in [
+            ("one that reads", breach("RULE-1", "a/x.rs", "open")),
+            ("one that runs", misbehavior("RULE-1", "a/x.rs", "open")),
+        ] {
+            let others = fleet(json!({ "u1": [claim] }), json!({}), Causes::Own);
+            let agent = Agent::scripted(move |call| {
+                if call.label.starts_with("refute:") {
+                    let stopped = json!({ "verdicts": [], "could_not_start": "no such commit" });
+                    return Reply::Value(stopped);
+                }
+                others.reply_for(call)
+            });
+            let r = sweep(lib, arguments(&list, json!({})), &agent)?;
+            let asked = agent.calls_with("refute:");
+            check_eq!(asked.len(), 2, "{what}: once more: {:?}", agent.labels());
+            check_eq!(
+                each(&r["reported"], "found"),
+                ["no such commit"],
+                "{what}: {r}"
+            );
+            check_eq!(
+                json!([r["proposals"], r["complete"], r["counts"]["notChecked"]]),
+                json!([[], false, 1]),
+                "{what}: {r}"
+            );
+        }
+        Ok(())
+    });
+}
+
 #[test]
 fn a_sweep_keeps_every_place_apart_when_the_consolidator_fails() {
     run_real(|lib| {
@@ -1260,6 +1296,56 @@ impl Swept {
         let units = merge(&[units(list), json!({ "revision": self.revision })]);
         arguments(list, json!({ "units": units, "source": self.source }))
     }
+}
+
+/// The rule and the premises are those that cover the files an agent has to
+/// judge, read at the commit that is swept.
+#[test]
+fn the_agents_of_a_sweep_get_the_guidance_for_their_files_as_it_was() {
+    run_real(|lib| {
+        let (one, two) = (document("RULE-1"), document("RULE-2"));
+        let covers = |kind: &str, module: &str, marker: &str| {
+            doc(kind, "review", &format!("scope: [{module}/]\n"), marker)
+        };
+        let swept = Swept::new(
+            "src",
+            &[
+                (&one, &covers("practice", "a", "ALDER")),
+                ("docs/guidance/trust.md", &covers("premise", "a", "BIRCH")),
+                (&two, &covers("practice", "b", "CEDAR")),
+                ("a/x.rs", "// x\n"),
+                ("b/x.rs", "// x\n"),
+            ],
+            &[(&one, &covers("practice", "a", "DOGWOOD"))],
+        )?;
+        let found = json!({
+            "u1": [breach("RULE-1", "a/x.rs", "read"), misbehavior("RULE-1", "a/x.rs", "run")],
+            "u2": [breach("RULE-2", "b/x.rs", "other")],
+        });
+        let agent = fleet(found, json!({}), Causes::Own);
+        let list = [
+            unit("RULE-1", 9, &["a/x.rs"]),
+            unit("RULE-2", 5, &["b/x.rs"]),
+        ];
+        sweep(lib, swept.arguments(&list), &agent)?;
+        let (finders, refuters) = (agent.calls_with("find:"), agent.calls_with("refute:"));
+        check_eq!(
+            (finders.len(), refuters.len()),
+            (2, 3),
+            "{:?}",
+            agent.labels()
+        );
+        for call in finders.iter().chain(&refuters) {
+            let want = if call.label.ends_with(":u2") {
+                BTreeSet::from(["CEDAR"])
+            } else {
+                BTreeSet::from(["ALDER", "BIRCH"])
+            };
+            let printed = handed(&swept.repo, &call.prompt)?;
+            check_eq!(markers(&printed), want, "{}: {printed}", call.label);
+        }
+        Ok(())
+    });
 }
 
 /// The commands of `prompt` that run `git <verb>`. Each stands on a line of its
