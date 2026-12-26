@@ -136,6 +136,12 @@ Confounds to keep in mind:
 - `planned` implements in the main session. `full-lane` implements in a
   subagent, in its own worktree. So `planned` → `full-lane` also measures the
   change of implementer context.
+- The controls and the main thread of every rdm rung run at `medium` effort.
+  Each step of the lane runs at its own effort, some of them higher, which is
+  part of the lane (see [`README.md`](README.md#the-pinned-models)). `tracked`
+  and `planned` implement in the main thread, so at `medium`. `full-lane`
+  implements at the effort of its implementing step, so `planned` →
+  `full-lane` also measures any difference between the two.
 - The rdm rungs run with 1000 steps and the controls with SCBench's 100. A
   limit is a backstop, not a treatment. The rdm rungs' extra rdm commands,
   and `planned`'s whole plan-only pass, run in the main session, so a

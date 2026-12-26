@@ -22,7 +22,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use rdm_core::model::Effort;
 use serde::{Deserialize, Serialize};
+
+/// The smallest [`Agent::auto_compact_window`]: Claude Code raises a lower
+/// one to it, so the run record would name a window no session used.
+const MIN_AUTO_COMPACT_WINDOW: u64 = 100_000;
 
 /// A parsed, validated manifest whose variants and sweeps are expanded into
 /// concrete arms.
@@ -89,8 +94,14 @@ pub struct Agent {
     /// path like [`Agent::model_file`]. An alias without one is not pinned.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub lane_models: BTreeMap<LaneAlias, String>,
-    /// SCBench thinking preset.
+    /// SCBench thinking preset: the effort of every agent of an arm that
+    /// [`Rdm::session_effort`] does not apply to.
     pub thinking: String,
+    /// The context size in tokens at which Claude Code compacts a session,
+    /// in every arm. `None` leaves it to Claude Code, as every run made
+    /// before it was pinned did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_compact_window: Option<u64>,
     /// The Claude Code version installed in the agent image.
     pub claude_code_version: String,
     /// The evaluation pass policy.
@@ -884,6 +895,12 @@ pub struct Rdm {
     /// it as the plan repo's `dispatch.verify`, and every manifest-rendered
     /// prompt names it (see [`Arm::verify`]).
     pub verify: String,
+    /// The effort of the main thread of an arm that runs in the rdm image,
+    /// set so that it leaves each agent the lane starts at its own effort.
+    /// `None` runs every agent of such an arm at [`Agent::thinking`], as
+    /// every run made before this setting did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_effort: Option<Effort>,
 }
 
 impl Manifest {
@@ -1072,6 +1089,14 @@ impl Manifest {
                     alias.as_str()
                 ));
             }
+        }
+        if let Some(window) = self.agent.auto_compact_window
+            && window < MIN_AUTO_COMPACT_WINDOW
+        {
+            return Err(format!(
+                "agent.auto_compact_window must be at least {MIN_AUTO_COMPACT_WINDOW}, the \
+                 smallest window Claude Code uses, got {window}"
+            ));
         }
         for (field, sha) in [
             ("scbench.sha", &self.scbench.sha),
@@ -1328,6 +1353,55 @@ prompt = "configs/prompts/anti_slop.jinja"
             &with_lane_models("fable = \" \"\n"),
             "agent.lane_models.fable",
         );
+    }
+
+    fn with_effort_and_window(effort: &str, window: u64) -> String {
+        let t = text().replacen(
+            "\nthinking =",
+            &format!("\nauto_compact_window = {window}\nthinking ="),
+            1,
+        );
+        format!(
+            "{t}\n[rdm]\nplan_root = \"/rdm-plan\"\nproject = \"bench\"\nverify = \"v\"\n\
+             session_effort = \"{effort}\"\n"
+        )
+    }
+
+    #[test]
+    fn the_session_effort_and_auto_compact_window_parse_and_survive_a_record() {
+        let m = parse(&with_effort_and_window("low", 100_000)).expect("valid");
+        let rdm = m.rdm.expect("[rdm]");
+        assert_eq!(m.agent.auto_compact_window, Some(100_000));
+        assert_eq!(rdm.session_effort, Some(Effort::Low));
+        let recorded = serde_json::to_value(&m.agent).expect("json");
+        assert_eq!(
+            serde_json::from_value::<Agent>(recorded).expect("a record's agent"),
+            m.agent
+        );
+        let recorded = serde_json::to_value(&rdm).expect("json");
+        assert_eq!(
+            serde_json::from_value::<Rdm>(recorded).expect("a record's [rdm]"),
+            rdm
+        );
+    }
+
+    #[test]
+    fn a_manifest_may_leave_out_the_session_effort_and_auto_compact_window() {
+        let t = with_effort_and_window("low", 400_000)
+            .replace("session_effort = \"low\"\n", "")
+            .replace("auto_compact_window = 400000\n", "");
+        let m = parse(&t).expect("valid");
+        assert_eq!(m.agent.auto_compact_window, None);
+        assert_eq!(m.rdm.expect("[rdm]").session_effort, None);
+    }
+
+    #[test]
+    fn a_window_claude_code_would_raise_or_an_unknown_effort_fails() {
+        fails_naming(
+            &with_effort_and_window("low", 99_999),
+            "agent.auto_compact_window",
+        );
+        fails_naming(&with_effort_and_window("strong", 400_000), "session_effort");
     }
 
     #[test]

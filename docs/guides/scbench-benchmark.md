@@ -235,10 +235,15 @@ up to 3 for every arm. The report's `steps` counts API messages including
 subagents, so it can exceed `step_limit` for any arm.
 
 **The confound.** The rdm arms get a 2 h background ceiling, resumes and a
-larger turn budget; the controls keep upstream's configuration, which no
+larger turn budget; the controls keep upstream's limits, which no
 control checkpoint in the smoke run hit. An rdm-vs-control difference
 therefore includes the extra turns the rdm arms may spend. Read it with the
 arms' `steps` and `cost_usd`, which show the actual spend.
+
+The controls and the main thread of the rdm arms run at the same effort. The
+lane's steps run at their own, some of them higher, so the difference includes
+that too. [The pinned models](../../bench/scbench/README.md#the-pinned-models)
+says which effort each agent runs at.
 
 **Rebuild after a change.** The wrapper is part of the rdm image, so editing
 it (to change the default cap, say) changes the rdm SHA. Run
@@ -424,7 +429,7 @@ sweep: scbench power".
 
 ## Recording a baseline
 
-A baseline is a run's report saved under a name, keyed by seven pins:
+A baseline is a run's report saved under a name, keyed by nine pins:
 
 - the rdm SHA (the checkout under test)
 - the SCBench SHA
@@ -433,8 +438,11 @@ A baseline is a run's report saved under a name, keyed by seven pins:
 - the Claude Code version
 - the environment: an upstream name, or a file's manifest path with the start
   of its SHA-256
-- the lane's models: the version of each model alias, which a run made before
-  they were pinned lacks
+- the lane's models: the version of each model alias
+- the effort of the rdm arms' main thread
+- the auto-compact window: the context size at which a session is compacted
+
+A run made before one of the last three was pinned lacks it.
 
 Every arm runs on rdm's pinned copy of upstream's `docker-python3.12-uv`
 environment. Its one difference is that the specs name `uv run`, the command
@@ -458,10 +466,10 @@ This writes `bench/scbench/baselines/<baseline>.json` beside the run's
 manifest. It holds the pins, the run's report with every per-seed
 sample, the source run and the host `claude --version` the run observed.
 The name is an operator label matching `[A-Za-z0-9][A-Za-z0-9._-]*`. Saving
-is refused when a pin other than the lane's models is missing (for a run that failed before resolving the
-rdm SHA, say) or when the name already exists: delete an old baseline
-deliberately to replace it. Commit the file, so a later commit can be
-compared with it.
+is refused when a pin other than the last three is missing (for a run that
+failed before resolving the rdm SHA, say) or when the name already exists:
+delete an old baseline deliberately to replace it. Commit the file, so a later
+commit can be compared with it.
 
 To compare a later run, pass the name to `report` or to `ladder`:
 
@@ -474,10 +482,12 @@ The report gains a baseline section. Each arm's current and baseline figures
 are shown side by side, with the difference and its interval. The rdm SHA is
 expected to differ, since it is the treatment. Any other pin that differs is
 flagged as **not comparable**, with both values: the runs measured different
-SCBench code, problems, models, Claude Code or environments. Re-baseline
-then, rather than reading the difference. A baseline saved before the
-environment was a pin (report schema 7 or earlier) is always flagged, with
-`unknown` as its environment. Arms present in only one run are listed. A
+SCBench code, problems, models, Claude Code, environments, main-thread efforts
+or auto-compact windows. Re-baseline then, rather than reading the difference.
+A baseline saved before the environment was a pin (report schema 7 or earlier)
+is always flagged, with `unknown` as its environment. A baseline without one of
+the last three pins is flagged in the same way against a run that has it.
+Arms present in only one run are listed. A
 differing problem set is flagged the same way, as `problems`: a `--problems`
 plumbing run is never silently compared with a baseline over the full
 subset.

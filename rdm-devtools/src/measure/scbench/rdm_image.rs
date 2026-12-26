@@ -102,7 +102,9 @@ pub fn render_template(
 
 /// The agent config for an rdm arm: the stock config (with `limits`) with
 /// the wrapper as `binary`, the per-SHA `version`, the rendered template at
-/// `template_path`, `--plugin-dir` and the plan repo's environment, including
+/// `template_path`, `--plugin-dir`, `--effort` when `rdm` sets a
+/// [`Rdm::session_effort`], and the plan repo's environment added to the
+/// stock config's, including
 /// the [`PLAN_EXPORT_SUBDIR`] the wrapper exports the plan repo to and
 /// `RDM_ROADMAP` ([`lane::ROADMAP`], the roadmap the prompts' `@RDM_ROADMAP@`
 /// name), whose highest-numbered phase the wrapper reads to decide whether a
@@ -137,19 +139,27 @@ pub fn agent_config(
     config["binary"] = json!(WRAPPER);
     config["version"] = json!(agent_version(&manifest.agent.claude_code_version, sha));
     config["docker_template"] = json!(template_path.display().to_string());
-    config["extra_args"] = json!(["--plugin-dir", PLUGIN_DIR]);
+    let mut extra_args = vec!["--plugin-dir".to_owned(), PLUGIN_DIR.to_owned()];
+    // Unlike the variable SCBench would set, the flag gives way to an agent's
+    // own effort. The wrapper repeats it on every resume.
+    if let Some(effort) = rdm.session_effort {
+        extra_args.extend(["--effort".to_owned(), effort.to_string()]);
+    }
+    config["extra_args"] = json!(extra_args);
     let verify = arm.and_then(|a| a.verify(Some(rdm))).unwrap_or(&rdm.verify);
-    config["env"] = json!({
-        "RDM_ROOT": rdm.plan_root,
-        "RDM_PROJECT": rdm.project,
-        "RDM_ROADMAP": lane::ROADMAP,
-        "RDM_SCBENCH_VERIFY": verify,
-        "RDM_PLAN_EXPORT_SUBDIR": PLAN_EXPORT_SUBDIR,
-        "GIT_AUTHOR_NAME": "rdm-scbench",
-        "GIT_AUTHOR_EMAIL": "rdm-scbench@localhost",
-        "GIT_COMMITTER_NAME": "rdm-scbench",
-        "GIT_COMMITTER_EMAIL": "rdm-scbench@localhost",
-    });
+    for (name, value) in [
+        ("RDM_ROOT", rdm.plan_root.as_str()),
+        ("RDM_PROJECT", &rdm.project),
+        ("RDM_ROADMAP", lane::ROADMAP),
+        ("RDM_SCBENCH_VERIFY", verify),
+        ("RDM_PLAN_EXPORT_SUBDIR", PLAN_EXPORT_SUBDIR),
+        ("GIT_AUTHOR_NAME", "rdm-scbench"),
+        ("GIT_AUTHOR_EMAIL", "rdm-scbench@localhost"),
+        ("GIT_COMMITTER_NAME", "rdm-scbench"),
+        ("GIT_COMMITTER_EMAIL", "rdm-scbench@localhost"),
+    ] {
+        config["env"][name] = json!(value);
+    }
     if let Some(lines) = arm.and_then(Arm::config_lines) {
         config["env"]["RDM_SCBENCH_CONFIG"] = json!(lines);
     }
@@ -358,6 +368,71 @@ models = { plan_floor = "large" }
             parsed.get("models").and_then(toml::Value::as_table),
             floored.models.as_ref()
         );
+    }
+
+    #[test]
+    fn agent_config_carries_the_session_effort_and_window_only_when_set() {
+        let text = r#"
+[scbench]
+repo = "R1"
+sha = "1111111111111111111111111111111111111111"
+[problems]
+repo = "R2"
+sha = "2222222222222222222222222222222222222222"
+subset = ["p1"]
+checkpoints = { p1 = 2 }
+[agent]
+provider = "prov"
+model = "mod"
+model_file = "models/m.yaml"
+thinking = "high"
+claude_code_version = "9.9.9"
+pass_policy = "core-cases"
+environment = "env"
+step_limit = 7
+cost_limit = 0
+net_cost_limit = 0
+[rdm]
+plan_root = "/rdm-plan"
+project = "bench"
+verify = "pytest -q"
+[[arm]]
+name = "full-lane"
+prompt = "prompts/full-lane.jinja"
+prompt_from = "manifest"
+image = "rdm"
+"#;
+        let config = |text: &str| {
+            let manifest = Manifest::parse(text, Path::new("/rdm/bench")).expect("valid");
+            agent_config(
+                &manifest,
+                manifest.rdm_table().expect("rdm table"),
+                "S",
+                Path::new("/t/docker.j2"),
+                &manifest.agent.limits(),
+                Some(&manifest.arms[0]),
+                &BTreeMap::new(),
+            )
+        };
+        let unset = config(text);
+        assert_eq!(unset["extra_args"], json!(["--plugin-dir", PLUGIN_DIR]));
+        assert!(
+            unset["env"]
+                .get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+                .is_none()
+        );
+
+        let set = config(
+            &text
+                .replace("\nthinking", "\nauto_compact_window = 400000\nthinking")
+                .replace("\nproject", "\nsession_effort = \"medium\"\nproject"),
+        );
+        assert_eq!(
+            set["extra_args"],
+            json!(["--plugin-dir", PLUGIN_DIR, "--effort", "medium"])
+        );
+        assert_eq!(set["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "400000");
+        assert_eq!(set["env"]["RDM_ROOT"], "/rdm-plan");
     }
 
     #[test]

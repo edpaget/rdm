@@ -67,6 +67,10 @@
 //! ([`ArmReport::cost_corrections`]), and adds the pinned lane models to the
 //! pins ([`Pins::lane_models`]). A run recorded without prices is priced from
 //! its model file, and keeps every recorded cost.
+//!
+//! Schema 11 adds the effort of the rdm arms' main thread
+//! ([`Pins::session_effort`]) and the auto-compact window
+//! ([`Pins::auto_compact_window`]) to the pins.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -93,7 +97,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 10;
+pub const REPORT_SCHEMA: u32 = 11;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -158,14 +162,28 @@ pub struct Pins {
     /// not pin them, as every run before report schema 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_models: Option<String>,
+    /// The effort of the rdm arms' main thread (`[rdm] session_effort`).
+    /// `None`, and left out, for a run that ran every agent at `[agent]
+    /// thinking`, as every run before report schema 11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_effort: Option<String>,
+    /// The context size in tokens at which a session is compacted. `None`,
+    /// and left out, for a run that left it to Claude Code, as every run
+    /// before report schema 11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_compact_window: Option<String>,
 }
 
-/// [`Pins::lane_models`] by name: the one pin a run may lack.
-pub(super) const LANE_MODELS: &str = "lane_models";
+const LANE_MODELS: &str = "lane_models";
+const SESSION_EFFORT: &str = "session_effort";
+const AUTO_COMPACT_WINDOW: &str = "auto_compact_window";
+
+/// The pins a run may lack and still be saved as a baseline, by name.
+pub(super) const OPTIONAL_PINS: [&str; 3] = [LANE_MODELS, SESSION_EFFORT, AUTO_COMPACT_WINDOW];
 
 impl Pins {
     /// Every pin by name, in report order.
-    pub fn named(&self) -> [(&'static str, Option<&str>); 7] {
+    pub fn named(&self) -> [(&'static str, Option<&str>); 9] {
         [
             ("rdm_sha", self.rdm_sha.as_deref()),
             ("scbench_sha", self.scbench_sha.as_deref()),
@@ -174,6 +192,8 @@ impl Pins {
             ("claude_code_version", self.claude_code_version.as_deref()),
             ("environment", self.environment.as_deref()),
             (LANE_MODELS, self.lane_models.as_deref()),
+            (SESSION_EFFORT, self.session_effort.as_deref()),
+            (AUTO_COMPACT_WINDOW, self.auto_compact_window.as_deref()),
         ]
     }
 }
@@ -783,6 +803,13 @@ struct ManifestView {
     scbench: ShaView,
     problems: ProblemsView,
     agent: AgentView,
+    rdm: Option<RdmView>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RdmView {
+    session_effort: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -807,6 +834,7 @@ struct AgentView {
     claude_code_version: Option<String>,
     pass_policy: Option<String>,
     environment: Option<String>,
+    auto_compact_window: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -2251,6 +2279,8 @@ pub(super) fn build(
             claude_code_version: m.agent.claude_code_version.clone(),
             environment: record.environment_pin(),
             lane_models: record.lane_models_pin(),
+            session_effort: m.rdm.as_ref().and_then(|r| r.session_effort.clone()),
+            auto_compact_window: m.agent.auto_compact_window.map(|w| w.to_string()),
         },
         problems: m.problems.subset.clone(),
         problems_filter: record.problems_filter.clone(),

@@ -37,7 +37,13 @@ checkpoints = { file_backup = 4, code_search = 5, env_manager = 5, etl_pipeline 
 provider = "claude_code_oauth"
 model = "opus-5.6"
 model_file = "models/opus-5.6.yaml"   # relative to this manifest
-thinking = "xhigh"
+# The controls' effort, of every agent in them. An rdm arm runs at [rdm]
+# session_effort instead.
+thinking = "medium"
+# The context size in tokens at which Claude Code compacts a session, in every
+# arm. Claude Code's own default for the models below, pinned because it is
+# being rolled out and so could differ between two runs.
+auto_compact_window = 400000
 claude_code_version = "2.1.358"
 pass_policy = "all-cases"
 environment = "environments/docker-python3.12-uv-run.yaml"   # relative to this manifest
@@ -131,7 +137,8 @@ net_cost_limit = 0
 # The plan-floor arms (opt_in: not ladder rungs; they run only when --arms
 # names them). Three variants of full-lane that differ only in [models]: no
 # dispatch flags, so every arm keeps full-lane's revise and rework
-# budgets, and [agent] thinking is untouched. A low-plan arm needs
+# budgets, and the main thread's effort is full-lane's. A step's own effort
+# follows its tier. A low-plan arm needs
 # both plan_floor = "small" and steps.plan = "small": full-lane creates its
 # phases without --model, so planning resolves the plan step's default
 # (medium) clamped up to plan_floor; plan-revise inherits steps.plan.
@@ -162,10 +169,11 @@ models = { plan_floor = "small", steps = { plan = "small" }, escalation = { enab
 # step the lane runs, so each differs from model-mix.baseline only in who
 # plans, builds or reviews. A preset's steps hold at every tier, so an
 # escalated rework round stays on the building model. Tiers are the shipped
-# ones; every agent runs at [agent] thinking, whatever effort its step asks for
-# (README.md § "The pinned models"). The main thread runs on [agent] model in
-# all of them. The screens leave dynamic_buffer out through --problems, because
-# it takes far longer than the rest; the subset above keeps it.
+# ones, and each agent runs at the effort its step asks for (README.md § "The
+# pinned models"). The main thread runs on [agent] model at [rdm]
+# session_effort in all of them. The screens leave dynamic_buffer out through
+# --problems, because it takes far longer than the rest; the subset above keeps
+# it.
 [[arm]]
 name = "model-mix.baseline"
 base = "full-lane"
@@ -256,6 +264,10 @@ review-consolidate = { model = "sonnet" }
 [rdm]
 plan_root = "/rdm-plan"
 project = "bench"
+# The effort of the rdm arms' main thread. It is a key of its own, because it is
+# set in a way that leaves each agent of the lane at its own effort, which
+# [agent] thinking does not (README.md § "The pinned models").
+session_effort = "medium"
 # The verify gate (ladder.md § "The verify gate"): the wrapper sets it as the
 # plan repo's dispatch.verify for every rdm arm, and every manifest-rendered
 # prompt (@RDM_VERIFY@) names it. The project's tests plus ruff's default

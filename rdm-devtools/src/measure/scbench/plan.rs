@@ -355,9 +355,17 @@ pub fn scbench_checkout(manifest: &Manifest, cache_dir: &Path) -> Checkout {
 /// beside it, whose recorded usage starts again from zero.
 pub const AGENT_TIMEOUT_SECS: u64 = 86_400;
 
-/// The agent config a stock arm runs with, under `limits`.
+/// The variable Claude Code reads its auto-compact window from. It outranks
+/// every other way to set the window, and applies to subagents too.
+const AUTO_COMPACT_WINDOW_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+/// The SCBench thinking preset that makes it set no effort of its own.
+const NO_THINKING_PRESET: &str = "none";
+
+/// The agent config a stock arm runs with, under `limits`. It has an `env`
+/// only to set [`Agent::auto_compact_window`].
 pub fn stock_agent_config(a: &Agent, limits: &Limits) -> Value {
-    json!({
+    let mut config = json!({
         "type": "claude_code",
         "binary": "claude",
         "permission_mode": "bypassPermissions",
@@ -368,7 +376,26 @@ pub fn stock_agent_config(a: &Agent, limits: &Limits) -> Value {
             "step_limit": limits.step_limit,
             "net_cost_limit": limits.net_cost_limit,
         },
-    })
+    });
+    if let Some(window) = a.auto_compact_window {
+        config["env"] = json!({ AUTO_COMPACT_WINDOW_VAR: window.to_string() });
+    }
+    config
+}
+
+/// The run config's `thinking` for an arm in `image`.
+///
+/// SCBench turns any other preset into `CLAUDE_CODE_EFFORT_LEVEL`, which
+/// overrides the effort each agent of the lane asks for. So an rdm arm with a
+/// session effort gets none, and [`rdm_image::agent_config`] passes that
+/// effort as a flag (`bench/scbench/README.md#the-pinned-models`).
+fn thinking_preset(manifest: &Manifest, image: ArmImage) -> &str {
+    let session_effort = manifest.rdm.as_ref().and_then(|r| r.session_effort);
+    if image == ArmImage::Rdm && session_effort.is_some() {
+        NO_THINKING_PRESET
+    } else {
+        &manifest.agent.thinking
+    }
 }
 
 /// `--num-workers <workers>` when `workers` is at least 2; nothing for 1.
@@ -553,7 +580,7 @@ pub fn build_plan(
                 "environment": environment,
                 "prompt": prompt_config,
                 "model": { "provider": a.provider, "name": a.model },
-                "thinking": a.thinking,
+                "thinking": thinking_preset(manifest, arm.image),
                 "pass_policy": a.pass_policy,
                 "problems": manifest.problems.subset,
                 "save_dir": s(&seed_dir),
@@ -612,6 +639,9 @@ pub fn build_plan(
 
 #[cfg(test)]
 mod tests {
+    use rdm_core::model::Effort;
+
+    use super::super::manifest::Rdm;
     use super::*;
 
     fn manifest() -> Manifest {
@@ -650,8 +680,12 @@ prompt = "configs/prompts/a2.jinja"
     }
 
     fn plan_with_seeds(seeds: &[u64]) -> RunPlan {
+        plan_of(&manifest(), seeds)
+    }
+
+    fn plan_of(manifest: &Manifest, seeds: &[u64]) -> RunPlan {
         build_plan(
-            &manifest(),
+            manifest,
             &Paths {
                 manifest_dir: "/rdm/bench".into(),
                 cache_dir: "/c".into(),
@@ -797,6 +831,35 @@ prompt = "configs/prompts/a2.jinja"
         assert_eq!(a.run.env["SCBENCH_PROBLEMS_PATH"], "/c/scb-problems");
         assert_eq!(a.eval.env["SCBENCH_HOME"], "/c/scbench-home");
         assert_eq!(p.record_path, PathBuf::from("/o/rdm-scbench-run.json"));
+    }
+
+    #[test]
+    fn the_session_effort_replaces_thinking_in_rdm_arms_only() {
+        let mut m = manifest();
+        m.arms[1].image = ArmImage::Rdm;
+        m.agent.auto_compact_window = Some(400_000);
+        m.rdm = Some(Rdm {
+            plan_root: "/rdm-plan".to_owned(),
+            project: "bench".to_owned(),
+            verify: "v".to_owned(),
+            session_effort: Some(Effort::High),
+        });
+        let p = plan_of(&m, &[1]);
+        let [stock, rdm] = &p.arms[..] else {
+            panic!("two units")
+        };
+        assert_eq!(stock.run_config["thinking"], "low");
+        assert_eq!(rdm.run_config["thinking"], "none");
+        for unit in [stock, rdm] {
+            assert_eq!(
+                unit.agent_config["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "400000",
+                "{}",
+                unit.name
+            );
+        }
+
+        m.rdm.as_mut().expect("[rdm]").session_effort = None;
+        assert_eq!(plan_of(&m, &[1]).arms[1].run_config["thinking"], "low");
     }
 
     #[test]

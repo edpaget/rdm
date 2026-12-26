@@ -27,8 +27,9 @@ baseline. This README is the reference for the runner itself.
 - the provider, the session's model (Claude Opus 5.6) and the version of each
   model alias the rdm lane names (Claude Opus 5.6, Claude Sonnet 5.6 and
   Claude Fable 5.2)
-- the thinking level and the Claude Code version installed in the agent image
-  (2.1.358)
+- the effort of the control arms, the effort of the rdm arms' main thread, and
+  the context size at which a session is compacted
+- the Claude Code version installed in the agent image (2.1.358)
 - the pass policy, the environment and the cost limits
 - the problem subset, each problem's checkpoint count
   (`[problems] checkpoints`, from its `config.yaml` at the pin), and the arms
@@ -54,11 +55,34 @@ or a price.
   `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to that file's id, which Claude Code uses
   before anything else, so an alias is one version for the whole run. SCBench
   never loads these files, so they are not copied.
-- **The effort.** Every agent of a run works at `[agent] thinking`. SCBench
-  sets `CLAUDE_CODE_EFFORT_LEVEL` from it, because the session's model file
-  says `thinking_style: effort`. That variable outranks both a model's default
-  effort and the effort the lane asks for at a step, so the lane's per-step
-  efforts have no effect here.
+- **The effort.** Which effort an agent runs at depends on where it runs:
+
+  | Agent | Effort | Set by |
+  |---|---|---|
+  | Every agent of a control arm | `medium` | `[agent] thinking` |
+  | The main thread of an rdm arm | `medium` | `[rdm] session_effort` |
+  | A step of the lane | the effort the lane resolves for the step | its agent definition, or the workflow that starts it |
+  | An agent that an rdm arm's main thread starts with no effort of its own | on the session's model the main thread's, on another model that model's default | Claude Code |
+
+  For a control arm SCBench sets `CLAUDE_CODE_EFFORT_LEVEL`, because the
+  session's model file says `thinking_style: effort`. That variable outranks
+  every other setting, so it would also override the lane's steps. For an rdm
+  arm the runner therefore gives SCBench the preset `none`, which leaves the
+  variable unset, and passes `--effort` to Claude Code. SCBench's own output
+  says `thinking: none` for such an arm. That does not mean that it ran without
+  thinking.
+- **The auto-compact window.** `[agent] auto_compact_window` is the context
+  size in tokens at which Claude Code compacts a session. The runner sets
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to it in every arm, and it applies to
+  subagents too. `400000` is Claude Code's own default for the pinned models.
+  It is pinned because that default is being rolled out, so two runs could
+  differ. A value under 100000 is refused, because Claude Code would use 100000
+  instead.
+
+**What the efforts mean for a comparison.** The controls and the main thread
+of an rdm arm work at the same effort. The lane's steps work at their own,
+some of them higher. That is part of the lane, so it is part of what an rdm
+arm is compared for.
 
 `haiku` is not accepted as an alias: its price depends on the length of each
 prompt, which a model file's flat prices cannot express.
@@ -70,7 +94,12 @@ another version, add its model file and change the path in the manifest. The
 `claude_code_version` must know the model: Claude Code gives one it does not
 know the price of its default model.
 
-**Runs on other pins.** Runs on these pins are not comparable with runs on
+**Runs on other pins.** A run whose record has no `session_effort` ran every
+agent at `[agent] thinking`, the lane's steps included, and left the
+auto-compact window to Claude Code. Those runs have `thinking` at `xhigh` in
+their record, and are not comparable with later ones.
+
+Runs on these pins are not comparable with runs on
 Opus 5.5, Sonnet 5.5 and Claude Code 2.1.322: the models and the program that
 drives them both differ. `models/opus-5.5.yaml` stays for those runs, and is
 not edited. A run that recorded no prices is reported with the prices in that
@@ -359,6 +388,10 @@ pinned environment, start a fresh run.
 too, so a model file edited since the run started changes neither. A run
 recorded without `models` stays without pins, as it started.
 
+**The efforts and the auto-compact window.** These come from the record as
+well, in each unit's recorded configs. A run recorded without them keeps every
+agent at `[agent] thinking` and sets no window, as it started.
+
 **The image.** Units that run an agent run in the image named from the
 record's rdm SHA (`slop-code:claude_code-<version>-rdm.<sha>-<env>`), never
 the checkout's HEAD, so every seed of one run measures the same lane. A
@@ -610,10 +643,10 @@ or the per-checkpoint rows. The markdown header lists the problems, marked
 `(--problems)` when filtered.
 
 `--save-baseline <name>` also writes `baselines/<name>.json` beside the
-run's manifest, keyed by seven pins: the rdm, SCBench and `scb-problems` SHAs,
-the model, the Claude Code version, the environment and the lane's models. It
-is refused when a pin other than the last is missing or the name already
-exists. `--baseline <name>` renders the run
+run's manifest, keyed by nine pins: the rdm, SCBench and `scb-problems` SHAs,
+the model, the Claude Code version, the environment, the lane's models, the
+effort of the rdm arms' main thread and the auto-compact window. It is refused
+when a pin other than the last three is missing or the name already exists. `--baseline <name>` renders the run
 beside that baseline and flags any non-rdm pin that differs, and a differing
 problem set (a `--problems` run against a full one, say) as `problems`.
 Neither changes the exit code.
@@ -631,6 +664,11 @@ The `lane_models` pin (report schema 10) is the id of each lane alias
 flagged against a run on another. A run that pinned no alias has none. Two
 such runs compare as before, and one of them against a run with pins is
 flagged as `unknown`.
+
+The `session_effort` and `auto_compact_window` pins (report schema 11) are the
+manifest's values, and work the same way for a run that recorded none.
+`[agent] thinking`, the controls' effort, is not a pin, so a difference in it
+is not flagged.
 
 ### The dependency trap in the report
 
@@ -1267,7 +1305,8 @@ its 8 rungs:
 The main thread runs on the session's model in every arm, so an arm that
 builds on Sonnet still has Opus usage in its implementation stage. Tiers are
 the shipped ones, and a step keeps its model at every tier and in every rework
-round. Every agent runs at `[agent] thinking` (see "The pinned models").
+round. Each agent runs at the effort its step asks for (see "The pinned
+models").
 
 `dynamic_buffer` takes far longer than the other problems. A first screen
 leaves it out:
@@ -1387,8 +1426,8 @@ landed. The wrapper handles this for every rdm arm (`tracked`, `planned`,
   `wont-fix`. A full-lane phase left `reviewed` has not settled.
 - **The resume.** While the checkpoint has not settled, the wrapper resumes
   the same session: `claude --continue` with every original argument before
-  `--` (model, output format, `--max-turns`, permission mode, `--plugin-dir`)
-  and a fixed continuation prompt after it. That prompt says the previous
+  `--` (model, output format, `--max-turns`, permission mode, `--plugin-dir`,
+  `--effort`) and a fixed continuation prompt after it. That prompt says the previous
   process's background work was stopped, that this is the same checkpoint
   (so no second phase is created), to check the phase's state and redo any
   step whose result never arrived in the foreground, and never to end a turn
@@ -1452,9 +1491,10 @@ run confirms the rest:
   that the resumed process restores the session's cost, that the agent
   follows the continuation prompt, and that 2 h and 6 resumes suit real lane
   stages
-- how large a session's context grows before Claude Code compacts it: the
-  window can be about 400K tokens on models with a 1M context, and the manifest
-  does not pin it
+- that each agent runs at the effort given in "The pinned models" inside the
+  container, as it does in a local session. Claude Code writes the effort of
+  every reply into the transcripts
+- that a long session is compacted near the pinned auto-compact window
 - whether Claude Code denies a tool call the lane needs. It denies some even
   under bypass permissions when nobody can be asked, and lists them as
   `permission_denials` in the final `result`

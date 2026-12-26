@@ -472,6 +472,7 @@ mod tests {
             plan_root: "/rdm-plan".to_owned(),
             project: "bench".to_owned(),
             verify: "pytest -q && ruff check".to_owned(),
+            session_effort: None,
         }
     }
 

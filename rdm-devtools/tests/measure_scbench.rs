@@ -734,7 +734,7 @@ fn committed_ladder_arms_construct_their_invocations() {
             assert_eq!(agent["binary"], "/opt/rdm/bin/claude-rdm", "{ctx}");
             assert_eq!(
                 agent["extra_args"],
-                json!(["--plugin-dir", "/opt/rdm/plugin"]),
+                json!(["--plugin-dir", "/opt/rdm/plugin", "--effort", "medium"]),
                 "{ctx}"
             );
             assert!(arm["plan_repos_dir"].is_string(), "{ctx}");
@@ -4856,6 +4856,126 @@ fn a_run_records_its_models_and_a_resume_keeps_them() {
         assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "stand-in");
         assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "stand-in-s");
     }
+}
+
+// --- The efforts and the auto-compact window --------------------------------
+
+/// Every committed arm that runs only when `--arms` names it.
+const OPT_IN_ARMS: [&str; 8] = [
+    "plan-floor.low-escalating",
+    "plan-floor.shipped",
+    "plan-floor.low-flat",
+    "model-mix.baseline",
+    "model-mix.sonnet-builds",
+    "model-mix.fable-plans",
+    "model-mix.fable-plans-sonnet-builds",
+    "model-mix.sonnet-reviews",
+];
+
+#[test]
+fn committed_manifest_sets_every_arms_effort_and_auto_compact_window() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    for (body, arms) in [
+        (committed_plan(&cache, &out), LADDER.len()),
+        (
+            committed_plan_for(&cache, &out, &OPT_IN_ARMS.join(",")),
+            OPT_IN_ARMS.len(),
+        ),
+    ] {
+        let manifest = &body["manifest"];
+        let thinking = manifest["agent"]["thinking"].as_str().expect("thinking");
+        let effort = manifest["rdm"]["session_effort"].as_str().expect("effort");
+        let window = manifest["agent"]["auto_compact_window"]
+            .as_u64()
+            .expect("window");
+        let units = body["plan"]["arms"].as_array().expect("arms");
+        assert_eq!(units.len(), arms);
+        for unit in units {
+            let name = &unit["name"];
+            let agent = &unit["agent_config"];
+            assert_eq!(
+                agent["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"],
+                window.to_string(),
+                "{name}"
+            );
+            if unit["image"] == "rdm" {
+                assert_eq!(unit["run_config"]["thinking"], "none", "{name}");
+                let args = strs(&agent["extra_args"]);
+                let at = args.iter().position(|a| a == "--effort");
+                let at = at.unwrap_or_else(|| panic!("{name}: no --effort in {args:?}"));
+                assert_eq!(args.get(at + 1).map(String::as_str), Some(effort), "{name}");
+                assert!(
+                    agent["env"].get("CLAUDE_CODE_EFFORT_LEVEL").is_none(),
+                    "{name}"
+                );
+            } else {
+                assert_eq!(unit["run_config"]["thinking"], thinking, "{name}");
+                assert!(agent.get("extra_args").is_none(), "{name}: {agent}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_records_its_effort_and_window_and_a_resume_keeps_them() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        ..Spec::default()
+    });
+    let manifest = std::fs::read_to_string(&b.manifest).expect("manifest");
+    let pinned = |window: u64, effort: &str| {
+        manifest
+            .replacen(
+                "\nthinking =",
+                &format!("\nauto_compact_window = {window}\nthinking ="),
+                1,
+            )
+            .replacen(
+                "\nplan_root =",
+                &format!("\nsession_effort = \"{effort}\"\nplan_root ="),
+                1,
+            )
+    };
+    let assert_agent = |agent: &Value| {
+        assert_eq!(
+            agent["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "300000",
+            "{agent}"
+        );
+        let args = strs(&agent["extra_args"]);
+        assert!(
+            args.ends_with(&["--effort".into(), "low".into()]),
+            "{agent}"
+        );
+    };
+    write(&b.manifest, &pinned(300_000, "low"));
+
+    // Seed 1 finishes, seed 2 is cut off and seed 3 never starts.
+    let arm = "just-solve-rdm";
+    cut_off_run(&b, arm, 3, 2, Some(vec![saved_config()]));
+    let assert_recorded = || {
+        let record = b.record();
+        assert_eq!(record["manifest"]["agent"]["auto_compact_window"], 300_000);
+        assert_eq!(record["manifest"]["rdm"]["session_effort"], "low");
+        let units = record["arms"].as_array().expect("arms").clone();
+        assert_eq!(units.len(), 3);
+        for unit in &units {
+            assert_eq!(unit["run_config"]["thinking"], "none", "{unit}");
+            assert_agent(&unit["agent_config"]);
+        }
+        units
+    };
+    assert_recorded();
+
+    write(&b.manifest, &pinned(500_000, "high"));
+    resume_places(&b, &unit_output(&b, arm, 2), &[saved_config()]);
+    ok(&b.resume(&[]));
+    for unit in assert_recorded() {
+        assert!(unit["finished"].is_string(), "{unit}");
+    }
+    assert_agent(&read_json(&b.out.join(arm).join("agent.yaml")));
+    let started = read_json(&b.out.join(arm).join("seed-3/run.yaml"));
+    assert_eq!(started["thinking"], "none");
 }
 
 #[test]

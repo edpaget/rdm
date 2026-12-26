@@ -896,7 +896,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 10);
+    assert_eq!(report["schema"], 11);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1720,7 +1720,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 10);
+    assert_eq!(r["schema"], 11);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2837,6 +2837,66 @@ fn baseline_comparison_flags_differing_lane_models() {
     );
 }
 
+/// Sets the recorded manifest's `[rdm] session_effort` and `[agent]
+/// auto_compact_window`; `None` leaves the key out, as an older run did.
+fn set_effort_and_window(run: &Path, effort: Option<&str>, window: Option<u64>) {
+    let path = run.join("rdm-scbench-run.json");
+    let mut record = json(&std::fs::read_to_string(&path).expect("record"));
+    let manifest = &mut record["manifest"];
+    manifest["rdm"] = json!({ "plan_root": "/rdm-plan", "project": "bench", "verify": "v" });
+    if let Some(effort) = effort {
+        manifest["rdm"]["session_effort"] = json!(effort);
+    }
+    let agent = manifest["agent"].as_object_mut().expect("agent");
+    agent.remove("auto_compact_window");
+    if let Some(window) = window {
+        agent.insert("auto_compact_window".to_owned(), json!(window));
+    }
+    std::fs::write(&path, serde_json::to_string_pretty(&record).expect("json")).expect("record");
+}
+
+#[test]
+fn baseline_comparison_flags_a_differing_session_effort_and_auto_compact_window() {
+    let f = Fixture::new();
+    let units = main_units(Shift::default());
+    let a = f.write_run("a", true, &RecordPins::default(), &units);
+    let b = f.write_run("b", true, &RecordPins::default(), &units);
+    let differences = |run: &Path, baseline: &str| {
+        report_json(run, &["--baseline", baseline])["baseline"]["pin_differences"].clone()
+    };
+    set_effort_and_window(&a, Some("low"), Some(400_000));
+    ok(&report(&a, &["--save-baseline", "pinned"]));
+
+    for (effort, window, want) in [
+        ("low", 400_000, json!([])),
+        (
+            "high",
+            400_000,
+            json!([{ "pin": "session_effort", "current": "high", "baseline": "low" }]),
+        ),
+        (
+            "low",
+            500_000,
+            json!([{ "pin": "auto_compact_window", "current": "500000", "baseline": "400000" }]),
+        ),
+    ] {
+        set_effort_and_window(&b, Some(effort), Some(window));
+        assert_eq!(differences(&b, "pinned"), want, "{effort} {window}");
+    }
+
+    // A run that recorded neither still saves, and says nothing of them.
+    set_effort_and_window(&b, None, None);
+    ok(&report(&b, &["--save-baseline", "unpinned"]));
+    assert_eq!(differences(&b, "unpinned"), json!([]));
+    assert_eq!(
+        differences(&a, "unpinned"),
+        json!([
+            { "pin": "session_effort", "current": "low", "baseline": null },
+            { "pin": "auto_compact_window", "current": "400000", "baseline": null },
+        ])
+    );
+}
+
 // --- Paired comparison, solve rates and Cognitive Complexity ---------------
 
 const CHECKPOINTS: [&str; 3] = ["checkpoint_1", "checkpoint_2", "checkpoint_3"];
@@ -3499,7 +3559,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 10);
+    assert_eq!(r["schema"], 11);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()
