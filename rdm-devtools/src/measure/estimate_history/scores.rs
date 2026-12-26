@@ -843,6 +843,30 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_measurement_costs_no_item_its_scores() {
+        let server = FakeScorer::start(FakeModel::local("m:4b"), |_| Reply::Scores([3.0; 5]));
+        let scorer = local(&server, "exit 1");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let items = items(&["a", "b", "c"]);
+        let jobs = jobs(&scorer, &items);
+        let mut stderr = Vec::new();
+        let run = score(&scorer, &jobs, &options(dir.path()), &mut stderr).expect("a run");
+        assert_eq!((run.calls, run.failed, run.exit_code()), (3, 0, 0));
+        let id = scorer.id().definition_sha256;
+        for job in &jobs {
+            let record = run.cache.scored(&id, &job.prompt_sha256, 1);
+            assert_eq!(record.expect("scores").peak_memory_bytes, None);
+        }
+        let figures = Figures::of(&run.cache, &id, &jobs, 1);
+        assert_eq!((figures.scored, figures.unmeasured), (3, 3));
+        let said = String::from_utf8(stderr).expect("utf-8");
+        let warned = said
+            .matches("the peak memory of some calls is not measured")
+            .count();
+        assert_eq!(warned, 1, "{said}");
+    }
+
+    #[test]
     fn nothing_is_scored_while_another_model_is_loaded() {
         let busy = FakeModel {
             other_loaded: Some("other:70b".to_owned()),

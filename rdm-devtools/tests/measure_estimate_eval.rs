@@ -8,7 +8,7 @@ mod synthetic_items;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use measure_support::{fails, json, ok, run, run_with, stderr, stdout};
+use measure_support::{fails, fixture, json, ok, run, run_with, stderr, stdout};
 use rdm_devtools::fake_scorer::{FakeModel, FakeScorer, Reply};
 use rdm_devtools::measure::DEFAULT_HOST_TIMEOUT;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -2267,16 +2267,16 @@ fn local<'a>(url: &'a str, peak: &'a str) -> [&'a str; 6] {
     ]
 }
 
-#[test]
-fn a_formula_is_entered_with_its_time_and_memory() {
+/// A study whose held-out items a formula is to be judged on, with the
+/// baseline's ratings, which are in the ledger, and a server with the model
+/// `m:4b` that gives every item the scores of its burden.
+fn formula_study() -> (Files, PathBuf, FakeScorer) {
     let mut items = sealed_study_items();
     mark_all(&mut items, &["formula"], |_, _, i| right(i));
     let files = Files::study(&items);
     files.register();
-    let rater = Rater::new();
-    let baseline = files.sealed("baseline.jsonl", None, &rater);
+    let baseline = files.sealed("baseline.jsonl", None, &Rater::new());
     ok(&files.score_held_out("baseline", &baseline, &[]));
-
     let server = FakeScorer::start(FakeModel::local("m:4b"), |text| {
         Reply::Scores(if text.contains("<formula=hard>") {
             [5.0, 4.0, 2.0, 4.0, 3.0]
@@ -2284,25 +2284,34 @@ fn a_formula_is_entered_with_its_time_and_memory() {
             [2.0, 2.0, 4.0, 1.0, 3.0]
         })
     });
+    (files, baseline, server)
+}
+
+/// Has `scorer` score the held-out items three times, and gives their ratings
+/// by a formula and what `apply-formula` says of them.
+fn rated_by_formula(files: &Files, name: &str, scorer: &[&str]) -> (PathBuf, String) {
+    let scores = files.path(&format!("{name}-scores.jsonl"));
+    let split = ["--split", "heldout"];
+    let args = ["--repeats", "3", "--cache", s(&scores)];
+    ok(&files.study_eval("scores", &[&split, &args[..], scorer].concat()));
+    let formula = coefficients(files, &format!("{name}.json"), &scores);
+    let out = files.path(&format!("{name}-ratings.jsonl"));
+    let args = ["--coefficients", s(&formula), "--scores", s(&scores)];
+    let args = [&split, &args[..], &["--out", s(&out)]].concat();
+    let said = ok(&files.study_eval("apply-formula", &args));
+    assert!(said.contains("0 rating(s) missing"), "{said}");
+    (out, said)
+}
+
+#[test]
+fn a_formula_is_entered_with_its_time_and_memory() {
+    let (files, baseline, server) = formula_study();
     let command = r#"if grep -q "<formula=hard>"; then n=5; v=1; else n=1; v=5; fi
         echo "{\"type\":\"result\",\"modelUsage\":{\"hosted\":{}},\"result\":\"{\\\"ambiguity\\\":$n,\\\"subtlety\\\":$n,\\\"verification\\\":$v,\\\"coupling\\\":$n,\\\"size\\\":2}\"}""#;
-    let url = server.url();
-    let ratings = |name: &str, scorer: &[&str]| {
-        let scores = files.path(&format!("{name}-scores.jsonl"));
-        let split = ["--split", "heldout"];
-        let args = ["--repeats", "3", "--cache", s(&scores)];
-        ok(&files.study_eval("scores", &[&split, &args[..], scorer].concat()));
-        let formula = coefficients(&files, &format!("{name}.json"), &scores);
-        let out = files.path(&format!("{name}-ratings.jsonl"));
-        let args = ["--coefficients", s(&formula), "--scores", s(&scores)];
-        let args = [&split, &args[..], &["--out", s(&out)]].concat();
-        let said = ok(&files.study_eval("apply-formula", &args));
-        assert!(said.contains("0 rating(s) missing"), "{said}");
-        (out, said)
-    };
-    let (hosted, said) = ratings("hosted", &["--scorer-cmd", command]);
+    let (hosted, said) = rated_by_formula(&files, "hosted", &["--scorer-cmd", command]);
     assert!(said.contains("peak memory not measured"), "{said}");
-    let (ours, said) = ratings("ours", &local(&url, "echo 7700000000"));
+    let url = server.url();
+    let (ours, said) = rated_by_formula(&files, "ours", &local(&url, "echo 7700000000"));
     assert!(said.contains("peak memory 7,700,000,000 bytes"), "{said}");
     assert!(!server.is_loaded());
 
@@ -2336,6 +2345,165 @@ fn a_formula_is_entered_with_its_time_and_memory() {
     for entry in &entries[4..] {
         assert_eq!(entry["raterModels"], value!(["m:4b"]));
         assert_eq!(entry["peakMemoryBytes"], 7_700_000_000_u64);
+    }
+}
+
+#[test]
+fn the_ledger_has_the_mean_time_and_no_peak_that_may_be_too_low() {
+    let (files, baseline, server) = formula_study();
+    // It fails at the first answer, which is about planning.
+    let asked = files.path("asked");
+    let peak = format!(
+        "if [ -e '{0}' ]; then echo 7700000000; else touch '{0}'; exit 1; fi",
+        s(&asked)
+    );
+    let url = server.url();
+    let (ratings, said) = rated_by_formula(&files, "ours", &local(&url, &peak));
+    let of = |target: &str| said.lines().find(|l| l.starts_with(target)).expect(target);
+    let measured = "peak memory 7,700,000,000 bytes";
+    let partly = format!("{measured}, not measured for 1 answer(s)");
+    assert!(of("planning").ends_with(&partly), "{said}");
+    assert!(of("implementation").ends_with(measured), "{said}");
+
+    let mut lines = jsonl(&std::fs::read_to_string(&ratings).expect("ratings"));
+    for line in &mut lines {
+        let planning = line["targets"] == value!(["planning"]);
+        line["seconds"] = value!(match (planning, line["repeat"].as_u64()) {
+            (true, Some(1)) => 2.0,
+            (true, Some(2)) => 4.0,
+            (true, _) => 9.0,
+            (false, Some(1)) => 10.0,
+            (false, Some(2)) => 20.0,
+            (false, _) => 60.0,
+        });
+    }
+    let timed = files.write("timed.jsonl", &to_jsonl(&lines).expect("jsonl"));
+    ok(&files.score_held_out("measured", &timed, &["--baseline", s(&baseline)]));
+    let entries = jsonl(&files.ledger_text());
+    let [.., planning, implementation] = &entries[..] else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(planning["target"], "planning");
+    assert_eq!(planning["secondsPerItem"], 5.0);
+    assert_eq!(planning.get("peakMemoryBytes"), None);
+    assert_eq!(implementation["target"], "implementation");
+    assert_eq!(implementation["secondsPerItem"], 30.0);
+    assert_eq!(implementation["peakMemoryBytes"], 7_700_000_000_u64);
+}
+
+/// The dev items of [`study_items`].
+const DEV: usize = 27;
+
+/// Rates the dev items by the formula of [`coefficients`] over the scores in
+/// `cache`, and gives what the command says and the ratings.
+fn dev_by_formula(files: &Files, cache: &Path) -> (String, Vec<Value>) {
+    let formula = coefficients(files, "formula.json", cache);
+    let out = files.path("ratings.jsonl");
+    let args = ["--coefficients", s(&formula), "--scores", s(cache)];
+    let args = [&["--split", "dev", "--out", s(&out)], &args[..]].concat();
+    let said = ok(&files.study_eval("apply-formula", &args));
+    let ratings = std::fs::read_to_string(&out).expect("ratings");
+    (said, jsonl(&ratings))
+}
+
+#[test]
+fn an_item_without_scores_has_no_difficulty_and_is_counted() {
+    let mut items = study_items();
+    let dev = |i: &CorpusItem| ["rdm", "orchard"].contains(&&*i.project) && i.split == "dev";
+    let first = items.iter_mut().find(|i| dev(i)).expect("a dev item");
+    first.plan.as_mut().expect("a plan").body = "<broken>".to_owned();
+    let failed = first.id.clone();
+    let last = items.iter().rfind(|i| dev(i)).expect("a dev item");
+    let never_asked = last.id.clone();
+    let files = Files::study(&items);
+    let server = FakeScorer::start(FakeModel::local("m:4b"), |text| {
+        if text.contains("<broken>") {
+            Reply::Status(500, "out of memory".to_owned())
+        } else {
+            Reply::Scores([5.0, 4.0, 2.0, 4.0, 3.0])
+        }
+    });
+    let (url, cache) = (server.url(), files.path("scores.jsonl"));
+    let all_but_one = (DEV - 1).to_string();
+    let args = ["--split", "dev", "--target", "implementation"];
+    let args = [
+        &args[..],
+        &["--max-calls", &all_but_one, "--cache", s(&cache)],
+    ]
+    .concat();
+    let args = [&args[..], &local(&url, "echo 1")].concat();
+    ok(&files.study_eval("scores", &args));
+
+    let (said, ratings) = dev_by_formula(&files, &cache);
+    for (target, missing) in [("planning", DEV), ("implementation", 2)] {
+        let counted = format!("{target}: {DEV} items, 1 repeat(s), {missing} rating(s) missing");
+        assert!(said.contains(&counted), "{said}");
+    }
+    let without: Vec<(&Value, &Value)> = ratings
+        .iter()
+        .filter(|r| r["targets"] == value!(["implementation"]) && r["difficulty"].is_null())
+        .map(|r| (&r["id"], &r["error"]))
+        .collect();
+    let refused = "the scorer answered with status 500: out of memory";
+    assert_eq!(
+        without,
+        [
+            (&value!(failed), &value!(refused)),
+            (&value!(never_asked), &value!("it was not scored")),
+        ]
+    );
+}
+
+#[test]
+fn the_judged_formula_rates_with_the_scorer_it_names() {
+    let mut items = study_items();
+    for (n, item) in items.iter_mut().enumerate() {
+        let text = format!("Job {n} {}", ["<tangled>", "<plain>"][n % 2]);
+        item.plan.as_mut().expect("a plan").body.clone_from(&text);
+        item.pre_dispatch_body = text;
+    }
+    let tangled: std::collections::BTreeSet<(&str, &str)> = items
+        .iter()
+        .filter(|i| i.pre_dispatch_body.contains("<tangled>"))
+        .map(|i| (i.project.as_str(), i.id.as_str()))
+        .collect();
+    let files = Files::study(&items);
+
+    let judged = fixture("estimate-history/formula-local.json");
+    let named = json(&std::fs::read_to_string(&judged).expect("the formula"))["scorer"].take();
+    let text = |field: &str| named[field].as_str().expect(field).to_owned();
+    let (name, limit) = (text("model"), named["maxInputChars"].to_string());
+    let model = FakeModel {
+        digest: text("digest"),
+        ..FakeModel::decides(&name)
+    };
+    let server = FakeScorer::start(model, |text| {
+        Reply::Scores(if text.contains("<tangled>") {
+            [5.0, 5.0, 1.0, 5.0, 3.0]
+        } else {
+            [1.0, 1.0, 5.0, 1.0, 3.0]
+        })
+    });
+    let (url, cache) = (server.url(), files.path("scores.jsonl"));
+    let mut scorer = local(&url, "echo 1");
+    scorer[3] = &name;
+    let args = ["--split", "dev", "--max-input-chars", &limit];
+    let args = [&args[..], &["--cache", s(&cache)], &scorer].concat();
+    ok(&files.study_eval("scores", &args));
+
+    let out = files.path("ratings.jsonl");
+    let args = ["--split", "dev", "--coefficients", s(&judged)];
+    let args = [&args[..], &["--scores", s(&cache), "--out", s(&out)]].concat();
+    ok(&files.study_eval("apply-formula", &args));
+    let ratings = jsonl(&std::fs::read_to_string(&out).expect("ratings"));
+    assert_eq!(ratings.len(), 2 * DEV);
+    for rating in &ratings {
+        let item = ["project", "id"].map(|field| rating[field].as_str().expect(field));
+        let expected = match tangled.contains(&(item[0], item[1])) {
+            true => "hard",
+            false => "trivial",
+        };
+        assert_eq!(rating["difficulty"], expected, "{rating}");
     }
 }
 
