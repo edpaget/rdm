@@ -30,5 +30,5 @@
   "workflows/rdm-wf-estimate.js": "3fb85ab7723551e6de4ca676aff07582c76ce60cc6afb8c9f9daf6340cf97b9f",
   "workflows/rdm-wf-plan-review.js": "2c1f86cd4d5092931ca207bc94f224d13746a5f7fa04135beeb87eb3be466d42",
   "workflows/rdm-wf-review-refute-fix.js": "925b70dba3fbab2babae077d264245776679823a8231d1d0236047b17f501a18",
-  "workflows/rdm-wf-standards-sweep.js": "331d3cafed118caffb17ef037b4cd1983cb00cef2ffef03235586d0e7ae52297"
+  "workflows/rdm-wf-standards-sweep.js": "59cd27f700abcce1bb91b0b83a22f26e742ae6de91f7e30a6a1a1bc16b721ca6"
 }

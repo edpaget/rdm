@@ -76,7 +76,7 @@ A proposal has the highest score among the units its places were found in. The h
 
 ### The command
 
-`command` is one `rdm task create`, [formed as for an old violation](old-violations.md#the-command). Its body has the rule with its text, and for each place the path, the symbol, the code, what is wrong and what the second agent found. For a defect the reproduction follows.
+`command` is one `rdm task create`, [formed as for an old violation](old-violations.md#the-command). Its body has the rule with each sentence of it that a place breaks, and for each place the path, the symbol, the code, what is wrong and what the second agent found. For a defect the reproduction follows.
 
 ## Result
 

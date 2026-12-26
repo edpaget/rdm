@@ -342,6 +342,32 @@ fn one_cause_in_two_units_becomes_one_task() {
     });
 }
 
+/// Places of one cause can break different sentences of the rule.
+#[test]
+fn a_task_has_every_sentence_of_the_rule_that_its_places_break() {
+    run_real(|lib| {
+        let place = |symbol: &str, sentence: &str| {
+            let own = json!({ "rule_text": sentence });
+            merge(&[breach("RULE-1", "a/x.rs", symbol), own])
+        };
+        let found = json!({ "u1": [
+            place("first", "Never here."), place("second", "Nor there."),
+            // Copied with another line break.
+            place("third", "Never\nhere."),
+        ] });
+        let agent = fleet(found, json!({}), Causes::One);
+        let list = [unit("RULE-1", 9, &["a/x.rs"])];
+        let r = sweep(lib, arguments(&list, json!({})), &agent)?;
+        let body = &file(&r)?.remove(0)["body"];
+        for (sentence, times) in [("Never here.", 1), ("Nor there.", 1), ("Never", 0)] {
+            let line = format!("    {sentence}");
+            let count = text(body).lines().filter(|l| *l == line).count();
+            check_eq!(count, times, "{sentence}: {body}");
+        }
+        Ok(())
+    });
+}
+
 /// Breaches of two rules are no one cause either, whatever their kind.
 #[test]
 fn defects_of_two_rules_stay_apart_in_one_cluster() {
