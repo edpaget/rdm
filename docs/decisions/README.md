@@ -78,6 +78,8 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Work lands by fast-forward](land-by-fast-forward.md) | Work lands by rebase and fast-forward. Where that is not possible the landing stops |
 | [Landing is asked for](landing-is-asked-for.md) | Reviewed work stays on its branch until someone asks for it to be landed |
 | [Landed phases share the landed commit](landed-phases-share-the-landed-commit.md) | Every phase that lands with a roadmap's branch records the landed tip |
+| [Landing stops at the reviewed commits](landing-stops-at-reviewed-commits.md) | A roadmap's branch lands only as far as approving reviews cover its commits |
+| [One review after a conflict](one-review-after-a-conflict.md) | One review of the roadmap covers the approved commits that a conflict changed |
 | [Plan reviewers stay separate](plan-reviewers-stay-separate.md) | Each subject of a review has its own finder. The ones that always run are not merged |
 | [Refuter calls are shared](refuter-calls-are-shared.md) | One refuter checks several findings and gives each its own verdict |
 | [Refuters stay on the strongest model](refuters-stay-on-the-strongest-model.md) | Refuters are not moved to a cheaper model |
