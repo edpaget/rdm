@@ -1405,10 +1405,15 @@ fn units_say_that_a_file_stands_in_for_the_guidance() {
 #[test]
 fn units_need_the_history_they_are_ranked_by() {
     let repos = Repos::new();
-    repos.commit(&[
-        ("docs/guidance/rules.md", &swept("[src/]", "R-1")),
-        ("src/lib.rs", "1\n"),
-    ]);
+    repos.commit_on(
+        "2020-06-01",
+        &[
+            ("docs/guidance/rules.md", &swept("[src/]", "R-1")),
+            ("src/lib.rs", "1\n"),
+        ],
+    );
+    repos.commit_on("2020-06-11", &[("src/lib.rs", "2\n")]);
+    repos.commit_on("2020-06-21", &[("src/lib.rs", "3\n")]);
     let clone = repos.sources.path().join("clone");
     let url = format!("file://{}", repos.source.display());
     git(
@@ -1417,8 +1422,20 @@ fn units_need_the_history_they_are_ranked_by() {
     );
     let source = clone.to_str().unwrap();
     repos.ok(&["project", "update", "demo", "--source-repo", source]);
-    let stderr = repos.refused(&["units"]);
-    assert!(stderr.contains("git fetch --unshallow"), "{stderr}");
+    // The commit that is read is the one the clone is cut at, so no number of
+    // days does without the rest.
+    for days in ["180", "1"] {
+        let stderr = repos.refused(&["units", "--days", days]);
+        for needle in ["git fetch --unshallow", "smaller `days`", "more than a day"] {
+            assert!(stderr.contains(needle), "{needle}: {stderr}");
+        }
+    }
+    // Here the cut is ten days before it.
+    git(&clone, &["fetch", "--depth", "2"]);
+    repos.refused(&["units", "--days", "10"]);
+    let commits =
+        |days: &str| repos.guidance(&["units", "--days", days])["units"][0]["commits"].clone();
+    assert_eq!(commits("9"), json!(1));
     git(&clone, &["fetch", "--unshallow"]);
-    assert_eq!(pairs(&repos.guidance(&["units"])), [("R-1", "src")]);
+    assert_eq!(commits("180"), json!(3));
 }

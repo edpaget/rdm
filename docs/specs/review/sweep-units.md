@@ -114,6 +114,6 @@ The errors of [`rdm guidance list`](guidance-selection.md#errors) for the projec
 |---|---|---|
 | `guidance.rule-not-found` | `` no guidance document has the rule `<rule>` … `` | A `--rule` is no anchor of a document |
 | `guidance.rule-not-swept` | `` `<rule>` in <document> is a premise … ``, `` `<rule>` is in <document>, whose `stages` do not include `review` … `` | A `--rule` is [none to look for](#which-rules) |
-| `guidance.history-incomplete` | `the source repository is a shallow clone and lacks some of the commits …` | A commit in the window was made on one that the clone does not have. `git fetch --unshallow` gets the rest, or a smaller `--days` does without |
+| `guidance.history-incomplete` | `the source repository is a shallow clone and lacks some of the commits …` | A commit in the window was made on one that the clone does not have. `git fetch --unshallow` gets the rest. A smaller `--days` does without if the clone reaches back more than a day. One of `--depth 1` has only the commit that is read, so there no `--days` helps |
 
 `--top`, `--depth` and `--days` of 0 are errors too, such as `--top: expected at least 1, found 0`.

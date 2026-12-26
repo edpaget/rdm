@@ -202,7 +202,7 @@ impl fmt::Display for Error {
                 f,
                 "the source repository is a shallow clone and lacks some of the commits in the \
                  {days} days before {revision} — run `git fetch --unshallow` in it, or give a \
-                 smaller `days`"
+                 smaller `days` if it reaches back more than a day before that commit"
             ),
         }
     }
@@ -377,7 +377,13 @@ mod tests {
                 },
                 "guidance.history-incomplete",
                 ErrorClass::Refused,
-                &["90 days", "abc123", "git fetch --unshallow", "`days`"],
+                &[
+                    "90 days",
+                    "abc123",
+                    "git fetch --unshallow",
+                    "smaller `days`",
+                    "more than a day",
+                ],
             ),
         ] {
             let reported = ExtensionError::from(err);
