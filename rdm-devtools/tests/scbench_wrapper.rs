@@ -1165,6 +1165,35 @@ fn a_failing_first_listing_stops_the_wrapper_and_leaves_no_old_baseline() {
 }
 
 #[test]
+fn a_baseline_that_cannot_be_written_is_left_out_and_the_tar_is_still_exported() {
+    let mut s = per_checkpoint(calls_leaving(vec![vec![("cp-1", vec![(1, "done")])]]));
+    s.exits = vec![7];
+    let h = Harness::new(&s);
+    std::fs::create_dir_all(h.export_dir()).expect("export dir");
+    // A link rather than a directory: both stop the write, but `rm -f` cannot
+    // remove a directory, so it would hide whether the wrapper clears the path.
+    std::os::unix::fs::symlink(
+        h.root.join("missing/target"),
+        h.export_dir().join("000001.baseline"),
+    )
+    .expect("dangling link");
+    let out = h.run(&scbench_args(), &s);
+    assert_eq!(out.status.code(), Some(7), "{}", stderr(&out));
+    assert_eq!(h.calls(), 1, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("claude-rdm: baseline export failed"),
+        "{}",
+        stderr(&out)
+    );
+    // Listing the directory also shows a link whose target is missing.
+    let names: Vec<String> = std::fs::read_dir(h.export_dir())
+        .expect("export dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["000001.tar"], "{}", stderr(&out));
+}
+
+#[test]
 fn the_cap_bounds_the_resumes_since_the_last_landed_phase() {
     let mut s = calls_leaving(vec![vec![("cp-1", vec![(1, "done"), (2, "in-progress")])]]);
     s.env = vec![("RDM_RESUME_MAX", "2")];

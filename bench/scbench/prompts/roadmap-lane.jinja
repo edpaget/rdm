@@ -33,7 +33,7 @@ Then plan this checkpoint, using the Skill tool. Do not write the roadmap or a p
 
 Then drive the new roadmap's phases, in the order of their numbers. For each one, from this directory, using the Skill tool:
 1. `rdm:dispatch-phase` with arguments `<roadmap> <phase number> --project @RDM_PROJECT@@RDM_DISPATCH_FLAGS@`.
-2. When it ends `reviewed`, `rdm:land` with arguments `<roadmap>/<phase stem>`. If `git worktree list` still shows the roadmap's worktree afterwards, run `rdm worktree remove <roadmap> --delete-branch --project @RDM_PROJECT@`.
+2. When it ends `reviewed`, `rdm:land` with arguments `<roadmap>/<phase stem>`.
 3. Start the next phase only when this one is `done`.
 
 Your task is:
