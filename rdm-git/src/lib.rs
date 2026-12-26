@@ -402,6 +402,26 @@ mod tests {
         assert_eq!(answers.lines().last(), Some(&*format!("{sha} commit")));
     }
 
+    /// As [`a_large_input_is_written_while_the_output_is_read`], where the
+    /// output is taken part by part.
+    #[test]
+    fn a_large_input_is_written_while_the_output_is_split() {
+        let dir = init_repo();
+        let sha = commit_file(dir.path(), "base.md", "base");
+        // Over 400 kB each way, and a pipe holds 64.
+        let input = format!("{sha}\n").repeat(10_000);
+        let asked = ["cat-file", "--batch-check=%(objectname) %(objecttype)"];
+        let answer = format!("{sha} commit");
+        let mut answers = 0;
+        let output = run_git_split(dir.path(), &asked, input.as_bytes(), b'\n', |part| {
+            assert_eq!(part, answer.as_bytes());
+            answers += 1;
+        })
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(answers, 10_000);
+    }
+
     #[test]
     fn a_git_that_does_not_read_its_input_answers_with_its_status() {
         let dir = init_repo();

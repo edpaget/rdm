@@ -3524,6 +3524,16 @@ mod tests {
         }
         let missing = dir.path().join("nowhere");
         assert!(GitSourceRepo::new(missing).history_at("HEAD", 1).is_err());
+        // What the last commit changed can be told without the tree of the first,
+        // and is no answer for a window that has all three.
+        let broken = three_commits();
+        let tree = stdout_of(broken.path(), &["rev-parse", "main~2^{tree}"]);
+        delete_object(broken.path(), &tree);
+        let repo = GitSourceRepo::new(broken.path());
+        let last = repo.history_at("main", 9).unwrap();
+        assert!(matches!(&last, SourceHistory::Commits(told) if told.len() == 1));
+        let err = repo.history_at("main", 20).unwrap_err();
+        assert!(matches!(err, Error::Git(_)), "{err:?}");
         let ChangedPaths { commits, .. } = {
             let mut changed = ChangedPaths::default();
             assert!(changed.field(b":100644").is_err(), "a path of no commit");
