@@ -628,6 +628,34 @@ fn standalone_summary_names_failed_cross_finder() {
     });
 }
 
+/// A caller that writes the arguments as JSON text, which the `Workflow` tool
+/// hands on as they are, gets the review it asked for. Any other text names
+/// nothing to review, as no arguments do.
+#[test]
+fn arguments_may_come_as_json_text() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let run = |args: Value| -> Result<_, Failure> {
+            let (result, agent) = drive(lib, args, vec![finding("one", "defect", json!({}))])?;
+            let calls = agent.calls().into_iter();
+            Ok((
+                result,
+                calls.map(|c| (c.label, c.prompt)).collect::<Vec<_>>(),
+            ))
+        };
+        let object = phase_args(&fx, "phase-2-dirty", json!({}));
+        let asked = run(object.clone())?;
+        check_eq!(asked.0["outcome"], json!("rework"), "{}", asked.0);
+        check!(run(json!(object.to_string()))? == asked, "the same review");
+        let nothing = run(json!({}))?;
+        check!(nothing.0.get("outcome").is_none(), "{}", nothing.0);
+        for text in ["review it", "", "null", "7", "\"a string\""] {
+            check!(run(json!(text))? == nothing, "{text:?} names nothing");
+        }
+        Ok(())
+    });
+}
+
 // --- The persist ladder: anchors -------------------------------------------------
 
 #[test]
