@@ -366,10 +366,12 @@ Record the four results as `profiles.reviewFind` / `profiles.reviewVerify` /
 unset `review-find-cross` reports `"model": null`, which means the cross-provider finder pass is off
 — and the wont-fix titles as `wontFixedTitles`:
 
-- `planRules` — each entry of the guidance list's `documents`, as `{ path, kind }`. A plan that breaks
-  a rule goes back to the planner whatever the rule's kind; the kind decides whether breaking it a second
-  time goes to a person, which only an `architecture` rule does. If the command fails, say so and omit
-  the key from the plan-review call (step 6): no broken rule then escalates.
+- `planRules` — each entry of the guidance list's `documents`, as `{ path, kind, trust_model }`, with the
+  values as printed. A plan that breaks a rule goes back to the planner whatever the rule's kind; the kind
+  decides whether breaking it a second time goes to a person, which only an `architecture` rule does.
+  `trust_model` tells the engine whether the project states whom it trusts. If the command fails, say so
+  and omit the key from the plan-review call (step 6): no broken rule then escalates. **Never** pass `[]`
+  for a failed read: an empty list says that the project states no trust model.
 - The four review `model resolve` calls take **no `--tier`** — review-lane roles, not dispatch
   models — but do carry `<preset-flag>`. The one exception is `review-verify`, which takes
   `--item-tier <T>` when `T` is non-empty: it raises the refuter to at least the implementer's tier
@@ -492,7 +494,7 @@ Workflow tool, passing `args` as a JSON object (never a stringified value):
   consolidateModel: '<profiles.reviewConsolidate.model>',
   consolidateEffort: '<profiles.reviewConsolidate.effort>',
   wontFixedTexts: [<wontFixedTitles>],
-  rules: [{ path: '<path>', kind: '<kind>' }, …], // step 4's planRules
+  rules: [{ path: '<path>', kind: '<kind>', trust_model: <true|false> }, …], // step 4's planRules
   priorReviews: [<the reviews read above>],
   rdmBin: '<rdmBin>', project: '<project>',
 }
@@ -542,7 +544,8 @@ make this call yourself.** It is the one step a subagent physically cannot perfo
   before any agent runs. `verifyModel` / `verifyEffort` carry the `review-verify` profile step 4
   resolved with `--item-tier`.
 - `rules` — without the key a broken rule is still a finding that sends the plan back, but none
-  escalates.
+  escalates. When no entry has `trust_model: true`, a finding that depends on an attacker does not
+  count. The unit's `coverage.trustModel.note`, when there is one, says so: repeat it in your report.
 - **No `crossFindModel` / `crossFindEffort` key** here: the plan-review driver does not forward
   them, so the cross-provider finder runs only in step 12's code review.
 - `wontFixedTexts` — the wont-fix titles from step 4. An empty array is a legal, meaningful value
@@ -782,9 +785,13 @@ the change cannot rewrite the rules it is judged by:
 cd <identity.path> && <rdmBin> guidance list --stage review --at <identity.base><proj-flag> --format json
 ```
 
-Pass each entry of `documents` as `{ path, kind }` in `rules`. A broken rule holds the work back only
-when its document is in this list with kind `architecture`. If the command fails, say so and omit the
-key: broken rules are then recorded as advice.
+Pass each entry of `documents` as `{ path, kind, trust_model }` in `rules`, with the values as printed.
+A broken rule holds the work back only when its document is in this list with kind `architecture`.
+Security is reviewed only when an entry has `trust_model: true`: without one the engine starts no
+`security` reviewer, whatever set you select. If the command fails, say so and omit the key: broken
+rules are then recorded as advice, and security is reviewed. **Never** pass `[]` for a failed read: an
+empty list says that the project states no trust model. When the result has
+`reviewCoverage.trustModel`, repeat its `note` in your report.
 
 Pick a fresh `<worktreeId>` for **each** engine call and keep it until the call has returned:
 
@@ -815,7 +822,7 @@ via the Workflow tool, passing `args` as a JSON object (never a stringified valu
   consolidateEffort: '<profiles.reviewConsolidate.effort>',
   crossFindModel: '<profiles.reviewFindCross.model>',   // OMIT both cross keys when review-find-cross resolved model null
   crossFindEffort: '<profiles.reviewFindCross.effort>',
-  rules: [{ path: '<path>', kind: '<kind>' }, …], // the rule list read above
+  rules: [{ path: '<path>', kind: '<kind>', trust_model: <true|false> }, …], // the rule list read above
   worktreeId: '<worktreeId>',                     // fresh for this call
   settled: ['rdm:review/<id>#c<n>', …],           // every settled comment's link; OMIT the key when there are none
   rdmBin: '<rdmBin>', project: '<project>',
@@ -1071,6 +1078,10 @@ header:
      <review-id>`, the text the review was judged by, and resolve the comment `wont-fix` with a
      `--reply` naming the document and the anchor. If the premise does not say what the comment
      claims, treat the comment as an unchecked observation instead.
+   - **Finding without a trust model** — the comment's body has a line that begins `No trust model:`: the
+     finding depends on an attacker, and the project does not say whom it trusts. It does not gate and is
+     not routed to a rework. Resolve the comment `wont-fix` with a `--reply` that gives that reason, and
+     file no task for it.
    - **Repeat of a settled finding** — the comment's body has a `Repeats:` line. It
      does not gate and is not routed to a rework. Open the comment it names. If it is
      the same defect and its reply still holds, resolve this one `wont-fix` with a reply that links to

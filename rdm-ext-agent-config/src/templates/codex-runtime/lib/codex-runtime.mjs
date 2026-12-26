@@ -203,17 +203,19 @@ async function readApprovedPlan(ctx, planSlug, item, itemData) {
 }
 
 /**
- * The project's rules for `stage`, for the kind of the rule a violation cites, as they
- * were at `at`, or at the head of the project's default branch. A list that cannot be
- * read leaves every kind undeclared; the failure is in the journal.
+ * The project's rules for `stage`, for the kind of the rule a violation cites and for
+ * whether the project states a trust model, as they were at `at`, or at the head of the
+ * project's default branch. `null` when the list cannot be read, which leaves both
+ * undeclared; `[]` would say that the project has no guidance document. The failure is in
+ * the journal.
  */
 async function reviewRules(ctx, stage, at) {
   try {
     const {documents} = await ctx.rdm(['guidance','list','--stage',stage,...(at ? ['--at',at] : []),'--project',ctx.identity.project,'--format','json'],{json:true});
-    return documents.map(({path,kind}) => ({path,kind}));
+    return documents.map(({path,kind,trust_model}) => ({path,kind,trust_model}));
   } catch (error) {
     ctx.record('review-rules-unavailable',{message:error.message});
-    return [];
+    return null;
   }
 }
 
@@ -254,8 +256,12 @@ export async function reviewCode(ctx, spec, {worktree, ...deps}, models, initial
   if (plan && JSON.stringify(await readApprovedPlan(ctx,spec.planSlug,spec.item,item)) !== JSON.stringify(plan)) throw new Error('Approved plan changed during review');
   requireComplete(result,true);
   const stopped=stoppedReviewers(result.coverage), unchecked=uncheckedClaims(result.survivors,'code');
-  const outcome=stopped ? 'escalated' : classifyOutcome({codeReviews:[result.survivors]});
-  const reason=[stopped,unchecked && `nobody could check ${unchecked}`].filter(Boolean).join('; ');
+  // Implements https://github.com/edpaget/rdm/blob/main/docs/specs/lane/codex-runtime.md#targets:
+  // a selection of `security` alone leaves no reviewer in a project without a trust model.
+  // Nobody reviewed the change then, so nothing is approved.
+  const unreviewed=result.coverage.selected.length ? '' : `no reviewer was left to run. ${result.coverage.trustModel.note}`;
+  const outcome=stopped || unreviewed ? 'escalated' : classifyOutcome({codeReviews:[result.survivors]});
+  const reason=[stopped,unreviewed,unchecked && `nobody could check ${unchecked}`].filter(Boolean).join('; ');
   return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason} : {})};
 }
 

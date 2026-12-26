@@ -35,7 +35,8 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
         "plan",
         "review"
       ],
-      "title": "Layout"
+      "title": "Layout",
+      "trust_model": false
     },
     {
       "anchors": [
@@ -62,7 +63,8 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
         "implement",
         "review"
       ],
-      "title": "Testing"
+      "title": "Testing",
+      "trust_model": false
     }
   ],
   "fallback": false,

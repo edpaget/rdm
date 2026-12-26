@@ -480,6 +480,7 @@ fn without_guidance_principles_md_is_one_document_for_every_stage_and_reviewer()
             "path": "docs/principles.md",
             "title": "docs/principles.md",
             "kind": "practice",
+            "trust_model": false,
             "stages": STAGES,
             "scope": null,
             "reviewers": REVIEWERS,
@@ -1034,7 +1035,12 @@ fn starter_documents_are_guidance_the_project_lists() {
                 .iter()
                 .map(|anchor| anchor["id"].as_str().unwrap())
                 .collect();
-            json!([document["path"], document["kind"], anchors])
+            json!([
+                document["path"],
+                document["kind"],
+                document["trust_model"],
+                anchors
+            ])
         })
         .collect();
     assert_eq!(
@@ -1043,15 +1049,41 @@ fn starter_documents_are_guidance_the_project_lists() {
             json!([
                 "docs/guidance/practices.md",
                 "practice",
+                false,
                 ["PRACTICE-1", "PRACTICE-2"]
             ]),
             json!([
                 "docs/guidance/threat-model.md",
                 "premise",
+                true,
                 ["TRUST-1", "TRUST-2"]
             ]),
         ]
     );
+}
+
+#[test]
+fn a_marked_premise_is_shown_as_the_trust_model() {
+    let repos = Repos::new();
+    let premise =
+        |extra: &str| format!("---\ntitle: T\nkind: premise\nstages: [plan, review]\n{extra}---\n");
+    repos.commit(&[
+        ("docs/guidance/grading.md", &premise("")),
+        ("docs/guidance/trust.md", &premise("trust_model: true\n")),
+    ]);
+    for command in ["list", "show"] {
+        let listed = repos.guidance(&[command]);
+        let marks: Vec<&Value> = listed["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|document| &document["trust_model"])
+            .collect();
+        assert_eq!(marks, [&json!(false), &json!(true)], "{command}");
+        let text = repos.ok(&guidance_args(&[command], "human"));
+        assert_eq!(text.matches("premise (trust model)").count(), 1, "{text}");
+        assert_eq!(text.matches("premise").count(), 2, "{text}");
+    }
 }
 
 #[test]

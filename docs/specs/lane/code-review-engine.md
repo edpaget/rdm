@@ -24,11 +24,13 @@ None of these is required. The script cannot look them up itself, so what is lef
 
 | Argument | Meaning | Without it |
 |---|---|---|
-| `rules` | The project's rules, as a list of `path` and `kind`: the entries of `documents` in `rdm guidance list --stage review --at <base> --format json` | No broken rule [holds the work back](outcomes.md#what-holds-the-work-back) |
+| `rules` | The project's rules, as a list of `path`, `kind` and `trust_model`: the entries of `documents` in `rdm guidance list --stage review --at <base> --format json` | No broken rule [holds the work back](outcomes.md#what-holds-the-work-back). [Security](reviewers.md#security) is reviewed, and the result says that nobody told whether there is a trust model |
 | `settled` | What was decided on this item before, as [the links that `rdm review settled` prints](re-reviews.md#what-is-handed-over) | A finding that was turned down before can hold the work back again |
 | `prior` | The last review of the change, an object with [these keys](re-reviews.md#what-is-handed-over) | The whole change is reviewed, and no earlier finding is checked again |
 | `prior.gating` | The comments that held earlier reviews back | No earlier finding is checked again |
 | `prior.reviews` | The earlier reviews of the change | No review counts as [late](outcomes.md#late-reviews) |
+
+An empty list in `rules` says that the project has no guidance document, and so no trust model. When the list could not be read, the argument is left out instead. Entries without `trust_model` do not tell either, unless another one has `true`.
 
 For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last review was judged by: `--at-review <review>` takes the place of `--at <base>`.
 
@@ -40,7 +42,7 @@ For a [follow-up](re-reviews.md#the-follow-up) the rules are those that its last
 | `outcome` | [`reviewed`, `rework` or `escalated`](outcomes.md#what-follows) |
 | `status` | [The status](outcomes.md#the-status) that goes with it |
 | `writesCompletion` | `true` for `reviewed`. It says that the item may become `done` when it lands |
-| `summary` | The outcome and the first findings in one line, and [what did not run](review-pipeline.md#when-an-agent-fails) |
+| `summary` | The outcome and the first findings in one line, [what did not run](review-pipeline.md#when-an-agent-fails), and the note of [`trustModel`](#coverage-and-merging) |
 | `reason` | For `escalated`, `[code]` and what a person has to decide. Otherwise empty |
 | `source` | The commits that were reviewed: `item`, `path`, `base`, `head`, `branch`, `noCode`. `null` when an argument for them is missing or wrong |
 | `acTable` | The table of [criteria](criteria.md#what-a-failed-criterion-does), or `null` |
@@ -62,6 +64,8 @@ When the last review still stands, `reReview` is `none`, and the result has the 
 ### Coverage and merging
 
 `reviewCoverage` names reviewers in `selected`, `ran`, `failed` and `retried`. `complete` says whether all that were selected ran, and `acTableAbsent` whether the table of criteria is missing although `ac` was selected. `stopped` has each one that could not read what it was to review, with its error, and `cross` those of a second provider.
+
+`trustModel` is there unless the project states a [trust model](../review/guidance-documents.md#trust-model). Its `state` is `none`, or `unknown` when `rules` does not tell. Its `note` says what that meant for the review and what changes it.
 
 `reviewConsolidation` counts the findings as they were reported (`produced`) and after merging (`units`). `collapsed` is the difference. `clustering` says how the merging agent fared.
 

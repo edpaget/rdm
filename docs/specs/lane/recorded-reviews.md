@@ -19,6 +19,8 @@ The text of the review counts what became of everything the reviewers reported:
 
 `Finder outputs: 6 (7 of 7 reviewers ran) - confirmed 1, could not be run 0, out of scope 0, advisory 1, observations 3, not reproduced 1.`
 
+A paragraph that begins with `Trust model:` follows when the project states no [trust model](../review/guidance-documents.md#trust-model), or when the script was not told. It says that security was not reviewed and what changes that, or what the caller left out.
+
 The review also records [the guidance](../review/change-reviews.md#recorded-guidance) it was judged by. If that cannot be read, the script says so and goes on without it. A change gets the plan it implements. A follow-up gets the review it follows and the comments it checked again.
 
 A review that did not get to an end is stored too, and holds the error. When an argument for the commits of a change [is missing or wrong](code-review-engine.md#refusals), there is nothing to store it for.

@@ -1,6 +1,7 @@
 ---
 title: Threat model
 kind: premise
+trust_model: true
 stages: [plan, implement, review]
 ---
 

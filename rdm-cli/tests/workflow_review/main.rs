@@ -38,4 +38,5 @@ mod plan_contract;
 mod plan_driver;
 mod recheck;
 mod settled;
+mod trust_model;
 mod worktree;

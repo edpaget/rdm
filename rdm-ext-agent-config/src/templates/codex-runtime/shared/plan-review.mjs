@@ -370,11 +370,13 @@ function parsePlanArgs(rawArgs) {
   // priorRoundFromReviews / priorFindingsFromReviews / priorRules). Absent fails
   // toward round 0.
   const priorReviews = Array.isArray(a.priorReviews) ? a.priorReviews : null
-  // The project's plan-stage rules, `[{ path, kind }]`, as `rdm guidance list --stage
-  // plan --format json` reports them at the revision the reviewers read the documents
-  // at. They decide which broken rule can escalate (see ruleKind in the review core).
-  // Absent, no rule has a kind and every confirmed violation is a rework.
-  const rules = Array.isArray(a.rules) ? a.rules : []
+  // The project's plan-stage rules, `[{ path, kind, trust_model }]`, as `rdm guidance list
+  // --stage plan --format json` reports them at the revision the reviewers read the
+  // documents at. They decide which broken rule can escalate (see ruleKind in the review
+  // core) and whether a finding that depends on an attacker counts (see trustModelState
+  // there). Absent, no rule has a kind and every confirmed violation is a rework. That is
+  // `null` and not `[]`, which says that the project has no guidance document.
+  const rules = Array.isArray(a.rules) ? a.rules : null
   // The resolved `review-find` / `review-verify` / `review-consolidate` model
   // ids for the judgment sites, threaded into the finder/refuter/consolidator
   // agent() calls inside

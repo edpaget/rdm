@@ -332,6 +332,65 @@ fn plan_review_pins_content_and_detects_drift() {
     assert!(error.contains("changed"), "{error}");
 }
 
+/// Whether the project states a trust model comes from the same list, and one
+/// that cannot be read does not say that there is none.
+#[test]
+fn code_review_takes_the_trust_model_from_the_guidance_at_the_base() {
+    let fixture = Fixture::new();
+    let marked = |mark: bool| json!({"documents":[{"path":"docs/trust.md","kind":"premise","trust_model":mark}]});
+    for (listed, reviewers, security, outcome) in [
+        (
+            Ok(marked(true)),
+            json!(["ac", "security"]),
+            true,
+            "reviewed",
+        ),
+        (
+            Ok(marked(false)),
+            json!(["ac", "security"]),
+            false,
+            "reviewed",
+        ),
+        (
+            Err("no guidance".to_owned()),
+            json!(["ac", "security"]),
+            true,
+            "reviewed",
+        ),
+        (Ok(marked(true)), json!(["security"]), true, "reviewed"),
+        (Ok(marked(false)), json!(["security"]), false, "escalated"),
+    ] {
+        let mut spec = fixture.spec();
+        spec["reviewers"] = reviewers.clone();
+        let mut labels = Vec::new();
+        let result = bridge::invoke(
+            RUNTIME,
+            "reviewCode",
+            json!([fixture.ctx(), spec, deps(), {}]),
+            |name, args| {
+                if name == "rdm" {
+                    return listed.clone();
+                }
+                labels.push(args[1]["label"].as_str().unwrap().to_owned());
+                reply(name, args)
+            },
+        )
+        .unwrap();
+        let what = format!("{listed:?} {reviewers}: {result}");
+        assert_eq!(
+            labels.contains(&"find:code:security".to_owned()),
+            security,
+            "{what}"
+        );
+        assert_eq!(result["outcome"], outcome, "{what}");
+        assert_eq!(labels.is_empty(), outcome == "escalated", "{what}");
+        if outcome == "escalated" {
+            let reason = result["reason"].as_str().unwrap();
+            assert!(reason.contains("states no trust model"), "{reason}");
+        }
+    }
+}
+
 /// A plan review reads the kind of a broken rule from the plan-stage guidance,
 /// and the round before from the reviews its caller hands over: an
 /// architecture rule that both confirm needs a person.

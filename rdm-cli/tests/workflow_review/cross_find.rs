@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Agent, AgentCall, Failure, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, demonstrated,
-    failed, listed, not_demonstrable, parse_label, run_real, structural,
+    failed, listed, not_demonstrable, parse_label, run_real, structural, trust_model,
 };
 
 /// One complete row, so the same-provider `ac` reviewer participates and its
@@ -621,7 +621,7 @@ fn a_cross_finder_without_a_review_is_recorded_and_named() {
             let out = js.review_ok(
                 "code",
                 &agent,
-                json!({ "target": "x", "crossFindModel": "gw/other-1" }),
+                json!({ "target": "x", "crossFindModel": "gw/other-1", "rules": trust_model() }),
             )?;
             let keys = dims(&mut js, "code")?;
             let coverage = out["coverage"].clone();
@@ -684,7 +684,7 @@ fn cross_ac_reply_without_findings_participates() {
         let out = js.review_ok(
             "code",
             &agent,
-            json!({ "target": "x", "crossFindModel": "gw/other-1" }),
+            json!({ "target": "x", "crossFindModel": "gw/other-1", "rules": trust_model() }),
         )?;
         let coverage = out["coverage"].clone();
         check!(

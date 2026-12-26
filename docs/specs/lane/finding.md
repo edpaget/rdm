@@ -11,7 +11,7 @@ A finding is one thing a [reviewer](reviewers.md) says about the change or the d
 | `structural` | Code is put in the wrong place, or there twice | `problem`, and two or more `places` | The same |
 | `observation` | Anything else worth recording | None | None |
 
-A finding becomes an `observation` when it lacks the evidence of its kind, or when its reviewer may not raise that kind. It is not dropped, and its comment says what it was claimed to be.
+A finding becomes an `observation` when it lacks the evidence of its kind, when its reviewer may not raise that kind, or when it depends on an attacker in a project [without a trust model](verdicts.md#without-a-trust-model). It is not dropped, and its comment says what it was claimed to be.
 
 What a document relies on is no defect when it is declared as still to come. That is so when the item has the tag `depends-unlanded`, or when the document names the phase, roadmap, task or plan that will bring it. "A later change adds this" declares nothing.
 

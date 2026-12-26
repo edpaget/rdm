@@ -12,7 +12,7 @@ Each reviewer looks for one kind of problem and leaves the others to its neighbo
 | `architecture` | Code in the wrong layer, and the four [structural problems](finding.md#kinds) | It spans modules or moves logic |
 | `api-docs` | Public items without the documentation the project asks for | It touches a public interface |
 | `changelog` | Changes a user can see that the changelog does not have, over all commits together | A user can see it |
-| `security` | A way for an attacker to do what they should not, from what they control to its effect | It touches input, paths, processes, secrets, access or the network |
+| `security` | A way for an attacker to do what they should not, from what they control to its effect | It touches input, paths, processes, secrets, access or the network. [Never without a trust model](#security) |
 | `follow-up` | In [the commits since an earlier review](re-reviews.md#the-follow-up): whether each fix does what its reply says, and whether they break something | It runs in a follow-up only, and is the only one there, but for its double on [a second provider](review-pipeline.md#a-second-providers-reviewers) |
 
 ## Reviewers of a document
@@ -45,6 +45,12 @@ No reviewer has the rules of a project built in. They come from the project's [g
 - **Too few are not refused.** A change without `ac` is reviewed, and its outcome is `escalated`. On Codex [it can be `reviewed`](codex-runtime.md#who-does-what).
 
 In a follow-up the argument has no effect.
+
+## Security
+
+`security` runs only in a project that states a [trust model](../review/guidance-documents.md#trust-model). The script learns that from [`rules`](code-review-engine.md#rules-and-earlier-reviews). Without one the reviewer is taken out of the selection, also when `reviewers` names it, and the review is complete without it. If no other was named, no agent starts.
+
+The result then says in [`trustModel`](code-review-engine.md#coverage-and-merging) that security was not reviewed. When the caller does not say whether there is a trust model, `security` runs as chosen, and the result says that too. [Why](../../decisions/no-security-review-without-a-trust-model.md) is a decision of its own.
 
 ## Refusals
 

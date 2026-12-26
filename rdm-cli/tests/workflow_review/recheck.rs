@@ -160,7 +160,7 @@ impl Rounds {
     }
 
     /// The link of the comment of the last review that records `id`.
-    fn link(&self, id: &str) -> Result<String, Failure> {
+    pub(crate) fn link(&self, id: &str) -> Result<String, Failure> {
         let review = self.last();
         let c = stored(review, id)?;
         let review = review["id"].as_str().unwrap_or_default();

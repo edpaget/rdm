@@ -101,6 +101,9 @@ export const meta = {
 //|code| When in doubt, include the reviewer: a spurious agent that finds nothing is
 //|code| cheaper than a missed defect. State which reviewers you ran, and why, in the
 //|code| report.
+//|code|
+//|code| `security` is the exception that does not follow the selection: it runs only in a
+//|code| project that states a trust model (see "Project guidance" below).
 //|plan| State which reviewers ran in the report — each unit's `coverage.selected`
 //|plan| names them — and, when you passed `reviewers`, why you overrode the
 //|plan| selection.
@@ -186,13 +189,47 @@ function citesSettled(finding) {
   return !!finding && typeof finding.repeats === 'string' && finding.repeats.trim() !== '';
 }
 
-// isDowngraded(finding) — has a citation taken this finding's gating power away: a
-// premise that removes its basis, or a comment already settled on the item that it
-// repeats? The ONE place such a reason is listed. The intake and `applyVerdict` ask
-// it, and turn a finding for which it holds into an observation that records what it
-// claimed to be.
+// trustModelState(rules) — what `context.rules` says about the project's trust model,
+// the guidance document with `trust_model: true`:
+//   * 'stated'  — there is one;
+//   * 'none'    — there is none, because every entry says so. An empty list counts;
+//   * 'unknown' — nobody said: there is no list, or an entry has no boolean, as in the
+//     list of an rdm that knows no mark.
+// Only `none` changes what a review does. Pure and total.
+// https://github.com/edpaget/rdm/blob/main/docs/specs/review/guidance-documents.md#trust-model
+function trustModelState(rules) {
+  if (!Array.isArray(rules)) return 'unknown';
+  const marks = rules.map((rule) => (rule || {}).trust_model);
+  if (marks.indexOf(true) !== -1) return 'stated';
+  return marks.every((mark) => mark === false) ? 'none' : 'unknown';
+}
+
+// TRUST_MODEL_NOTES — what a review says about itself for each state but `stated`. Free
+// of quotes, `$` and backticks, because a summary is interpolated into a `--reason` flag.
+const TRUST_MODEL_NOTES = {
+  none:
+    'Security was not reviewed, because the project states no trust model: no security reviewer ran, and a finding that depends on an attacker does not count. A guidance document of kind premise with trust_model: true in its frontmatter changes that. rdm agent-config --guidance writes a starter for it, named threat-model.md, and https://github.com/edpaget/rdm/blob/main/docs/specs/review/guidance-documents.md#trust-model says what to put in it',
+  unknown:
+    'This review was not told whether the project marks a trust model, so its reviewers trusted only whom a premise names. The caller passes that on with the trust_model of each document that rdm guidance list --format json prints',
+};
+
+// withoutTrustModel(finding, context) — `finding`, marked with `withoutTrustModel: true`
+// when it depends on an attacker and the project states no trust model: nobody can say
+// whether that attacker counts. An earlier finding by which a criterion of the item failed
+// (`recheck.criteria`) is left as it is, because an unmet criterion counts whoever is
+// trusted. The marker is the pipeline's own; no reviewer can set it (see intakeFinding).
+function withoutTrustModel(finding, context) {
+  const depends = nonBlank(finding.assumed_attacker) !== undefined && !(finding.recheck || {}).criteria;
+  return depends && trustModelState((context || {}).rules) === 'none' ? { ...finding, withoutTrustModel: true } : finding;
+}
+
+// isDowngraded(finding) — has something taken this finding's gating power away: a premise
+// that removes its basis, a comment already settled on the item that it repeats, or an
+// attacker nobody can judge (see withoutTrustModel)? The ONE place such a reason is
+// listed. The intake and `applyVerdict` ask it, and turn a finding for which it holds into
+// an observation that records what it claimed to be.
 function isDowngraded(finding) {
-  return citesPremise(finding) || citesSettled(finding);
+  return citesPremise(finding) || citesSettled(finding) || finding.withoutTrustModel === true;
 }
 
 // AUTHORING — the rules for writing a roadmap or a phase, as Markdown: the sections of
@@ -344,7 +381,9 @@ const DIMENSIONS = {
     },
     //|code| - **security** — include it when the change touches auth, input parsing or
     //|code|   validation, path/file handling, subprocess or shell invocation, secrets
-    //|code|   and credentials, deserialization, or network code. A finding here is a
+    //|code|   and credentials, deserialization, or network code. It does not run in a
+    //|code|   project that states no trust model, also when it is named: nobody could
+    //|code|   say which attacker counts. A finding here is a
     //|code|   claim that **an attacker can do something they should not be able to
     //|code|   do**, and you must be able to point at the code that grants it — not
     //|code|   lint, not style, not "consider using a safer API". A vulnerability is a
@@ -519,7 +558,8 @@ const DIMENSIONS = {
     //|plan|   structural problems. A stylistic preference is an observation. It judges
     //|plan|   the plan against the project's premises too: a step that exposes something
     //|plan|   to a party the project does not trust, or defends against one it does, is
-    //|plan|   a finding. A premise is cited, never broken.
+    //|plan|   a finding. A premise is cited, never broken. In a project that states no
+    //|plan|   trust model it reports nothing that depends on an attacker.
     {
       key: 'architectural-fit',
       title: 'Architectural fit',
@@ -668,6 +708,13 @@ const INJECTION_HYGIENE =
 //|   from the same command. When the command prints nothing, no guidance applies;
 //|   when it fails, the review goes on without guidance, and the failure is not a
 //|   finding.
+//| - The project's **trust model** is the premise whose frontmatter has
+//|   `trust_model: true`. The engine learns of it from `rules`, whose entries
+//|   carry `trust_model` as `rdm guidance list --format json` prints it. When no
+//|   entry is marked, security is not reviewed: no `security` reviewer starts, the
+//|   others report nothing that depends on an attacker, and the result and the
+//|   recorded review say so in the note of `coverage.trustModel`. When `rules` does
+//|   not say, every reviewer runs, and the note says that.
 //|code|
 //|code| **Settled findings.** When a finding was already settled on the item, each
 //|code| reviewer and each refuter is also handed `rdm review settled --on <item>`. It
@@ -975,13 +1022,16 @@ function recheckBlock(units, context) {
 // groundClause(context) — the question whether a confirmed finding is serious, for both
 // refuters of a code review (see seriousGround). It does not say what depends on the
 // answer, or how many rounds of review there were, because neither is a reason for one.
+// A security hole is no ground in a project that states no trust model.
 function groundClause(context) {
   const base = nonBlank((context || {}).itemBase);
   return [
     'For each `confirmed` finding also add `ground`, the consequence that makes it serious, and `ground_evidence`, what shows that consequence. Leave both out for a `violation` and for a finding with `criteria` or `recheck.criteria`. `ground` is one of:',
     '- `acceptance-criterion`: an acceptance criterion of the item does not hold. Quote the criterion.',
     '- `data-loss`: data is lost or corrupted. Say which data, and what showed it.',
-    '- `security-hole`: someone can do what they must not. Say who can now do what, and with what access.',
+    ...(trustModelState((context || {}).rules) === 'none'
+      ? []
+      : ['- `security-hole`: someone can do what they must not. Say who can now do what, and with what access.']),
     '- `regression`: something that worked before this change' +
       (base === undefined ? '' : ' (at `' + base + '`)') +
       ' or before the commits under review no longer works. Say how you know that it worked. Behaviour that is new in this change and never worked is no regression.',
@@ -1054,7 +1104,9 @@ function planChangeClause(context) {
 //|code| that made it necessary.
 //|
 //| A finding that claims a security weakness always names the attacker it
-//| assumes. Unless a premise says who is trusted, assume nobody is.
+//| assumes. Unless a premise says who is trusted, assume nobody is. In a project that
+//| states no trust model a reviewer reports nothing that depends on an attacker; a
+//| crash or a wrong result on input the program is meant to handle is still a finding.
 // DOCUMENT_FINDING_PATH — the one sentence both code-mode finder prompts carry
 // about a finding that is not about source at all. A code reviewer (mostly
 // `ac`) raises findings about plan-repo documents — the phase or task document
@@ -1066,12 +1118,18 @@ function planChangeClause(context) {
 const DOCUMENT_FINDING_PATH =
   'A finding about a plan-repo document rather than a source file — the item document, the implementation plan, the parent roadmap, a sibling phase, another task — its wording, its acceptance criteria, a stale or missing section, sets `path` to that document\'s ref (`roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>` or `plan/<slug>`) and omits `quote`.';
 
-// ASSUMED_ATTACKER — carried in every finder prompt, both modes: a claim that
+// attackerClause(context) — carried in every finder prompt, both modes: a claim that
 // something is exploitable cannot be judged without knowing by whom. The
 // `security` reviewer's schema requires the field too (see `finderSchema`); for
 // every other reviewer this line is what asks for it.
-const ASSUMED_ATTACKER =
-  'A finding that claims a security weakness names in `assumed_attacker` who would exploit it and what access they already have. Unless a premise says who is trusted, assume nobody is.';
+//
+// Without a trust model no such claim is wanted. The schema keeps the field, because a
+// reply that names an attacker all the same has to be recognized (see withoutTrustModel).
+function attackerClause(context) {
+  return trustModelState((context || {}).rules) === 'none'
+    ? 'THIS PROJECT STATES NO TRUST MODEL, so nobody can say which attacker counts. Report nothing that depends on an attacker, meaning someone who does on purpose what they should not: no finding of any kind, not even an observation, whatever your dimension or the lines above ask for. A crash or a wrong result on input that the program is meant to handle is still a finding, and so are a broken written rule and an unmet acceptance criterion of the item. Report those without `assumed_attacker`.'
+    : 'A finding that claims a security weakness names in `assumed_attacker` who would exploit it and what access they already have. Unless a premise says who is trusted, assume nobody is.';
+}
 
 // CANNOT_START_CLAUSE — carried in every finder prompt, both modes: how a reviewer says
 // that it reviewed nothing. It is a field of the reply and not a finding, because no
@@ -1214,7 +1272,7 @@ function findPrompt(mode, dim, context) {
     ...guidanceBlock('find', dim, context),
     ...settledBlock('find', context),
     CANNOT_START_CLAUSE,
-    ASSUMED_ATTACKER,
+    attackerClause(context),
     ...kindsBlock(mode, dim, context),
     ...(returnsCriteria(mode, dim) ? criteriaBlock(mode) : []),
     ...(mode === 'plan' && dim.key === 'specification'
@@ -1335,7 +1393,7 @@ function findPrompt(mode, dim, context) {
 //|code| |---|---|
 //|code| | `acceptance-criterion` | fails an acceptance criterion of the item |
 //|code| | `data-loss` | loses or corrupts data |
-//|code| | `security-hole` | opens a security hole |
+//|code| | `security-hole` | opens a security hole; not asked in a project that states no trust model |
 //|code| | `regression` | breaks something that worked before the change, or before the fix |
 //|code| | `architecture-rule` | breaks a rule of kind `architecture` |
 //|code|
@@ -1357,6 +1415,11 @@ function findPrompt(mode, dim, context) {
 //| someone the project trusts, the finding becomes an observation, with `premise`
 //| naming the document and the anchor. A refuter may add the citation to a finding
 //| it checks, whatever its verdict.
+//|
+//| **Without a trust model no attacker counts.** In a project that states none, a
+//| finding that names an attacker is recorded as an observation and not checked, and
+//| so is one of an earlier review. Its comment has a line that begins
+//| `No trust model:`.
 //|code|
 //|code| **A repeat is marked, never refuted.** A finding that repeats a settled comment
 //|code| becomes an observation with `repeats` naming the comment, and a refuter may add
@@ -1946,7 +2009,7 @@ function ruleKey(rule) {
 
 // ruleKind(source, rules) — the kind of the rule document at `source`:
 // 'architecture', 'practice', or undefined. `rules` is the caller's
-// `context.rules`, `[{ path, kind }]`, from `rdm guidance list` for the review's stage
+// `context.rules`, `[{ path, kind, trust_model }]`, from `rdm guidance list` for the review's stage
 // at the revision the finders read the documents at. Undefined, which is treated as
 // `practice`, covers a source the list does not hold, a list nobody supplied, and a
 // `premise` document, which states no rule. Pure and total.
@@ -1958,9 +2021,9 @@ function ruleKind(source, rules) {
 // intakeCandidate(raw, mode, dim, context) — a finder's finding as the pipeline takes
 // it in: through `intakeFinding`, with an unaccepted `repeats` removed, the kind of its
 // rule looked up, and turned into an observation when it cites a premise or a settled
-// comment.
+// comment, or depends on an attacker in a project without a trust model.
 function intakeCandidate(raw, mode, dim, context) {
-  const finding = checkedRepeat(intakeFinding(raw, mode, dim), context);
+  const finding = withoutTrustModel(checkedRepeat(intakeFinding(raw, mode, dim), context), context);
   if (finding.rule && finding.rule.source) {
     const kind = ruleKind(finding.rule.source, context && context.rules);
     if (kind) finding.rule = { ...finding.rule, kind: kind };
@@ -2296,17 +2359,18 @@ function countFixRounds(reviews, head) {
 // finding is serious (see groundClause).
 const SERIOUS_GROUNDS = ['acceptance-criterion', 'data-loss', 'security-hole', 'regression'];
 
-// seriousGround(finding, verdict) — why a `confirmed` finding of a code review is serious,
+// seriousGround(finding, verdict, context) — why a `confirmed` finding of a code review is serious,
 // `{ ground, evidence }`, or null when it is small. What the finding itself shows, a failed
 // criterion or a broken rule of kind `architecture`, counts whatever the refuter says. An
-// answer that cannot be read makes it serious: only a plain `none` lets a finding through.
+// answer that cannot be read makes it serious: only a plain `none` lets a finding through,
+// and `security-hole`, which was not asked for, when the project states no trust model.
 // It is a statement of consequence; there are no other levels. Pure and total.
-function seriousGround(finding, verdict) {
+function seriousGround(finding, verdict, context) {
   const criteria = [finding.criteria, (finding.recheck || {}).criteria].filter((list) => Array.isArray(list) && list.length)[0];
   if (criteria) return { ground: 'acceptance-criterion', evidence: criteria.map(persistHeaderValue).join('; ') };
   if (finding.kind === 'violation' && finding.rule.kind === 'architecture') return { ground: 'architecture-rule', evidence: ruleKey(finding.rule) };
   const ground = String(nonBlank(verdict.ground) || '').trim();
-  if (ground === 'none') return null;
+  if (ground === 'none' || (ground === 'security-hole' && trustModelState((context || {}).rules) === 'none')) return null;
   const evidence = nonBlank(verdict.ground_evidence);
   if (SERIOUS_GROUNDS.indexOf(ground) !== -1 && evidence !== undefined) return { ground: ground, evidence: evidence };
   return { ground: 'unreadable', evidence: 'its refuter gave no readable ground' };
@@ -2342,7 +2406,7 @@ function applyVerdict(finding, verdict, mode, context) {
     if (finding.kind === 'violation' && finding.rule.kind !== 'architecture') disposition = 'advisory';
     if (checked) graded.unchanged = verdict.unchanged;
     if (disposition === 'confirmed') {
-      const serious = seriousGround(finding, verdict);
+      const serious = seriousGround(finding, verdict, context);
       const fixRounds = (context || {}).fixRounds;
       if (serious !== null) graded.serious = serious;
       else if (fixRounds >= LATE_AFTER) {
@@ -2513,7 +2577,8 @@ function correctionFinding(finding, verdict) {
 // The findings of earlier reviews that were checked again are no finder's, so they are in
 // none of those counts: `rechecked` lists them as they were graded. One that is fixed is
 // in `dropped` too, so that it is persisted closed. `unreadable` names the gating comments
-// that could not be read back (see `priorFindings`), which nobody checked.
+// that could not be read back (see `priorFindings`), which nobody checked. `trustModel` is
+// the coverage's, and absent with it.
 //
 // `calls` is one `{ label, findings }` for every refuter call that was made,
 // `findings` being the ids it carried. It is kept because nobody has measured whether
@@ -2541,6 +2606,7 @@ function reviewRecord(graded, produced, coverage, calls, unreadable) {
     dropped: dropped,
     corrections: corrections,
     calls: calls,
+    ...(coverage.trustModel ? { trustModel: coverage.trustModel } : {}),
   };
 }
 
@@ -2782,7 +2848,8 @@ function mergeCluster(members, why) {
 // kind, and its violations by the rule they cite, so a merge can neither turn an
 // observation into something that gates nor hide a broken rule behind another. A plan's
 // missing citations are kept apart from its contradictions, because `declared` answers
-// only the first. Pure.
+// only the first. A finding nobody judges for want of a trust model is kept apart from the
+// other observations, so that its reason is said of no other. Pure.
 function splitByKind(members) {
   const parts = new Map();
   for (const m of members) {
@@ -2790,6 +2857,7 @@ function splitByKind(members) {
     let key = f.kind;
     if (key === 'violation') key = 'violation ' + ruleKey(f.rule);
     if (key === 'defect' && f.missing) key = 'missing citation';
+    if (f.withoutTrustModel) key = 'without a trust model';
     parts.set(key, (parts.get(key) || []).concat(m));
   }
   return Array.from(parts.values());
@@ -2927,6 +2995,7 @@ function consolidationSummaryClause(consolidation) {
 //   rounds / planRounds — how many code / plan rounds reported coverage.
 //   incomplete — the reported incomplete round object, or null.
 //   last       — the chronologically last round, incomplete or not.
+//   trustModel — `{ state, note }` of the last round that has one. Present only then.
 //
 // The projection re-exposes `total`/`ran`/`failed`/`complete`/`acTableAbsent` at
 // the TOP level on purpose: coverageSummaryClause then reads a raw per-round
@@ -2962,6 +3031,8 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
     last: last,
   };
   if (reported.stopped) out.stopped = reported.stopped;
+  const noted = merged.filter((c) => c.trustModel);
+  if (noted.length) out.trustModel = noted[noted.length - 1].trustModel;
   // The cross-provider finder pass, only when some round ran one: the last
   // round whose cross entry has a failure, else the last round that has one —
   // the same "report the gap, not a later healthy round" rule as above.
@@ -2982,7 +3053,8 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
 // This is the whole point of recording participation: a dimension that silently
 // failed and is then silently recorded is no better than today. A 3-of-7 review
 // must never read as a clean 7-of-7 — so the reduced coverage is named in the
-// human-visible text, not merely in a machine-readable key.
+// human-visible text, not merely in a machine-readable key. For the same reason the clause
+// ends with the note of `coverage.trustModel`, also when the coverage is complete.
 //
 // Deliberately short and free of quotes, `$` and backticks, because the string is
 // interpolated into a `--reason` flag.
@@ -2999,6 +3071,13 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
 // is complete: the cross pass never gates approval, so this clause is the only
 // place its loss shows.
 function coverageSummaryClause(reviewCoverage) {
+  const note = reviewCoverage && reviewCoverage.trustModel ? ' [' + reviewCoverage.trustModel.note + ']' : '';
+  return participationClause(reviewCoverage) + note;
+}
+
+// participationClause(reviewCoverage) — `coverageSummaryClause` without that note: what is
+// missing from a review, which can be a cause of its outcome. The note never is one.
+function participationClause(reviewCoverage) {
   const c = reviewCoverage;
   if (!c) return '';
   const crossFailed = c.cross && Array.isArray(c.cross.failed) ? c.cross.failed : [];
@@ -3363,7 +3442,12 @@ function formatCommentBody(finding, anchorState) {
     );
   }
   if (f.assumed_attacker) lines.push('Assumed attacker: ' + persistHeaderValue(f.assumed_attacker));
-  // Triage reads this line: whatever the finding claimed, it became an observation.
+  // Triage reads each of the next lines: whatever the finding claimed, it became an
+  // observation. This one implements
+  // https://github.com/edpaget/rdm/blob/main/docs/specs/lane/comment-format.md#lines-that-follow
+  if (f.withoutTrustModel) {
+    lines.push('No trust model: the project states none, so a claim that depends on an attacker is not judged (non-gating)');
+  }
   if (citesPremise(f)) {
     lines.push('Premise: ' + persistHeaderValue(f.premise.document) + '#' + persistHeaderValue(f.premise.anchor) + ' (non-gating)');
   }
@@ -3471,8 +3555,8 @@ const FAILED_CRITERION = 'Criterion (failed): ';
 // `refuted` and `unrefutedReason` `undefined`; its `inScope` is false for the
 // disposition `out-of-scope` and null for every other. Only a current one has
 // `location` ('' without a `Location:` line), `criteria`, the acceptance criteria that it
-// says failed, `reproductions` (see parseReproductions) and `recheckOf`, the links of its
-// `Re-check of:` line.
+// says failed, `reproductions` (see parseReproductions), `recheckOf`, the links of its
+// `Re-check of:` line, and `assumedAttacker` ('' without its line).
 function parseCommentHeader(body) {
   const lines = (typeof body === 'string' ? body : '').split('\n');
   const keys = [PERSIST_HEADER_KEYS].concat(LEGACY_PERSIST_HEADERS).filter((shape) => tryParseHeaderKeys(lines, shape))[0];
@@ -3498,6 +3582,7 @@ function parseCommentHeader(body) {
       criteria: rest.filter((l) => l.indexOf(FAILED_CRITERION) === 0).map((l) => l.slice(FAILED_CRITERION.length)),
       reproductions: parseReproductions(rest),
       recheckOf: Array.from(stated('Re-check of: ').matchAll(/\((rdm:review\/[^#\s()]+#c[1-9][0-9]*)\)/g), (m) => m[1]),
+      assumedAttacker: stated('Assumed attacker: '),
       ...prose,
     };
   }
@@ -3624,11 +3709,14 @@ function persistEscalationCause(result) {
 // neither comments nor a summary, which is exactly the clean `reviewed` case.
 // A result with no `record` (a review that threw) makes no claim about findings
 // beyond the survivors it was handed. The `Late review:` paragraph tells whoever triages
-// the review, in this session or a later one, that it was a late one (see LATE_AFTER).
+// the review, in this session or a later one, that it was a late one (see LATE_AFTER). The
+// `Trust model:` paragraph says that security was not reviewed, or that the review was not
+// told (see TRUST_MODEL_NOTES).
 function persistReviewSummary(result) {
   const r = result || {};
   const late = r.fixRounds >= LATE_AFTER ? '\n\nLate review: ' + r.fixRounds + ' fix rounds came before it, so only a serious finding holds the work back.' : '';
-  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + late + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
+  const trust = r.record && r.record.trustModel ? '\n\nTrust model: ' + r.record.trustModel.note : '';
+  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + late + trust + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
   if (r.outcome === 'escalated') {
     const cause = persistEscalationCause(r);
     const failure = cause !== '' ? cause + '\n\n' : '';
@@ -4558,7 +4646,7 @@ const PERSIST_GATE_FINDING_ID = 'review-gate';
 //
 // `what_fails` reads `The review escalated: <cause>` and, when `result.evidence` is
 // present (code mode), appends the causes named by that evidence — the
-// acceptance-criteria table state and the coverage clause (`coverageSummaryClause`,
+// acceptance-criteria table state and the missing reviewers (`participationClause`,
 // reused). Plan mode passes no evidence and gets the cause alone. It is ONE line
 // (`persistHeaderValue`), which keeps the comment body's `What fails: ` line whole. `why`
 // carries a `failure` untouched, so a multi-line engine error is recorded verbatim. Pure
@@ -4576,7 +4664,7 @@ function persistGateFinding(result) {
       if (!Array.isArray(evidence.acTable)) causes.push('no acceptance-criteria table was produced');
       else if (evidence.acTable.length === 0) causes.push('the acceptance-criteria table is empty');
     }
-    const clause = coverageSummaryClause(buildReviewCoverage([evidence.coverage], null)).trim();
+    const clause = participationClause(buildReviewCoverage([evidence.coverage], null)).trim();
     if (clause) causes.push(clause);
     if (causes.length) what += ' — ' + causes.join('; ');
   }
@@ -4738,7 +4826,8 @@ function readGatingEntry(entry) {
 // A finding and its later re-checks, which name every earlier record in their `Re-check
 // of:` line, are ONE entry:
 //
-//   { id, kind, concern, location?, what_fails, reproduction | reproductions?, rule?,
+//   { id, kind, concern, location?, what_fails, assumed_attacker?,
+//     reproduction | reproductions?, rule?,
 //     recheck: { comments: [<links, oldest first>], checked, criteria? } }
 //
 // Its fields are those of its OLDEST readable record, because a re-check only copies them.
@@ -4776,6 +4865,7 @@ function priorFindings(gating) {
       concern: header.dimension,
       ...(header.location ? { location: header.location } : {}),
       what_fails: header.whatFails,
+      ...(header.assumedAttacker ? { assumed_attacker: header.assumedAttacker } : {}),
       ...(ran.length > 1 ? { reproductions: ran } : ran.length ? { reproduction: ran[0] } : {}),
       ...(header.rule ? { rule: { source: source, anchor: anchor, ...(kind ? { kind: kind } : {}) } } : {}),
       recheck: { comments: [link], checked: checked, ...(header.criteria.length ? { criteria: header.criteria } : {}) },
@@ -5109,9 +5199,10 @@ async function checkClaims(units, mode, context, o) {
 // `context.itemBase` is the base of the item's whole change, against which a claim among
 // them that nobody checked is judged (see recheckBlock). `context.fixRounds` (code mode) is
 // the number of fix rounds before this review: from LATE_AFTER on, a small finding is let
-// through (see applyVerdict). Absent, none is. `context.rules` (`[{ path, kind }]`) is
-// the project's list of rules for the stage, from which a violation's rule gets its kind
-// (see ruleKind). In plan mode `context.rdmBin`, `context.projectFlag` and
+// through (see applyVerdict). Absent, none is. `context.rules` (`[{ path, kind, trust_model }]`)
+// is the project's list of rules for the stage, from which a violation's rule gets its kind
+// (see ruleKind) and which says whether the project states a trust model (see
+// trustModelState). In plan mode `context.rdmBin`, `context.projectFlag` and
 // `context.tagsCommand` give the refuter the commands with which it checks a declared
 // origin (see declaredOrigin and planRefutePrompt), and `context.phaseCommands`, on a
 // roadmap with two or more phases, holds the commands with which its `specification`
@@ -5165,9 +5256,14 @@ function buildReviewPipeline(mode, deps) {
     // Deterministic pre-step: which reviewers actually run. A caller-supplied
     // `reviewers` list is exact; omitting it runs the set for the plan target's
     // document kind, or every reviewer of the mode when no kind is stated.
-    const dims = followUp
+    //
+    // Without a trust model `security` is taken out again, however it got in. That can
+    // leave no reviewer. Then no finder starts, and the coverage says why.
+    const trustModel = trustModelState(ctx.rules);
+    const dims = (followUp
       ? FOLLOW_UP_REVIEWERS.slice()
-      : resolveReviewers(mode, ctx.reviewers, { kind: ctx.targetKind, intentRecorded: ctx.intentRecorded });
+      : resolveReviewers(mode, ctx.reviewers, { kind: ctx.targetKind, intentRecorded: ctx.intentRecorded })
+    ).filter((dim) => trustModel !== 'none' || dim.key !== 'security');
     // Optional explicit models for the two review steps. Callers that have no
     // tier context (the standalone review-refute-fix consumer) simply omit them
     // and the agents inherit the session model exactly as before. Passing
@@ -5425,6 +5521,8 @@ function buildReviewPipeline(mode, deps) {
     // Present ONLY on a follow-up round, so every other round's coverage object
     // is what it was. `reviewEvidenceComplete` reads it.
     if (followUp) coverage.followUp = true;
+    // Present unless the project states a trust model.
+    if (trustModel !== 'stated') coverage.trustModel = { state: trustModel, note: TRUST_MODEL_NOTES[trustModel] };
     // Present ONLY when the cross pass was enabled, so a cross-less round's
     // coverage object is unchanged. Its failures are reported, never gated on.
     if (crossFindModel) {
@@ -5482,9 +5580,12 @@ function buildReviewPipeline(mode, deps) {
 
     // THE FINDINGS OF EARLIER REVIEWS join here, after the consolidator, so nothing merges
     // one with what a finder reported or takes it for that. From here on each is a unit
-    // like any other, whose verdict also says whether a fix changed anything.
+    // like any other, whose verdict also says whether a fix changed anything. One that
+    // depends on an attacker nobody can judge is recorded and not checked.
     const prior = mode === 'code' && ctx.priorDefects ? ctx.priorDefects : {};
-    const carried = (prior.findings || []).map((finding, i) => ({ order: candidates.length + i, finding: finding }));
+    const carried = (prior.findings || [])
+      .map((finding) => withoutTrustModel(finding, ctx))
+      .map((finding, i) => ({ order: candidates.length + i, finding: isDowngraded(finding) ? asObservation(finding) : finding }));
 
     const { graded, calls } = await checkClaims(units.concat(carried), mode, ctx, {
       agent: _agent,
@@ -5840,11 +5941,13 @@ function parsePlanArgs(rawArgs) {
   // priorRoundFromReviews / priorFindingsFromReviews / priorRules). Absent fails
   // toward round 0.
   const priorReviews = Array.isArray(a.priorReviews) ? a.priorReviews : null
-  // The project's plan-stage rules, `[{ path, kind }]`, as `rdm guidance list --stage
-  // plan --format json` reports them at the revision the reviewers read the documents
-  // at. They decide which broken rule can escalate (see ruleKind in the review core).
-  // Absent, no rule has a kind and every confirmed violation is a rework.
-  const rules = Array.isArray(a.rules) ? a.rules : []
+  // The project's plan-stage rules, `[{ path, kind, trust_model }]`, as `rdm guidance list
+  // --stage plan --format json` reports them at the revision the reviewers read the
+  // documents at. They decide which broken rule can escalate (see ruleKind in the review
+  // core) and whether a finding that depends on an attacker counts (see trustModelState
+  // there). Absent, no rule has a kind and every confirmed violation is a rework. That is
+  // `null` and not `[]`, which says that the project has no guidance document.
+  const rules = Array.isArray(a.rules) ? a.rules : null
   // The resolved `review-find` / `review-verify` / `review-consolidate` model
   // ids for the judgment sites, threaded into the finder/refuter/consolidator
   // agent() calls inside

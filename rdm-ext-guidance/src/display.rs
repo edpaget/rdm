@@ -23,7 +23,7 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
         .map(|document| {
             vec![
                 document.path.clone(),
-                document.kind.clone(),
+                kind(&document),
                 document.stages.join(", "),
                 scope(&document),
                 reviewers(&document),
@@ -58,7 +58,7 @@ pub fn show(output: &Value) -> Result<View, serde_json::Error> {
         .fold(view, |view, document| {
             view.heading(2, format!("{} ({})", document.title, document.path))
                 .fields([
-                    ("Kind", document.kind.clone()),
+                    ("Kind", kind(&document)),
                     ("Stages", document.stages.join(", ")),
                     ("Scope", scope(&document)),
                     ("Reviewers", reviewers(&document)),
@@ -86,6 +86,15 @@ fn header(selection: &SelectionJson) -> View {
         "No guidance document matches {}; {instead}",
         selection.location
     ))
+}
+
+/// The document's kind, and that it is the trust model when it is one.
+fn kind(document: &DocumentJson) -> String {
+    if document.trust_model {
+        format!("{} (trust model)", document.kind)
+    } else {
+        document.kind.clone()
+    }
 }
 
 /// The document's scope: its patterns, or `all`.
@@ -191,6 +200,32 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_trust_model_is_named_as_one() {
+        let document = |extra: &str| {
+            let text =
+                format!("---\ntitle: T\nkind: premise\nstages: [plan, review]\n{extra}---\n");
+            DocumentJson::new(parse("trust.md", &text).unwrap().document, true)
+        };
+        let marked = selection(vec![document("trust_model: true\n")], false);
+        let unmarked = selection(vec![document("")], false);
+        for view in [list, show] {
+            let text = |output: &Value| view(output).unwrap().text(&NoSpell);
+            assert!(text(&marked).contains("premise (trust model)"));
+            assert!(text(&unmarked).contains("premise"));
+            assert!(!text(&unmarked).contains("trust model"));
+        }
+    }
+
+    #[test]
+    fn a_document_of_an_rdm_without_the_mark_is_no_trust_model() {
+        let mut written = serde_json::to_value(testing()).unwrap();
+        assert_eq!(written["trust_model"], json!(false));
+        written.as_object_mut().unwrap().remove("trust_model");
+        let read: DocumentJson = serde_json::from_value(written).unwrap();
+        assert_eq!(read, testing());
     }
 
     #[test]

@@ -91,6 +91,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Park instead of asking](park-instead-of-asking.md) | An unattended run records what it cannot decide and stops. It does not wait for an answer |
 | [Rework is bounded by progress](rework-is-bounded-by-progress.md) | Fixing goes on while each round brings something new, and not for a set number of rounds |
 | [Late rounds hold back less](late-rounds-hold-back-less.md) | After two rounds of fixes only serious findings hold the work back |
+| [No security review without a trust model](no-security-review-without-a-trust-model.md) | Security is reviewed only in a project that says whom it trusts, and a review without it says so |
 | [Triage reads the item's own reviews](triage-reads-the-items-own-reviews.md) | A dispatch works through the reviews of its own item, not those of the project |
 | [The engine decides on a re-review](the-engine-decides-on-a-re-review.md) | A rule in the review script says what is reviewed again. The driver does not judge it |
 | [Comments of an approval are worked on](comments-of-an-approval-are-worked.md) | The implementer gets the comments that an approving plan review left open |

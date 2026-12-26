@@ -14,7 +14,7 @@ Anchors: TDD-1
 ### TDD-1 — Write the failing test first
 A change of behavior starts with a test that fails without it.
 ## Threat model (docs/guidance/trust.md)
-Kind: premise
+Kind: premise (trust model)
 …
 ```
 
@@ -80,7 +80,8 @@ $ rdm guidance list --reviewer tests --path src --format json | jq '.documents |
         "implement",
         "review"
       ],
-      "title": "Testing"
+      "title": "Testing",
+      "trust_model": false
     }
   ],
   "fallback": false,
@@ -93,6 +94,7 @@ $ rdm guidance list --reviewer tests --path src --format json | jq '.documents |
 |---|---|
 | `documents` | The documents, in the order of their paths |
 | `scope` | `null` for the whole repository |
+| `trust_model` | Whether it is the project's [trust model](guidance-documents.md#trust-model). `list` and `show` print `premise (trust model)` as the kind of one |
 | `reviewers` | The reviewers it goes to, also when the document names none |
 | `body` | The text after the frontmatter. In the output of `show` |
 | `fallback` | Whether [another file](guidance-documents.md#without-guidance-documents) stands in for guidance documents. Its `body` is the whole file |

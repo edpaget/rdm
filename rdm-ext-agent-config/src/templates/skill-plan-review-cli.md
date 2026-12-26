@@ -91,11 +91,13 @@ never parsed out of the `$ARGUMENTS` flag string:
   bootstrap agent to skip.
 - **`rules`** — the rules the project's plans are judged by: each entry of `documents`
   in the output of `rdm guidance list --stage plan {proj_flag} --format json`, as
-  `{ path, kind }`. When you pin a checkout, run it in that checkout with
+  `{ path, kind, trust_model }`, with the values as printed. When you pin a checkout, run it in that checkout with
   `--at <base>`. A broken rule sends the plan back whatever its kind; one of kind
   `architecture` goes to a person when it is broken again in the next round, or when the
   planner disputed it. If the command fails, say so and omit the key: no broken rule
-  then escalates.
+  then escalates. Never pass `[]` for a failed read: an empty list says that the
+  project states no trust model, and then a finding that depends on an attacker does
+  not count.
 - **`rdmBin`** / **`project`** — the rdm executable every reviewer's command
   uses — the value following `--rdm-bin`; when not supplied, `$RDM_BIN` if
   set, else a plain `rdm` on `PATH` — and the project for project-scoped
@@ -194,6 +196,7 @@ Key domain behaviors the workflow implements, worth knowing when reading its out
 - **Per-phase independent outcomes.** Under `--roadmap <slug>` the roadmap body and every non-terminal phase are reviewed **individually**, and each gets its own outcome: one phase's `rework` says nothing about a sibling that reached `reviewed`. A phase excluded from the sweep as terminal (`done`/`wont-fix`) gets **no outcome** — it was never reviewed this run; the roadmap's reviewer only reads it to compare the phases. A contradiction between two phases counts toward the **roadmap's** outcome, not either phase's.
 - **`--implementation-plan` is report-only.** No persisted rdm ITEM behind it, so there is no body edit and no filed task — it reports the outcome and findings, plus the persist ladder when you named the plan by `planSlug`.
 - **Report by disposition.** List each unit's findings as `confirmed`, `could-not-run` and `observation`, with the passages the refuter quoted, and give an `escalated` unit's `reason` first: it names the finding a person has to decide about. What a refuter found untrue is in `record.dropped`; count it, do not act on it.
+- **Security needs a trust model.** When no entry of `rules` has `trust_model: true`, a finding that depends on an attacker is recorded as an observation. A unit's `coverage.trustModel.note`, when there is one, says so, or that the review was not told: repeat it in the report.
 - **An unread document fails where it is read.** The workflow no longer fetches anything, so there is no fetch to fail closed on: a reviewer that cannot read its target says so with the error. It is recorded as non-participating in `coverage.failed`, and the unit is `escalated` with that error in `reason` — so a review in which it read nothing can never read as a clean one.
 
 ## Guidelines
@@ -345,7 +348,8 @@ how each of the item's criteria will be confirmed?
   structural problems. A stylistic preference is an observation. It judges
   the plan against the project's premises too: a step that exposes something
   to a party the project does not trust, or defends against one it does, is
-  a finding. A premise is cited, never broken.
+  a finding. A premise is cited, never broken. In a project that states no
+  trust model it reports nothing that depends on an attacker.
 
 **Rules for writing a roadmap or a phase.** The `specification` reviewer
 judges an item document by the sections below, and `acceptance-criteria` by
@@ -429,6 +433,13 @@ recorded.
   from the same command. When the command prints nothing, no guidance applies;
   when it fails, the review goes on without guidance, and the failure is not a
   finding.
+- The project's **trust model** is the premise whose frontmatter has
+  `trust_model: true`. The engine learns of it from `rules`, whose entries
+  carry `trust_model` as `rdm guidance list --format json` prints it. When no
+  entry is marked, security is not reviewed: no `security` reviewer starts, the
+  others report nothing that depends on an attacker, and the result and the
+  recorded review say so in the note of `coverage.trustModel`. When `rules` does
+  not say, every reviewer runs, and the note says that.
 
 ### Find — one read-only agent per applicable dimension, in parallel
 
@@ -462,7 +473,9 @@ Each finding is reported as:
 ```
 
 A finding that claims a security weakness always names the attacker it
-assumes. Unless a premise says who is trusted, assume nobody is.
+assumes. Unless a premise says who is trusted, assume nobody is. In a project that
+states no trust model a reviewer reports nothing that depends on an attacker; a
+crash or a wrong result on input the program is meant to handle is still a finding.
 
 ### Consolidate — group duplicates of one problem before checking
 
@@ -516,6 +529,11 @@ guidance removes a finding's basis, for example because the only attacker is
 someone the project trusts, the finding becomes an observation, with `premise`
 naming the document and the anchor. A refuter may add the citation to a finding
 it checks, whatever its verdict.
+
+**Without a trust model no attacker counts.** In a project that states none, a
+finding that names an attacker is recorded as an observation and not checked, and
+so is one of an earlier review. Its comment has a line that begins
+`No trust model:`.
 
 ### Disposition — what became of each finding
 
@@ -618,6 +636,9 @@ Report first, then act. A finding's `disposition` says how to handle it:
 - A finding that cites a **premise** (`premise: { document, anchor }`) is recorded
   and left alone. Do not fix it inline and do not file it: the project's own
   premise says it does not matter here.
+- A finding whose comment has a line that begins **`No trust model:`** is recorded
+  and left alone too. Do not fix it inline and do not file it: the project does not
+  say whom it trusts, so nobody can say whether the attacker counts.
 
 - **Small** — a localized wording, typo, or missing-detail fix to the plan
   document itself. Apply it directly: the body is whole-document-authoritative,

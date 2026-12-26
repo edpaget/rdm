@@ -15,6 +15,7 @@ use rdm_host::Warning;
 use rdm_kernel::frontmatter::read_typed_with_entries;
 use rdm_kernel::markdown::{lines_before, split_frontmatter};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::KIT;
 use crate::scope::Scope;
@@ -154,6 +155,10 @@ pub struct GuidanceDocument {
     pub title: String,
     /// What it holds.
     pub kind: Kind,
+    /// Whether it states whom the project trusts. Such a document is a
+    /// premise for every reviewer and path, at least while work is planned
+    /// and reviewed.
+    pub trust_model: bool,
     /// The stages it applies to, in the order [`Stage::ALL`] lists them.
     pub stages: Vec<Stage>,
     /// The paths it applies to; the whole repository when `None`.
@@ -203,20 +208,36 @@ pub struct Parsed {
     pub warnings: Vec<Warning>,
 }
 
-/// The frontmatter as written, before its values are checked: every value a
-/// string, so an unknown one is reported by this crate, with its file, and
-/// not by the YAML reader.
+/// The frontmatter as written, before its values are checked: an unknown
+/// value is read too, so it is reported by this crate, with its file, and not
+/// by the YAML reader.
 #[derive(Deserialize)]
 struct Frontmatter {
     title: Option<String>,
     kind: Option<String>,
+    trust_model: Option<Flag>,
     stages: Option<Vec<String>>,
     scope: Option<Vec<String>>,
     reviewers: Option<Vec<String>>,
 }
 
+/// A value that should be `true` or `false`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Flag {
+    Set(bool),
+    Invalid(IgnoredAny),
+}
+
 /// The keys of [`Frontmatter`].
-const KNOWN_KEYS: &[&str] = &["title", "kind", "stages", "scope", "reviewers"];
+const KNOWN_KEYS: &[&str] = &[
+    "title",
+    "kind",
+    "trust_model",
+    "stages",
+    "scope",
+    "reviewers",
+];
 
 /// `bytes` as the text of the file at `path`.
 ///
@@ -282,7 +303,10 @@ fn default_reviewers(kind: Kind) -> Vec<Reviewer> {
 /// Every [`Problem`] found, so an author fixes them in one pass: no
 /// frontmatter, or frontmatter that does not parse; a missing or blank
 /// `title`, `kind` or `stages`; an unknown kind, stage or reviewer; an empty
-/// list; a scope pattern that cannot match; an anchor used twice.
+/// list; a scope pattern that cannot match; an anchor used twice; a
+/// `trust_model` that is neither `true` nor `false`, or that is `true` in a
+/// document that is no premise, leaves out the stage plan or review, or has a
+/// `scope` or `reviewers`.
 ///
 /// # Examples
 ///
@@ -355,6 +379,41 @@ pub fn parse(path: &str, text: &str) -> Result<Parsed, Vec<Problem>> {
         }
         Some(stages) => values(path, "stages", &stages, &mut problems),
     };
+    let trust_model = match raw.trust_model {
+        None | Some(Flag::Set(false)) => false,
+        Some(Flag::Invalid(_)) => {
+            problems.push(Problem::new(
+                path,
+                "`trust_model` is not a boolean (expected true, false)",
+            ));
+            false
+        }
+        Some(Flag::Set(true)) => {
+            // Implements docs/specs/review/guidance-documents.md#trust-model:
+            // every reviewer has to receive the document, and a review sees
+            // only that the project has one.
+            let mut refuse = |reason: &str| {
+                problems.push(Problem::new(path, format!("`trust_model: true` {reason}")));
+            };
+            if kind.is_some_and(|kind| kind != Kind::Premise) {
+                refuse("needs `kind: premise` — change the kind, or remove `trust_model`");
+            }
+            for stage in [Stage::Plan, Stage::Review] {
+                if !stages.is_empty() && !stages.contains(&stage) {
+                    refuse(&format!(
+                        "needs the stage {stage} — add {stage} to `stages`"
+                    ));
+                }
+            }
+            if raw.scope.is_some() {
+                refuse("applies to the whole repository — remove `scope`");
+            }
+            if raw.reviewers.is_some() {
+                refuse("is for every reviewer — remove `reviewers`");
+            }
+            true
+        }
+    };
     let reviewers = raw
         .reviewers
         .map(|reviewers| values(path, "reviewers", &reviewers, &mut problems));
@@ -418,6 +477,7 @@ pub fn parse(path: &str, text: &str) -> Result<Parsed, Vec<Problem>> {
                 path: path.to_string(),
                 title,
                 kind,
+                trust_model,
                 stages,
                 scope,
                 reviewers: reviewers.unwrap_or_else(|| default_reviewers(kind)),
@@ -463,6 +523,7 @@ pub fn fallback(path: &str, text: String) -> GuidanceDocument {
         path: path.to_string(),
         title: path.to_string(),
         kind: Kind::Practice,
+        trust_model: false,
         stages: Stage::ALL.to_vec(),
         scope: None,
         reviewers: Reviewer::ALL.to_vec(),
@@ -691,6 +752,66 @@ mod tests {
             &text("reviewers: [follow-up]\n", ""),
             &["`reviewers`", "'follow-up'", "architectural-fit"],
         );
+    }
+
+    /// A premise of `extra` frontmatter lines, for every stage.
+    fn premise(extra: &str) -> String {
+        format!("---\ntitle: A\nkind: premise\nstages: [plan, implement, review]\n{extra}---\n")
+    }
+
+    #[test]
+    fn a_trust_model_is_a_premise_marked_as_one() {
+        for (extra, marked) in [
+            ("trust_model: true\n", true),
+            ("trust_model: false\n", false),
+            ("trust_model:\n", false),
+            ("", false),
+        ] {
+            let parsed = parse(PATH, &premise(extra)).unwrap();
+            assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+            assert_eq!(parsed.document.trust_model, marked, "{extra:?}");
+        }
+        let unmarked = text("trust_model: false\nscope: [src/]\n", "");
+        assert!(!parse(PATH, &unmarked).unwrap().document.trust_model);
+        assert!(!fallback(PATH, String::new()).trust_model);
+    }
+
+    #[test]
+    fn a_trust_model_that_would_not_reach_every_reviewer_is_a_problem() {
+        let marked = |kind: &str, stages: &str| {
+            format!("---\ntitle: A\nkind: {kind}\nstages: [{stages}]\ntrust_model: true\n---\n")
+        };
+        for (text, key) in [
+            (marked("practice", "plan, review"), "`kind: premise`"),
+            (marked("premise", "implement, review"), "add plan"),
+            (marked("premise", "plan"), "add review"),
+            (premise("trust_model: true\nscope: [src/]\n"), "`scope`"),
+            (
+                premise("trust_model: true\nreviewers: [security]\n"),
+                "`reviewers`",
+            ),
+        ] {
+            problem_naming(&text, &["`trust_model: true`", key]);
+        }
+        let found = problems(
+            "---\nkind: practice\nstages: [implement]\ntrust_model: true\nscope: [/src]\n\
+             reviewers: [ac]\n---\n",
+        );
+        assert_eq!(
+            found.len(),
+            7,
+            "all of them, title and scope too: {found:?}"
+        );
+    }
+
+    #[test]
+    fn a_trust_model_that_is_no_boolean_hides_no_other_problem() {
+        for value in ["'true'", "2", "[true]", "{a: true}"] {
+            let extra = format!("trust_model: {value}\n");
+            problem_naming(&premise(&extra), &["`trust_model`", "true, false"]);
+            let found = problems(&format!("---\nkind: rule\nstages: [ship]\n{extra}---\n"));
+            assert_eq!(found.len(), 4, "{value}: {found:?}");
+        }
     }
 
     #[test]

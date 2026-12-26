@@ -66,7 +66,7 @@ The finding and checking mechanics (step 2 below) are performed deterministicall
    "$RDM_BIN" guidance list --stage review --at <resolved base> --project rdm --format json
    ```
 
-   Each entry of `documents` goes into the workflow's `rules` argument as `{ path, kind }`. A broken rule holds the work back only when its document is in this list with kind `architecture`. If the command fails, say so and omit the key: broken rules are then recorded as advice.
+   Each entry of `documents` goes into the workflow's `rules` argument as `{ path, kind, trust_model }`, with the values as printed. A broken rule holds the work back only when its document is in this list with kind `architecture`. Security is reviewed only when an entry has `trust_model: true`. If the command fails, say so and omit the key: broken rules are then recorded as advice, and security is reviewed. Never pass `[]` for a failed read: an empty list says that the project states no trust model.
 4. **Settle who wrote the change.** To confirm a defect, a refuter runs its reproduction, and with it the change's own code, on this machine with your user's rights and **without a sandbox**. That is allowed only when **every commit of the range was written by someone who can push to the project's source repository, or by an agent working for one**. Only the user can say so:
 
    - `--run-reproductions`, or the user having said it in this conversation, is a yes.
@@ -90,9 +90,9 @@ Invoke the `rdm-wf-review-refute-fix` Workflow tool to find and check — **Revi
 
 ```
 Workflow: rdm-wf-review-refute-fix
-args: { mode: "code", roadmap: "<slug>", phase: "<stem-or-number>", gate: false, rdmBin: "<absolute checkout binary>", project: "rdm", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
+args: { mode: "code", roadmap: "<slug>", phase: "<stem-or-number>", gate: false, rdmBin: "<absolute checkout binary>", project: "rdm", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind, trust_model } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
 # or, for a task:
-args: { mode: "code", task: "<slug>", gate: false, rdmBin: "<absolute checkout binary>", project: "rdm", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
+args: { mode: "code", task: "<slug>", gate: false, rdmBin: "<absolute checkout binary>", project: "rdm", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind, trust_model } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
 ```
 
 Pass `args` as a JSON object, never a stringified value. `findModel`/`findEffort`, `verifyModel`/`verifyEffort` and `consolidateModel`/`consolidateEffort` are the `model` and `effort` fields of the three profiles resolved in step 1. Each is independently optional — an omitted model makes that judgment agent inherit the session model, an omitted effort its effort — and an effort the engine does not accept is refused before any agent runs.
@@ -128,6 +128,7 @@ Present a single structured report from the workflow's result:
 - Surviving `findings` grouped by `disposition` (`confirmed` → `could-not-run` → `let-through` → `out-of-scope` → `advisory` → `observation`), each with its kind, file:line, what the refuter `found`, and recommendation — cite the location as a pinned `rdm:src/<path>@<sha>#Lline` link, using the head SHA captured in step 1, when one is available so a reader can click through instead of a bare `file:line`.
 - For each `could-not-run` defect, its reproduction (command, expected, observed) and the reason. When the reproductions were withheld, say that nobody checked these claims, and that `--run-reproductions` runs them when the change was written by the project's own writers.
 - The `outcome` (**reviewed**, **rework**, or **escalated**), the one rule that decided it, and `summary`.
+- `reviewCoverage.trustModel.note`, when there is one: that security was not reviewed and what changes that, or that the review was not told.
 
 ### 4. Act
 
@@ -185,6 +186,9 @@ at all, which throws rather than reporting a clean review over nothing.
 When in doubt, include the reviewer: a spurious agent that finds nothing is
 cheaper than a missed defect. State which reviewers you ran, and why, in the
 report.
+
+`security` is the exception that does not follow the selection: it runs only in a
+project that states a trust model (see "Project guidance" below).
 
 **Kinds of finding.** A finding has no severity and no confidence. It is one of
 four kinds, each with the evidence a second agent needs to check the claim, and
@@ -263,7 +267,9 @@ confirmed defect or structural problem holds the work back only when it is serio
   perspective, not describe internals.
 - **security** — include it when the change touches auth, input parsing or
   validation, path/file handling, subprocess or shell invocation, secrets
-  and credentials, deserialization, or network code. A finding here is a
+  and credentials, deserialization, or network code. It does not run in a
+  project that states no trust model, also when it is named: nobody could
+  say which attacker counts. A finding here is a
   claim that **an attacker can do something they should not be able to
   do**, and you must be able to point at the code that grants it — not
   lint, not style, not "consider using a safer API". A vulnerability is a
@@ -370,6 +376,13 @@ recorded.
   from the same command. When the command prints nothing, no guidance applies;
   when it fails, the review goes on without guidance, and the failure is not a
   finding.
+- The project's **trust model** is the premise whose frontmatter has
+  `trust_model: true`. The engine learns of it from `rules`, whose entries
+  carry `trust_model` as `rdm guidance list --format json` prints it. When no
+  entry is marked, security is not reviewed: no `security` reviewer starts, the
+  others report nothing that depends on an attacker, and the result and the
+  recorded review say so in the note of `coverage.trustModel`. When `rules` does
+  not say, every reviewer runs, and the note says that.
 
 **Settled findings.** When a finding was already settled on the item, each
 reviewer and each refuter is also handed `rdm review settled --on <item>`. It
@@ -428,7 +441,9 @@ For something absent, such as a changelog entry, the violation quotes the hunk
 that made it necessary.
 
 A finding that claims a security weakness always names the attacker it
-assumes. Unless a premise says who is trusted, assume nobody is.
+assumes. Unless a premise says who is trusted, assume nobody is. In a project that
+states no trust model a reviewer reports nothing that depends on an attacker; a
+crash or a wrong result on input the program is meant to handle is still a finding.
 
 ### Consolidate — group duplicates of one problem before checking
 
@@ -496,7 +511,7 @@ consequence that makes a finding serious, and what shows it, or `none`:
 |---|---|
 | `acceptance-criterion` | fails an acceptance criterion of the item |
 | `data-loss` | loses or corrupts data |
-| `security-hole` | opens a security hole |
+| `security-hole` | opens a security hole; not asked in a project that states no trust model |
 | `regression` | breaks something that worked before the change, or before the fix |
 | `architecture-rule` | breaks a rule of kind `architecture` |
 
@@ -518,6 +533,11 @@ guidance removes a finding's basis, for example because the only attacker is
 someone the project trusts, the finding becomes an observation, with `premise`
 naming the document and the anchor. A refuter may add the citation to a finding
 it checks, whatever its verdict.
+
+**Without a trust model no attacker counts.** In a project that states none, a
+finding that names an attacker is recorded as an observation and not checked, and
+so is one of an earlier review. Its comment has a line that begins
+`No trust model:`.
 
 **A repeat is marked, never refuted.** A finding that repeats a settled comment
 becomes an observation with `repeats` naming the comment, and a refuter may add
@@ -640,6 +660,9 @@ Report first, then act. A finding's `disposition` says how to handle it:
 - A finding that cites a **premise** (`premise: { document, anchor }`) is recorded
   and left alone. Do not fix it inline and do not file it: the project's own
   premise says it does not matter here.
+- A finding whose comment has a line that begins **`No trust model:`** is recorded
+  and left alone too. Do not fix it inline and do not file it: the project does not
+  say whom it trusts, so nobody can say whether the attacker counts.
 - A finding that **repeats a settled comment** (`repeats`) is recorded and closed
   by reference to that comment. Do not fix it inline and do not file it: it was
   already decided.

@@ -53,6 +53,8 @@ After the text of the finding there can be, among others:
 | `Contradicts: the recorded Intent` | A person has to decide |
 | `Claimed as:` | The kind it had before it became an observation |
 | `Premise:`, `Repeats:` | The [premise or settled comment](verdicts.md#premises) that made it one |
+| `Assumed attacker:` | Who would use the weakness, and what access they have |
+| `No trust model:` | It depends on an attacker, in a project that [does not say whom it trusts](verdicts.md#without-a-trust-model). That made it an observation |
 | `Consolidated:`, `Grouped because:`, `Member <id>:` | What was [merged](review-pipeline.md#merging), and why |
 | `Re-check of:`, `Fails as before` | The earlier records of the finding, as links, and that nothing changed |
 | `Correction of:` | The finding that a narrower claim came from |

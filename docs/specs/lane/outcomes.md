@@ -13,7 +13,7 @@ Each finding has a disposition, which says what became of it:
 | `let-through` | One confirmed in a [late review](#late-reviews) that is not serious | No |
 | `out-of-scope` | A confirmed defect of a change with `inScope: false` | No |
 | `advisory` | A broken rule of a change that is not known to be of the kind `architecture` | No |
-| `observation` | One without evidence, with a premise, or that repeats a settled comment; and the verdicts `not-behavioral`, `pre-existing` and `declared` | No |
+| `observation` | One without evidence, with a premise, that repeats a settled comment, or that depends on an attacker [without a trust model](verdicts.md#without-a-trust-model); and the verdicts `not-behavioral`, `pre-existing` and `declared` | No |
 | `not-reproduced` | A claim that does not hold. A new one about a [criterion](criteria.md#what-a-failed-criterion-does) is an `observation` instead | No. Its comment is stored closed |
 | `wont-fixed` | A finding on a document that says the same as a task closed `wont-fix`, from the list that the caller gave in [`wontFixedTexts`](plan-review-engine.md#rules-and-earlier-reviews) | No. The same |
 
@@ -62,7 +62,7 @@ A fix round is a move of `HEAD` after a review of the change. The script counts 
 | `acceptance-criterion` | A criterion of the item does not hold |
 | `architecture-rule` | A rule of the kind `architecture` is broken |
 | `data-loss` | Data is lost or damaged |
-| `security-hole` | Somebody can do what they must not |
+| `security-hole` | Somebody can do what they must not. No ground [without a trust model](verdicts.md#without-a-trust-model) |
 | `regression` | Something that worked before no longer does |
 | `unreadable` | The refuter did not say, or not in a usable way |
 

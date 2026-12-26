@@ -21,9 +21,9 @@ Every other module goes through it, so that a table can change in one place.
 ```console
 $ rdm guidance list --stage plan
 Revision: <sha>
-Path                        Kind          Stages                   Scope           Reviewers                        Anchors
-docs/guidance/structure.md  architecture  plan, review             src/, **/*.sql  architecture, architectural-fit  DATA-1
-docs/guidance/trust.md      premise       plan, implement, review  all             all                              TRUST-1
+Path                        Kind                   Stages                   Scope           Reviewers                        Anchors
+docs/guidance/structure.md  architecture           plan, review             src/, **/*.sql  architecture, architectural-fit  DATA-1
+docs/guidance/trust.md      premise (trust model)  plan, implement, review  all             all                              TRUST-1
 ```
 
 ## Fields
@@ -35,6 +35,7 @@ docs/guidance/trust.md      premise       plan, implement, review  all          
 | `stages` | Yes | A list of `plan`, `implement`, `review` | When it applies |
 | `scope` | No | A list of [patterns](#scopes) | The source paths it applies to. Without it, the whole repository |
 | `reviewers` | No | A list of [reviewers](#reviewers) | Who reads it at a review. Without it, `architecture` and `architectural-fit` for the kinds `architecture` and `practice`, and everyone for a `premise` |
+| `trust_model` | No | `true`, `false` | `true` for the document that is the project's [trust model](#trust-model). Without it, `false` |
 
 An unknown key is ignored with a warning.
 
@@ -46,6 +47,33 @@ An unknown key is ignored with a warning.
 | A plan | `scope`, `specification`, `acceptance-criteria`, `intent-alignment`, `code-change`, `confirmation`, `architectural-fit` |
 
 What a review does with a broken rule is in [the kinds of a finding](../lane/finding.md#kinds), and with a premise that speaks against a finding in [premises](../lane/verdicts.md#premises).
+
+## Trust model
+
+A trust model says whom the project trusts and whom it does not. Without one nobody can say which attacker counts, so **a project's security is reviewed only when a document has `trust_model: true`.** The title and the anchors of the document do not matter, and a premise without the key is none.
+
+```markdown
+---
+title: Threat model
+kind: premise
+trust_model: true
+stages: [plan, implement, review]
+---
+
+### TRUST-1 — Contributors are trusted
+
+Everyone who can push to this repository is trusted. Text from anybody else is not.
+```
+
+The document has to reach every reviewer. Therefore it is a `premise`, is for the stages `plan` and `review`, and has neither `scope` nor `reviewers`. Several documents can be marked.
+
+| | With a trust model | Without one |
+|---|---|---|
+| The reviewer `security` | Runs when it is [chosen](../lane/reviewers.md#choosing-them) | Never runs |
+| A [finding](../lane/finding.md) that depends on an attacker | Is judged like any other | Is recorded, and [holds nothing back](../lane/verdicts.md#without-a-trust-model) |
+| The review | | Says that security was not reviewed, and what changes that |
+
+A review of a change goes by the documents at the base of the change. One that adds the trust model is therefore still reviewed without it.
 
 ## Anchors
 
@@ -81,7 +109,7 @@ Every file the pattern matches has to be a guidance document, whichever document
 | File | Holds |
 |---|---|
 | `practices.md` | Two common practices, each with an anchor |
-| `threat-model.md` | A premise that says who is trusted |
+| `threat-model.md` | A premise that says who is trusted, marked as the [trust model](#trust-model) |
 
 A file that exists is kept as it is.
 
@@ -98,7 +126,7 @@ Kept code/docs/guidance/threat-model.md (already exists)
 
 When no file matches `guidance.documents`, rdm uses the first of `docs/principles.md`, `CLAUDE.md` and `AGENTS.md` that exists. It counts as a `practice` for every stage, path and reviewer, without anchors. The output says so. If there is none of them either, nothing applies, and that is no error.
 
-So the first guidance document takes the place of those files. Rules that are in them have to be moved.
+So the first guidance document takes the place of those files, also when it is only a trust model. Rules that are in them have to be moved.
 
 ## Refusals
 
@@ -112,6 +140,8 @@ A document that breaks a rule of this page is invalid. The commands then list ev
 | `` `title` is missing or blank`` | There is no title. The same for `kind` | 1 |
 | `` `stages` is missing …`` | There is no list of stages | 1 |
 | `` `kind`: invalid kind: '<value>' …`` | There is no such kind. The same for a stage or a reviewer | 1 |
+| `` `trust_model` is not a boolean …`` | It is something else than `true` or `false` | 1 |
+| `` `trust_model: true` …`` | The document would [not reach every reviewer](#trust-model). The message says which field to change | 1 |
 | ``… is an empty list, so the document would never apply …`` | `stages`, `scope` or `reviewers` is `[]` | 1 |
 | `` `scope` pattern `<pattern>` …`` | The pattern is no glob, begins with `/` or `!`, or has an empty, `.` or `..` part | 1 |
 | ``anchor `<ID>` is used more than once …`` | Two rules of the file have the same ID | 1 |

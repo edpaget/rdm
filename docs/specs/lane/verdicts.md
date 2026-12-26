@@ -71,3 +71,9 @@ A premise is a fact that the project states in a [guidance document](../review/g
 `repeats` works in the same way, for a finding that was [settled](../review/gating-comments.md#settled-findings) on this item and whose recorded reason still holds. Only a comment that the caller handed over in [`settled`](code-review-engine.md#rules-and-earlier-reviews) counts. Any other link is ignored, and the finding is judged as usual.
 
 A reviewer who claims a weakness in security says in `assumed_attacker` who would use it. Unless a premise says who is trusted, it is to assume that nobody is.
+
+### Without a trust model
+
+In a project that states no [trust model](../review/guidance-documents.md#trust-model), a finding with `assumed_attacker` is an observation, whichever reviewer reported it. No refuter checks it, and it holds nothing back. That goes for a finding of an earlier review too, unless a [criterion](criteria.md#what-a-failed-criterion-does) failed by it: that one is checked again.
+
+The reviewers are told to report nothing that depends on an attacker. A crash or a wrong result on input that the program is meant to handle is still a finding, without `assumed_attacker`.

@@ -7,13 +7,14 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Agent, Js, Label, Lib, Outcome, Reply, bundle_reply, contradiction, defect, ids, merge,
-    parse_label, run_real,
+    parse_label, run_real, trust_model,
 };
 
 const TARGET: &str = "phase widget/phase-1-foo";
 
+/// A review of a project that states a trust model, which the clause says nothing about.
 fn ctx() -> Value {
-    json!({ "target": TARGET })
+    json!({ "target": TARGET, "rules": trust_model() })
 }
 
 /// A finder script: `attempts[dim]` is consumed in order (the last entry
@@ -575,7 +576,7 @@ fn cross_projection_reports_the_failed_round_over_a_later_healthy_one() {
 /// the command that prints its comments.
 fn follow_up_ctx(extra: Value) -> Value {
     let mut ctx = json!({
-        "target": TARGET,
+        "target": TARGET, "rules": trust_model(),
         "followUp": { "review": "2026-11-11-0900-abcd",
                       "head": "1111111111111111111111111111111111111111",
                       "reviewCommand": "rdm review show '2026-11-11-0900-abcd' --format json" },

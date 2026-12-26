@@ -73,7 +73,9 @@ Each agent has the [profile](model-profiles.md) that `rdm model resolve <step> -
 
 **An estimate** (`estimate`) rates each phase of `roadmap` that has neither a difficulty nor a model. Only `"apply": true` stores the ratings and commits them. With any other value, such as the text `"true"`, it is a preview, which only `applied: false` and `reportOnly: true` in the result tell.
 
-The project's rules are read with `rdm guidance list`. If that fails, the review goes on as if no rule were of the kind `architecture`. Only the journal of the run says so, with `review-rules-unavailable`.
+The project's rules are read with `rdm guidance list`. If that fails, the review goes on as if no rule were of the kind `architecture`, and [security](reviewers.md#security) is reviewed. Only the journal of the run says so, with `review-rules-unavailable`.
+
+Without a trust model `reviewers: ["security"]` leaves nobody to run. The outcome is then `escalated`, since nobody looked at the change, and `reason` says why.
 
 ## Reproductions
 

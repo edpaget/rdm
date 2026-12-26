@@ -32,12 +32,12 @@ const MARKERS: [&str; 10] = [
 
 /// A guidance document of `kind` whose body is `marker`; `extra` is further
 /// frontmatter.
-fn doc(kind: &str, stage: &str, extra: &str, marker: &str) -> String {
+pub(crate) fn doc(kind: &str, stage: &str, extra: &str, marker: &str) -> String {
     format!("---\ntitle: T\nkind: {kind}\nstages: [{stage}]\n{extra}---\n\n{marker}\n")
 }
 
 /// Commits `files` (path, content) on `dir`'s branch; the commit.
-fn commit(dir: &Path, files: &[(&str, &str)]) -> Result<String, Failure> {
+pub(crate) fn commit(dir: &Path, files: &[(&str, &str)]) -> Result<String, Failure> {
     for (path, content) in files {
         let path = dir.join(path);
         if let Some(parent) = path.parent() {
@@ -62,7 +62,7 @@ fn pin_from(wt: &Path, base: String) -> Pin {
 
 /// [`fixture`] whose reviewed range is the commit of `after` on top of the
 /// commit of `before`.
-fn reviewed(before: &[(&str, &str)], after: &[(&str, &str)]) -> Result<Fx, Failure> {
+pub(crate) fn reviewed(before: &[(&str, &str)], after: &[(&str, &str)]) -> Result<Fx, Failure> {
     let mut fx = fixture()?;
     let wt = fx.roadmap_wt();
     let base = commit(&wt, before)?;
@@ -72,7 +72,7 @@ fn reviewed(before: &[(&str, &str)], after: &[(&str, &str)]) -> Result<Fx, Failu
 }
 
 /// The one guidance command `prompt` tells its agent to run.
-fn command(prompt: &str) -> Result<String, Failure> {
+pub(crate) fn command(prompt: &str) -> Result<String, Failure> {
     let found: Vec<&str> = prompt
         .lines()
         .map(str::trim)
@@ -83,7 +83,7 @@ fn command(prompt: &str) -> Result<String, Failure> {
 }
 
 /// What the guidance command of `prompt` prints.
-fn handed(repo: &PlanRepo, prompt: &str) -> Result<String, Failure> {
+pub(crate) fn handed(repo: &PlanRepo, prompt: &str) -> Result<String, Failure> {
     repo.run_ok(&strict(), &command(prompt)?)
 }
 
@@ -111,7 +111,7 @@ pub(crate) fn assert_read_whole(label: &str, prompt: &str, command: &str) -> Out
 }
 
 /// The markers in `text`.
-fn markers(text: &str) -> BTreeSet<&'static str> {
+pub(crate) fn markers(text: &str) -> BTreeSet<&'static str> {
     MARKERS.into_iter().filter(|m| text.contains(m)).collect()
 }
 
@@ -148,7 +148,7 @@ fn plan_finding(id: &str, extra: Value) -> Value {
 
 /// Runs the persist script of a review in project `prv` as `run` says; the
 /// review it created.
-fn land_as(repo: &PlanRepo, run: &Run, script: &str) -> Result<Value, Failure> {
+pub(crate) fn land_as(repo: &PlanRepo, run: &Run, script: &str) -> Result<Value, Failure> {
     let out = repo.run_ok(run, script)?;
     let id = review_id(&out)
         .ok_or_else(|| Failure::Check(format!("the script prints the review's id: {out}")))?;
@@ -564,7 +564,7 @@ fn each_unit_of_a_sweep_receives_the_documents_for_what_its_own_document_cites()
 // --- A refuter and its finder ------------------------------------------------------------
 
 /// The arguments of a plan review of `plan/<slug>`, with `extra`.
-fn plan_args(slug: &str, extra: Value) -> Value {
+pub(crate) fn plan_args(slug: &str, extra: Value) -> Value {
     merge(&[
         json!({ "rdmBin": rdm_bin(), "project": "prv", "implementationPlan": true,
                 "planSlug": slug, "persist": true }),

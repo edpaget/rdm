@@ -29,6 +29,11 @@ pub struct DocumentJson {
     pub title: String,
     /// `architecture`, `practice` or `premise`.
     pub kind: String,
+    /// Whether it is marked as the project's trust model; always serialized,
+    /// so a reader can tell an unmarked document from an rdm that knows no
+    /// mark.
+    #[serde(default)]
+    pub trust_model: bool,
     /// The stages it applies to.
     pub stages: Vec<String>,
     /// The globs of the paths it applies to; always serialized, `null` when
@@ -61,6 +66,7 @@ impl DocumentJson {
             path: document.path,
             title: document.title,
             kind: document.kind.to_string(),
+            trust_model: document.trust_model,
             stages: document.stages.iter().map(ToString::to_string).collect(),
             scope: document.scope.map(|scope| strings(scope.patterns())),
             reviewers: document.reviewers.iter().map(ToString::to_string).collect(),

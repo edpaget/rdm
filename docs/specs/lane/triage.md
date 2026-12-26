@@ -31,10 +31,11 @@ What a comment of an agent asks for is in [its `disposition`](outcomes.md#what-h
 | `let-through` | It becomes a task |
 | `gate` | A person answers it. Until then the item stays parked |
 
-Three of them need a closer look:
+Four kinds need a closer look:
 
 - **A criterion that no command can show** is closed with the proposed wording as the reply. The driver does not change the criterion, because it was agreed with a person.
 - **A finding with a premise or a repeat** (`Premise:`, `Repeats:`) is closed when the text or comment it names says so. If not, it is an ordinary observation.
+- **A finding without a trust model** (`No trust model:`) is closed with that reason, and no task is filed for it.
 - **A comment without its place** is read as one about the whole document or change. The reply says that the place was lost.
 
 ## Replies

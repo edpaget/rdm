@@ -106,7 +106,14 @@ fn operation(name: &str, summary: &str, about: &str) -> OperationSpec {
             "required": ["revision", "location", "fallback", "documents"],
             "properties": {
                 "documents": array_of(object_with(&[
-                    "path", "title", "kind", "stages", "scope", "reviewers", "anchors",
+                    "path",
+                    "title",
+                    "kind",
+                    "trust_model",
+                    "stages",
+                    "scope",
+                    "reviewers",
+                    "anchors",
                 ]))
             }
         }),

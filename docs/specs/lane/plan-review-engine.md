@@ -34,7 +34,7 @@ The script cannot look these up itself:
 |---|---|---|
 | `priorReviews` | The earlier reviews of the document: what `rdm review list --on <document> --format json` prints | The review counts as a first [round](outcomes.md#what-follows), and the summary says that the round is unknown |
 | `wontFixedTexts` | The titles of tasks closed `wont-fix`. A finding that has most of its words in one of them is [`wont-fixed`](outcomes.md#what-holds-the-work-back) | No finding is |
-| `rules` | The project's rules, as a list of `path` and `kind`: the entries of `documents` in `rdm guidance list --stage plan --format json` | No rule is known to be of the kind `architecture`, so one that is broken again is [no reason to ask a person](outcomes.md#what-follows) |
+| `rules` | The project's rules, as a list of `path`, `kind` and `trust_model`: the entries of `documents` in `rdm guidance list --stage plan --format json` | No rule is known to be of the kind `architecture`, so one that is broken again is [no reason to ask a person](outcomes.md#what-follows). Findings that [depend on an attacker](verdicts.md#without-a-trust-model) count, and the result says that nobody told whether there is a trust model |
 
 ### Phases and Intent
 
@@ -76,7 +76,7 @@ For a roadmap, a phase or a task:
 | `newlyReported`, `repeats` | The same ones, divided into those that the last round did not report and those it did. This has no bearing on the outcome |
 | `status` | `null`: a review of a plan changes no status |
 | `reason` | For `escalated`, `[plan]` and what a person has to decide. Otherwise empty |
-| `summary` | What was found, and what did not run |
+| `summary` | What was found, what did not run, and the note of [`trustModel`](code-review-engine.md#coverage-and-merging) |
 | `acTable` | The table of [criteria](criteria.md) of the document, or `null` |
 | `consolidation`, `coverage` | [What was merged, and who ran](code-review-engine.md#coverage-and-merging) |
 | `record` | [What became of every finding](#the-record) |

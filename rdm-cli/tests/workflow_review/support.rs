@@ -222,6 +222,11 @@ pub fn merge(parts: &[Value]) -> Value {
     Value::Object(out)
 }
 
+/// The `rules` of a project whose one guidance document is its trust model.
+pub fn trust_model() -> Value {
+    json!([{ "path": "docs/guidance/trust.md", "kind": "premise", "trust_model": true }])
+}
+
 /// A quoted place.
 pub fn place(path: &str, quote: &str) -> Value {
     json!({ "path": path, "quote": quote })
