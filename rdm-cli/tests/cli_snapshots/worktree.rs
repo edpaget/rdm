@@ -7,7 +7,7 @@
 //! not. A recorded command shows where it ran and what it had set, with the
 //! placeholders of a [`World`](crate::harness::World) as written.
 
-use crate::harness::{Case, DATE, Step, Suite, git, rdm, write};
+use crate::harness::{Case, DATE, Step, Suite, file, git, rdm, write};
 
 const SUITE: Suite = Suite {
     name: "worktree",
@@ -720,6 +720,50 @@ fn refuse_land_check() {
             land_check("alpha"),
         ],
     )]);
+}
+
+fn record(item: &str, base: &str) -> Step {
+    rdm_step(&[
+        "worktree",
+        "land-record",
+        item,
+        "--base",
+        base,
+        "--project",
+        "test",
+    ])
+}
+
+/// What a landing leaves in the phase, and each way of asking for it that
+/// is refused.
+#[test]
+fn land_record() {
+    let mut refused = alpha_approved();
+    refused.extend([record("alpha", "main"), record("alpha", "nope")]);
+    let mut recorded = alpha_approved();
+    recorded.push(git_in(
+        "{repo}",
+        &["merge", "-q", "--ff-only", "roadmap/alpha"],
+    ));
+    recorded.push(record("alpha", "main"));
+    recorded.extend(commit_in("{repo}", "other.rs", "", "other"));
+    recorded.push(record("alpha", "main"));
+    let show = ["phase", "show", "1", "--roadmap", "alpha", "--no-body"];
+    let show = [&show[..], &["--project", "test"]].concat();
+    recorded.extend([
+        record("alpha", "main~2"),
+        file(
+            "the phase",
+            "{plan}/projects/test/roadmaps/alpha/phase-1-one.md",
+        ),
+        rdm_step(&show),
+        rdm_step(&[&show[..], &["--format", "json"]].concat()),
+        record("alpha", "main~2"),
+    ]);
+    SUITE.check(&[
+        Case::new("land-record", recorded),
+        Case::new("refuse-land-record", refused),
+    ]);
 }
 
 /// Five worktrees. The items of three are finished; one of those holds

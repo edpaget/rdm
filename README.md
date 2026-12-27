@@ -252,6 +252,10 @@ rdm worktree list
 # commits when no approving review covers some of them
 rdm worktree land-check my-roadmap/phase-1-indexing
 
+# After the merge: set what landed to done, and record what was reviewed and
+# what landed; --base is the commit main was at before
+rdm worktree land-record my-roadmap/phase-1-indexing --base <commit>
+
 # Remove a worktree by item or path; refuses a dirty tree without --force
 rdm worktree remove my-roadmap/phase-1-indexing
 rdm worktree remove my-roadmap/phase-1-indexing --delete-branch

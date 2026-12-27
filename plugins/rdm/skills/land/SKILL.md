@@ -55,13 +55,12 @@ Before `main` moves, all of these hold:
    git -C <primary> merge --ff-only <head>
    ```
    If it is refused, `main` or the branch has moved: start again with step 1. Never retry without `--ff-only`.
-7. **Mark what landed `done`, directly**, each entry of `items`:
+7. **Record the landing**, with `<base>` of the check that passed in step 5:
    ```bash
-   rdm phase update <phase> --status done --commit <head> --no-edit --roadmap <slug> --project <PROJECT>
-   # or, for a task:
-   rdm task update <slug> --status done --commit <head> --no-edit --project <PROJECT>
+   rdm worktree land-record <item> --base <base> --project <PROJECT>
+   rdm commit -m "chore(plan): record the landing of <item>"
    ```
-   Every phase records the landed commit, not a last commit of its own. This write always happens — it is not a fallback for a missing hook. Each update only stages its change to disk, so once all are written, run `rdm commit -m "chore(plan): mark <item(s)> done after landing"` once. Without it the record stays in this session's changeset: invisible to other clones of the plan repo, and lost if the session is later discarded.
+   It sets every item that landed to `done` with the landed commit, and records what was reviewed, what landed and which review approved it — all of them or none. This always happens — it is not a fallback for a missing hook. Without the `commit` the record stays in this session's changeset: invisible to other clones of the plan repo, and lost if the session is later discarded. If a landing stopped after step 6, run this step again. `<base>` is where `main` stood before the merge: if you do not have it any more, `git -C <primary> rev-parse main@{1}`, as long as nothing else has moved `main` since.
 8. **Clean up the worktree**, by a phase of `items`, never by the roadmap's name:
    ```bash
    rdm worktree remove <roadmap>/<phase> --delete-branch --project <PROJECT>   # or task/<slug>

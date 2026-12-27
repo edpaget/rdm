@@ -47,6 +47,9 @@ Status: done
 | `model` | No | `small`, `medium`, `large`, `frontier` | The [tier of model](../lane/model-profiles.md#tiers) that should do the work |
 | `blocked_reason` | No | Text | Why it is or was blocked, from `--reason` |
 | `gate_override` | No | A mapping, described below | A recorded bypass of the `reviewed` gate |
+| `worktrees_landed` | No | `<commit>..<commit>` | What landed with its branch: the main branch before, and after. This field and the next two are [the record of the landing](../review/landing.md#the-record), written by `rdm worktree land-record`. They describe the last one, and hold while `commit` is the second commit here |
+| `worktrees_approved_by` | No | A review | The review that approved what landed |
+| `worktrees_reviewed` | No | A list of `<review> <commit>..<commit>` | Each approving review of the phase, and the commits it read |
 
 Setting `difficulty` also sets `model`: `trivial` and `easy` give `small`, `moderate` gives `medium`, and `hard` gives `large`. A model given with `--model` in the same command comes first. A model from before is kept if it is not the one that the previous difficulty gives. If it is the same, rdm cannot tell that somebody chose it, and replaces it.
 

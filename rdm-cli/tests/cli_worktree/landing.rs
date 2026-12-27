@@ -17,6 +17,8 @@ struct Landed {
     head: String,
     /// The items that were set to `done`.
     items: Vec<String>,
+    /// The range that landed, as the items record it.
+    range: String,
     /// The review that was needed after a rebase.
     review: Option<String>,
     /// What `worktree remove` printed, or why it was refused.
@@ -199,16 +201,9 @@ impl World {
         assert_eq!(head_of(primary), base);
         git(primary, &["merge", "--ff-only", head]);
         // 7. Record.
-        let items = each(&report["items"], "item");
-        for item in &items {
-            let done = ["--status", "done", "--commit", head, "--no-edit"];
-            let which = match item.split_once('/').unwrap() {
-                ("task", task) => vec!["task", "update", task],
-                (roadmap, phase) => vec!["phase", "update", phase, "--roadmap", roadmap],
-            };
-            self.rdm(&[&which[..], &done].concat());
-        }
+        self.rdm(&["worktree", "land-record", item, "--base", base]);
         self.rdm(&["commit", "-m", "chore(plan): record a landing"]);
+        let items = each(&report["items"], "item");
         // 8. Clean up.
         let remove = ["worktree", "remove", items[0], "--delete-branch"];
         let done = self.command(primary, &remove).assert();
@@ -217,6 +212,7 @@ impl World {
         Landed {
             base: base.to_string(),
             head: head.to_string(),
+            range: format!("{base}..{head}"),
             items: items.iter().map(ToString::to_string).collect(),
             review,
             removed: if done.status.success() {
@@ -726,6 +722,7 @@ fn a_phase_that_is_not_reviewed_keeps_its_status_when_its_commits_land() {
         let login = world.phase("login");
         assert_eq!(login["status"], status);
         assert_eq!(login["commit"], Value::Null);
+        assert_eq!(record(&login), NO_RECORD);
         // Somebody may be at work there, unless it is `blocked`.
         if status == "blocked" {
             assert_gone(&world, &landed);
@@ -809,4 +806,198 @@ fn it_says_what_to_do_when_there_is_nothing_to_land() {
         refused.contains("no local branch 'roadmap/auth'"),
         "{refused}"
     );
+}
+
+// Criterion 8: what the items record.
+
+/// What [`record`] finds in an item that never landed.
+const NO_RECORD: [Value; 3] = [Value::Null, Value::Null, Value::Null];
+
+/// The contributed fields of an item as `show --format json` has them:
+/// what landed, what approved it, and what was reviewed.
+fn record(shown: &Value) -> [Value; 3] {
+    let fields = shown["contributed"].as_array();
+    ["landed", "approved_by", "reviewed"].map(|name| {
+        let field = format!("worktrees_{name}");
+        let of_it = |f: &&Value| f["field"] == field.as_str();
+        let found = fields.and_then(|fields| fields.iter().find(of_it));
+        found.map_or(Value::Null, |f| f["value"].clone())
+    })
+}
+
+#[test]
+fn each_item_records_what_was_reviewed_what_landed_and_who_approved_it() {
+    for moved in [false, true] {
+        let world = World::landing(&["tokens", "login", "later"]);
+        let base = head_of(world.primary());
+        let tokens = world.reviewed("tokens");
+        let middle = head_of(&world.shared());
+        let login = world.reviewed("login");
+        let tip = head_of(&world.shared());
+        if moved {
+            world.main_moves();
+        }
+        let landed = world.land("auth");
+        for (phase, review, reviewed) in [
+            ("tokens", &tokens, format!("{tokens} {base}..{middle}")),
+            ("login", &login, format!("{login} {middle}..{tip}")),
+        ] {
+            let approved_by = landed.review.as_ref().unwrap_or(review);
+            let shown = world.phase(phase);
+            assert_eq!(shown["status"], "done");
+            assert_eq!(shown["commit"], landed.head.as_str());
+            assert_eq!(
+                record(&shown),
+                [
+                    Value::from(landed.range.as_str()),
+                    Value::from(approved_by.as_str()),
+                    Value::from(vec![reviewed.as_str()])
+                ]
+            );
+            let text = world.rdm(&["phase", "show", phase, "--roadmap", ROADMAP]);
+            for part in [&landed.range, approved_by, &reviewed] {
+                assert!(text.contains(part.as_str()), "{text}");
+            }
+        }
+        assert_eq!(record(&world.phase("later")), NO_RECORD);
+    }
+
+    for moved in [false, true] {
+        let (world, _) = task_world();
+        if moved {
+            world.main_moves();
+        }
+        let landed = world.land("task/fix");
+        let [range, approved_by, reviewed] = record(&world.json(&["task", "show", "fix"]));
+        assert_eq!(range, landed.range.as_str());
+        let reviewed = reviewed.as_array().unwrap();
+        assert_eq!(reviewed.len(), 1 + usize::from(moved));
+        // The newest one, which after a rebase is that of the new range.
+        let newest = reviewed.last().unwrap().as_str().unwrap();
+        assert_eq!(
+            newest,
+            format!("{} {}", approved_by.as_str().unwrap(), landed.range)
+        );
+        let text = world.rdm(&["task", "show", "fix"]);
+        assert!(text.contains(newest), "{text}");
+    }
+}
+
+/// Two `reviewed` phases of one commit each, on `main` but not recorded;
+/// where `main` stood before.
+fn merged_but_not_recorded() -> (World, String) {
+    let world = World::landing(&["tokens", "login"]);
+    world.reviewed("tokens");
+    world.reviewed("login");
+    let base = world.check("auth")["base"].as_str().unwrap().to_string();
+    world.fast_forward();
+    world.rdm(&["commit", "-m", "chore(plan): before the record"]);
+    (world, base)
+}
+
+/// Why `land-record` of `auth` with `base` is refused, which has to change
+/// nothing.
+fn refuses_record(world: &World, base: &str) -> String {
+    let before = (world.phase("tokens"), world.phase("login"));
+    let status = world.rdm(&["status"]);
+    let refused = world.refused(&["worktree", "land-record", "auth", "--base", base]);
+    assert_eq!((world.phase("tokens"), world.phase("login")), before);
+    assert_eq!(world.rdm(&["status"]), status);
+    refused
+}
+
+#[test]
+fn a_landing_that_stopped_before_the_record_is_recorded_later() {
+    let (world, base) = merged_but_not_recorded();
+    // `main` has moved on by now, which does not matter.
+    world.main_moves();
+    world.rdm(&["worktree", "land-record", "auth/login", "--base", &base]);
+    for phase in ["tokens", "login"] {
+        let range = format!("{base}..{}", head_of(&world.shared()));
+        assert_eq!(record(&world.phase(phase))[0], range.as_str());
+    }
+    // A second time there is nothing left to record.
+    let again = refuses_record(&world, &base);
+    assert!(again.contains("nothing is `reviewed`"), "{again}");
+}
+
+#[test]
+fn nothing_is_recorded_before_the_merge() {
+    let world = World::landing(&["tokens", "login"]);
+    world.reviewed("tokens");
+    world.reviewed("login");
+    world.rdm(&["commit", "-m", "chore(plan): before the record"]);
+    let refused = refuses_record(&world, "main");
+    assert!(refused.contains("is not on 'main'"), "{refused}");
+}
+
+#[test]
+fn a_wrong_base_is_refused_and_records_nothing() {
+    let (world, _) = merged_but_not_recorded();
+    git(world.primary(), &["branch", "side", "HEAD~2"]);
+    git(world.primary(), &["checkout", "-q", "side"]);
+    commit(world.primary(), "side.txt", "side", "side");
+    git(world.primary(), &["checkout", "-q", "main"]);
+    for (base, why) in [
+        // Between the commits that landed, and the last of them.
+        ("main~1", "approved for auth/tokens"),
+        ("main", "approved for auth/login"),
+        // Further back than `main` was.
+        ("main~3", "no approving review covers"),
+        ("side", "is not in the history of"),
+        ("absent", "names no commit"),
+    ] {
+        let refused = refuses_record(&world, base);
+        assert!(refused.contains(why), "{base}: {refused}");
+    }
+
+    // After a rebase only the base that was reviewed is the right one.
+    let world = World::landing(&["tokens", "login"]);
+    world.reviewed("tokens");
+    world.reviewed("login");
+    world.main_moves();
+    git(&world.shared(), &["rebase", "-q", "main"]);
+    world.review_again(&world.check("auth"), "approve");
+    world.fast_forward();
+    world.rdm(&["commit", "-m", "chore(plan): before the record"]);
+    for base in ["main", "main~1", "main~3"] {
+        let refused = refuses_record(&world, base);
+        assert!(refused.contains("rebased"), "{base}: {refused}");
+    }
+    world.rdm(&["worktree", "land-record", "auth", "--base", "main~2"]);
+}
+
+#[test]
+fn a_merged_default_branch_is_the_right_base() {
+    let world = World::landing(&["tokens"]);
+    world.work("tokens.rs");
+    world.main_moves();
+    let wt = world.shared();
+    git(&wt, &["merge", "-q", "-m", "merge main", "main"]);
+    // From before the merged commit, which is part of the range then.
+    world.approve("tokens", "main~1");
+    let base = head_of(world.primary());
+    let landed = world.land("auth");
+    assert_eq!(landed.base, base);
+    assert_eq!(record(&world.phase("tokens"))[0], landed.range.as_str());
+}
+
+#[test]
+fn a_reopened_item_keeps_the_record_of_the_landing_until_the_next() {
+    let world = World::landing(&["tokens"]);
+    world.reviewed("tokens");
+    let first = world.land("auth");
+    world.status("tokens", "in-progress");
+    assert_eq!(record(&world.phase("tokens"))[0], first.range.as_str());
+
+    world.add();
+    world.work("more.rs");
+    let extra = ["--base", "main", "--implements", "plan/tokens-plan"];
+    let review = world.review("HEAD", "approve", &extra);
+    world.status("tokens", "reviewed");
+    let second = world.land("auth");
+    let [landed, approved_by, reviewed] = record(&world.phase("tokens"));
+    assert_eq!(landed, second.range.as_str());
+    assert_eq!(approved_by, review.as_str());
+    assert_eq!(reviewed.as_array().unwrap().len(), 2);
 }

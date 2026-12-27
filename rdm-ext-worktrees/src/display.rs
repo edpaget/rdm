@@ -164,6 +164,22 @@ pub mod view {
         Ok(view)
     }
 
+    /// `worktree.land-record`: what was recorded.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a landing check's.
+    pub fn land_record(output: &Value) -> Result<View, serde_json::Error> {
+        let report: Report = serde_json::from_value(output.clone())?;
+        let items = report.decision.items.into_iter();
+        Ok(View::new()
+            .paragraph(format!(
+                "Recorded as landed on {}, {}..{}:",
+                report.default_branch, report.base, report.head
+            ))
+            .list(items.map(|landing| landing.item).collect()))
+    }
+
     /// Each kind of thing in the way of [`land_check`], and its way out.
     // docs/specs/review/land-check.md#the-ways-out
     fn blocked(view: View, report: &Report) -> View {

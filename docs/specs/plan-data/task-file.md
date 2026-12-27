@@ -51,6 +51,9 @@ Seen with more than 10,000 orders.
 | `started_head` | No | A full git commit | Where the work on it began. `--start-commit` sets it once |
 | `close_reason` | No | Text | Why it is or was blocked or closed, from `--reason` |
 | `gate_override` | No | A mapping | A recorded bypass of the `reviewed` gate, [as in a phase](phase-file.md#gate-override) |
+| `worktrees_landed` | No | `<commit>..<commit>` | What landed with its branch: the main branch before, and after. This field and the next two are [the record of the landing](../review/landing.md#the-record), written by `rdm worktree land-record`. They describe the last one, and hold while `commit` is the second commit here |
+| `worktrees_approved_by` | No | A review | The review that approved what landed |
+| `worktrees_reviewed` | No | A list of `<review> <commit>..<commit>` | Each approving review of the task, and the commits it read |
 
 ## Fingerprints
 

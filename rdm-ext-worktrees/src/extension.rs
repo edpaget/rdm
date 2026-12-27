@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::items::PlanItems;
 use crate::json::{ThrowawayJson, WorktreeJson, prune_json};
-use crate::landing::{self, LandCheckError};
+use crate::landing::{self, LandCheckError, LandRecordError};
 use crate::status::{HostWorktrees, StatusRequest, worktree_status};
 use crate::verify::{
     EXIT_ITEM_UNRESOLVED, EXIT_UNRESOLVED, EXIT_UNRUNNABLE, item_worktree, multi_line_refusal,
@@ -43,11 +43,13 @@ use crate::verify::{
 /// **local** operations act on the machine the adapter runs on, in the
 /// directory it was invoked in, through `rdm-git` ([`crate::commands`]):
 /// `worktree.add`, `worktree.list`, `worktree.current`,
-/// `worktree.land-check`, `worktree.remove`, `worktree.prune`,
-/// `worktree.throwaway` and `worktree.throwaway-remove`
+/// `worktree.land-check`, `worktree.land-record`, `worktree.remove`,
+/// `worktree.prune`, `worktree.throwaway` and `worktree.throwaway-remove`
 /// (the `rdm worktree` commands), and `verify.run`, which spawns the
 /// project's verification command (`rdm verify run`, its exit status the
-/// command's). None stages a plan-repo write. Every operation reads plan
+/// command's). Only `worktree.land-record` stages a plan-repo write: it
+/// sets items to `done` through `phase.update` and `task.update`, and adds
+/// the fields that the extension contributes to them. Every operation reads plan
 /// items only through the item operations (`phase.get`, `task.get`,
 /// `roadmap.get`, `roadmap.show` for a roadmap's progress, and
 /// `roadmap.records` for all its phases; see [`crate::items`]), and their
@@ -163,6 +165,7 @@ fn worktree_command(verb: &str, about: Option<&str>) -> CommandHint {
 
 /// A local operation: it acts on the adapter's machine — a git repository,
 /// or a process it spawns — and stages nothing, printed through its view.
+/// `worktree.land-record` is the one that does stage a write.
 fn local(
     name: &str,
     summary: &str,
@@ -324,6 +327,43 @@ fn local_operations() -> Vec<OperationSpec> {
                     .fails_when("blocked"),
                 ),
         ),
+        OperationSpec {
+            mutates: true,
+            ..local(
+                "worktree.land-record",
+                "Record that the branch of a roadmap or a task has landed",
+                object(
+                    &["project", "item", "base"],
+                    json!({
+                        "item": described(
+                            string(),
+                            "What landed: `<roadmap>`, `<roadmap>/<phase-stem-or-number>` for the \
+                             same branch, or `task/<slug>`"
+                        ),
+                        "base": described(
+                            string(),
+                            "Commit that the default branch was at before the merge"
+                        ),
+                        "project": described(project(), "Project the item belongs to")
+                    }),
+                ),
+                land_check_output(),
+                AdapterHints::default()
+                    .positional(&["item"])
+                    .project("project")
+                    .command(worktree_command(
+                        "land-record",
+                        Some(
+                            "Run it after the merge, with `base` of the last `land-check`. It \
+                             checks the landing once more from there, and refuses when the branch \
+                             is not on the default branch or its commits were not approved. Then \
+                             it sets each item that landed to `done`, with the landed commit, \
+                             what was reviewed, what landed, and the review that approved it: \
+                             all of them or none.",
+                        ),
+                    )),
+            )
+        },
         local(
             "worktree.remove",
             "Remove an rdm-managed worktree by item or path",
@@ -564,6 +604,14 @@ struct LandCheckInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LandRecordInput {
+    project: String,
+    item: String,
+    base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RemoveInput {
     project: String,
     target: String,
@@ -715,11 +763,26 @@ fn land_check_error(err: LandCheckError) -> ExtensionError {
     ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
 }
 
+/// [`LandRecordError`] as the operation's failure: a failed check as
+/// [`land_check_error`] has it, else a code of its own.
+fn land_record_error(err: LandRecordError) -> ExtensionError {
+    let (code, class) = match err {
+        LandRecordError::Check(err) => return land_check_error(err),
+        LandRecordError::UnknownBase(_) => ("unknown-base", ErrorClass::InvalidInput),
+        LandRecordError::NotLanded { .. } => ("not-landed", ErrorClass::Refused),
+        LandRecordError::NotBefore { .. } | LandRecordError::Inside { .. } => {
+            ("wrong-base", ErrorClass::Refused)
+        }
+        LandRecordError::Blocked { .. } => ("landing-not-approved", ErrorClass::Refused),
+    };
+    ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
+}
+
 /// `worktree.add`, `worktree.list`, `worktree.current`,
-/// `worktree.land-check`, `worktree.remove`, `worktree.prune`,
-/// `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`: the
-/// local operations, each running in the directory the adapter was invoked
-/// in, which a throwaway's `source` is relative to.
+/// `worktree.land-check`, `worktree.land-record`, `worktree.remove`,
+/// `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove` and
+/// `verify.run`: the local operations, each running in the directory the
+/// adapter was invoked in, which a throwaway's `source` is relative to.
 fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
     let cwd = invoking_dir()?;
     match op {
@@ -798,6 +861,27 @@ fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, 
                 &item,
             )
             .map_err(land_check_error)?;
+            KIT.output(report)
+        }
+        "worktree.land-record" => {
+            let LandRecordInput {
+                project,
+                item,
+                base,
+            } = KIT.input(raw)?;
+            let default_branch = source_default_branch(store, &project)?;
+            let plan_root = plan_root(store.host_ref())?;
+            let report = landing::landed(
+                store,
+                &project,
+                &cwd,
+                &plan_root,
+                &default_branch,
+                &item,
+                &base,
+            )
+            .map_err(land_record_error)?;
+            crate::record::write(store.host(), &project, &report)?;
             KIT.output(report)
         }
         "worktree.remove" => {
@@ -960,7 +1044,7 @@ fn verify_run(
 
 impl Extension for WorktreesExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        KIT.manifest_with(
+        let mut manifest = KIT.manifest_with(
             env!("CARGO_PKG_VERSION"),
             operations(),
             vec![Subscription {
@@ -968,7 +1052,9 @@ impl Extension for WorktreesExtension {
                 kinds: vec![rdm_core::vocabulary::REVIEW.to_string()],
                 detail: EventDetail::Refs,
             }],
-        )
+        )?;
+        manifest.fields = crate::record::fields();
+        Ok(manifest)
     }
 
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
@@ -986,6 +1072,7 @@ impl Extension for WorktreesExtension {
             "worktree.list" => view::list(request.output),
             "worktree.current" => view::current(request.output),
             "worktree.land-check" => view::land_check(request.output),
+            "worktree.land-record" => view::land_record(request.output),
             "worktree.remove" => view::remove(request.output),
             "worktree.prune" => view::prune(request.output),
             "worktree.throwaway" => view::throwaway(request.output),
@@ -1113,6 +1200,11 @@ mod tests {
                 &["worktree", "land-check"],
                 Some("project"),
             ),
+            (
+                "worktree.land-record",
+                &["worktree", "land-record"],
+                Some("project"),
+            ),
             ("worktree.remove", &["worktree", "remove"], Some("project")),
             ("worktree.prune", &["worktree", "prune"], Some("project")),
             ("worktree.throwaway", &["worktree", "throwaway"], None),
@@ -1131,7 +1223,8 @@ mod tests {
             assert_eq!(shape.project.as_deref(), project, "{op}");
             assert!(shape.local && shape.warnings_on_stderr, "{op}");
             assert!(!shape.without_plan_repo, "{op}");
-            assert!(spec.view && !spec.mutates, "{op}");
+            assert!(spec.view, "{op}");
+            assert_eq!(spec.mutates, op == "worktree.land-record", "{op}");
             let expected = (op == "verify.run").then_some("status");
             assert_eq!(shape.exits_with.as_deref(), expected, "{op}");
             let expected = (op == "worktree.land-check").then_some("blocked");

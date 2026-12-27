@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree land-record alpha --base main --project test
+status: 1
+--- stdout
+--- stderr
+error: the tip of 'roadmap/alpha' is not on 'main', so there is no landing to record — merge it first
+$ (in {repo}) rdm worktree land-record alpha --base nope --project test
+status: 1
+--- stdout
+--- stderr
+error: `base` 'nope' names no commit in the source repository — give the commit that the default branch was at before the merge
+--- end

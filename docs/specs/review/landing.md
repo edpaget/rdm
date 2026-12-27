@@ -10,11 +10,11 @@ Reviewed work reaches the main branch by a rebase and a fast-forward, so its his
 | Rebase the branch, and fast-forward the main branch | The lander, with `git` |
 | Check the work as it will land | The lander, with the project's own checks |
 | Review it once more after a rebase | A reviewer |
-| Record that an item is `done` | `rdm phase update` or `rdm task update`, with `--status done --commit <sha>` |
+| Set the items to `done`, with [what landed](#the-record) | `rdm worktree land-record` |
 | Commit the plan repo | `rdm commit` |
 | Remove the worktree and the branch | `rdm worktree remove` |
 
-No rdm command merges a branch into the main one. rdm does not check either that an item was `reviewed` before it is set to `done`, or that `<sha>` is on the main branch.
+No rdm command merges a branch into the main one.
 
 Nothing lands by itself: [someone asks for it](../../decisions/landing-is-asked-for.md). The skills that implement and review leave the work on its branch.
 
@@ -39,7 +39,7 @@ sequenceDiagram
     Note over lander,item: After a rebase: one review of the whole range
     lander->>main: 6. git merge --ff-only
     Note over lander,main: Refused: begin again with 1
-    lander->>plans: 7. Set the items to done, and commit the plan repo
+    lander->>plans: 7. rdm worktree land-record, and rdm commit
     lander->>item: 8. Remove the worktree and the branch
 ```
 
@@ -49,12 +49,38 @@ sequenceDiagram
 4. **Which checks these are** is for the project to say, and its CI configuration is the first place to look. That they passed before the rebase says nothing about the work on a main branch that has moved. If the lander cannot find out which they are, the work does not land.
 5. **The review after a rebase** is [one for the roadmap](roadmap-reviews.md), or for a task a new one of its plan. When it requests changes, the fix is a commit on top. Then steps 4 and 5 are done again.
 6. **The fast-forward** goes to the `head` of the last check. [No merge commit takes its place](../../decisions/land-by-fast-forward.md) when git refuses.
+7. **The record** needs the `base` of the last check.
 
 ## Which items become `done`
 
 The ones that the last check lists in `items`: the task, or each `reviewed` phase of the roadmap. Each records [the same commit](../../decisions/landed-phases-share-the-landed-commit.md), the new tip of the main branch. A phase with another status keeps it, also when commits of it landed.
 
 rdm takes nothing from commit messages.
+
+## The record
+
+`rdm worktree land-record <item> --base <base>` sets each of these items to `done`, all of them or none, and adds to their files:
+
+```yaml
+status: done
+commit: 5ae1…
+worktrees_landed: 0c7e…..5ae1…
+worktrees_approved_by: 2026-03-20-1412-9a3f
+worktrees_reviewed:
+- 2026-03-18-0930-71c2 0b44…..e92d…
+```
+
+So a range that was rebased can be compared with the one that was reviewed, whose commits [rdm keeps](change-reviews.md#kept-commits). `rdm phase show` and `rdm task show` print the fields.
+
+**What it checks.** It repeats the [landing check](land-check.md) from `<base>`, the commit that the main branch was at before the merge. It refuses if that does not pass, or the branch is not on the main one. It also refuses a `<base>` that is not in the history of the branch, or that is itself a commit approved for one of the items. After a rebase, only the base that was reviewed passes.
+
+**What it cannot see.** A `<base>` further back passes when each commit in between is approved for a phase that is `done`, or for an earlier landing of the item. So does one on another branch that was merged into this one, or any commit of the branch when the items have none of their own. The recorded range is then too long or too short.
+
+**If `<base>` is lost,** it is `git rev-parse main@{1}` in the main checkout, as long as nothing else moved the main branch.
+
+**Afterwards.** A reopened item keeps the fields until it lands again. They say what landed as long as `commit` is the head of `worktrees_landed`.
+
+`--status done --commit <sha>`, with `rdm phase update` or `rdm task update`, stays for work that landed in another way. It checks nothing, and adds no record. An item that landed so and was reopened needs it again when `land-record` takes its earlier approval for a wrong `<base>`.
 
 ## Landing by hand
 
@@ -82,10 +108,13 @@ task/fix-login can land on main, with:
 
 task/fix-login, approved by review <id>
 $ cd ../../code
+$ base=$(git rev-parse main)
 $ git merge -q --ff-only task/fix-login
-$ rdm task update fix-login --status done --commit $(git rev-parse main) --no-edit
-Updated task 'fix-login' → status: done, priority: medium
-$ rdm commit -m "chore(plan): mark fix-login done"
+$ rdm worktree land-record task/fix-login --base $base
+Recorded as landed on main, <sha>..<sha>:
+
+task/fix-login
+$ rdm commit -m "chore(plan): record the landing of fix-login"
 Committed 3 file(s).
   commit: <sha>
   changeset: example
@@ -97,7 +126,7 @@ Another change
 Add login
 ```
 
-In place of `grep`, run the checks of the project. For a phase, use `rdm phase update <phase> --roadmap <roadmap>` with the same flags.
+In place of `grep`, run the checks of the project.
 
 Until `rdm commit`, the `done` is a [change of this session](../plan-data/commit-and-discard.md), which other clones do not have and `rdm discard --force` takes back.
 

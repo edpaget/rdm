@@ -80,6 +80,7 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Landed phases share the landed commit](landed-phases-share-the-landed-commit.md) | Every phase that lands with a roadmap's branch records the landed tip |
 | [A branch lands whole or not at all](whole-branches-land.md) | A branch lands only when approving reviews cover each of its commits. No part of it lands alone |
 | [One review after a rebase](one-review-after-a-rebase.md) | Commits are not followed through a rebase. The new range is reviewed once, for all phases together |
+| [Reviewed commits are kept](reviewed-commits-are-kept.md) | A ref keeps the commits of each submitted change review, and the items record what landed |
 | [Plan reviewers stay separate](plan-reviewers-stay-separate.md) | Each subject of a review has its own finder. The ones that always run are not merged |
 | [Refuter calls are shared](refuter-calls-are-shared.md) | One refuter checks several findings and gives each its own verdict |
 | [Refuters stay on the strongest model](refuters-stay-on-the-strongest-model.md) | Refuters are not moved to a cheaper model |

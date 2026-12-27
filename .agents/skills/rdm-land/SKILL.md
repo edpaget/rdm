@@ -33,11 +33,10 @@ The phases of a roadmap share a branch, and a branch lands whole or not at all. 
    If it is refused, start again with 1. That is no permission for a merge commit or force operation.
 7. **Record it.**
    ```bash
-   "${RDM_BIN:-rdm}" phase update <phase> --roadmap <roadmap> --status done --commit <head> --no-edit --project rdm
-   # For a task: task update <slug> --status done --commit <head> --no-edit
+   "${RDM_BIN:-rdm}" worktree land-record <item> --base <base> --project rdm
    "${RDM_BIN:-rdm}" commit -m "chore(plan): record verified landing"
    ```
-   Do so for each of `items`.
+   It sets every item that landed to `done`, with what was reviewed, what landed and which review approved it. If a landing stopped after 6, run this step again.
 8. **Clean up**, only when that is authorized:
    ```bash
    "${RDM_BIN:-rdm}" worktree remove <roadmap>/<phase> --delete-branch --project rdm   # or task/<slug>

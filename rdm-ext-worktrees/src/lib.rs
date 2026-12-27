@@ -25,7 +25,7 @@
 //! the `phase.update` and `task.update` operations call for the worktree
 //! side of their write, and the local operations `worktree.add`,
 //! `worktree.list`, `worktree.current`, `worktree.land-check`,
-//! `worktree.remove`, `worktree.prune`, `worktree.throwaway`,
+//! `worktree.land-record`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`,
 //! `worktree.throwaway-remove` and `verify.run`, which the generated
 //! `rdm worktree …` and `rdm verify run` commands run.
 //!
@@ -51,6 +51,7 @@ pub mod json;
 mod keeping;
 pub mod landing;
 pub mod probe;
+mod record;
 pub mod source;
 pub mod status;
 pub mod verify;

@@ -3,7 +3,9 @@
 //!
 //! It lands whole, so each of its commits has to be approved. [`decide`]
 //! works that out from the ids of the commits and from the approving change
-//! reviews; [`land_check`] reads both.
+//! reviews; [`land_check`] reads both. [`landed`] makes the same check of a
+//! branch that is on the default branch already, for `rdm worktree
+//! land-record`.
 //!
 //! docs/specs/review/land-check.md is what they implement.
 
@@ -14,7 +16,7 @@ use std::path::Path;
 use rdm_core::item_ref::ItemRef as PlanItem;
 use rdm_extkit::items::{Approval, is_unoffered};
 use rdm_git::worktree::{self, Commit, ItemRef, WorktreeError};
-use rdm_host::ExtensionError;
+use rdm_host::{ExtensionError, HostStore};
 use rdm_kernel::kind::Lifecycle;
 use serde::{Deserialize, Serialize};
 
@@ -356,11 +358,214 @@ pub fn land_check<C: Calls>(
 ) -> Result<Report> {
     ItemRef::parse(raw)?;
     let repo = worktree::discover_distinct_project_repo(cwd, plan_root)?;
-    let item = resolve_item(items, project, raw)?;
     let git = Git { repo: &repo };
+    let base = git.default_tip(default_branch)?;
+    let checked = check(items, project, git, default_branch, base, raw)?;
+    Ok(checked.report)
+}
+
+/// Why [`landed`] refuses to have a landing recorded.
+#[derive(Debug)]
+pub enum LandRecordError {
+    /// As for the check itself.
+    Check(LandCheckError),
+    /// The base names no commit in the repository.
+    UnknownBase(String),
+    /// The tip of the branch is not on the default branch.
+    NotLanded {
+        /// The branch of the item.
+        branch: String,
+        /// The branch it lands on.
+        default_branch: String,
+    },
+    /// The base is not in the history of the branch.
+    NotBefore {
+        /// The base.
+        base: String,
+        /// The branch of the item.
+        branch: String,
+    },
+    /// The base is a commit that was approved for an item that landed, so
+    /// the range would leave out reviewed work.
+    Inside {
+        /// The base.
+        base: String,
+        /// The item.
+        item: String,
+        /// The review that approved it.
+        review: String,
+    },
+    /// The range from the base was not approved.
+    Blocked {
+        /// The base.
+        base: String,
+        /// The branch of the item.
+        branch: String,
+        /// What is in the way.
+        decision: Box<Decision>,
+    },
+}
+
+impl fmt::Display for LandRecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const ADVICE: &str = "give the commit that the default branch was at before the merge";
+        match self {
+            LandRecordError::Check(err) => fmt::Display::fmt(err, f),
+            LandRecordError::UnknownBase(base) => write!(
+                f,
+                "`base` '{base}' names no commit in the source repository — {ADVICE}"
+            ),
+            LandRecordError::NotLanded {
+                branch,
+                default_branch,
+            } => write!(
+                f,
+                "the tip of '{branch}' is not on '{default_branch}', so there is no landing to \
+                 record — merge it first"
+            ),
+            LandRecordError::NotBefore { base, branch } => write!(
+                f,
+                "`base` {base} is not in the history of '{branch}', so nothing landed from \
+                 there — {ADVICE}"
+            ),
+            LandRecordError::Inside { base, item, review } => write!(
+                f,
+                "`base` {base} is itself a commit that review {review} approved for {item}, so \
+                 the record would leave out what landed before it — {ADVICE}"
+            ),
+            LandRecordError::Blocked {
+                base,
+                branch,
+                decision,
+            } => {
+                write!(f, "'{branch}' was not approved from {base} on: ")?;
+                let mut reasons: Vec<String> = decision
+                    .unapproved
+                    .iter()
+                    .map(|u| format!("{}: {}", u.item, u.reason))
+                    .collect();
+                if decision.rebased {
+                    reasons.push("it was rebased, and no review covers this range".to_string());
+                } else if !decision.unreviewed.is_empty() {
+                    let named = decision.unreviewed.iter();
+                    let named: Vec<String> =
+                        named.map(|c| format!("{} {}", c.sha, c.subject)).collect();
+                    reasons.push(format!("no approving review covers {}", named.join(", ")));
+                }
+                write!(f, "{} — {ADVICE}", reasons.join("; "))
+            }
+        }
+    }
+}
+
+impl std::error::Error for LandRecordError {}
+
+impl<E: Into<LandCheckError>> From<E> for LandRecordError {
+    fn from(err: E) -> Self {
+        LandRecordError::Check(err.into())
+    }
+}
+
+/// Checks a landing that was made: [`land_check`] with `base`, where the
+/// default branch stood before, in place of its tip. The [`Report`] says
+/// what landed, and nothing is in the way of it.
+///
+/// # Errors
+///
+/// - [`LandRecordError::Check`] for each reason of [`land_check`];
+/// - [`LandRecordError::UnknownBase`] when `base` names no commit;
+/// - [`LandRecordError::NotLanded`] when the tip of the item's branch is not
+///   on the default branch;
+/// - [`LandRecordError::NotBefore`] when `base` is not in the history of the
+///   item's branch;
+/// - [`LandRecordError::Inside`] when `base` is one of the commits that were
+///   approved for an item that landed;
+/// - [`LandRecordError::Blocked`] when no approvals cover the range.
+// docs/specs/review/landing.md#the-record
+pub fn landed(
+    store: &mut HostStore<'_>,
+    project: &str,
+    cwd: &Path,
+    plan_root: &Path,
+    default_branch: &str,
+    raw: &str,
+    base: &str,
+) -> std::result::Result<Report, LandRecordError> {
+    ItemRef::parse(raw)?;
+    let repo = worktree::discover_distinct_project_repo(cwd, plan_root)?;
+    let git = Git { repo: &repo };
+    let now = git.default_tip(default_branch)?;
     let base = git
-        .tip(default_branch)?
-        .ok_or_else(|| LandCheckError::NoDefaultBranch(default_branch.to_string()))?;
+        .commit(base)?
+        .ok_or_else(|| LandRecordError::UnknownBase(base.to_string()))?;
+    let mut items = PlanItems::new(&mut *store);
+    let Checked { report, candidates } =
+        check(&mut items, project, git, default_branch, base, raw)?;
+    if !git.leads_to(&now, &report.head)? {
+        return Err(LandRecordError::NotLanded {
+            branch: report.branch,
+            default_branch: report.default_branch,
+        });
+    }
+    if report.rebase {
+        return Err(LandRecordError::NotBefore {
+            base: report.base,
+            branch: report.branch,
+        });
+    }
+    // After a rebase the review of the roadmap names the base itself.
+    if !report.decision.rebased {
+        for candidate in candidates.iter().filter(|c| c.lands) {
+            // What an item that was reopened had approved for its landing
+            // before is on the default branch, and may end at the base.
+            let item = to_core(&ItemRef::parse(&candidate.item)?).doc_ref();
+            let earlier = crate::record::landed_head(store.host_ref(), project, &item)
+                .map_err(LandCheckError::Lookup)?;
+            for approved in &candidate.approvals {
+                if !git.is_step_of(&report.base, approved)? {
+                    continue;
+                }
+                let landed_before = match &earlier {
+                    Some(earlier) if git.has(earlier)? => git.leads_to(earlier, &approved.head)?,
+                    _ => false,
+                };
+                if !landed_before {
+                    return Err(LandRecordError::Inside {
+                        base: report.base,
+                        item: candidate.item.clone(),
+                        review: approved.review.clone(),
+                    });
+                }
+            }
+        }
+    }
+    if report.decision.blocked {
+        return Err(LandRecordError::Blocked {
+            base: report.base,
+            branch: report.branch,
+            decision: Box::new(report.decision),
+        });
+    }
+    Ok(report)
+}
+
+/// What [`check`] found.
+struct Checked {
+    report: Report,
+    candidates: Vec<Candidate>,
+}
+
+/// Whether the branch of the item `raw` names can land on `base`, a commit
+/// of `default_branch`.
+fn check<C: Calls>(
+    items: &mut PlanItems<C>,
+    project: &str,
+    git: Git<'_>,
+    default_branch: &str,
+    base: String,
+    raw: &str,
+) -> Result<Checked> {
+    let item = resolve_item(items, project, raw)?;
 
     // Each item whose approvals matter, and whether it lands.
     let (branch_of, mut asked, named) = match item {
@@ -443,39 +648,69 @@ pub fn land_check<C: Calls>(
         .map(|c| c.approvals)
         .unwrap_or_default();
 
-    let ahead = worktree::commits(&repo, &head, &[&base])?;
+    let ahead = worktree::commits(git.repo, &head, &[&base])?;
     let mut decision = decide(&ahead, &candidates, &roadmap_reviews, &base, &head);
     if let Some(named) = named {
         decision.unapproved.insert(0, named);
         decision.blocked = true;
     }
-    Ok(Report {
+    let report = Report {
         branch,
         default_branch: default_branch.to_string(),
         rebase: !git.leads_to(&head, &base)?,
         base,
         head,
         decision,
-    })
+    };
+    Ok(Checked { report, candidates })
 }
 
 /// The repository the branches are in.
+#[derive(Clone, Copy)]
 struct Git<'a> {
     repo: &'a Path,
 }
 
 impl Git<'_> {
-    /// The commit at the tip of the local branch `branch`, if there is one.
-    fn tip(&self, branch: &str) -> Result<Option<String>> {
-        let tip = format!("refs/heads/{branch}");
-        if !rdm_git::commit_exists_at(self.repo, &tip).map_err(git_error)? {
+    /// The commit that `rev` names, if there is one.
+    fn commit(&self, rev: &str) -> Result<Option<String>> {
+        if rev.starts_with('-') || !rdm_git::commit_exists_at(self.repo, rev).map_err(git_error)? {
             return Ok(None);
         }
+        let rev = format!("{rev}^{{commit}}");
         let newest =
-            rdm_git::run_git_at(self.repo, &["rev-parse", "--verify", &tip]).map_err(git_error)?;
+            rdm_git::run_git_at(self.repo, &["rev-parse", "--verify", &rev]).map_err(git_error)?;
         Ok(Some(
             String::from_utf8_lossy(&newest.stdout).trim().to_string(),
         ))
+    }
+
+    /// The commit at the tip of the local branch `branch`, if there is one.
+    fn tip(&self, branch: &str) -> Result<Option<String>> {
+        self.commit(&format!("refs/heads/{branch}"))
+    }
+
+    /// [`tip`](Self::tip) of the default branch, which has to be there.
+    fn default_tip(&self, branch: &str) -> Result<String> {
+        self.tip(branch)?
+            .ok_or_else(|| LandCheckError::NoDefaultBranch(branch.to_string()))
+    }
+
+    /// Whether `commit` is one that `approved` covers, and was made on its
+    /// branch. One that a merge brought in, such as the tip of the default
+    /// branch, was not.
+    fn is_step_of(&self, commit: &str, approved: &Approved) -> Result<bool> {
+        let (Ok(covered), Some(base)) = (&approved.commits, &approved.base) else {
+            return Ok(false);
+        };
+        if !covered.contains(commit) {
+            return Ok(false);
+        }
+        let range = format!("{base}..{}", approved.head);
+        let args = ["rev-list", "--first-parent", &range];
+        let steps = rdm_git::run_git_at(self.repo, &args).map_err(git_error)?;
+        let steps = String::from_utf8_lossy(&steps.stdout);
+        Ok(steps.lines().any(|step| step == commit))
     }
 
     /// Whether git has the commit that a document names by its id.
