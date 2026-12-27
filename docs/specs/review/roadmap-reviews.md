@@ -51,7 +51,7 @@ It is the review of no phase:
 
 - [The gate for `reviewed`](reviewed-gate.md) does not count it, and it changes no status.
 - A phase that is not `reviewed` does not become `done` by it, also when its commits land.
-- It counts only for a branch whose approved commits are gone. While they are there, rdm can tell an unreviewed commit from them, and [stops at it](land-check.md#when-the-branch-may-land).
+- It counts only for a branch whose approved commits are [gone](land-check.md#when-a-branch-counts-as-rebased). While they are there, rdm can tell an unreviewed commit from them, and [stops at it](land-check.md#when-the-branch-may-land).
 
 ## When it requests changes
 
@@ -64,7 +64,7 @@ The fix is a commit on top. A [follow-up](follow-ups.md) of the review then cove
 | Note | Cause |
 |---|---|
 | `the roadmap: review <id> does not count: it covers another range …` | The main branch or the branch has moved since, or the review was given another base |
-| `the roadmap: review <id> does not count: a review of the roadmap is for a branch that was rebased …` | The approved commits are still on the branch |
+| `the roadmap: review <id> does not count: a review of the roadmap is for approved commits that a rebase replaced …` | The branch does not [count as rebased](land-check.md#when-a-branch-counts-as-rebased), as when the approved commits are still on it |
 | `the roadmap: review <id> does not count: …`, with another reason | The chain of the review is broken, it has no base, or git no longer has its commits |
 
 A review that requests changes, was dismissed or names another roadmap is not in `notes`. [Change reviews](change-reviews.md#refusals) has the refusals when one is started.

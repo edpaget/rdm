@@ -617,6 +617,56 @@ fn one_roadmap_review_lands_every_reviewed_phase_after_a_rebase() {
 }
 
 #[test]
+fn one_roadmap_review_is_enough_when_only_a_done_phase_had_commits() {
+    let world = World::landing(&["docs", "tokens"]);
+    // Approved where the branch began, which stays in its history.
+    world.approve("docs", "HEAD");
+    world.reviewed("tokens");
+    world.status("tokens", "done");
+    world.main_moves();
+    let landed = world.land("auth");
+    assert!(landed.review.is_some());
+    assert_eq!(landed.items, ["auth/docs"]);
+    assert!(world.main_has("tokens.rs"));
+    assert_gone(&world, &landed);
+}
+
+#[test]
+fn a_done_phase_that_was_rebased_before_it_landed_is_in_nobodys_way() {
+    // Whether `tokens` records the commit it landed with, and whether `docs`
+    // was approved before that.
+    for (recorded, before) in [(true, true), (true, false), (false, false)] {
+        let world = World::landing(&["docs", "tokens", "login", "parked"]);
+        if before {
+            world.approve("docs", "HEAD");
+        }
+        world.reviewed("tokens");
+        world.main_moves();
+        git(&world.shared(), &["rebase", "-q", "main"]);
+        world.fast_forward();
+        let head = head_of(world.primary());
+        let done = ["phase", "update", "tokens", "--status", "done", "--no-edit"];
+        let done = [&done[..], &["--roadmap", ROADMAP]].concat();
+        let commit = ["--commit", &head];
+        world.rdm(&[&done[..], if recorded { &commit } else { &[] }].concat());
+        if !before {
+            world.approve("docs", "HEAD");
+        }
+
+        // The branch as it is now was never rebased.
+        assert_eq!(world.check("auth")["blocked"], false);
+        world.work("parked.rs");
+        let report = world.refuses("auth");
+        world.review_again(&report, "approve");
+        assert_eq!(world.unreviewed("auth"), ["parked.rs"], "{recorded}");
+        world.reviewed("login");
+        assert_eq!(world.unreviewed("auth"), ["parked.rs"], "{recorded}");
+        world.approve("parked", "HEAD~2");
+        assert_eq!(world.check("auth")["blocked"], false);
+    }
+}
+
+#[test]
 fn no_other_roadmap_review_is_enough() {
     let world = world_with_a_conflict();
     let create = ["roadmap", "create", "other", "--title", "Other"];

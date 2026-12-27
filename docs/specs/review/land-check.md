@@ -27,11 +27,21 @@ It covers the commits from its base to its head, by their ids. For a follow-up t
 Each item that lands has an approval that records a base and whose chain holds. Besides, one of these is true:
 
 1. **The reviews of the items cover the branch.** The newest approval of each item that lands counts, and its head is on the branch. Each commit that the main branch does not have is covered by an approval of a phase that is `reviewed` or `done`, or of the task.
-2. **The branch was rebased, and one [review of the roadmap](roadmap-reviews.md) covers it.** The newest approved head of an item that lands is not on the branch any more. An approving review that names the roadmap has the tip of the main branch as its base, and the tip of the branch as its head.
+2. **The branch [counts as rebased](#when-a-branch-counts-as-rebased), and one [review of the roadmap](roadmap-reviews.md) covers it.** An approving review that names the roadmap has the tip of the main branch as its base, and the tip of the branch as its head.
 
 Only the first holds as long as the approved commits are on the branch. A commit that no approval covers is then named and stops the landing, whatever the status of its phase, and also when a review of the roadmap covers it.
 
 After a rebase the ids are new, and [rdm does not follow the commits](../../decisions/one-review-after-a-rebase.md) to their new ones. An amend does the same to the commit it changes. For a task there is no second way: a new review of its plan meets the first.
+
+### When a branch counts as rebased
+
+When the newest approved head of an item that lands is not on it any more. It is the same for a phase that is `done` and not on the main branch, if all of these hold:
+
+- The newest approved head of the phase is not on the branch, and the `commit` that the phase records, if any, is not on the main branch.
+- The newest approved head of each item that lands is in the history of that head. So these items were approved when the branch still had it.
+- The branch has commits to land, and no approval of an item covers any of them.
+
+A `done` phase that landed after an earlier rebase does not meet them, and is in nobody's way.
 
 ## The answer
 
@@ -42,7 +52,7 @@ After a rebase the ids are new, and [rdm does not follow the commits](../../deci
 | `rebase` | Whether `branch` has to be rebased first, because `base` is not in its history |
 | `blocked` | Whether something is in the way |
 | `items` | What lands. Each has its `item`, its approving `reviews` with their `base` and `head`, oldest first, and in `approved_by` the review that approves the branch as it is |
-| `rebased` | Whether the newest approved head of an item is not on the branch |
+| `rebased` | Whether the branch [counts as rebased](#when-a-branch-counts-as-rebased) |
 | `unreviewed` | The commits that nothing covers |
 | `unapproved` | The items that may not land, with the reason |
 | `notes` | Why an approval does not count |
@@ -78,7 +88,7 @@ Finish the review of the item that each belongs to, and land again.
 
 | In the way | Way out |
 |---|---|
-| `unreviewed`, and not `rebased` | The review of the item that the commit belongs to. Until then nothing of the branch lands |
+| `unreviewed`, and not `rebased` | The review of the item that the commit belongs to, also of a phase that is `done` already. Until then nothing of the branch lands |
 | `rebased` | One review of the roadmap, or for a task a new review of its plan |
 | `unapproved`, because the item is not `reviewed` | Its code review |
 | `unapproved`, because no approval counts | If somebody did review it: a [plan](../plan-data/plan-file.md) for the item, if it has none, and an approving change review with the base and head that were reviewed |
@@ -89,6 +99,7 @@ rdm does not prevent anyone from [landing by hand](landing.md#landing-by-hand) w
 ## Limits
 
 - After a rebase rdm cannot tell whose a commit is. The commits of an unfinished phase then land with the others once a review of the roadmap approves the range, and [the reviewer is asked](roadmap-reviews.md#what-is-asked) about them.
+- Two states of a `done` phase cannot be told from others. If it landed after a rebase and records no `commit`, and all items that land were approved before that, its commits seem to be still on the way. A review of the roadmap then counts, although the branch holds only new work. If it was rebased and has not landed, but an item was approved on the branch after that, or an approval covers part of the branch, its commits are `unreviewed`, and a review of the roadmap does not count.
 - An approval is taken at its word. rdm does not check that its base was the right one.
 
 ## Refusals

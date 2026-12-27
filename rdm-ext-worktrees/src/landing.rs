@@ -120,6 +120,10 @@ pub struct Candidate {
     pub item: String,
     /// Whether it lands with the branch, as a `reviewed` one does.
     pub lands: bool,
+    /// For a phase that is `done`: whether the branch had its newest
+    /// approved head when the items that land were approved, and has it no
+    /// more, although the phase records no landing.
+    pub replaced: bool,
     /// Its approvals, oldest first.
     pub approvals: Vec<Approved>,
 }
@@ -173,8 +177,9 @@ pub struct Decision {
     pub blocked: bool,
     /// The items that land with the branch.
     pub items: Vec<Landing>,
-    /// Whether the newest approved head of one of `items` is not on the
-    /// branch, as after a rebase or an amend.
+    /// Whether approved commits were replaced on the branch, as by a rebase
+    /// or an amend: the newest approved head of one of `items` is not on it,
+    /// or that of a phase that is `done` and has not landed.
     pub rebased: bool,
     /// Commits that no approval covers.
     pub unreviewed: Vec<Named>,
@@ -213,10 +218,21 @@ pub fn decide(
     head: &str,
 ) -> Decision {
     let landing = || candidates.iter().filter(|c| c.lands);
+    let covered: HashSet<&String> = candidates
+        .iter()
+        .flat_map(|c| &c.approvals)
+        .filter_map(|a| a.commits.as_ref().ok())
+        .flatten()
+        .collect();
+    // A `done` phase whose approved commits are gone may have landed. So it
+    // says something of this branch only where the branch has commits and
+    // none of them is an approved one.
+    let none_is_approved = !ahead.is_empty() && !ahead.iter().any(|c| covered.contains(&c.sha));
     let mut decision = Decision {
         rebased: landing()
             .filter_map(|c| c.approvals.last())
-            .any(|newest| !newest.on_branch),
+            .any(|newest| !newest.on_branch)
+            || (none_is_approved && candidates.iter().any(|c| c.replaced)),
         ..Decision::default()
     };
 
@@ -244,12 +260,6 @@ pub fn decide(
         .then(|| roadmap_reviews.iter().rfind(covers_it))
         .flatten();
     if of_roadmap.is_none() {
-        let covered: HashSet<&String> = candidates
-            .iter()
-            .flat_map(|c| &c.approvals)
-            .filter_map(|a| a.commits.as_ref().ok())
-            .flatten()
-            .collect();
         decision.unreviewed = ahead
             .iter()
             .filter(|commit| !covered.contains(&commit.sha))
@@ -291,8 +301,8 @@ pub fn decide(
             .extend(not_counting("the roadmap", roadmap_reviews));
         for review in roadmap_reviews.iter().filter(|a| a.commits.is_ok()) {
             let why = if !decision.rebased {
-                "a review of the roadmap is for a branch that was rebased, and the approved \
-                 commits are still on this one"
+                "a review of the roadmap is for approved commits that a rebase replaced, and \
+                 nothing shows that this branch has such commits"
             } else if review.base.as_deref() == Some(base) && review.head == head {
                 continue;
             } else {
@@ -520,12 +530,13 @@ fn check<C: Calls>(
 ) -> Result<Report> {
     let item = resolve_item(items, project, raw)?;
 
-    // Each item whose approvals matter, and whether it lands.
+    // Each item whose approvals matter, whether it lands, and the commit
+    // that it records as `done`.
     let (branch_of, mut asked, named) = match item {
         ItemRef::Task { ref slug } => {
             let task = items.task(project, slug).map_err(LandCheckError::Lookup)?;
             let lands = task.is_some_and(|task| task.lifecycle == Lifecycle::Reviewed);
-            let asked = lands.then(|| (item.clone(), true));
+            let asked = lands.then(|| (item.clone(), true, None));
             (item, Vec::from_iter(asked), None)
         }
         ItemRef::Roadmap { ref roadmap } | ItemRef::Phase { ref roadmap, .. } => {
@@ -551,7 +562,7 @@ fn check<C: Calls>(
                     });
                 }
                 if lands || phase.lifecycle.is_done() {
-                    asked.push((this, lands));
+                    asked.push((this, lands, phase.commit));
                 }
             }
             let roadmap = ItemRef::Roadmap {
@@ -560,7 +571,7 @@ fn check<C: Calls>(
             (roadmap, asked, not_reviewed)
         }
     };
-    if !asked.iter().any(|(_, lands)| *lands) {
+    if !asked.iter().any(|(_, lands, _)| *lands) {
         return Err(LandCheckError::NothingReviewed(raw.to_string()));
     }
     let branch = branch_of.branch_name();
@@ -571,9 +582,9 @@ fn check<C: Calls>(
     // Those of the roadmap itself come last.
     let of_roadmap = matches!(branch_of, ItemRef::Roadmap { .. });
     if of_roadmap {
-        asked.push((branch_of, false));
+        asked.push((branch_of, false, None));
     }
-    let refs: Vec<PlanItem> = asked.iter().map(|(item, _)| to_core(item)).collect();
+    let refs: Vec<PlanItem> = asked.iter().map(|(item, ..)| to_core(item)).collect();
     let approvals = items.approvals(project, &refs).map_err(|err| {
         if is_unoffered(&err) {
             LandCheckError::NoGates
@@ -584,10 +595,11 @@ fn check<C: Calls>(
     let mut candidates = asked
         .iter()
         .zip(&approvals)
-        .map(|((item, lands), approvals)| {
+        .map(|((item, lands, _), approvals)| {
             Ok(Candidate {
                 item: item.canonical(),
                 lands: *lands,
+                replaced: false,
                 approvals: approvals
                     .iter()
                     .map(|a| git.approved(a, &head))
@@ -600,6 +612,17 @@ fn check<C: Calls>(
         .flatten()
         .map(|c| c.approvals)
         .unwrap_or_default();
+
+    let approved_for_landing: Vec<String> = candidates
+        .iter()
+        .filter(|c| c.lands)
+        .filter_map(|c| c.approvals.last())
+        .map(|newest| newest.head.clone())
+        .collect();
+    for (candidate, (_, lands, commit)) in candidates.iter_mut().zip(&asked) {
+        candidate.replaced = !lands
+            && git.was_replaced(candidate, &approved_for_landing, commit.as_deref(), &base)?;
+    }
 
     let ahead = worktree::commits(git.repo, &head, &[&base])?;
     let mut decision = decide(&ahead, &candidates, &roadmap_reviews, &base, &head);
@@ -655,6 +678,37 @@ impl Git<'_> {
     /// Whether `ancestor` is in the history of `descendant`, or the same.
     fn leads_to(&self, descendant: &str, ancestor: &str) -> Result<bool> {
         rdm_git::is_ancestor_at(self.repo, ancestor, descendant).map_err(git_error)
+    }
+
+    /// Whether the branch had the newest approved head of `phase`, which is
+    /// `done`, when `others` were approved on it, and has it no more. Not
+    /// when the phase has landed, which `commit` says if it is on `base`:
+    /// its approved commits then left the branch by landing.
+    // docs/specs/review/land-check.md#when-a-branch-counts-as-rebased
+    fn was_replaced(
+        &self,
+        phase: &Candidate,
+        others: &[String],
+        commit: Option<&str>,
+        base: &str,
+    ) -> Result<bool> {
+        let Some(newest) = phase.approvals.last().filter(|a| !a.on_branch) else {
+            return Ok(false);
+        };
+        let is_in = |history: &str, commit: &str| -> Result<bool> {
+            Ok(self.has(history)? && self.has(commit)? && self.leads_to(history, commit)?)
+        };
+        if let Some(commit) = commit
+            && is_in(base, commit)?
+        {
+            return Ok(false);
+        }
+        for other in others {
+            if !is_in(&newest.head, other)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// What git has of `approval`, for a branch whose tip is `tip`.

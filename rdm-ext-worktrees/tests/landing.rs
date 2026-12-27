@@ -63,6 +63,7 @@ fn lands(item: &str, approvals: Vec<Approved>) -> Candidate {
     Candidate {
         item: item.to_string(),
         lands: true,
+        replaced: false,
         approvals,
     }
 }
@@ -184,6 +185,42 @@ fn before_a_rebase_a_review_of_the_roadmap_covers_nothing() {
     assert!(decision.blocked && !decision.rebased);
     assert_eq!(unreviewed(&decision), ["c"]);
     assert!(decision.notes[0].contains("the roadmap: review all does not count"));
+}
+
+#[test]
+fn a_done_phase_that_was_replaced_shows_a_rebase_where_no_commit_is_approved() {
+    let gone = Candidate {
+        replaced: true,
+        ..done("gone", vec![replaced(approval("r1", "x", &["y"]))])
+    };
+    let docs = lands("docs", vec![approval("r2", "x", &[])]);
+    let all = [approval("all", BASE, &["a", "b", "c"])];
+
+    let both = [docs.clone(), gone.clone()];
+    let decision = check(&both, &[]);
+    assert!(decision.blocked && decision.rebased);
+    assert_eq!(unreviewed(&decision), ["a", "b", "c"]);
+    let decision = check(&both, &all);
+    assert!(decision.rebased && !decision.blocked);
+    assert_eq!(decision.items[0].approved_by.as_deref(), Some("all"));
+
+    // An approved commit is there, so the others can be told from it.
+    let one = lands("one", vec![approval("r3", BASE, &["a"])]);
+    let decision = check(&[docs.clone(), one, gone.clone()], &all);
+    assert!(decision.blocked && !decision.rebased);
+    assert_eq!(unreviewed(&decision), ["b", "c"]);
+
+    // Nothing is left to land.
+    let decision = decide(&[], &both, &[], BASE, BASE);
+    assert!(!decision.blocked && !decision.rebased);
+
+    // It has landed, or says nothing of when `docs` was approved.
+    let landed = Candidate {
+        replaced: false,
+        ..gone
+    };
+    let decision = check(&[docs, landed], &all);
+    assert!(decision.blocked && !decision.rebased);
 }
 
 #[test]
