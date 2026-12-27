@@ -10,11 +10,6 @@ $ (in {repo}) rdm worktree land-record alpha --base main --project test
 status: 1
 --- stdout
 --- stderr
-error: `base` b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119 is itself a commit that review r1 approved for alpha/phase-1-one, so the record would leave out what landed before it — give the commit that the default branch was at before the merge
-$ (in {repo}) rdm worktree land-record alpha --base main --project test
-status: 1
---- stdout
---- stderr
 error: `base` be43464d9b2949d7d9a02817a7a4ba40b641f5c2 is not in the history of 'roadmap/alpha', so nothing landed from there — give the commit that the default branch was at before the merge
 $ (in {repo}) rdm worktree land-record alpha --base main~2 --project test
 status: 0

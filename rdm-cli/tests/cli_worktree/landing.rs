@@ -939,9 +939,6 @@ fn a_wrong_base_is_refused_and_records_nothing() {
     commit(world.primary(), "side.txt", "side", "side");
     git(world.primary(), &["checkout", "-q", "main"]);
     for (base, why) in [
-        // Between the commits that landed, and the last of them.
-        ("main~1", "approved for auth/tokens"),
-        ("main", "approved for auth/login"),
         // Further back than `main` was.
         ("main~3", "no approving review covers"),
         ("side", "is not in the history of"),
@@ -965,6 +962,31 @@ fn a_wrong_base_is_refused_and_records_nothing() {
         assert!(refused.contains("rebased"), "{base}: {refused}");
     }
     world.rdm(&["worktree", "land-record", "auth", "--base", "main~2"]);
+}
+
+#[test]
+fn the_base_can_be_after_the_start_of_an_approved_range() {
+    // The branch followed `main` before the work began.
+    let world = World::landing(&["tokens"]);
+    world.main_moves();
+    git(&world.shared(), &["merge", "-q", "--ff-only", "main"]);
+    world.work("tokens.rs");
+    world.approve("tokens", "main~1");
+    let landed = world.land("auth");
+    assert_eq!(record(&world.phase("tokens"))[0], landed.range.as_str());
+}
+
+#[test]
+fn an_approved_range_can_hold_the_commits_of_a_phase_that_has_landed() {
+    let world = World::landing(&["tokens", "login"]);
+    world.reviewed("tokens");
+    let first = world.land("auth");
+    world.add();
+    world.work("login.rs");
+    world.approve("login", "main~1");
+    let second = world.land("auth");
+    assert_eq!(second.base, first.head);
+    assert_eq!(record(&world.phase("login"))[0], second.range.as_str());
 }
 
 #[test]

@@ -745,7 +745,6 @@ fn land_record() {
         "{repo}",
         &["merge", "-q", "--ff-only", "roadmap/alpha"],
     ));
-    recorded.push(record("alpha", "main"));
     recorded.extend(commit_in("{repo}", "other.rs", "", "other"));
     recorded.push(record("alpha", "main"));
     let show = ["phase", "show", "1", "--roadmap", "alpha", "--no-body"];

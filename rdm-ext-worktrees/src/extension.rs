@@ -770,9 +770,7 @@ fn land_record_error(err: LandRecordError) -> ExtensionError {
         LandRecordError::Check(err) => return land_check_error(err),
         LandRecordError::UnknownBase(_) => ("unknown-base", ErrorClass::InvalidInput),
         LandRecordError::NotLanded { .. } => ("not-landed", ErrorClass::Refused),
-        LandRecordError::NotBefore { .. } | LandRecordError::Inside { .. } => {
-            ("wrong-base", ErrorClass::Refused)
-        }
+        LandRecordError::NotBefore { .. } => ("wrong-base", ErrorClass::Refused),
         LandRecordError::Blocked { .. } => ("landing-not-approved", ErrorClass::Refused),
     };
     ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
@@ -872,7 +870,7 @@ fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, 
             let default_branch = source_default_branch(store, &project)?;
             let plan_root = plan_root(store.host_ref())?;
             let report = landing::landed(
-                store,
+                &mut PlanItems::new(&mut *store),
                 &project,
                 &cwd,
                 &plan_root,

@@ -5,8 +5,6 @@ use rdm_core::vocabulary::{PHASE, TASK};
 use rdm_extkit::schema::string;
 use rdm_git::worktree::ItemRef;
 use rdm_host::{ExtensionError, FieldSpec, Host};
-use rdm_kernel::frontmatter::FieldValue;
-use rdm_kernel::kind::DocRef;
 use serde_json::json;
 
 use crate::items::to_core;
@@ -37,29 +35,6 @@ pub(crate) fn fields() -> Vec<FieldSpec> {
             })
         })
         .collect()
-}
-
-/// The head of the landing that document `item` records, if it landed
-/// before.
-///
-/// # Errors
-///
-/// The host's, when the document cannot be read.
-pub(crate) fn landed_head(
-    host: &dyn Host,
-    project: &str,
-    item: &DocRef,
-) -> Result<Option<String>, ExtensionError> {
-    let Some(doc) = host.get(project, item, None)? else {
-        return Ok(None);
-    };
-    let landed = doc.values()?.into_iter().find(|(key, _)| key == LANDED);
-    Ok(match landed {
-        Some((_, Ok(FieldValue::Scalar { text, .. }))) => {
-            text.split_once("..").map(|(_, head)| head.to_string())
-        }
-        _ => None,
-    })
 }
 
 /// Sets each item of `report`, which nothing is in the way of, to `done` at

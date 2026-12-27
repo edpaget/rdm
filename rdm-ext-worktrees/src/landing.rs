@@ -16,7 +16,7 @@ use std::path::Path;
 use rdm_core::item_ref::ItemRef as PlanItem;
 use rdm_extkit::items::{Approval, is_unoffered};
 use rdm_git::worktree::{self, Commit, GitWorktreeRepo, ItemRef, WorktreeError};
-use rdm_host::{ExtensionError, HostStore};
+use rdm_host::ExtensionError;
 use rdm_kernel::kind::Lifecycle;
 use rdm_kernel::source::WorktreeRepo;
 use serde::{Deserialize, Serialize};
@@ -361,8 +361,7 @@ pub fn land_check<C: Calls>(
     let repo = worktree::discover_distinct_project_repo(cwd, plan_root)?;
     let git = Git { repo: &repo };
     let base = git.default_tip(default_branch)?;
-    let checked = check(items, project, git, default_branch, base, raw)?;
-    Ok(checked.report)
+    check(items, project, git, default_branch, base, raw)
 }
 
 /// Why [`landed`] refuses to have a landing recorded.
@@ -385,16 +384,6 @@ pub enum LandRecordError {
         base: String,
         /// The branch of the item.
         branch: String,
-    },
-    /// The base is a commit that was approved for an item that landed, so
-    /// the range would leave out reviewed work.
-    Inside {
-        /// The base.
-        base: String,
-        /// The item.
-        item: String,
-        /// The review that approved it.
-        review: String,
     },
     /// The range from the base was not approved.
     Blocked {
@@ -428,11 +417,6 @@ impl fmt::Display for LandRecordError {
                 f,
                 "`base` {base} is not in the history of '{branch}', so nothing landed from \
                  there — {ADVICE}"
-            ),
-            LandRecordError::Inside { base, item, review } => write!(
-                f,
-                "`base` {base} is itself a commit that review {review} approved for {item}, so \
-                 the record would leave out what landed before it — {ADVICE}"
             ),
             LandRecordError::Blocked {
                 base,
@@ -479,12 +463,14 @@ impl<E: Into<LandCheckError>> From<E> for LandRecordError {
 ///   on the default branch;
 /// - [`LandRecordError::NotBefore`] when `base` is not in the history of the
 ///   item's branch;
-/// - [`LandRecordError::Inside`] when `base` is one of the commits that were
-///   approved for an item that landed;
 /// - [`LandRecordError::Blocked`] when no approvals cover the range.
+///
+/// A base between the right one and the tip passes, unless the branch was
+/// rebased: an approved range can begin before the right base, so a commit
+/// that was approved may have been on the default branch already.
 // docs/specs/review/landing.md#the-record
-pub fn landed(
-    store: &mut HostStore<'_>,
+pub fn landed<C: Calls>(
+    items: &mut PlanItems<C>,
     project: &str,
     cwd: &Path,
     plan_root: &Path,
@@ -499,9 +485,7 @@ pub fn landed(
     let base = git
         .commit(base)?
         .ok_or_else(|| LandRecordError::UnknownBase(base.to_string()))?;
-    let mut items = PlanItems::new(&mut *store);
-    let Checked { report, candidates } =
-        check(&mut items, project, git, default_branch, base, raw)?;
+    let report = check(items, project, git, default_branch, base, raw)?;
     if !git.leads_to(&now, &report.head)? {
         return Err(LandRecordError::NotLanded {
             branch: report.branch,
@@ -514,32 +498,6 @@ pub fn landed(
             branch: report.branch,
         });
     }
-    // After a rebase the review of the roadmap names the base itself.
-    if !report.decision.rebased {
-        for candidate in candidates.iter().filter(|c| c.lands) {
-            // What an item that was reopened had approved for its landing
-            // before is on the default branch, and may end at the base.
-            let item = to_core(&ItemRef::parse(&candidate.item)?).doc_ref();
-            let earlier = crate::record::landed_head(store.host_ref(), project, &item)
-                .map_err(LandCheckError::Lookup)?;
-            for approved in &candidate.approvals {
-                if !git.is_step_of(&report.base, approved)? {
-                    continue;
-                }
-                let landed_before = match &earlier {
-                    Some(earlier) if git.has(earlier)? => git.leads_to(earlier, &approved.head)?,
-                    _ => false,
-                };
-                if !landed_before {
-                    return Err(LandRecordError::Inside {
-                        base: report.base,
-                        item: candidate.item.clone(),
-                        review: approved.review.clone(),
-                    });
-                }
-            }
-        }
-    }
     if report.decision.blocked {
         return Err(LandRecordError::Blocked {
             base: report.base,
@@ -548,12 +506,6 @@ pub fn landed(
         });
     }
     Ok(report)
-}
-
-/// What [`check`] found.
-struct Checked {
-    report: Report,
-    candidates: Vec<Candidate>,
 }
 
 /// Whether the branch of the item `raw` names can land on `base`, a commit
@@ -565,7 +517,7 @@ fn check<C: Calls>(
     default_branch: &str,
     base: String,
     raw: &str,
-) -> Result<Checked> {
+) -> Result<Report> {
     let item = resolve_item(items, project, raw)?;
 
     // Each item whose approvals matter, and whether it lands.
@@ -655,15 +607,14 @@ fn check<C: Calls>(
         decision.unapproved.insert(0, named);
         decision.blocked = true;
     }
-    let report = Report {
+    Ok(Report {
         branch,
         default_branch: default_branch.to_string(),
         rebase: !git.leads_to(&head, &base)?,
         base,
         head,
         decision,
-    };
-    Ok(Checked { report, candidates })
+    })
 }
 
 /// The repository the branches are in.
@@ -693,23 +644,6 @@ impl Git<'_> {
     fn default_tip(&self, branch: &str) -> Result<String> {
         self.tip(branch)?
             .ok_or_else(|| LandCheckError::NoDefaultBranch(branch.to_string()))
-    }
-
-    /// Whether `commit` is one that `approved` covers, and was made on its
-    /// branch. One that a merge brought in, such as the tip of the default
-    /// branch, was not.
-    fn is_step_of(&self, commit: &str, approved: &Approved) -> Result<bool> {
-        let (Ok(covered), Some(base)) = (&approved.commits, &approved.base) else {
-            return Ok(false);
-        };
-        if !covered.contains(commit) {
-            return Ok(false);
-        }
-        let range = format!("{base}..{}", approved.head);
-        let args = ["rev-list", "--first-parent", &range];
-        let steps = rdm_git::run_git_at(self.repo, &args).map_err(git_error)?;
-        let steps = String::from_utf8_lossy(&steps.stdout);
-        Ok(steps.lines().any(|step| step == commit))
     }
 
     /// Whether git has the commit that a document names by its id.

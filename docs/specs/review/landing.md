@@ -72,15 +72,15 @@ worktrees_reviewed:
 
 So a range that was rebased can be compared with the one that was reviewed, whose commits [rdm keeps](change-reviews.md#kept-commits). `rdm phase show` and `rdm task show` print the fields.
 
-**What it checks.** It repeats the [landing check](land-check.md) from `<base>`, the commit that the main branch was at before the merge. It refuses if that does not pass, or the branch is not on the main one. It also refuses a `<base>` that is not in the history of the branch, or that is itself a commit approved for one of the items. After a rebase, only the base that was reviewed passes.
+**What it checks.** It repeats the [landing check](land-check.md) from `<base>`, the commit that the main branch was at before the merge. It refuses if that does not pass, the branch is not on the main one, or `<base>` is not in the history of the branch. After a rebase, only the base that was reviewed passes.
 
-**What it cannot see.** A `<base>` further back passes when each commit in between is approved for a phase that is `done`, or for an earlier landing of the item. So does one on another branch that was merged into this one, or any commit of the branch when the items have none of their own. The recorded range is then too long or too short.
+**What it cannot see.** Without a rebase, a `<base>` that is too late passes, up to the tip of the branch. The record then leaves out what landed before it. rdm cannot tell it from the right one, because an approved range may begin before the main branch's tip. A `<base>` that is too early passes when each commit in between is approved for a phase that is `done`, or for an item that lands. So does one on another branch that was merged into this one. Take `base` from the last check, and not from a check made after the merge.
 
 **If `<base>` is lost,** it is `git rev-parse main@{1}` in the main checkout, as long as nothing else moved the main branch.
 
 **Afterwards.** A reopened item keeps the fields until it lands again. They say what landed as long as `commit` is the head of `worktrees_landed`.
 
-`--status done --commit <sha>`, with `rdm phase update` or `rdm task update`, stays for work that landed in another way. It checks nothing, and adds no record. An item that landed so and was reopened needs it again when `land-record` takes its earlier approval for a wrong `<base>`.
+`--status done --commit <sha>`, with `rdm phase update` or `rdm task update`, stays for work that landed in another way. It checks nothing, and adds no record.
 
 ## Landing by hand
 
