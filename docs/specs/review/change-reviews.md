@@ -47,7 +47,7 @@ The plan is what ties the review to a phase or task. [The gate for `reviewed`](r
 
 ### A roadmap instead
 
-`--implements roadmap/<roadmap>` names a roadmap. This is for one review of commits that several of its phases share and that were approved before, as after a rebase with conflicts. Such a review belongs to no phase:
+`--implements roadmap/<roadmap>` names a roadmap. This is for [one review of a branch](roadmap-reviews.md) whose phases were approved before it was rebased. Such a review belongs to no phase:
 
 - The gate for `reviewed` never counts it.
 - `rdm backlinks roadmap/<roadmap>` lists it, and `rdm plan show` does not.

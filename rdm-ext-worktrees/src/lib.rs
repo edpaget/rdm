@@ -7,9 +7,8 @@
 //! pin a review of an item binds ([`source`]), the worktree side of a
 //! `phase update`/`task update` status write ([`status`]), how it reaches
 //! plan items ([`items`]), the `rdm worktree` compositions over `rdm-git`
-//! ([`commands`]), how far a roadmap's branch can land ([`landing`]), with
-//! their JSON ([`json`]) and views
-//! ([`display`]), and `rdm verify run` ([`verify`]), plus its refusals
+//! ([`commands`]), whether a branch can land ([`landing`]), with their JSON
+//! ([`json`]) and views ([`display`]), and `rdm verify run` ([`verify`]), plus its refusals
 //! ([`Error`]).
 //!
 //! What stays in `rdm-core` is the observation vocabulary
@@ -26,8 +25,9 @@
 //! the `phase.update` and `task.update` operations call for the worktree
 //! side of their write, and the local operations `worktree.add`,
 //! `worktree.list`, `worktree.current`, `worktree.land-check`,
-//! `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`, which
-//! the generated `rdm worktree …` and `rdm verify run` commands run.
+//! `worktree.remove`, `worktree.prune`, `worktree.throwaway`,
+//! `worktree.throwaway-remove` and `verify.run`, which the generated
+//! `rdm worktree …` and `rdm verify run` commands run.
 //!
 //! It reads plan items only through the host's item operations
 //! (the shared `rdm_extkit::items::PlanItems`, re-exported as

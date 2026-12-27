@@ -1,0 +1,63 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 1
+--- stdout
+roadmap/alpha cannot land.
+
+Commits that no approving review covers:
+
+6112e13284476d13506e355c9a896669307cad67 parser
+
+The commits that were approved are not on roadmap/alpha any more, as after a rebase. One approving review of all of it is enough:
+
+rdm review start --on change/6112e13284476d13506e355c9a896669307cad67 --base cbddfb78649a036900c7fc08edf8f63af0fb43dd --implements roadmap/alpha --no-edit
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test --format json
+status: 1
+--- stdout
+{
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "blocked": true,
+  "branch": "roadmap/alpha",
+  "default_branch": "main",
+  "head": "6112e13284476d13506e355c9a896669307cad67",
+  "items": [
+    {
+      "approved_by": "r1",
+      "item": "alpha/phase-1-one",
+      "reviews": [
+        {
+          "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+          "head": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
+          "review": "r1"
+        }
+      ]
+    }
+  ],
+  "notes": [],
+  "rebase": false,
+  "rebased": true,
+  "unapproved": [],
+  "unreviewed": [
+    {
+      "sha": "6112e13284476d13506e355c9a896669307cad67",
+      "subject": "parser"
+    }
+  ]
+}
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 0
+--- stdout
+roadmap/alpha can land on main, with:
+
+alpha/phase-1-one, approved by review r2
+--- stderr
+--- end

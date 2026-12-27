@@ -5,7 +5,12 @@ $ (in {repo}) rdm worktree land-check task/fix-it --project test
 status: 1
 --- stdout
 --- stderr
-error: task/fix-it has a branch of its own, which lands whole once the task is `reviewed` — `land-check` is for a roadmap or one of its phases
+error: nothing is `reviewed` in 'task/fix-it', so nothing can land — finish the code review first
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: nothing is `reviewed` in 'alpha', so nothing can land — finish the code review first
 $ (in {repo}) rdm worktree land-check alpha/9 --project test
 status: 1
 --- stdout
@@ -16,6 +21,21 @@ status: 1
 --- stdout
 --- stderr
 error: no rdm worktree found for 'roadmap 'nope' not found — check `rdm roadmap list`'
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: the source repository has no local branch 'roadmap/alpha' to land — if the work is on the default branch already, set its items to `done` with `--commit <sha>`
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: the phases of roadmap 'alpha' cannot all be read, so it is unknown which commits were reviewed — `rdm phase list --roadmap alpha` says what is wrong
+$ (in {repo}) rdm worktree land-check alpha/phase-1-one --project test
+status: 1
+--- stdout
+--- stderr
+error: the phases of roadmap 'alpha' cannot all be read, so it is unknown which commits were reviewed — `rdm phase list --roadmap alpha` says what is wrong
 $ (in {repo}) rdm worktree land-check alpha --project test
 status: 1
 --- stdout

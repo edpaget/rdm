@@ -129,21 +129,16 @@ impl World {
         ]);
     }
 
-    /// `rdm <args>` in the worktree of the roadmap.
-    pub fn rdm_there(&self, args: &[&str]) -> String {
-        self.rdm_in(&self.shared(), args)
-    }
-
-    pub fn plan(&self, phase: &str) -> String {
-        let plan = format!("{phase}-plan");
+    /// Makes a plan for `item`, a phase or a task; its reference.
+    pub fn plan_for(&self, item: &str, plan: &str) -> String {
         self.rdm(&[
             "plan",
             "create",
-            &plan,
+            plan,
             "--title",
-            &plan,
+            plan,
             "--implements",
-            &format!("phase/{ROADMAP}/{phase}"),
+            item,
             "--body",
             "Do it.",
             "--no-edit",
@@ -151,24 +146,50 @@ impl World {
         format!("plan/{plan}")
     }
 
-    /// Starts a review `on` something; its id.
-    pub fn start_review(&self, on: &str, extra: &[&str]) -> String {
+    /// Makes a plan for `phase`; its reference.
+    pub fn plan(&self, phase: &str) -> String {
+        self.plan_for(
+            &format!("phase/{ROADMAP}/{phase}"),
+            &format!("{phase}-plan"),
+        )
+    }
+
+    /// Starts a review `on` something in `cwd`; its id.
+    pub fn start_review_in(&self, cwd: &Path, on: &str, extra: &[&str]) -> String {
         let args = ["review", "start", "--on", on, "--no-edit"];
         let args = [&args[..], &["--format", "json"], extra].concat();
-        let review: Value = serde_json::from_str(&self.rdm_there(&args)).unwrap();
+        let review: Value = serde_json::from_str(&self.rdm_in(cwd, &args)).unwrap();
         review["id"].as_str().unwrap().to_string()
     }
 
+    /// Starts a review `on` something in the roadmap's worktree; its id.
+    pub fn start_review(&self, on: &str, extra: &[&str]) -> String {
+        self.start_review_in(&self.shared(), on, extra)
+    }
+
+    /// Submits the draft `review` with `verdict`.
     pub fn submit(&self, review: &str, verdict: &str) {
         let args = ["review", "submit", review, "--verdict", verdict];
         self.rdm(&[&args[..], &["--body", "Read.", "--no-edit"]].concat());
     }
 
-    /// Submits a review of `head` with `verdict`; its id.
+    /// Submits a review of `head`, as the roadmap's worktree reads it, with
+    /// `verdict`; its id.
     pub fn review(&self, head: &str, verdict: &str, extra: &[&str]) -> String {
         let id = self.start_review(&format!("change/{head}"), extra);
         self.submit(&id, verdict);
         id
+    }
+
+    /// Takes the base out of `review`, as in one from before rdm kept it.
+    pub fn without_base(&self, review: &str) {
+        let file = format!("projects/demo/reviews/{review}.md");
+        let file = self.plan.path().join(file);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let kept = text.lines().filter(|line| !line.starts_with("  base: "));
+        let kept: String = kept.flat_map(|line| [line, "\n"]).collect();
+        assert_ne!(kept, text);
+        std::fs::write(&file, kept).unwrap();
     }
 
     /// Whether the roadmap's worktree and its branch are there.

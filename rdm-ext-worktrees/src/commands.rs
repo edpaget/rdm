@@ -267,8 +267,9 @@ impl From<WorktreeError> for RemoveError {
 /// [`RemoveError::Worktree`] from discovering the project repo or removing
 /// the worktree; [`RemoveError::Needed`] when the shared worktree is still
 /// needed; [`RemoveError::NoDefaultBranch`] when there is no local branch
-/// `default_branch` to compare it with; [`RemoveError::Lookup`] when that cannot be told, because the
-/// phase, its roadmap or the default branch cannot be read.
+/// `default_branch` to compare it with; [`RemoveError::Lookup`] when that
+/// cannot be told, because the phase, its roadmap or the default branch
+/// cannot be read.
 pub fn remove<C: Calls>(
     items: &mut PlanItems<C>,
     project: &str,
@@ -339,6 +340,8 @@ fn still_needed<C: Calls>(
             "branch '{branch}' has commits that are not on '{default_branch}'"
         )));
     }
+    // Not `PlanItems::roadmaps`, which leaves out an archived roadmap, whose
+    // worktree can still be there.
     let shown = items
         .with_state(
             project,

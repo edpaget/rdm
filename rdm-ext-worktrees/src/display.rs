@@ -47,7 +47,7 @@ pub mod view {
     use serde::Deserialize;
     use serde_json::Value;
 
-    use crate::landing::{Decision, Range, Report};
+    use crate::landing::Report;
 
     /// The fields of one worktree the views print.
     #[derive(Deserialize)]
@@ -121,8 +121,8 @@ pub mod view {
         }))
     }
 
-    /// `worktree.land-check`: how far the branch can land, or what is in the
-    /// way, a line for each commit, with the commands that lead out.
+    /// `worktree.land-check`: what lands, or what is in the way, with the
+    /// commands that lead out.
     ///
     /// # Errors
     ///
@@ -133,23 +133,30 @@ pub mod view {
             branch,
             default_branch,
             decision,
-            review,
+            ..
         } = &report;
         let mut view = View::new();
         if decision.blocked {
-            view = blocked(view, branch, decision, review.as_ref());
+            view = blocked(view, &report);
         } else {
-            view = view.paragraph(match &decision.commit {
-                Some(commit) => format!("{branch} can land on {default_branch} up to {commit}."),
-                None => format!("{branch} has nothing to land on {default_branch}."),
-            });
-            view = view.paragraph(format!("Done with it: {}", decision.phases.join(", ")));
-            if !decision.tip {
-                view = view.paragraph(match decision.remaining {
-                    1 => format!("1 commit stays on {branch}."),
-                    n => format!("{n} commits stay on {branch}."),
-                });
-            }
+            view = view
+                .paragraph(format!("{branch} can land on {default_branch}, with:"))
+                .list(
+                    decision
+                        .items
+                        .iter()
+                        .map(|landing| {
+                            let review = landing.approved_by.as_deref().unwrap_or_default();
+                            format!("{}, approved by review {review}", landing.item)
+                        })
+                        .collect(),
+                );
+        }
+        if report.rebase {
+            view = view.paragraph(format!(
+                "It has to be rebased onto {default_branch} first. The commits get other ids by \
+                 that, so they are reviewed once more afterwards."
+            ));
         }
         for note in &decision.notes {
             view = view.paragraph(format!("Note: {note}"));
@@ -159,87 +166,66 @@ pub mod view {
 
     /// Each kind of thing in the way of [`land_check`], and its way out.
     // docs/specs/review/land-check.md#the-ways-out
-    fn blocked(view: View, branch: &str, decision: &Decision, review: Option<&Range>) -> View {
+    fn blocked(view: View, report: &Report) -> View {
+        let Report {
+            branch,
+            base,
+            head,
+            decision,
+            ..
+        } = report;
         let mut view = view.paragraph(format!("{branch} cannot land."));
         if !decision.unapproved.is_empty() {
-            view = view.paragraph("Phases that may not land:").list(
-                decision
-                    .unapproved
-                    .iter()
-                    .map(|u| format!("{}: {}", u.phase, u.reason))
-                    .collect(),
-            );
-            if decision.unapproved.iter().any(|u| u.status == "reviewed") {
-                view = view
-                    .paragraph("If somebody did review the commits of such a phase, record it:")
-                    .body(
-                        "rdm plan create <plan> --implements phase/<roadmap>/<phase> --title \
-                         \"…\" --body \"…\" --no-edit   # only if it has none\n\
-                         rdm review start --on change/<head> --base <base> --implements \
-                         plan/<plan> --no-edit\n\
-                         rdm review submit <review> --verdict approve --no-edit\n",
-                    );
-            }
+            view = view
+                .paragraph("Items that may not land:")
+                .list(
+                    decision
+                        .unapproved
+                        .iter()
+                        .map(|u| format!("{}: {}", u.item, u.reason))
+                        .collect(),
+                )
+                .paragraph(
+                    "Finish the review of each. If somebody did review the commits of one that is \
+                     `reviewed`, record it:",
+                )
+                .body(
+                    "rdm plan create <plan> --implements <phase or task> --title \"…\" --body \
+                     \"…\" --no-edit   # only if it has none\n\
+                     rdm review start --on change/<head> --base <base> --implements plan/<plan> \
+                     --no-edit\n\
+                     rdm review submit <review> --verdict approve --no-edit\n",
+                );
         }
         if !decision.unreviewed.is_empty() {
             view = view
-                .paragraph(
-                    "Commits in the way that no approving review of a `reviewed` or `done` phase \
-                     covers:",
-                )
+                .paragraph("Commits that no approving review covers:")
                 .list(
                     decision
                         .unreviewed
                         .iter()
                         .map(|c| format!("{} {}", c.sha, c.subject))
                         .collect(),
-                )
-                .paragraph("Finish the review of the phase that each belongs to, and land again.");
+                );
+            if !decision.rebased {
+                view = view.paragraph(
+                    "Finish the review of the item that each belongs to, and land again.",
+                );
+            }
         }
-        if !decision.missing.is_empty() {
+        if decision.rebased && !report.rebase {
+            let implements = if branch.starts_with("task/") {
+                "plan/<plan>"
+            } else {
+                branch
+            };
             view = view
                 .paragraph(format!(
-                    "Approved commits that are not on {branch} any more, under any id:"
+                    "The commits that were approved are not on {branch} any more, as after a \
+                     rebase. One approving review of all of it is enough:"
                 ))
-                .list(
-                    decision
-                        .missing
-                        .iter()
-                        .map(|m| {
-                            format!("{} {} ({}, review {})", m.sha, m.subject, m.phase, m.review)
-                        })
-                        .collect(),
-                )
-                .paragraph(
-                    "Review the phase again as it is now, with a new change review of its plan.",
-                );
-        }
-        if let (false, Some(Range { base, head })) = (decision.changed.is_empty(), review) {
-            view = view
-                .paragraph("Approved commits whose content changed since:")
-                .list(
-                    decision
-                        .changed
-                        .iter()
-                        .map(|c| format!("{} {} ({})", c.new, c.subject, c.phase))
-                        .collect(),
-                )
-                .paragraph("What changed in each:")
-                .body(
-                    decision
-                        .changed
-                        .iter()
-                        .map(|c| {
-                            format!(
-                                "git range-diff --creation-factor=999 {}^! {}^!\n",
-                                c.old, c.new
-                            )
-                        })
-                        .collect::<String>(),
-                )
-                .paragraph("One approving review of the roadmap over this range vouches for them:")
                 .body(format!(
-                    "rdm review start --on change/{head} --base {base} --implements {branch} \
+                    "rdm review start --on change/{head} --base {base} --implements {implements} \
                      --no-edit\n"
                 ));
         }

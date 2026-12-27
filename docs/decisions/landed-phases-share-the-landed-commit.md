@@ -7,7 +7,7 @@
 
 ## Decision
 
-When a branch of a roadmap lands, whole or in part, each phase that becomes `done` records the new tip of the main branch as its `commit`, and not a commit of its own. [Which items become `done`](../specs/review/landing.md#which-items-become-done) says which phases these are.
+When a branch of a roadmap lands, each phase that becomes `done` records the new tip of the main branch as its `commit`, and not a commit of its own. [Which items become `done`](../specs/review/landing.md#which-items-become-done) says which phases these are.
 
 ## Why
 

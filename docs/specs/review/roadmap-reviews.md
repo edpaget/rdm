@@ -1,71 +1,70 @@
 # Roadmap reviews
 
-When a rebase meets a conflict, its resolution can change commits of several phases that were each approved before. One [change review](change-reviews.md) of the whole branch is then enough for all of them. It names the roadmap, not a plan.
+A rebase gives the commits of a branch new ids, and the approvals of its phases name the old ones. One [change review](change-reviews.md) of the whole branch is then [enough for all phases](../../decisions/one-review-after-a-rebase.md). It names the roadmap, not a plan.
 
 ## When one is needed
 
-[The landing check](land-check.md) asks for one when a commit up to the landing point only stands for an approved one: a conflict or an amend changed its content. After a rebase that changed no content, none is needed.
+When the [landing check](land-check.md) says `rebased`: after any rebase, with or without a conflict, and after an amend that nobody approved. A branch that needed no rebase lands with the reviews of its phases.
 
-Landing itself resolves no conflict. [It aborts](landing.md#aborting), and the resolution is a step of its own. Each approved commit stays one commit there, with its author, date and subject. If nothing is left of one, it stays as an empty commit.
+A task has no such review. A new review of its plan does the same.
 
-## What is reviewed
+## What is asked
 
-The answer of the check says it:
+The range is `base..head` of the check, that is all that would land. The reviewer is asked two things:
 
-- `review` has the `base` and `head`. The range ends at the last commit of a `reviewed` or `done` phase, so unreviewed commits that follow are not in it.
-- `changed` has each pair of an approved commit and the one that stands for it, in the whole range. So one review does for all phases.
+1. Does it accomplish what the `items` of the check claim, on the main branch as it is now? The claims are the phases and their plans.
+2. Does it hold work that none of them claims, such as that of an unfinished phase?
 
-The reviewer compares each pair, and judges whether the resolution kept what was approved, and whether it works with what is new on the main branch. Whoever resolved the conflict does not review it.
+What was approved before is the reference. `reviews` in the check has the ranges, whose commits [git still has](change-reviews.md#kept-commits), and `git range-diff` shows what the rebase changed. Whoever resolved a conflict does not review it.
 
 ```console
 $ (cd code && rdm worktree add auth) > where.txt && cd "$(cat where.txt)"
-$ sed -i.bak 's/> 5/>= 6/' src/login.rs && rm src/login.rs.bak && git commit -q -a -m "Allow six"
-$ rdm plan create six --title "Allow six" --implements phase/auth/design --body "Compare with six." --no-edit
+$ echo "Two hours." > docs/lock.md && git add . && git commit -q -m "Say how long"
+$ rdm plan create hours --title "Say how long" --implements phase/auth/design --body "In the docs." --no-edit
 …
-$ id=$(rdm review start --on change/HEAD --base main --implements plan/six --no-edit --format json | jq -r .id)
+$ id=$(rdm review start --on change/HEAD --base main --implements plan/hours --no-edit --format json | jq -r .id)
 $ rdm review submit $id --verdict approve --body "Clear." --no-edit
 Submitted review '<id>' with verdict approve
 $ rdm phase update design --roadmap auth --status reviewed --no-edit
 …
 $ git -C ../../code merge -q --ff-only task/fix-login
 $ git rebase -q main
-…
-# exit 1
-$ git checkout -q --theirs src/login.rs && echo "// six" >> src/login.rs && git add src/login.rs
-$ git -c core.editor=true rebase --continue
-…
-$ rdm worktree land-check auth --format json > check.json; jq -c '[.blocked, .changed[].subject]' check.json
-[true,"Allow six"]
-$ range() { jq -r .review.$1 check.json; }
-$ id=$(rdm review start --on change/$(range head) --base $(range base) --implements roadmap/auth --no-edit --format json | jq -r .id)
-$ rdm review submit $id --verdict approve --body "Six is kept." --no-edit
+$ rdm worktree land-check auth --format json > ../check.json; jq -c '[.blocked, .rebased]' ../check.json
+[true,true]
+$ old=$(jq -r '.items[0].reviews[0] | "\(.base)..\(.head)"' ../check.json)
+$ git range-diff $old main..HEAD
+1:  <sha> = 1:  <sha> Say how long
+$ id=$(rdm review start --on change/HEAD --base main --implements roadmap/auth --no-edit --format json | jq -r .id)
+$ rdm review submit $id --verdict approve --body "It says how long, and nothing else." --no-edit
 Submitted review '<id>' with verdict approve
-$ rdm worktree land-check auth --format json | jq -c '[.blocked, .phases]'
-[false,["auth/design"]]
+$ rdm worktree land-check auth
+roadmap/auth can land on main, with:
+
+auth/design, approved by review <id>
 ```
 
-## What it vouches for
+## What it approves
 
-It counts under the same conditions as [an approval of a phase](land-check.md#which-approvals-count): it approves, was not dismissed, and git still has its commits. It vouches for the commits in its range that stand for an approved one, and for no others. So no unreviewed work gets in with it, whatever the reviewer overlooked:
+Exactly the range that it was made of, on the main branch as it was then. When the main branch or the branch moves, it approves nothing any more, and the branch needs a new one. With several for the same range, the one that was submitted last is named in `approved_by`.
 
-- A commit that was never approved stands for nothing, and is still in the way.
-- An approved commit that is gone is still missing.
+It is the review of no phase:
 
-After another clean rebase the review still counts, since the patches are the same. After another conflict a new one is needed, which compares with what was approved for the phase, not with what the last review saw.
-
-It is the review of no phase. [The gate for `reviewed`](reviewed-gate.md) does not count it, and it changes no status.
+- [The gate for `reviewed`](reviewed-gate.md) does not count it, and it changes no status.
+- A phase that is not `reviewed` does not become `done` by it, also when its commits land.
+- It counts only for a branch whose approved commits are gone. While they are there, rdm can tell an unreviewed commit from them, and [stops at it](land-check.md#when-the-branch-may-land).
 
 ## When it requests changes
 
-The fix goes into the commit that it corrects, as with `git commit --fixup` and `git rebase --autosquash`, which keep author, date and subject. A full review follows, because the ids are new.
-
-A fix in a commit of its own stands for no approved one. It lands only when a review of a phase covers it.
+The fix is a commit on top. A [follow-up](follow-ups.md) of the review then covers the whole range again, as long as the main branch has not moved. For that, a comment that holds the landing back is marked as [gating](gating-comments.md).
 
 ## Failures
 
-| What the check says | Cause |
-|---|---|
-| It still lists `changed` | No review of the roadmap vouches for one of them: it requests changes, was dismissed, names another roadmap, or was made before the last conflict |
-| `the roadmap: review <id> does not count: …` in `notes` | The chain of the review is broken, it has no base, or git no longer has its commits |
+`rdm worktree land-check` goes on to say `rebased` when no review counts. Its `notes` say why:
 
-[Change reviews](change-reviews.md#refusals) has the refusals when it is started.
+| Note | Cause |
+|---|---|
+| `the roadmap: review <id> does not count: it covers another range …` | The main branch or the branch has moved since, or the review was given another base |
+| `the roadmap: review <id> does not count: a review of the roadmap is for a branch that was rebased …` | The approved commits are still on the branch |
+| `the roadmap: review <id> does not count: …`, with another reason | The chain of the review is broken, it has no base, or git no longer has its commits |
+
+A review that requests changes, was dismissed or names another roadmap is not in `notes`. [Change reviews](change-reviews.md#refusals) has the refusals when one is started.

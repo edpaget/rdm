@@ -16,7 +16,7 @@ description: Land a reviewed rdm item to `main` with linear history (rebase + me
 
 ## Contract
 
-**Input** (`$ARGUMENTS`): an **item ref** — `<roadmap>/<phase>`, `task/<slug>`, or a bare `<roadmap>` (lands all its `reviewed` phases). This names the single item to land.
+**Input** (`$ARGUMENTS`): an **item ref** — `<roadmap>`, `<roadmap>/<phase>` or `task/<slug>`. The phases of a roadmap share the branch `roadmap/<slug>`, which lands whole, so the first two mean the same: every `reviewed` phase of the roadmap lands.
 
 This skill is non-interactive.{{claude}} Launch unattended runs with `--permission-mode auto` (or `bypassPermissions` in a sandbox) so the git commands don't block on permission prompts.{{/}}
 
@@ -24,139 +24,111 @@ This skill is non-interactive.{{claude}} Launch unattended runs with `--permissi
 
 Landing is the one step that **writes to `main`**. It runs **only on explicit invocation** — {{claude}}when you run `/rdm-land`, or when `rdm-autopilot` is given its opt-in `--land` flag{{/}}{{pi}}when the user starts it with `/skill:rdm-land` or asks for an item to be landed{{/}}. It **never auto-lands**: nothing in the normal review flow reaches `main` on its own. After the fast-forward, this skill marks the landed item(s) `done` itself — no trailer, no hook dependency.
 
-The history guarantee is **linear**: rebase onto `main`, then `git merge --ff-only`. A fast-forward merge creates **no merge commit**. If a fast-forward is not possible, that is a signal to abort — never fall back to a merge commit and never force.
+The history guarantee is **linear**: rebase onto `main`, then `git merge --ff-only`. A fast-forward merge creates **no merge commit**. If a fast-forward is not possible, `main` has moved: begin again with the check — never fall back to a merge commit and never force.
 
 ## Preconditions (abort, do not force, if any fail)
 
-Before `main` moves, confirm all of:
+Before `main` moves, all of these hold:
 
-1. **The item is `reviewed`.** For a task, read it: `rdm task show <slug> {proj_flag}`. For a roadmap or a phase the landing check of step 3 says so. Anything else — `needs-review`, `blocked`, already `done` — stops the landing: only reviewed work lands.
-2. **The landing check passes** (step 3), for a roadmap or a phase: approving change reviews cover every commit that would land.
-3. **The item's worktree is clean** (`git status --porcelain` is empty). This is for case A of step 4 only; case B does not touch that worktree.
-4. **The CI-equivalent checks pass after the rebase** — see "The checks" below. That they passed before says nothing about the work on a `main` that has moved.
+1. **The landing check passes** (steps 1 and 5): each item that lands is `reviewed`, and approving change reviews cover every commit of `main..<branch>`.
+2. **The item's worktree is clean** (`git status --porcelain` is empty). What is not committed does not land.
+3. **The CI-equivalent checks pass on exactly the commit that lands** — see "The checks" below. That they passed before a rebase says nothing about the work on a `main` that has moved.
 
 ## Steps
 
-> **Worktree topology.** rdm uses **one worktree per roadmap**: the item's branch (`roadmap/<slug>` or `task/<slug>`) is checked out in a *linked* worktree, `<wt>` below, while `main` stays checked out in the **primary** worktree, `<primary>`: the first entry of `git worktree list`. git refuses to check out a branch twice, so **never `git checkout main` in the item's worktree** — work on each branch where it is checked out. Run the `rdm` commands in `<primary>`, and put each value into the later commands yourself where a shell variable does not survive between two calls.
+> **Worktree topology.** The item's branch (`<branch>`: `roadmap/<slug>` or `task/<slug>`) is checked out in a *linked* worktree, `<wt>` below, while `main` stays checked out in the **primary** worktree, `<primary>`: the first entry of `git worktree list`. git refuses to check out a branch twice, so **never `git checkout main` in the item's worktree** — work on each branch where it is checked out. Run the `rdm` commands in `<primary>`, and put each value into the later commands yourself where a shell variable does not survive between two calls. If the check answers with another `default_branch` than `main`, use that name throughout.
 
-1. **Find out what lands.** `<roadmap>/<phase>` lands that phase, and a bare `<roadmap>` every phase of it that is `reviewed`. The phases share the branch `roadmap/<slug>`, which can hold unreviewed work too, so only the part that the check names lands. A `task/<slug>` has a branch of its own and lands whole: read that it is `reviewed`, skip step 3, and take case A. The same goes for a phase whose commits are on a branch of its own, `phase/<roadmap>/<phase>`.
-2. **Refresh `main`**, only if it tracks an upstream (`git -C <primary> rev-parse --abbrev-ref main@{u}` succeeds): `git -C <primary> pull --ff-only`. In a local-only repo **skip this** — `git pull` would fail with "no tracking information". It comes before the check, which compares with `main`.
-3. **Run the landing check:**
+1. **Check:**
    ```bash
-   rdm worktree land-check <roadmap>/<phase> --format json {proj_flag}   # or <roadmap>
+   rdm worktree land-check <item> --format json {proj_flag}
    ```
-   If it exits with 1, **abort**: nothing lands (see below). Otherwise keep from its answer:
-   - `commit`: the commit to land up to, or `null` when nothing has to land;
-   - `tip`: `true` when no commit follows that still has to land;
-   - `phases`: every phase that is `done` after this landing. Take these, not each phase that is `reviewed`;
-   - `notes`: pass them on in your report.
-4. **Rebase, check, and fast-forward `main`.**
-
-   **Case A — a task, or `tip` is `true`**, also when `commit` is `null`. Work in the item's own worktree (`rdm worktree list`). If a roadmap has none, `rdm worktree add <roadmap> {proj_flag}` in `<primary>` makes it.
+   Exit status 1 means that something is in the way: **abort** (see below) — with one exception. When `rebased` is `true` and `unapproved` is empty, go on: the branch was rebased or amended after its approval, and step 5 asks for the review that this needs. Keep `items` from this answer: what lands, and in `reviews` the ranges that were approved.
+2. **Refresh `main`**, only if it tracks an upstream (`git -C <primary> rev-parse --abbrev-ref main@{u}` succeeds): `git -C <primary> pull --ff-only`. In a local-only repo **skip this**. If it moved `main`, start again with step 1.
+3. **Rebase, only if `rebase` is `true`.** `<wt>` is in `rdm worktree list`; if there is none, `rdm worktree add <roadmap or task/slug> {proj_flag}` in `<primary>` makes it. It has to be clean in any case. For a roadmap, first look at `rdm phase list --roadmap <roadmap> {proj_flag}`: if a phase is `in-progress` or `needs-review`, **abort**, because somebody works on the commits that a rebase would rewrite.
    ```bash
    git -C <wt> status --porcelain          # has to print nothing
    git -C <wt> rebase main
-   # the checks, in <wt>
-   landed=$(git -C <wt> rev-parse HEAD)
-   git -C <primary> merge --ff-only "$landed"
    ```
-   Always run the merge. With `commit` `null` the rebase drops the commits that `main` has already, and the merge then does nothing, unless the branch ends in an empty commit: that one moves `main`, or the branch would stay ahead of it and not be removed. When `HEAD` is the same commit as `main` after the rebase, there is nothing to check.
-
-   **Case B — `tip` is `false` and there is a `commit`.** Other commits follow, so the shared worktree and its branch stay as they are, and the landing runs in a throwaway worktree. `<id>` is `land-` and the first 12 characters of `commit`.
+   On a conflict → **abort**.
+4. **Run the checks** in `<wt>`.
+5. **Check again**, with the command of step 1. If it passes, go on. If it is `rebased`, have the new range reviewed as "The review after a rebase" says, and check again. Anything else → **abort**. Keep `base` and `head` of the check that passes.
+6. **Fast-forward `main`** to exactly the commit that was checked:
    ```bash
-   land=$(rdm worktree throwaway <id> --head <commit> --source <primary>)
-   git -C "$land" rebase main
-   # the checks, in $land
-   landed=$(git -C "$land" rev-parse HEAD)
-   git -C <primary> merge --ff-only "$landed"
-   rdm worktree throwaway-remove <id> --source <primary>
+   git -C <primary> merge --ff-only <head>
    ```
-   That worktree has none of the ignored files of the other one, such as installed dependencies. Set it up as the project sets up a fresh checkout before the checks.
-
-   **Neither — `tip` is `false` and `commit` is `null`.** The phase has nothing left to land, and other work stays on the branch. Run no rebase and no merge; `landed` is `git -C <primary> rev-parse main`.
-
-   On a conflict or a failing check → **abort** (see below). The merge has to be a true fast-forward, with **no merge commit**. If `--ff-only` is refused, abort — do **not** retry without it.
-5. **Mark what landed `done`, directly**, each phase of `phases`, or the task:
+   If it is refused, `main` or the branch has moved: start again with step 1. Never retry without `--ff-only`.
+7. **Mark what landed `done`, directly**, each entry of `items`:
    ```bash
-   rdm phase update <phase> --status done --commit <landed> --no-edit --roadmap <slug> {proj_flag}
+   rdm phase update <phase> --status done --commit <head> --no-edit --roadmap <slug> {proj_flag}
    # or, for a task:
-   rdm task update <slug> --status done --commit <landed> --no-edit {proj_flag}
+   rdm task update <slug> --status done --commit <head> --no-edit {proj_flag}
    ```
-   Every phase records the landed commit, not a last commit of its own: which one that was cannot always be told, and the landed one is always on `main` and contains the phase. This write always happens — it is not a fallback for a missing hook.
-
-   **Commit this batch.** Each update only stages its change to disk. Once all are written, run `rdm commit -m "chore(plan): mark <item(s)> done after landing"` once. Without it the record stays in this session's changeset: invisible to other clones of the plan repo, and lost if the session is later discarded.
-6. **Clean up the worktree:**
+   Every phase records the landed commit, not a last commit of its own. This write always happens — it is not a fallback for a missing hook. Each update only stages its change to disk, so once all are written, run `rdm commit -m "chore(plan): mark <item(s)> done after landing"` once. Without it the record stays in this session's changeset: invisible to other clones of the plan repo, and lost if the session is later discarded.
+8. **Clean up the worktree**, by a phase of `items`, never by the roadmap's name:
    ```bash
    rdm worktree remove <roadmap>/<phase> --delete-branch {proj_flag}   # or task/<slug>
    ```
-   After a bare `<roadmap>` too, name one of the phases just set to `done`, never the roadmap: with a phase, rdm keeps a worktree that is still needed. **That it says so is a normal end of a landing.** It means that commits stay on the branch, or that another phase is in work. Report it, and do not retry with the roadmap's name or with `--force`. If the output names another branch than the one that landed, a leftover worktree of the single phase was removed: run the command once more. To clean up *all* items that are `done` at once, use `rdm worktree prune {proj_flag}` (add `--delete-branch` to also drop the merged branches).
+   With a phase, rdm keeps a worktree that is still needed, for example because another phase is `in-progress`. **That it is refused does not undo the landing.** Report why the worktree stays, and do not retry with the roadmap's name or with `--force`. To clean up *all* items that are `done` at once, use `rdm worktree prune {proj_flag}` (add `--delete-branch` to also drop the merged branches).
+
+Pass the `notes` of the check on in your report.
 
 ### The checks
 
-There is no universal command for the CI-equivalent checks — determine them from the consuming repo itself, in order: (a) its CI config (e.g. `.github/workflows/`, `.circleci/config.yml`, `.gitlab-ci.yml`); failing that, (b) `docs/principles.md`; failing that, (c) `CLAUDE.md` / `AGENTS.md` in the project root. Run whatever checks that source names. They run on exactly the commits that land. If any fail → **abort**: the rebase may have surfaced a semantic conflict that the checks catch.
+There is no universal command for the CI-equivalent checks — determine them from the consuming repo itself, in order: (a) its CI config (e.g. `.github/workflows/`, `.circleci/config.yml`, `.gitlab-ci.yml`); failing that, (b) `docs/principles.md`; failing that, (c) `CLAUDE.md` / `AGENTS.md` in the project root. Run whatever checks that source names. If any fail → **abort**: the rebase may have surfaced a semantic conflict that the checks catch.
 
 If none of the three sources name any checks, do not skip this — **abort and escalate**: landing without a verified rebase is worse than landing late.
 
+### The review after a rebase
+
+A rebase gives the commits new ids, so the approvals do not cover them any more. One review of all of `<base>..<head>`, as the check of step 5 gives them, is enough for every item. It is made by an agent or a person that did **not** resolve a conflict in it, and asks two things:
+
+- Does the range accomplish what `items` claim, on `main` as it is now? The claims are the items and their plans.
+- Does it hold work that none of them claims, such as that of an unfinished phase?
+
+What was approved before is the reference: `git -C <wt> range-diff <review base>..<review head> <base>..<head>`, for each entry of `reviews` in `items`.
+
+The `rdm-wf-review-refute-fix` Workflow does this without an item. Pass `args` as a JSON object:
+```
+Workflow: rdm-wf-review-refute-fix
+args: { mode: "code", context: {
+  target: "The rebased branch <branch>, which is about to land with <items>. Their commits were approved before the rebase. Judge two things: does the range accomplish what these items and their plans claim, on main as it is now, and does it hold work that none of them claims? What was approved is the reference: <the range-diff command of each review>",
+  sourceCommand: "echo '{\"path\":\"<wt>\",\"base\":\"<base>\",\"head\":\"<head>\"}'",
+  itemCommand: "<one `rdm phase show <phase> --roadmap <roadmap> {proj_flag}` for each item, or `rdm task show <slug> {proj_flag}`, and one `rdm plan show <plan> {proj_flag}` for each of their approved plans, joined with ;>",
+  reviewers: ["ac", "correctness", "tests"] } }
+```
+It stores nothing and gives no verdict. Judge each finding in `survivors`. If `coverage` says that a reviewer did not run, the review is not complete: run it again.
+
+**Record it.** The verdict is `approve` only when no finding holds that has to be fixed:
+```bash
+rdm review start --on change/<head> --base <base> --implements roadmap/<roadmap> --no-edit --format json {proj_flag}   # prints the id; for a task: --implements plan/<plan>
+rdm review comment <id> --gating --body "<finding>" --no-edit {proj_flag}    # for each finding that has to be fixed; without --gating for any other
+rdm review submit <id> --verdict approve --body "<what was compared>" --no-edit {proj_flag}   # or request-changes
+rdm commit -m "docs(plan): review the rebased branch of <item>"
+```
+
+**After `request-changes`,** commit the fix on top of the branch and run the checks again. Then close the comments and the review, and have the fix reviewed in a follow-up, which covers the whole range again:
+```bash
+rdm review update <id> --comment <n> --status addressed --applied-commit <sha> {proj_flag}   # for each comment
+rdm review update <id> --state addressed {proj_flag}
+rdm review start --on change/<new head> --follows <id> --rechecked rdm:review/<id>#c<n> --no-edit --format json {proj_flag}   # one --rechecked for each gating comment
+```
+
+This review makes no phase `reviewed`, and approves nothing once `main` or the branch has moved again.
+
 ## Abort / escalation
 
-On a **refused landing check**, a **rebase conflict**, **failing checks**, or **no CI-equivalent checks determinable**:
+On a **refused landing check**, a **phase in work** before the rebase, a **rebase conflict**, **failing checks**, or **no CI-equivalent checks determinable**:
 
-- `git rebase --abort` in the worktree where a rebase is open returns its branch to the state before the landing. In case B, then remove the throwaway worktree: `rdm worktree throwaway-remove <id> --source <primary>`.
+- `git -C <wt> rebase --abort` where a rebase is open returns the branch to the state before the landing.
 - **Leave the item's worktree intact** — never `git reset --hard`, force-push, force-merge, or discard the work.
-- **Do not resolve a conflict**, and do not write an approval so that the check passes. Both are for someone to decide.
-- Surface an **actionable escalation**: state which precondition or step failed, the conflicting files or failing check, and that `main` was left untouched. The item stays `reviewed`, ready for landing to be run again.
+- **Do not resolve a conflict** unless the user asks for it, and do not write an approval so that the check passes. If the user does ask, resolve it, `git -C <wt> -c core.editor=true rebase --continue`, and go on with step 4.
+- Surface an **actionable escalation**: state which precondition or step failed, the commits that the check names, the conflicting files or failing check, and that `main` was left untouched. The items stay `reviewed`, ready for landing to be run again. If the branch was rebased already, the next landing begins with `rebased`, which is no obstacle.
 
-When the landing check refuses, report each commit it names and the way out:
+When the landing check refuses, report what it names and the way out:
 
 | In the answer | Way out |
 |---|---|
-| `unreviewed` | Finish the review of the phase the commit belongs to, or land the phases before it alone |
-| `missing` | An approved commit is gone. The phase needs a new change review as it is now |
-| `changed` | A rebase or an amend changed approved commits. One review of the roadmap vouches for them: see "After a conflict", from the review on |
-| `unapproved` | The phase is not `reviewed`, or no approving change review of it counts. If the user says that the commits were reviewed, tell them how to record it: `rdm plan create` for the phase if it has no plan, then `rdm review start --on change/<head> --base <base> --implements plan/<plan>` and `rdm review submit` |
-
-## After a conflict
-
-**Only when the user asks for the conflict to be resolved.** This is not part of a landing. It is done once for all phases of the roadmap, on the shared branch, and one review of the roadmap is enough for them. A `task/<slug>` whose approved commits change needs a review of the task instead.
-
-**Before it,** the landing check passes, `<wt>` is clean, and `rdm phase list --roadmap <roadmap> {proj_flag}` shows no phase `in-progress` or `needs-review`. Otherwise stop and say what is missing.
-
-1. **Rebase the shared branch.** Keep each approved commit as one commit, with its author, date and subject: no squash, no split, no reword.
-   ```bash
-   git -C <wt> rebase main
-   # at each stop: resolve, `git -C <wt> add <files>`, then
-   git -C <wt> -c core.editor=true rebase --continue
-   ```
-   If `main` already has all that a commit did, keep it as an empty one before `--continue`: `git -C <wt> commit --allow-empty -C REBASE_HEAD`.
-2. **Run the checks** in `<wt>`.
-3. **Run the landing check again.** If it passes, no approved content changed, and no review is needed. Otherwise it exits with 1, with `changed` and `review`. If it names anything `unreviewed` or `missing`, stop and report that first: this review does not help there.
-4. **Have the range `review.base`..`review.head` reviewed** by an agent or a person that did **not** resolve the conflict. For each pair of `changed`, `git -C <wt> range-diff --creation-factor=999 <old>^! <new>^!` shows what the resolution changed. The questions are: did the resolution keep what was approved, and do the changed parts work with what is new on `main`?
-
-   The `rdm-wf-review-refute-fix` Workflow does this without an item. Pass `args` as a JSON object:
-   ```
-   Workflow: rdm-wf-review-refute-fix
-   args: { mode: "code", context: {
-     target: "The rebased commits of roadmap <roadmap>. They were approved before, and a conflict changed some. Judge two things only: did the resolution keep what was approved, and do the changed parts work with what is new on main? Compare each pair with: <the range-diff command of each pair>",
-     sourceCommand: "echo '{\"path\":\"<wt>\",\"base\":\"<review.base>\",\"head\":\"<review.head>\"}'",
-     itemCommand: "rdm roadmap show <roadmap> {proj_flag}",
-     reviewers: ["correctness", "tests"] } }
-   ```
-   It stores nothing and gives no verdict. Judge each finding in `survivors`. If `coverage` says that a reviewer did not run, the review is not complete: run it again.
-5. **Record the review**, in `<wt>`. The verdict is `approve` only when no finding holds that has to be fixed:
-   ```bash
-   rdm review start --on change/<review.head> --base <review.base> --implements roadmap/<roadmap> --no-edit --format json {proj_flag}   # prints the id
-   rdm review comment <id> --body "<finding>" --no-edit {proj_flag}    # for each finding that holds
-   rdm review submit <id> --verdict approve --body "<what was compared>" --no-edit {proj_flag}   # or request-changes
-   rdm commit -m "docs(plan): review the rebased commits of <roadmap>"
-   ```
-6. **After `request-changes`,** put the fix into the commit it corrects, then go back to 2. The ids are new, so a full review follows, not a follow-up:
-   ```bash
-   git -C <wt> add <files>
-   git -C <wt> commit --fixup=<sha>
-   GIT_SEQUENCE_EDITOR=true git -C <wt> rebase -i --autosquash main
-   ```
-7. After an approval, landing starts again with step 1 above.
-
-The review vouches only for commits that stand for an approved one. It gets no unreviewed commit in, and makes no phase `reviewed`.
+| `unreviewed`, and `rebased` is `false` | Finish the review of the item that each commit belongs to. The branch lands whole, so nothing of it lands until then |
+| `unapproved` | The item is not `reviewed`, or no approving change review of it counts. If the user says that its commits were reviewed, tell them how to record it: `rdm plan create` for the item if it has no plan, then `rdm review start --on change/<head> --base <base> --implements plan/<plan>` and `rdm review submit`. A phase that has nothing to land can be set to `done` by hand |
 
 `main` is only ever advanced by a clean fast-forward of fully-checked, reviewed work. Anything less aborts.

@@ -41,8 +41,8 @@ Work in rdm is reviewed twice: its plan before it is done, and its code before i
 | [Gate settings](gate-settings.md) | Turning the gate on, and the override |
 | [Verification](verify-gate.md) | `rdm verify`, which runs the project's own check |
 | [Landing](landing.md) | Bringing reviewed work to the main branch |
-| [Landing check](land-check.md) | How far the branch of a roadmap can land |
-| [Roadmap reviews](roadmap-reviews.md) | One review for all phases whose commits a conflict changed |
+| [Landing check](land-check.md) | Whether the branch of a roadmap or task can land |
+| [Roadmap reviews](roadmap-reviews.md) | One review for all phases of a branch that was rebased |
 | [Worktrees](worktrees.md) | `rdm worktree`, a checkout for each task and roadmap |
 
 ## The example repositories

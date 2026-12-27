@@ -6,20 +6,26 @@ status: 0
 --- stdout
 <source>/repo__worktrees/roadmap-alpha
 --- stderr
-$ (in {repo}) rdm worktree land-check alpha --project test
+$ (in {repo}) rdm worktree land-check alpha/2 --project test
 status: 1
 --- stdout
 roadmap/alpha cannot land.
 
-Note: no phase of the roadmap is `reviewed`, so nothing can land
---- stderr
-$ (in {repo}) rdm worktree land-check alpha/1 --project test
-status: 1
---- stdout
-roadmap/alpha cannot land.
+Items that may not land:
 
-Phases that may not land:
+alpha/phase-2-two: it is `done`, not `reviewed`
+alpha/phase-1-one: no approving change review implements a plan of it
 
-alpha/phase-1-one: it is `in-progress`, and only a `reviewed` phase lands
+Finish the review of each. If somebody did review the commits of one that is `reviewed`, record it:
+
+rdm plan create <plan> --implements <phase or task> --title "…" --body "…" --no-edit   # only if it has none
+rdm review start --on change/<head> --base <base> --implements plan/<plan> --no-edit
+rdm review submit <review> --verdict approve --no-edit
+
+Commits that no approving review covers:
+
+b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119 parser
+
+Finish the review of the item that each belongs to, and land again.
 --- stderr
 --- end

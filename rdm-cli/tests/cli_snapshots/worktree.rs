@@ -627,101 +627,75 @@ By hand.
 ",
         ),
         approval("r1", "plan/parser"),
-        rdm(
-            "{repo}",
-            &[
-                "phase",
-                "update",
-                "1",
-                "--status",
-                "reviewed",
-                "--no-edit",
-                "--roadmap",
-                "alpha",
-                "--project",
-                "test",
-            ],
-        )
-        .unrecorded()
-        .into(),
+        reviewed("1"),
     ]);
     steps
+}
+
+/// Sets a phase of `alpha` to `reviewed`.
+fn reviewed(phase: &str) -> Step {
+    rdm(
+        "{repo}",
+        &[
+            "phase",
+            "update",
+            phase,
+            "--status",
+            "reviewed",
+            "--no-edit",
+            "--roadmap",
+            "alpha",
+            "--project",
+            "test",
+        ],
+    )
+    .unrecorded()
+    .into()
 }
 
 fn land_check(item: &str) -> Step {
     rdm_step(&["worktree", "land-check", item, "--project", "test"])
 }
 
-/// A commit after the approved one, and what lands without it.
+fn land_check_json(item: &str) -> Step {
+    let args = ["worktree", "land-check", item, "--project", "test"];
+    rdm_step(&[&args[..], &["--format", "json"]].concat())
+}
+
+/// A branch that can land, also when it has to be rebased first.
 #[test]
 fn land_check_passes() {
-    let json = rdm_step(&[
-        "worktree",
-        "land-check",
-        "alpha",
-        "--project",
-        "test",
-        "--format",
-        "json",
-    ]);
-    let mut part = alpha_approved();
-    part.push(land_check("alpha/1"));
-    part.extend(commit_in("{wt:roadmap-alpha}", "more.rs", "", "more"));
-    part.extend([land_check("alpha/1"), json]);
-    let landed = Case::new("land-check-landed", alpha_approved())
-        .then(git_in(
-            "{repo}",
-            &["merge", "-q", "--ff-only", "roadmap/alpha"],
-        ))
-        .then(land_check("alpha"));
-    SUITE.check(&[Case::new("land-check", part), landed]);
+    let mut steps = alpha_approved();
+    steps.extend([land_check("alpha/1"), land_check_json("alpha")]);
+    steps.extend(commit_in("{repo}", "other.rs", "", "other"));
+    steps.push(land_check("alpha"));
+    SUITE.check(&[Case::new("land-check", steps)]);
 }
 
 /// Each kind of thing in the way.
 #[test]
 fn land_check_is_blocked() {
-    let on_branch = |args: &[&str]| git_in("{wt:roadmap-alpha}", args);
-    let mut unreviewed = vec![add("alpha")];
+    let mut unapproved = alpha_with_work();
+    unapproved.extend([reviewed("1"), land_check("alpha/2")]);
+    let mut unreviewed = alpha_approved();
     unreviewed.extend(commit_in("{wt:roadmap-alpha}", "early.rs", "", "early"));
-    unreviewed.extend([land_check("alpha"), land_check("alpha/1")]);
-    let mut before = alpha_approved();
-    before.extend([
-        on_branch(&["reset", "-q", "--keep", "HEAD~1"]),
-        on_branch(&["commit", "-q", "--allow-empty", "-m", "nothing"]),
-    ]);
-    before.extend(commit_in("{wt:roadmap-alpha}", "early.rs", "", "early"));
-    before.extend([
-        on_branch(&["cherry-pick", "ORIG_HEAD"]),
-        land_check("alpha/1"),
-    ]);
-    let mut changed = alpha_approved();
-    changed.extend([
+    unreviewed.extend([land_check("alpha"), land_check_json("alpha")]);
+    let mut rebased = alpha_approved();
+    rebased.extend([
         write("{wt:roadmap-alpha}/parser.rs", "fn parse() { todo!() }\n"),
-        on_branch(&["commit", "-q", "-a", "--amend", "--no-edit"]),
-        land_check("alpha/1"),
-        rdm_step(&[
-            "worktree",
-            "land-check",
-            "alpha/1",
-            "--project",
-            "test",
-            "--format",
-            "json",
-        ]),
+        git_in(
+            "{wt:roadmap-alpha}",
+            &["commit", "-q", "-a", "--amend", "--no-edit"],
+        ),
+        land_check("alpha"),
+        land_check_json("alpha"),
         approval("r2", "roadmap/alpha"),
-        land_check("alpha/1"),
-    ]);
-    let mut missing = alpha_approved();
-    missing.extend([
-        write("{wt:roadmap-alpha}/parser.rs", "fn parse() { todo!() }\n"),
-        on_branch(&["commit", "-q", "-a", "--amend", "-m", "another subject"]),
         land_check("alpha"),
     ]);
     SUITE.check(&[
-        Case::new("land-check-unapproved", unreviewed),
-        Case::new("land-check-unreviewed", before),
-        Case::new("land-check-changed", changed),
-        Case::new("land-check-missing", missing),
+        Case::new("land-check-unapproved", unapproved),
+        Case::new("land-check-unreviewed", unreviewed),
+        Case::new("land-check-rebased", rebased),
     ]);
 }
 
@@ -731,8 +705,17 @@ fn refuse_land_check() {
         "refuse-land-check",
         vec![
             land_check("task/fix-it"),
+            land_check("alpha"),
             land_check("alpha/9"),
             land_check("nope"),
+            reviewed("1"),
+            land_check("alpha"),
+            write(
+                "{plan}/projects/test/roadmaps/alpha/phase-2-two.md",
+                "no frontmatter\n",
+            ),
+            land_check("alpha"),
+            land_check("alpha/phase-1-one"),
             git_in("{repo}", &["branch", "-m", "main", "trunk"]),
             land_check("alpha"),
         ],

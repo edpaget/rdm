@@ -6,17 +6,49 @@ status: 0
 --- stdout
 <source>/repo__worktrees/roadmap-alpha
 --- stderr
-$ (in {repo}) rdm worktree land-check alpha/1 --project test
+$ (in {repo}) rdm worktree land-check alpha --project test
 status: 1
 --- stdout
 roadmap/alpha cannot land.
 
-Commits in the way that no approving review of a `reviewed` or `done` phase covers:
+Commits that no approving review covers:
 
-a78457b044328906ff14b6d94552027510722a65 early
+00e43b3e7bb2e6382b1bbf803055eee972d7a410 early
 
-Finish the review of the phase that each belongs to, and land again.
-
-Note: alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases
+Finish the review of the item that each belongs to, and land again.
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test --format json
+status: 1
+--- stdout
+{
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "blocked": true,
+  "branch": "roadmap/alpha",
+  "default_branch": "main",
+  "head": "00e43b3e7bb2e6382b1bbf803055eee972d7a410",
+  "items": [
+    {
+      "approved_by": "r1",
+      "item": "alpha/phase-1-one",
+      "reviews": [
+        {
+          "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+          "head": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
+          "review": "r1"
+        }
+      ]
+    }
+  ],
+  "notes": [],
+  "rebase": false,
+  "rebased": false,
+  "unapproved": [],
+  "unreviewed": [
+    {
+      "sha": "00e43b3e7bb2e6382b1bbf803055eee972d7a410",
+      "subject": "early"
+    }
+  ]
+}
 --- stderr
 --- end

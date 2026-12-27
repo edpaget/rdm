@@ -9,43 +9,46 @@ status: 0
 $ (in {repo}) rdm worktree land-check alpha/1 --project test
 status: 0
 --- stdout
-roadmap/alpha can land on main up to b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119.
+roadmap/alpha can land on main, with:
 
-Done with it: alpha/phase-1-one
-
-Note: alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases
---- stderr
-$ (in {repo}) rdm worktree land-check alpha/1 --project test
-status: 0
---- stdout
-roadmap/alpha can land on main up to b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119.
-
-Done with it: alpha/phase-1-one
-
-1 commit stays on roadmap/alpha.
-
-Note: alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases
+alpha/phase-1-one, approved by review r1
 --- stderr
 $ (in {repo}) rdm worktree land-check alpha --project test --format json
 status: 0
 --- stdout
 {
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
   "blocked": false,
   "branch": "roadmap/alpha",
-  "changed": [],
-  "commit": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
   "default_branch": "main",
-  "missing": [],
-  "notes": [
-    "alpha/phase-1-one: it records no start, and review r1 covers all since the default branch, which may include commits of other phases"
+  "head": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
+  "items": [
+    {
+      "approved_by": "r1",
+      "item": "alpha/phase-1-one",
+      "reviews": [
+        {
+          "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+          "head": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
+          "review": "r1"
+        }
+      ]
+    }
   ],
-  "phases": [
-    "alpha/phase-1-one"
-  ],
-  "remaining": 1,
-  "tip": false,
+  "notes": [],
+  "rebase": false,
+  "rebased": false,
   "unapproved": [],
   "unreviewed": []
 }
+--- stderr
+$ (in {repo}) rdm worktree land-check alpha --project test
+status: 0
+--- stdout
+roadmap/alpha can land on main, with:
+
+alpha/phase-1-one, approved by review r1
+
+It has to be rebased onto main first. The commits get other ids by that, so they are reviewed once more afterwards.
 --- stderr
 --- end

@@ -1,71 +1,53 @@
 # Landing check
 
-The phases of a roadmap share a branch, on which reviewed and unreviewed commits follow each other. `rdm worktree land-check` says how far such a branch can [land](landing.md), so that the main branch gets no commit that nobody approved. It changes nothing.
-
-A task has a branch of its own and lands whole. For a task there is no check.
+`rdm worktree land-check` says whether the branch of a roadmap or a task can [land](landing.md), so that the main branch gets no commit that nobody approved. A branch lands [whole or not at all](../../decisions/whole-branches-land.md). The check changes nothing.
 
 ```console
 $ (cd code && rdm worktree add auth) > where.txt && cd "$(cat where.txt)"
 ```
 
+## What lands
+
+The phases of a roadmap share its branch. With it land all its phases that are `reviewed`. `rdm worktree land-check <roadmap>/<phase>` checks the same branch, and that this phase is one of them. With the branch of a task lands the task, if it is `reviewed`.
+
+An item without code lands along too. It needs an approval like any other.
+
 ## Which approvals count
 
-rdm asks which [change reviews](change-reviews.md) approve a phase, as [the gate does](reviewed-gate.md#asking-for-the-approvals), whether the gate is on or not. It asks for the phases that are `reviewed` or `done`. The status of any other phase, and where it started, play no part.
-
-An approval counts when
+rdm asks which [change reviews](change-reviews.md) approve an item, as [the gate does](reviewed-gate.md#asking-for-the-approvals), whether the gate is on or not. An approval counts when
 
 - its [chain of follow-ups](reviewed-gate.md#follow-up-chains) holds;
 - it records a base; and
-- git still has its commits, and the one where the phase started.
+- git has its base and its head.
 
-If the newest approval of a phase does not count, none of them does, because an older one could leave out commits of the phase.
+It covers the commits from its base to its head, by their ids. For a follow-up the base is that of the full review at the start of the chain. Where a phase started plays no part: whoever approved a range has read all of it, also a commit that was made for another phase.
 
-## What an approval covers
+## When the branch may land
 
-It covers the commits from its base to its head. For a follow-up that is the base of the full review at the start of the chain. All approvals of a phase that count are taken together.
+Each item that lands has an approval that records a base and whose chain holds. Besides, one of these is true:
 
-If the phase [records where it started](review-source.md#where-the-work-began), the commits before that are taken out, since they are the work of other phases. After a rebase rdm finds them again as described below. If it does not find one, that one may be part of the range, and the approval does not count.
+1. **The reviews of the items cover the branch.** The newest approval of each item that lands counts, and its head is on the branch. Each commit that the main branch does not have is covered by an approval of a phase that is `reviewed` or `done`, or of the task.
+2. **The branch was rebased, and one [review of the roadmap](roadmap-reviews.md) covers it.** The newest approved head of an item that lands is not on the branch any more. An approving review that names the roadmap has the tip of the main branch as its base, and the tip of the branch as its head.
 
-If no start is recorded, the whole range counts. When it goes back to the default branch, `notes` says that it may include commits of other phases.
+Only the first holds as long as the approved commits are on the branch. A commit that no approval covers is then named and stops the landing, whatever the status of its phase, and also when a review of the roadmap covers it.
 
-## After a rebase
-
-A rebase gives each commit a new id. So a commit is compared by its id, and else by its patch, without the lines around it:
-
-| What happened to an approved commit | Result |
-|---|---|
-| It was rebased without a conflict | It is still covered, and needs no new review |
-| Its content was changed, by a conflict or an amend | The new commit stands for the approved one: author, author date and subject are the same. It lands when [a review of the roadmap](roadmap-reviews.md) vouches for it |
-| It was dropped, split, squashed or given another subject | It is missing, and the phase does not land |
-
-An empty commit has nothing to review and is not in the way, unless it is what a conflict left of an approved one. A merge has no single patch, and is compared by its id only.
-
-## The landing point
-
-The branch lands up to the last commit that belongs to the phase, or for a whole roadmap to one of its `reviewed` phases. A commit on the default branch already, under any id, does not count.
-
-Nothing can land when
-
-1. the phase is not `reviewed`, or no approval of it counts. For a roadmap: any of its `reviewed` phases, or there is none;
-2. an approved commit of it is missing;
-3. a commit up to the landing point is covered by no `reviewed` or `done` phase; or
-4. one only stands for an approved commit, and no review vouches for it.
-
-Commits after the landing point stay on the branch.
+After a rebase the ids are new, and [rdm does not follow the commits](../../decisions/one-review-after-a-rebase.md) to their new ones. An amend does the same to the commit it changes. For a task there is no second way: a new review of its plan meets the first.
 
 ## The answer
 
 | Field | Meaning |
 |---|---|
-| `commit` | The commit to land up to. `null` when none has to land, or something is in the way |
-| `tip` | Whether no other commit that has to land follows |
-| `phases` | What is `done` after it: the phases asked for, and any other `reviewed` phase that lands whole with them |
-| `remaining` | How many commits stay |
-| `blocked` | Whether something is in the way |
-| `unapproved`, `missing`, `unreviewed`, `changed` | What is in the way, by the four points above |
-| `review` | With `changed`: the `base` and `head` that a review of the roadmap has to cover |
-| `notes` | What rdm could not tell |
 | `branch`, `default_branch` | The two branches |
+| `base`, `head` | Their tips: that of the main branch, and that of `branch` |
+| `rebase` | Whether `branch` has to be rebased first, because `base` is not in its history |
+| `blocked` | Whether something is in the way |
+| `items` | What lands. Each has its `item`, its approving `reviews` with their `base` and `head`, oldest first, and in `approved_by` the review that approves the branch as it is |
+| `rebased` | Whether the newest approved head of an item is not on the branch |
+| `unreviewed` | The commits that nothing covers |
+| `unapproved` | The items that may not land, with the reason |
+| `notes` | Why an approval does not count |
+
+`rebase` alone does not block. What was approved can land, and becomes `rebased` by the rebase.
 
 ```console
 $ echo "Two hours." > docs/lock.md && git add . && git commit -q -m "Say how long"
@@ -76,18 +58,19 @@ $ rdm review submit $id --verdict approve --body "Clear." --no-edit
 Submitted review '<id>' with verdict approve
 $ rdm phase update design --roadmap auth --status reviewed --no-edit
 …
-$ echo "Draft." > docs/build.md && git add . && git commit -q -m "Begin to build"
-$ rdm worktree land-check auth/design --format json | jq -c '[.commit, .tip, .phases, .remaining]'
-["<sha>",false,["auth/design"],1]
-$ rdm phase update build --roadmap auth --status reviewed --no-edit
-…
 $ rdm worktree land-check auth
+roadmap/auth can land on main, with:
+
+auth/design, approved by review <id>
+$ echo "Draft." > docs/build.md && git add . && git commit -q -m "Begin to build"
+$ rdm worktree land-check auth/design
 roadmap/auth cannot land.
 
-Phases that may not land:
+Commits that no approving review covers:
 
-auth/build: no approving change review implements a plan of it
-…
+<sha> Begin to build
+
+Finish the review of the item that each belongs to, and land again.
 # exit 1
 ```
 
@@ -95,26 +78,27 @@ auth/build: no approving change review implements a plan of it
 
 | In the way | Way out |
 |---|---|
-| An unreviewed commit | The review of the phase it belongs to. Or land the phases before it alone |
-| A missing commit | A new change review of the phase, as it is now |
-| A changed commit | One review of the roadmap |
-| A phase without an approval, though somebody did review its commits | A [plan](../plan-data/plan-file.md) for the phase, if it has none, and an approving change review of it with the base and head that were reviewed |
+| `unreviewed`, and not `rebased` | The review of the item that the commit belongs to. Until then nothing of the branch lands |
+| `rebased` | One review of the roadmap, or for a task a new review of its plan |
+| `unapproved`, because the item is not `reviewed` | Its code review |
+| `unapproved`, because no approval counts | If somebody did review it: a [plan](../plan-data/plan-file.md) for the item, if it has none, and an approving change review with the base and head that were reviewed |
+| The same, for a phase that has nothing to land | Set it to `done` by hand |
 
-rdm does not prevent anyone from [landing by hand](landing.md#landing-by-hand) without the check. That is also what is left when a start was recorded too late, since it is written once.
+rdm does not prevent anyone from [landing by hand](landing.md#landing-by-hand) without the check.
 
 ## Limits
 
-- Two commits with the same patch count as one. A change that was reverted and made again counts as the reviewed one, and so do the same lines added at another place of the file.
-- White space does not count in a patch. If it is all that changed, the commit is taken for the approved one.
-- What was folded into an approved commit is not told apart from the resolution of a conflict. The comparison that the review of the roadmap starts from shows it.
+- After a rebase rdm cannot tell whose a commit is. The commits of an unfinished phase then land with the others once a review of the roadmap approves the range, and [the reviewer is asked](roadmap-reviews.md#what-is-asked) about them.
+- An approval is taken at its word. rdm does not check that its base was the right one.
 
 ## Refusals
 
 | Message | Cause | Exit |
 |---|---|---|
 | `<branch> cannot land. …` | Something is in the way. The answer is printed | 1 |
-| `task/<task> has a branch of its own …` | The item is a task | 1 |
-| `no rdm worktree found for …` | The item does not exist | 1 |
+| `` nothing is `reviewed` in '<item>' … `` | The task, or each phase of the roadmap, has another status | 1 |
+| `the source repository has no local branch '<branch>' to land …` | The item has no branch, as after it landed | 1 |
 | `the source repository has no local branch '<branch>' to land on …` | There is no local branch with the name of the [default branch](../plan-data/configuration.md#keys) | 1 |
+| `no rdm worktree found for …` | The item does not exist | 1 |
 | `the phases of roadmap '<roadmap>' cannot all be read …` | The file of a phase is damaged | 1 |
 | `` this build of rdm does not have the `gates` extension … `` | rdm was built without it | 1 |

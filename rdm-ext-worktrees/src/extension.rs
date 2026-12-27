@@ -196,6 +196,31 @@ fn throwaway_source() -> Value {
     )
 }
 
+/// What `worktree.land-check` answers with: [`landing::Report`].
+fn land_check_output() -> Value {
+    let list_of = |fields: &[&str]| json!({ "type": "array", "items": object_with(fields) });
+    json!({
+        "type": "object",
+        "required": [
+            "branch", "default_branch", "base", "head", "rebase", "blocked", "items", "rebased",
+            "unreviewed", "unapproved", "notes"
+        ],
+        "properties": {
+            "branch": string(),
+            "default_branch": string(),
+            "base": string(),
+            "head": string(),
+            "rebase": boolean(),
+            "blocked": boolean(),
+            "items": list_of(&["item", "reviews"]),
+            "rebased": boolean(),
+            "unreviewed": list_of(&["sha", "subject"]),
+            "unapproved": list_of(&["item", "reason"]),
+            "notes": { "type": "array", "items": string() }
+        }
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 fn local_operations() -> Vec<OperationSpec> {
     vec![
@@ -267,49 +292,19 @@ fn local_operations() -> Vec<OperationSpec> {
         ),
         local(
             "worktree.land-check",
-            "Check how far the reviewed commits of a roadmap's branch can land",
+            "Check whether the branch of a roadmap or a task can land",
             object(
                 &["project", "item"],
                 json!({
                     "item": described(
                         string(),
-                        "What to land: `<roadmap>/<phase-stem-or-number>`, or `<roadmap>` for all \
-                         its `reviewed` phases"
+                        "What to land: `<roadmap>`, `<roadmap>/<phase-stem-or-number>` for the \
+                         same branch, or `task/<slug>`"
                     ),
                     "project": described(project(), "Project the item belongs to")
                 }),
             ),
-            json!({
-                "type": "object",
-                "required": [
-                    "branch", "default_branch", "commit", "tip", "phases", "remaining",
-                    "blocked", "unreviewed", "missing", "changed", "unapproved", "notes"
-                ],
-                "properties": {
-                    "branch": string(),
-                    "default_branch": string(),
-                    "commit": { "type": ["string", "null"] },
-                    "tip": boolean(),
-                    "phases": { "type": "array", "items": string() },
-                    "remaining": { "type": "integer" },
-                    "blocked": boolean(),
-                    "unreviewed": { "type": "array", "items": object_with(&["sha", "subject"]) },
-                    "missing": {
-                        "type": "array",
-                        "items": object_with(&["phase", "review", "sha", "subject"])
-                    },
-                    "changed": {
-                        "type": "array",
-                        "items": object_with(&["phase", "old", "new", "subject"])
-                    },
-                    "review": object_with(&["base", "head"]),
-                    "unapproved": {
-                        "type": "array",
-                        "items": object_with(&["phase", "status", "reason"])
-                    },
-                    "notes": { "type": "array", "items": string() }
-                }
-            }),
+            land_check_output(),
             AdapterHints::default()
                 .positional(&["item"])
                 .project("project")
@@ -317,12 +312,13 @@ fn local_operations() -> Vec<OperationSpec> {
                     worktree_command(
                         "land-check",
                         Some(
-                            "Prints the last commit on `roadmap/<slug>` that approving change \
-                             reviews of the phase cover, and the phases that land with it. Exits \
-                             with 1 when something is in the way: a commit before it that no \
-                             `reviewed` or `done` phase's review covers, an approved commit that \
-                             is gone, or one that a rebase changed and nobody reviewed again. \
-                             Changes nothing. A task lands whole and needs no check.",
+                            "A branch lands whole, with every `reviewed` phase of the roadmap. \
+                             Each of its commits has to be covered by an approving change review \
+                             of such a phase, or of one that is `done`. After a rebase the \
+                             commits have other ids, and one approving review of the roadmap over \
+                             the whole branch is needed, or for a task a new one of its plan. \
+                             Prints the items that would land, and exits with 1 when something is \
+                             in the way. Changes nothing.",
                         ),
                     )
                     .fails_when("blocked"),
@@ -710,8 +706,9 @@ fn land_check_error(err: LandCheckError) -> ExtensionError {
     let (code, class) = match &err {
         LandCheckError::Worktree(err) => return worktree_error(err),
         LandCheckError::Lookup(err) => return err.clone(),
-        LandCheckError::Task(_) => ("land-check-task", ErrorClass::InvalidInput),
         LandCheckError::NoDefaultBranch(_) => ("no-default-branch", ErrorClass::Refused),
+        LandCheckError::NothingReviewed(_) => ("nothing-reviewed", ErrorClass::Refused),
+        LandCheckError::NoBranch(_) => ("no-branch", ErrorClass::Refused),
         LandCheckError::UnreadablePhases(_) => ("unreadable-phases", ErrorClass::Refused),
         LandCheckError::NoGates => ("no-gates", ErrorClass::Refused),
     };
@@ -720,8 +717,9 @@ fn land_check_error(err: LandCheckError) -> ExtensionError {
 
 /// `worktree.add`, `worktree.list`, `worktree.current`,
 /// `worktree.land-check`, `worktree.remove`, `worktree.prune`,
-/// `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`: the local operations, each running in the directory the
-/// adapter was invoked in, which a throwaway's `source` is relative to.
+/// `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`: the
+/// local operations, each running in the directory the adapter was invoked
+/// in, which a throwaway's `source` is relative to.
 fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
     let cwd = invoking_dir()?;
     match op {
