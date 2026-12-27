@@ -39,7 +39,7 @@ use crate::verify::{
 ///   the validated `start_commit`, and the `reviewed` gate's observation of
 ///   the item's worktree — which those writers call.
 ///
-/// Both read the repositories through the host's workspace ports. Nine
+/// Both read the repositories through the host's workspace ports. Ten
 /// **local** operations act on the machine the adapter runs on, in the
 /// directory it was invoked in, through `rdm-git` ([`crate::commands`]):
 /// `worktree.add`, `worktree.list`, `worktree.current`,
@@ -53,7 +53,8 @@ use crate::verify::{
 /// items only through the item operations (`phase.get`, `task.get`,
 /// `roadmap.get`, `roadmap.show` for a roadmap's progress, and
 /// `roadmap.records` for all its phases; see [`crate::items`]), and their
-/// approvals through `gate.approvals`.
+/// approvals through `gate.approvals`. Only the landing record goes to the
+/// documents themselves, to add its fields.
 ///
 /// It subscribes to `post-write` for reviews, to keep the commits of a
 /// submitted change review in the source repository.

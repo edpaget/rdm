@@ -29,12 +29,21 @@
 //! `worktree.throwaway-remove` and `verify.run`, which the generated
 //! `rdm worktree …` and `rdm verify run` commands run.
 //!
-//! It reads plan items only through the host's item operations
+//! It also subscribes to `post-write` for reviews. When a change review is
+//! submitted, it makes the ref `refs/rdm/reviews/<id>` in the source
+//! repository (`keeping.rs`), so that git keeps the reviewed commits.
+//!
+//! It reads plan items through the host's item operations
 //! (the shared `rdm_extkit::items::PlanItems`, re-exported as
 //! [`items::PlanItems`]): each item alone through `phase.get`, `task.get`
-//! and `roadmap.get`, and a roadmap's progress through `roadmap.show` —
-//! never the store. Which change reviews approve a phase it asks
-//! `gate.approvals`.
+//! and `roadmap.get`, a roadmap's progress through `roadmap.show`, and all
+//! its phases for the landing check through `roadmap.records`. Which change
+//! reviews approve an item it asks `gate.approvals`. Two modules use a
+//! document itself, through the host's `get` and `put` and never the store:
+//! `record.rs` adds the fields of the landing record, which this extension
+//! contributes to phases and tasks, and `keeping.rs` reads the submitted
+//! review.
+//!
 //! It depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared `rdm-extkit`, and on
 //! `rdm-git` for the code-repository compositions behind its local
 //! operations and for that ref (its other operations read git only through
