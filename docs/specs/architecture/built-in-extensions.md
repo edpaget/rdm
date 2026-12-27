@@ -20,7 +20,7 @@ Each is a crate, `rdm-ext-` and the name. It owns the operations whose names sta
 | `agent-config` | `agent-config.*` | | `models` |
 | `agents` | `agent.*` | | |
 | `gates` | `gate.*` | | `plans`, `reviews` |
-| `worktrees` | `worktree.*`, `review.source`, `verify.run` | | `roadmaps`, `tasks`, `gates`, `reviews` |
+| `worktrees` | `worktree.*`, `review.source`, `verify.run` | | `roadmaps`, `tasks`, `gates` |
 | `guidance` | `guidance.*` | | `roadmaps`, `tasks`, `plans`, `reviews` |
 | `citations` | `citation.*`, `tour.*` | | `worktrees` |
 | `web` | `web.*` | | `projects`, `roadmaps`, `tasks`, `reviews`, `plans`, `links`, `search` |

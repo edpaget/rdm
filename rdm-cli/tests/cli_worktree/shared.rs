@@ -181,10 +181,15 @@ impl World {
         id
     }
 
+    /// The file of `review`.
+    pub fn review_file(&self, review: &str) -> PathBuf {
+        let file = format!("projects/demo/reviews/{review}.md");
+        self.plan.path().join(file)
+    }
+
     /// Takes the base out of `review`, as in one from before rdm kept it.
     pub fn without_base(&self, review: &str) {
-        let file = format!("projects/demo/reviews/{review}.md");
-        let file = self.plan.path().join(file);
+        let file = self.review_file(review);
         let text = std::fs::read_to_string(&file).unwrap();
         let kept = text.lines().filter(|line| !line.starts_with("  base: "));
         let kept: String = kept.flat_map(|line| [line, "\n"]).collect();

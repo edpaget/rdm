@@ -97,6 +97,21 @@ fn a_review_whose_commits_cannot_be_kept_is_submitted_with_a_warning() {
 }
 
 #[test]
+fn a_damaged_review_stops_no_other_from_being_kept() {
+    let world = World::new(&["tokens"]);
+    world.add();
+    commit_file(&world.shared(), "one.rs");
+    let head = head_of(&world.shared());
+    let review = world.start_review("change/HEAD", &["--implements", &world.plan("tokens")]);
+    let damaged = world.review_file("2026-01-01-0000-abcd");
+    std::fs::write(damaged, "---\nid: [broken\n---\n").unwrap();
+    let warned = submit_in(&world, &world.shared(), &review);
+    assert!(!warned.contains("warning"), "{warned}");
+    let kept = format!("refs/rdm/reviews/{review}");
+    assert_eq!(out(world.primary(), &["rev-parse", &kept]), head);
+}
+
+#[test]
 fn a_review_of_a_document_keeps_nothing_and_warns_of_nothing() {
     let world = World::new(&["tokens"]);
     world.add();

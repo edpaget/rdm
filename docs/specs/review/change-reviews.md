@@ -92,7 +92,7 @@ Lock on the fifth failure
 
 | Warning | Cause |
 |---|---|
-| ``extension `worktrees` on `post-write` failed: the commits of review <id> are not kept: …`` | rdm finds no source repository, that one does not have the commit, or git cannot write the ref. The message has the command that makes the ref by hand |
+| ``extension `worktrees` on `post-write` failed: the commits of review <id> are not kept: …`` | rdm cannot read the review, finds no source repository, that one does not have the commit, or git cannot write the ref. The message has the command that makes the ref by hand |
 
 A build without the extension `worktrees` keeps nothing, and does not warn.
 
