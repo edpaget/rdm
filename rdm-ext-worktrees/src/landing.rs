@@ -15,9 +15,10 @@ use std::path::Path;
 
 use rdm_core::item_ref::ItemRef as PlanItem;
 use rdm_extkit::items::{Approval, is_unoffered};
-use rdm_git::worktree::{self, Commit, ItemRef, WorktreeError};
+use rdm_git::worktree::{self, Commit, GitWorktreeRepo, ItemRef, WorktreeError};
 use rdm_host::{ExtensionError, HostStore};
 use rdm_kernel::kind::Lifecycle;
+use rdm_kernel::source::WorktreeRepo;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{ResolveError, resolve_item};
@@ -674,15 +675,13 @@ struct Git<'a> {
 impl Git<'_> {
     /// The commit that `rev` names, if there is one.
     fn commit(&self, rev: &str) -> Result<Option<String>> {
-        if rev.starts_with('-') || !rdm_git::commit_exists_at(self.repo, rev).map_err(git_error)? {
+        if !rdm_git::commit_exists_at(self.repo, rev).map_err(git_error)? {
             return Ok(None);
         }
-        let rev = format!("{rev}^{{commit}}");
-        let newest =
-            rdm_git::run_git_at(self.repo, &["rev-parse", "--verify", &rev]).map_err(git_error)?;
-        Ok(Some(
-            String::from_utf8_lossy(&newest.stdout).trim().to_string(),
-        ))
+        GitWorktreeRepo::new(self.repo.to_path_buf())
+            .resolve_commit(self.repo, rev)
+            .map(Some)
+            .map_err(git_error)
     }
 
     /// The commit at the tip of the local branch `branch`, if there is one.
