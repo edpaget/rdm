@@ -134,6 +134,7 @@ task/fix-login  removed, branch kept (branch 'task/fix-login' not merged into HE
 | `no rdm worktree found for 'roadmap '<roadmap>' not found …` | `add` with an item that does not exist. For a task or phase the message names that one | 1 |
 | `no rdm worktree found for '<item>'` | `remove` with an item that has no worktree. For a phase, its roadmap has none either | 1 |
 | `the worktree of roadmap '<roadmap>' is still needed: …` | `remove` with a phase, while the shared worktree [is needed](#removing-by-a-phase) | 1 |
+| `the source repository has no local branch '<branch>' …` | `remove` with a phase, and there is no local branch with the name of the default branch, so rdm cannot tell whether the shared worktree has landed. Nothing is removed | 1 |
 | `<path> is not an rdm-managed worktree` | `remove` with the path of a worktree that rdm did not make | 1 |
 | `worktree has uncommitted changes: <dir> …` | `remove` without `--force` | 1 |
 | `branch '<branch>' has commits not merged into HEAD …` | `remove --delete-branch` without `--force`, and git [kept the branch](#deleting-the-branch). The worktree is removed already | 1 |

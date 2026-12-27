@@ -214,6 +214,10 @@ pub enum RemoveError {
         /// What it is needed for.
         why: String,
     },
+    /// The target is a phase that shares its roadmap's worktree, and the
+    /// repository has no local branch of the default branch's name, so
+    /// nobody can say whether the work has landed. Nothing was removed.
+    NoDefaultBranch(String),
     /// The phase, its roadmap or the default branch could not be read: that
     /// failure, whose message this one prints. Nothing was removed.
     Lookup(ExtensionError),
@@ -227,6 +231,12 @@ impl fmt::Display for RemoveError {
                 f,
                 "the worktree of roadmap '{roadmap}' is still needed: {why} — it stays, with its \
                  branch. To remove it for the whole roadmap, run `rdm worktree remove {roadmap}`"
+            ),
+            RemoveError::NoDefaultBranch(branch) => write!(
+                f,
+                "the source repository has no local branch '{branch}', so it is unknown whether \
+                 the commits of the worktree have landed — create it, or set the project's \
+                 default branch"
             ),
             RemoveError::Lookup(err) => f.write_str(&err.message),
         }
@@ -256,7 +266,8 @@ impl From<WorktreeError> for RemoveError {
 ///
 /// [`RemoveError::Worktree`] from discovering the project repo or removing
 /// the worktree; [`RemoveError::Needed`] when the shared worktree is still
-/// needed; [`RemoveError::Lookup`] when that cannot be told, because the
+/// needed; [`RemoveError::NoDefaultBranch`] when there is no local branch
+/// `default_branch` to compare it with; [`RemoveError::Lookup`] when that cannot be told, because the
 /// phase, its roadmap or the default branch cannot be read.
 pub fn remove<C: Calls>(
     items: &mut PlanItems<C>,
@@ -316,12 +327,13 @@ fn still_needed<C: Calls>(
     branch: &str,
     default_branch: &str,
 ) -> std::result::Result<Option<String>, RemoveError> {
-    let landed = rdm_git::is_ancestor_at(
-        repo,
-        &format!("refs/heads/{branch}"),
-        &format!("refs/heads/{default_branch}"),
-    )
-    .map_err(|err| WorktreeError::Git(err.to_string()))?;
+    let default = format!("refs/heads/{default_branch}");
+    let git_error = |err: rdm_kernel::Error| WorktreeError::Git(err.to_string());
+    if !rdm_git::commit_exists_at(repo, &default).map_err(git_error)? {
+        return Err(RemoveError::NoDefaultBranch(default_branch.to_string()));
+    }
+    let landed = rdm_git::is_ancestor_at(repo, &format!("refs/heads/{branch}"), &default)
+        .map_err(git_error)?;
     if !landed {
         return Ok(Some(format!(
             "branch '{branch}' has commits that are not on '{default_branch}'"

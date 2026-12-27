@@ -11,6 +11,19 @@ use crate::{SourceRepo, git, head_of, init_project_repo, rdm};
 /// The roadmap every test works on.
 pub const ROADMAP: &str = "auth";
 
+/// How a project is told that its default branch is not `main`.
+#[derive(Clone, Copy, Debug)]
+pub enum DefaultBranch {
+    /// The setting `default_branch`.
+    Setting,
+    /// The project's own `source.default_branch`.
+    Source,
+}
+
+impl DefaultBranch {
+    pub const EACH: [DefaultBranch; 2] = [DefaultBranch::Setting, DefaultBranch::Source];
+}
+
 /// A plan repo whose default project `demo` has the roadmap `auth`, the
 /// source repo of that project, and where the roadmap's worktree is.
 pub struct World {
@@ -84,6 +97,21 @@ impl World {
     /// Makes the roadmap's worktree, or finds it.
     pub fn add(&self) {
         self.rdm(&["worktree", "add", ROADMAP]);
+    }
+
+    /// Renames `main` to `trunk`, and tells the project so.
+    pub fn on_trunk(&self, how: DefaultBranch) {
+        git(self.primary(), &["branch", "-m", "main", "trunk"]);
+        match how {
+            DefaultBranch::Setting => {
+                self.rdm(&["config", "set", "default_branch", "trunk"]);
+            }
+            DefaultBranch::Source => {
+                let repo = self.primary().to_str().unwrap();
+                let source = ["--source-repo", repo, "--source-branch", "trunk"];
+                self.rdm(&[&["project", "update", "demo"][..], &source].concat());
+            }
+        }
     }
 
     /// Sets `phase` to `status`.

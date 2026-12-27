@@ -3,8 +3,8 @@
 
 use std::fs;
 
-use crate::commit_file;
-use crate::shared::World;
+use crate::shared::{DefaultBranch, World};
+use crate::{commit_file, git};
 
 const REMOVE: [&str; 4] = ["worktree", "remove", "auth/tokens", "--delete-branch"];
 
@@ -112,5 +112,40 @@ fn without_any_worktree_the_phase_is_the_one_named() {
             message.contains("no rdm worktree found for 'auth/tokens'"),
             "{message}"
         );
+    }
+}
+
+#[test]
+fn without_the_default_branch_it_says_so_and_removes_nothing() {
+    let world = World::new(&["tokens"]);
+    world.add();
+    commit_file(&world.shared(), "tokens.rs");
+    git(world.primary(), &["branch", "-m", "main", "trunk"]);
+    let before = world.state();
+    for force in [&[][..], &["--force"]] {
+        let message = world.refused(&[&REMOVE[..], force].concat());
+        assert!(
+            message.contains("no local branch 'main'")
+                && message.contains("set the project's default branch")
+                && !message.contains("git error"),
+            "{message}"
+        );
+        assert_eq!(world.there(), (true, true));
+        assert_eq!(world.state(), before);
+    }
+}
+
+#[test]
+fn a_default_branch_of_another_name_decides_what_has_landed() {
+    for how in DefaultBranch::EACH {
+        let world = World::new(&["tokens"]);
+        world.on_trunk(how);
+        world.add();
+        commit_file(&world.shared(), "tokens.rs");
+        let message = world.refused(&REMOVE);
+        assert!(message.contains("not on 'trunk'"), "{message}");
+        world.fast_forward();
+        world.rdm(&REMOVE);
+        assert_eq!(world.there(), (false, false), "{how:?}");
     }
 }

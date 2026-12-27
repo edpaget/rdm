@@ -679,17 +679,24 @@ fn resolve_error(err: crate::commands::ResolveError) -> ExtensionError {
 
 /// [`crate::commands::RemoveError`] as the operation's failure: a failed
 /// lookup as it is, a worktree that is still needed as
-/// `worktrees.worktree-needed`, else `rdm-git`'s.
+/// `worktrees.worktree-needed`, a missing default branch as
+/// `worktrees.no-default-branch`, else `rdm-git`'s.
 fn remove_error(err: crate::commands::RemoveError) -> ExtensionError {
     use crate::commands::RemoveError;
     match err {
         RemoveError::Worktree(err) => worktree_error(&err),
         RemoveError::Lookup(err) => err,
-        needed @ RemoveError::Needed { .. } => ExtensionError::new(
-            format!("{}.worktree-needed", KIT.ns()),
-            needed.to_string(),
-            ErrorClass::Refused,
-        ),
+        refusal @ (RemoveError::Needed { .. } | RemoveError::NoDefaultBranch(_)) => {
+            let code = match &refusal {
+                RemoveError::NoDefaultBranch(_) => "no-default-branch",
+                _ => "worktree-needed",
+            };
+            ExtensionError::new(
+                format!("{}.{code}", KIT.ns()),
+                refusal.to_string(),
+                ErrorClass::Refused,
+            )
+        }
     }
 }
 
