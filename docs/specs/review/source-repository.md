@@ -37,7 +37,10 @@ $ [ "$(rdm guidance list --at HEAD --format json | jq -r .revision)" = "$(git -C
 
 ## What is never written
 
-Finding and reading the source repository changes no file, commit or branch in it, and nothing that is staged. git may refresh its index file meanwhile, as `git status` does. rdm reads commits, so edits that are not committed do not show in a review or in guidance. [`rdm worktree`](worktrees.md) is what adds and removes worktrees and branches there, when it is told to.
+Finding and reading the source repository changes no file, commit or branch in it, and nothing that is staged. git may refresh its index file meanwhile, as `git status` does. rdm reads commits, so edits that are not committed do not show in a review or in guidance. Two things do write there:
+
+- [`rdm worktree`](worktrees.md) adds and removes worktrees and branches, when it is told to.
+- Submitting a change review adds a ref that [keeps its commits](change-reviews.md#kept-commits).
 
 ## Refusals
 

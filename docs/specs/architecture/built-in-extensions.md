@@ -20,7 +20,7 @@ Each is a crate, `rdm-ext-` and the name. It owns the operations whose names sta
 | `agent-config` | `agent-config.*` | | `models` |
 | `agents` | `agent.*` | | |
 | `gates` | `gate.*` | | `plans`, `reviews` |
-| `worktrees` | `worktree.*`, `review.source`, `verify.run` | | `roadmaps`, `tasks`, `gates` |
+| `worktrees` | `worktree.*`, `review.source`, `verify.run` | | `roadmaps`, `tasks`, `gates`, `reviews` |
 | `guidance` | `guidance.*` | | `roadmaps`, `tasks`, `plans`, `reviews` |
 | `citations` | `citation.*`, `tour.*` | | `worktrees` |
 | `web` | `web.*` | | `projects`, `roadmaps`, `tasks`, `reviews`, `plans`, `links`, `search` |
@@ -36,7 +36,7 @@ The host has two extensions more. `kernel` is in every build. Its [`doc.*` and `
 - **Take a name that is in use.** A built-in extension is registered first. A trusted program with its name, or with one of its operations, is refused as a whole.
 - **Declare a kind of document.** A program can read and write documents of the kinds that there are, and [add fields](../extensions/contributed-fields.md) to them.
 - **Load part of rdm.** A built-in extension can use the [shared layer](shared-layer.md). A program has only the [messages of the protocol](../extensions/protocol.md).
-- **Change a source repository through rdm.** The host only reads one. `rdm worktree` changes it by itself, and a program can do that too, by running `git`.
+- **Change a source repository through rdm.** The host only reads one. The extension `worktrees` changes it by itself, for `rdm worktree` and to [keep reviewed commits](../review/change-reviews.md#kept-commits), and a program can do that too, by running `git`.
 
 ## Leaving one out
 

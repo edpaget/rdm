@@ -338,6 +338,34 @@ pub fn commit_exists_at(path: &Path, sha: &str) -> Result<bool> {
     Ok(output.status.success())
 }
 
+/// Makes `reference`, a full ref name, lead to the commit `sha` in the
+/// repository at `path`, so that git keeps the commit and its history when
+/// no branch leads to them. A ref that is there already is moved.
+///
+/// The worktrees of a repository share the ref, except in the namespaces
+/// that git keeps for each worktree, such as `refs/bisect/`.
+///
+/// # Errors
+///
+/// Returns [`Error::Git`] if the repository has no commit `sha`, git refuses
+/// the name or cannot write the ref, git is not installed, or `path` is not
+/// inside a git repository.
+pub fn keep_commit(path: &Path, reference: &str, sha: &str) -> Result<()> {
+    if !commit_exists_at(path, sha)? {
+        return Err(Error::Git(format!(
+            "the repository at {} has no commit {sha}",
+            path.display()
+        )));
+    }
+    let output = run_git_at(path, &["update-ref", reference, sha])?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(Error::Git(
+        String::from_utf8_lossy(&output.stderr).trim().to_string(),
+    ))
+}
+
 /// The URL configured for `remote` in the repository at `repo_path`, or
 /// `None` if no such remote is configured.
 ///
@@ -513,6 +541,32 @@ mod tests {
 
         let result = is_ancestor_at(dir.path(), "0000000000000000000000000000000000000000", &sha);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_kept_commit_is_there_when_no_branch_leads_to_it() {
+        let dir = init_repo();
+        commit_file(dir.path(), "base.md", "base");
+        git(dir.path(), &["checkout", "-b", "topic"]);
+        let sha = commit_file(dir.path(), "a.md", "a");
+        keep_commit(dir.path(), "refs/kept/a", &sha).unwrap();
+        git(dir.path(), &["checkout", "main"]);
+        git(dir.path(), &["branch", "-D", "topic"]);
+        git(dir.path(), &["reflog", "expire", "--expire=now", "--all"]);
+        git(dir.path(), &["gc", "-q", "--prune=now"]);
+        assert!(commit_exists_at(dir.path(), &sha).unwrap());
+    }
+
+    #[test]
+    fn a_commit_that_is_not_there_or_a_bad_name_keeps_nothing() {
+        let dir = init_repo();
+        let sha = commit_file(dir.path(), "base.md", "base");
+        let absent = "0123456789012345678901234567890123456789";
+        let err = keep_commit(dir.path(), "refs/kept/a", absent).unwrap_err();
+        assert!(err.to_string().contains("has no commit"), "{err}");
+        assert!(keep_commit(dir.path(), "refs/kept/a..b", &sha).is_err());
+        let refs = git(dir.path(), &["for-each-ref", "refs/kept"]);
+        assert!(refs.stdout.is_empty());
     }
 
     #[test]

@@ -57,7 +57,7 @@ Added comment 2 to review '<id>'
 | `request-changes` | It has to change first |
 | `comment` | Neither |
 
-The verdict on a plan sets [the status of the plan](../plan-data/statuses.md#plans). A submitted review takes no more comments, and its verdict and texts stay as they are.
+The verdict on a plan sets [the status of the plan](../plan-data/statuses.md#plans). A submitted review takes no more comments, and its verdict and texts stay as they are. The commits of a change review are [kept](change-reviews.md#kept-commits) from then on.
 
 ```console
 $ rdm review submit $id --verdict request-changes --body "Two gaps." --no-edit

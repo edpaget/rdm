@@ -37,8 +37,8 @@
 //! `gate.approvals`.
 //! It depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared `rdm-extkit`, and on
 //! `rdm-git` for the code-repository compositions behind its local
-//! operations (its other operations read git only through the host's
-//! workspace ports) — and on no other extension crate. The
+//! operations and for that ref (its other operations read git only through
+//! the host's workspace ports) — and on no other extension crate. The
 //! `rdm` binary compiles it in behind its default `ext-worktrees` cargo
 //! feature.
 
@@ -48,6 +48,7 @@ pub mod error;
 mod extension;
 pub mod items;
 pub mod json;
+mod keeping;
 pub mod landing;
 pub mod probe;
 pub mod source;

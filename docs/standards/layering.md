@@ -56,7 +56,7 @@ A crate depends only on the crates that its row names:
 #### Crossing between extensions
 
 - **An extension reads another's kinds through the host,** by operations such as `task.*`, `roadmap.*`, `phase.*`, `plan.*` and `review.*`, by the helper `rdm_extkit::items::PlanItems`, or by the registry. Of the extensions, only the owner calls its readers, such as `list_plans` and `list_reviews`; `rdm-devtools` may call them too.
-- **An operation reads git through the host's workspace ports.** The exception is a local operation of `rdm-ext-worktrees` (`worktree.add`, `worktree.remove`, `verify.run` and the like), which `rdm worktree` and `rdm verify run` run and which uses `rdm-git` itself.
+- **An operation reads git through the host's workspace ports.** The exception is a local operation of `rdm-ext-worktrees` (`worktree.add`, `worktree.remove`, `verify.run` and the like), which `rdm worktree` and `rdm verify run` run and which uses `rdm-git` itself. The same crate has one handler that is no local operation and also runs in a server: when a change review is submitted, it writes the ref `refs/rdm/reviews/<id>` with `rdm-git`, and nothing else.
 
 #### New interfaces and formatting
 

@@ -49,7 +49,7 @@ What a command writes is recorded in the [changeset](../plan-data/changesets.md)
 
 The kernel says what rdm can ask a project's source repository: to resolve a revision, to read a file or list a directory at it, to compare two revisions, and which worktrees there are. These questions only read. `rdm-git` answers them.
 
-`rdm worktree` does change the source repository, and goes through `rdm-git` and not through the kernel. [Worktrees](../review/worktrees.md) says what it does.
+Two things do change the source repository, and go through `rdm-git` and not through the kernel: `rdm worktree`, as [Worktrees](../review/worktrees.md) says, and submitting a change review, which adds a ref that [keeps its commits](../review/change-reviews.md#kept-commits).
 
 ## What it leaves to extensions
 

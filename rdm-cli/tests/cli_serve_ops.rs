@@ -136,6 +136,49 @@ fn every_builtin_extension_answers_over_ops() {
     }
 }
 
+/// The first line `git <args>` prints in `dir`.
+fn git_line(dir: &Path, args: &[&str]) -> String {
+    let out = String::from_utf8(git(dir, args).stdout).unwrap();
+    out.lines().next().unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_change_review_submitted_over_ops_keeps_its_commits_and_shows_them_to_nobody() {
+    let fx = Fixture::new();
+    attach_source(&fx);
+    let source = fx.dir("source");
+    git(&source, &["checkout", "-q", "-b", "topic"]);
+    std::fs::write(source.join("topic.txt"), "topic\n").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "-q", "-m", "topic"]);
+    let head = git_line(&source, &["rev-parse", "HEAD"]);
+    git(&source, &["checkout", "-q", "main"]);
+    let plan = ["plan", "create", "way", "--implements", "task/t"];
+    let plan = [&plan[..], &["--title", "Way", "--body", "So.", "--no-edit"]].concat();
+    fx.run_ok(&[&plan[..], &["--project", "p"]].concat());
+
+    let served = Served::start(&fx, &[]);
+    let start = || {
+        let input = json!({
+            "project": "p", "on": format!("change/{head}"), "implements": "plan/way",
+            "author": "reader"
+        });
+        served.post("/ops/review.start", &input)
+    };
+    let started = start();
+    assert_eq!(started.status, 200, "{}", started.body);
+    let id = started.json()["output"]["id"].as_str().unwrap().to_string();
+    let submit = json!({ "project": "p", "review_id": id, "verdict": "approve", "body": "Read." });
+    let submitted = served.post("/ops/review.submit", &submit);
+    assert_eq!(submitted.status, 200, "{}", submitted.body);
+    let kept = format!("refs/rdm/reviews/{id}");
+    assert_eq!(git_line(&source, &["rev-parse", &kept]), head);
+
+    git(&source, &["branch", "-q", "-D", "topic"]);
+    let hidden = start();
+    assert_ne!(hidden.status, 200, "{}", hidden.body);
+}
+
 #[test]
 fn guidance_for_a_range_is_refused_naming_the_inputs_that_work() {
     let fx = Fixture::new();

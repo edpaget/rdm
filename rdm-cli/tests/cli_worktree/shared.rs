@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
+use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::{SourceRepo, git, head_of, init_project_repo, rdm};
@@ -126,6 +127,48 @@ impl World {
             "--roadmap",
             ROADMAP,
         ]);
+    }
+
+    /// `rdm <args>` in the worktree of the roadmap.
+    pub fn rdm_there(&self, args: &[&str]) -> String {
+        self.rdm_in(&self.shared(), args)
+    }
+
+    pub fn plan(&self, phase: &str) -> String {
+        let plan = format!("{phase}-plan");
+        self.rdm(&[
+            "plan",
+            "create",
+            &plan,
+            "--title",
+            &plan,
+            "--implements",
+            &format!("phase/{ROADMAP}/{phase}"),
+            "--body",
+            "Do it.",
+            "--no-edit",
+        ]);
+        format!("plan/{plan}")
+    }
+
+    /// Starts a review `on` something; its id.
+    pub fn start_review(&self, on: &str, extra: &[&str]) -> String {
+        let args = ["review", "start", "--on", on, "--no-edit"];
+        let args = [&args[..], &["--format", "json"], extra].concat();
+        let review: Value = serde_json::from_str(&self.rdm_there(&args)).unwrap();
+        review["id"].as_str().unwrap().to_string()
+    }
+
+    pub fn submit(&self, review: &str, verdict: &str) {
+        let args = ["review", "submit", review, "--verdict", verdict];
+        self.rdm(&[&args[..], &["--body", "Read.", "--no-edit"]].concat());
+    }
+
+    /// Submits a review of `head` with `verdict`; its id.
+    pub fn review(&self, head: &str, verdict: &str, extra: &[&str]) -> String {
+        let id = self.start_review(&format!("change/{head}"), extra);
+        self.submit(&id, verdict);
+        id
     }
 
     /// Whether the roadmap's worktree and its branch are there.

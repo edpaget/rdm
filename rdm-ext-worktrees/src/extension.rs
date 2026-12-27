@@ -10,8 +10,9 @@ use rdm_extkit::Kit;
 use rdm_extkit::schema::{boolean, described, object, object_with, project, slug, string};
 use rdm_git::worktree::{PruneOptions, RemoveOptions, WorktreeError};
 use rdm_host::{
-    AdapterHints, CommandHint, ErrorClass, Extension, ExtensionError, Host, HostStore, Manifest,
-    OperationSpec, View, ViewRequest,
+    AdapterHints, CommandHint, ErrorClass, Event, EventDetail, EventName, Extension,
+    ExtensionError, Host, HostStore, Manifest, OperationSpec, Subscription, Verdict, View,
+    ViewRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,6 +52,9 @@ use crate::verify::{
 /// `roadmap.get`, `roadmap.show` for a roadmap's progress, and
 /// `roadmap.records` for all its phases; see [`crate::items`]), and their
 /// approvals through `gate.approvals`.
+///
+/// It subscribes to `post-write` for reviews, to keep the commits of a
+/// submitted change review in the source repository.
 #[derive(Debug, Default)]
 pub struct WorktreesExtension;
 
@@ -65,7 +69,7 @@ impl WorktreesExtension {
     }
 }
 
-const KIT: Kit = Kit::new(WorktreesExtension::NAME);
+pub(crate) const KIT: Kit = Kit::new(WorktreesExtension::NAME);
 
 fn operations() -> Vec<OperationSpec> {
     vec![
@@ -958,7 +962,22 @@ fn verify_run(
 
 impl Extension for WorktreesExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+        KIT.manifest_with(
+            env!("CARGO_PKG_VERSION"),
+            operations(),
+            vec![Subscription {
+                event: EventName::PostWrite,
+                kinds: vec![rdm_core::vocabulary::REVIEW.to_string()],
+                detail: EventDetail::Refs,
+            }],
+        )
+    }
+
+    fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
+        if event.event == EventName::PostWrite {
+            crate::keeping::keep_submitted(event, host)?;
+        }
+        Ok(Verdict::Accept)
     }
 
     fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
@@ -1060,6 +1079,9 @@ mod tests {
     fn the_manifest_registers() {
         let kinds = rdm_core::vocabulary::base_registry();
         let host = rdm_host::ExtensionHost::builder(kinds)
+            .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+            .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+            .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
             .extension(Box::new(WorktreesExtension::new()))
             .build();
         assert!(host.refusals().is_empty(), "{:?}", host.refusals());

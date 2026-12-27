@@ -106,4 +106,4 @@ Cargo features of `rdm-cli` decide what a build of `rdm` contains. All of them a
 | `git` | The plan repo is a plain directory. There is no `rdm commit`, `rdm status`, `rdm discard`, `rdm conflicts`, `rdm resolve`, `rdm session`, `rdm remote`, `rdm bootstrap` or `rdm hook`. No document can be read at an earlier revision, and rdm finds no source repository. The extension `worktrees` is missing too |
 | `ext-<name>` | The built-in extension `<name>` is [missing](built-in-extensions.md#leaving-one-out) |
 
-Some features bring others with them: `ext-worktrees` brings `git`, and `ext-runs` and `ext-agent-config` bring `ext-models`. `rdm-server` has a feature `git` of its own, which `git` switches on when `server` is on too.
+Some features bring others with them: `ext-worktrees` brings `git`, `ext-reviews`, `ext-roadmaps` and `ext-tasks`, and `ext-runs` and `ext-agent-config` bring `ext-models`. `rdm-server` has a feature `git` of its own, which `git` switches on when `server` is on too.

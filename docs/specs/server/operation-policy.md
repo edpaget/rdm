@@ -43,6 +43,8 @@ An extension can declare [an operation of its own](../extensions/command-hints.m
 
 **Which commits.** Only those that a branch, a remote-tracking branch, a tag or `HEAD` leads to. [Source revisions](source-revisions.md) has the rule, and how a client may name one.
 
+**What a client makes the server write there.** One thing: when a change review is submitted, which needs the level `write`, the server adds the ref that [keeps its commits](../review/change-reviews.md#kept-commits). It is none of the refs that decide what a reader sees, so it shows nobody a commit. If it cannot be written, the review is submitted, and the warning is in the server's own output.
+
 ## At every depth
 
 What is said here about local operations and source repositories also holds for an operation that another one calls, and for the routes of extensions. The operations of the host cannot be [called from inside](../extensions/host-operations.md#only-at-top-level) at all.

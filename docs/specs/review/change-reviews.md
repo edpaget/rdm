@@ -75,6 +75,27 @@ $ rdm review show $id --format json | jq -c .guidance.documents
 
 What is recorded about the target, the base, the plan or roadmap, and the guidance is written once, and no command changes it.
 
+## Kept commits
+
+When a change review is submitted, with any verdict, rdm makes the source repository keep its commits. The ref `refs/rdm/reviews/<id>` leads to the `head`, and so to the `base`, unless `--base` named a commit outside the history of the `head`. The commits can then be read when the branch is gone and git has cleaned up:
+
+```console
+$ rdm review submit $id --verdict approve --body "Clear." --no-edit
+Submitted review '<id>' with verdict approve
+$ git show -s --format=%s refs/rdm/reviews/$id
+Lock on the fifth failure
+```
+
+- **The worktrees of a repository share these refs.** A clone does not fetch them. No push sends them, except `git push --mirror` or one that names them.
+- **rdm never removes them,** also not when the review is deleted. `git update-ref -d <ref>` does.
+- **Submitting never fails because of them.** If the commits cannot be kept, the review is submitted all the same, and rdm warns:
+
+| Warning | Cause |
+|---|---|
+| ``extension `worktrees` on `post-write` failed: the commits of review <id> are not kept: …`` | rdm finds no source repository, that one does not have the commit, or git cannot write the ref. The message has the command that makes the ref by hand |
+
+A build without the extension `worktrees` keeps nothing, and does not warn.
+
 ## Where it shows
 
 | Command | Shows |

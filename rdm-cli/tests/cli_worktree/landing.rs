@@ -103,11 +103,6 @@ impl World {
         }
     }
 
-    /// `rdm <args>` in the worktree of the roadmap.
-    fn rdm_there(&self, args: &[&str]) -> String {
-        self.rdm_in(&self.shared(), args)
-    }
-
     /// Records where the work on `phase` begins.
     fn start(&self, phase: &str) {
         let head = head_of(&self.shared());
@@ -121,43 +116,6 @@ impl World {
             "--roadmap",
             ROADMAP,
         ]);
-    }
-
-    fn plan(&self, phase: &str) -> String {
-        let plan = format!("{phase}-plan");
-        self.rdm(&[
-            "plan",
-            "create",
-            &plan,
-            "--title",
-            &plan,
-            "--implements",
-            &format!("phase/{ROADMAP}/{phase}"),
-            "--body",
-            "Do it.",
-            "--no-edit",
-        ]);
-        format!("plan/{plan}")
-    }
-
-    /// Starts a review `on` something; its id.
-    fn start_review(&self, on: &str, extra: &[&str]) -> String {
-        let args = ["review", "start", "--on", on, "--no-edit"];
-        let args = [&args[..], &["--format", "json"], extra].concat();
-        let review: Value = serde_json::from_str(&self.rdm_there(&args)).unwrap();
-        review["id"].as_str().unwrap().to_string()
-    }
-
-    fn submit(&self, review: &str, verdict: &str) {
-        let args = ["review", "submit", review, "--verdict", verdict];
-        self.rdm(&[&args[..], &["--body", "Read.", "--no-edit"]].concat());
-    }
-
-    /// Submits a review of `head` with `verdict`; its id.
-    fn review(&self, head: &str, verdict: &str, extra: &[&str]) -> String {
-        let id = self.start_review(&format!("change/{head}"), extra);
-        self.submit(&id, verdict);
-        id
     }
 
     /// Approves `base..HEAD` for `phase`, which is `reviewed` then.
@@ -871,6 +829,9 @@ fn an_approved_commit_that_was_squashed_away_or_deleted_is_reported() {
     assert_eq!(report["missing"][0]["sha"], first.as_str());
     assert_eq!(report["missing"][0]["review"], review.as_str());
 
+    // The ref that keeps them is gone too.
+    let kept = format!("refs/rdm/reviews/{review}");
+    git(&wt, &["update-ref", "-d", &kept]);
     git(&wt, &["reflog", "expire", "--expire=now", "--all"]);
     git(&wt, &["update-ref", "-d", "ORIG_HEAD"]);
     git(&wt, &["gc", "-q", "--prune=now"]);

@@ -2566,6 +2566,7 @@ name = "rdm-ext-worktrees"
 version = "0.25.0"
 dependencies = [
  "rdm-core",
+ "rdm-ext-reviews",
  "rdm-ext-roadmaps",
  "rdm-ext-tasks",
  "rdm-extkit",
