@@ -357,6 +357,27 @@ fn an_unreviewed_commit_is_named_whatever_its_phase_is_at() {
 }
 
 #[test]
+fn only_the_approval_of_a_reviewed_or_done_phase_covers_commits() {
+    let world = World::landing(&["parked", "tokens"]);
+    world.reviewed("parked");
+    world.reviewed("tokens");
+    for status in [
+        "not-started",
+        "in-progress",
+        "needs-review",
+        "blocked",
+        "wont-fix",
+    ] {
+        world.status("parked", status);
+        assert_eq!(world.unreviewed("auth"), ["parked.rs"], "{status}");
+    }
+    for status in ["reviewed", "done"] {
+        world.status("parked", status);
+        assert_eq!(world.check("auth")["blocked"], false, "{status}");
+    }
+}
+
+#[test]
 fn a_commit_in_a_reviewed_range_is_covered_whatever_phase_it_was_made_for() {
     let world = World::landing(&["parked", "tokens"]);
     world.start("parked");
