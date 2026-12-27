@@ -57,10 +57,27 @@ The reviewer answers two questions. Does the range accomplish what the items cla
 
 ```bash
 "${RDM_BIN:-rdm}" review start --on change/<head> --base <base> --implements roadmap/<roadmap> --no-edit --format json {proj_flag}   # for a task: --implements plan/<plan>
-"${RDM_BIN:-rdm}" review comment <id> --gating --body "<finding that has to be fixed>" --no-edit {proj_flag}
-"${RDM_BIN:-rdm}" review submit <id> --verdict <approve|request-changes> --body "<what was compared>" --no-edit {proj_flag}
+```
+
+Findings and summaries quote code, file names and commit messages, and a shell runs the backticks and `$(...)` in such text when it stands inside double quotes. Never write it into a command: fill a variable from a quoted heredoc and pass the variable, both in one shell call.
+
+```bash
+# For each finding that has to be fixed:
+IFS= read -r -d '' body <<'RDM_TEXT' || true
+<finding>
+RDM_TEXT
+"${RDM_BIN:-rdm}" review comment <id> --gating --body "${body%?}" --no-edit {proj_flag}
+```
+
+```bash
+IFS= read -r -d '' body <<'RDM_TEXT' || true
+<what was compared>
+RDM_TEXT
+"${RDM_BIN:-rdm}" review submit <id> --verdict <approve|request-changes> --body "${body%?}" --no-edit {proj_flag}
 "${RDM_BIN:-rdm}" commit -m "docs(plan): review the rebased branch of <item>"
 ```
+
+Do not use `body=$(cat <<'RDM_TEXT' …)`: the bash 3.2 of macOS cannot parse it when the text has an apostrophe. When the text has a line `RDM_TEXT`, choose another delimiter. The same holds for any other text you did not write, such as a file name, and for what of it you put into the message of a commit.
 
 After `request-changes`, commit the fix on top and run the checks. Then close the review, and have the same reviewer judge the fix in a follow-up, `review start --on change/<new head> --follows <id> --rechecked rdm:review/<id>#c<n>`:
 

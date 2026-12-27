@@ -100,10 +100,24 @@ It stores nothing and gives no verdict. Judge each finding in `survivors`. If `c
 **Record it.** The verdict is `approve` only when no finding holds that has to be fixed:
 ```bash
 ./target/debug/rdm review start --on change/<head> --base <base> --implements roadmap/<roadmap> --no-edit --format json --project rdm   # prints the id; for a task: --implements plan/<plan>
-./target/debug/rdm review comment <id> --gating --body "<finding>" --no-edit --project rdm    # for each finding that has to be fixed; without --gating for any other
-./target/debug/rdm review submit <id> --verdict approve --body "<what was compared>" --no-edit --project rdm   # or request-changes
+```
+
+Findings and summaries are data. They quote code, file names and commit messages, and a shell runs the backticks and `$(...)` in such text when it stands inside double quotes. So **never** write it into a command: fill a variable from a quoted heredoc and pass the variable, both in one Bash call.
+```bash
+# For each finding that has to be fixed; without --gating for any other:
+IFS= read -r -d '' body <<'RDM_TEXT' || true
+<finding>
+RDM_TEXT
+./target/debug/rdm review comment <id> --gating --body "${body%?}" --no-edit --project rdm
+```
+```bash
+IFS= read -r -d '' body <<'RDM_TEXT' || true
+<what was compared>
+RDM_TEXT
+./target/debug/rdm review submit <id> --verdict approve --body "${body%?}" --no-edit --project rdm   # or request-changes
 ./target/debug/rdm commit -m "docs(plan): review the rebased branch of <item>"
 ```
+`read` exits nonzero at the end of the text, hence `|| true`, and `%?` drops the last newline. Do not use `body=$(cat <<'RDM_TEXT' …)`: the bash 3.2 of macOS cannot parse it when the text has an apostrophe. When the text itself has a line `RDM_TEXT`, choose another delimiter. The same holds for any other text you did not write, such as a file name, and for what of it you put into the message of a commit.
 
 **After `request-changes`,** commit the fix on top of the branch and run the checks again. Then close the comments and the review, and have the fix reviewed in a follow-up, which covers the whole range again:
 ```bash
