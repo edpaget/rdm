@@ -1185,8 +1185,8 @@ the rdm lane without a hand-written prompt or arm. It copies its base's
   order (` --max-plan-revise 1 --models fable`), or as nothing when none is set. A variant's `dispatch`
   merges into its base's. It needs `prompt_from = "manifest"`, and the run
   refuses an arm whose prompt has no `@RDM_DISPATCH_FLAGS@`, before
-  anything is spawned. `full-lane.jinja`, `roadmap-lane.jinja` and
-  `planned.jinja` carry the placeholder; `tracked.jinja`, `just-solve-lint.jinja` and
+  anything is spawned. `full-lane.jinja`, `full-lane-rules.jinja`,
+  `roadmap-lane.jinja` and `planned.jinja` carry the placeholder; `tracked.jinja`, `just-solve-lint.jinja` and
   `just-solve-rules.jinja` invoke no dispatch and do not.
 - **`models`**: a table written into the arm plan repo's `rdm.toml` as its
   `[models]` section (the model policy: `plan_floor`, `escalation`,
@@ -1323,9 +1323,9 @@ its 8 rungs:
   | `model-mix.fable-plans-sonnet-builds` | fable | sonnet | opus |
   | `model-mix.sonnet-reviews` | opus | opus | sonnet |
 
-The committed arms `roadmap-lane` and `just-solve-rules` are opt-in too. They
-are plain arms, because each has a prompt of its own (see "Roadmap arm" and
-"Design rules arm").
+The committed arms `roadmap-lane`, `just-solve-rules` and `full-lane-rules` are
+opt-in too. They are plain arms, because each has a prompt of its own (see
+"Roadmap arm", "Design rules arm" and "Full lane with design rules").
 
 The main thread runs on the session's model in every arm, so an arm that
 builds on Sonnet still has Opus usage in its implementation stage. Tiers are
@@ -1609,8 +1609,11 @@ The rules are in [`design-rules.md`](design-rules.md), a
 [guidance document](../../docs/specs/review/guidance-documents.md) and their
 only copy. A manifest prompt marks their place with `@RDM_DESIGN_RULES@`, and
 the runner puts the document there without its frontmatter, which is addressed
-to rdm. A run whose prompt has the placeholder is refused before anything is
-spawned when the document is missing or has no frontmatter.
+to rdm. A second placeholder, `@RDM_DESIGN_RULES_FILE@`, stands for the whole
+document with its frontmatter, for a prompt that has the session write it as a
+file. `full-lane-rules` uses that one, so both arms get the one document. A run
+whose prompt has either placeholder is refused before anything is spawned when
+the document is missing or has no frontmatter.
 
 `<out>/<arm>/prompt.jinja` holds the rules a run used, also when the checkout
 had uncommitted changes. It is written before the first unit, and a resume does
@@ -1622,6 +1625,47 @@ obeys the checker, and not what design rules do. Whoever edits the document has
 to keep it so.
 
 Only a live run shows whether an agent follows the rules.
+
+## Full lane with design rules
+
+`full-lane-rules` is `full-lane` with two differences:
+
+- At the first checkpoint the session writes [`design-rules.md`](design-rules.md)
+  to `docs/guidance/design-rules.md` in the program's repository. It is
+  committed before the first phase exists, so the lane's planner, implementer
+  and reviewers all read it through `rdm guidance`.
+- The session is told, at every checkpoint, to include the `architecture`
+  reviewer in each code review, with whichever others it chooses.
+
+It is opt-in, and has `full-lane`'s image, model, effort, limits and dispatch
+flags. It is a plain arm with a prompt of its own, because a variant keeps its
+base's prompt.
+
+The two are changed together on purpose. The first question is whether rules
+that are enforced make a difference at all, so a gain cannot be credited to one
+of the two. What the rules do without rdm is `just-solve-rules`' to show.
+
+**A broken rule holds work back.** The document is of kind `architecture`, so a
+code review that confirms a broken rule sends the change back. A plan that
+breaks the same rule again after a revision
+[parks the phase](../../docs/specs/lane/outcomes.md), and that ends the
+checkpoint.
+
+**Reviews the instruction does not reach.** It covers every review for which
+the lane takes a list of reviewers. Two have a fixed one: the follow-up review
+of only the commits made after an earlier review, and the review `rdm:land`
+asks for after a rebase that rewrote commits.
+
+**`CLAUDE.md` is no longer guidance.** `rdm guidance` prints `CLAUDE.md` only in
+a project without guidance documents, so in this arm it prints the design rules
+instead. Nothing is lost. `CLAUDE.md` holds only the verify command, and the
+lane gets that elsewhere: its verify step from `dispatch.verify`, the planner
+and `rdm:land` from the file itself, and the implementer and the reviewers from
+the plan.
+
+Only a live run shows whether the agent copies the document exactly and names
+the `architecture` reviewer each time. The first checkpoint's `snapshot/` holds
+the file as the agent wrote it, to compare with the document.
 
 ## Cost figures under a subscription
 

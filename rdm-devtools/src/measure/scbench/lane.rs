@@ -59,23 +59,38 @@ pub const DESIGN_RULES: &str = "design-rules.md";
 /// The placeholder a manifest prompt marks the place of the design rules with
 /// ([`fill_design_rules`]).
 pub const DESIGN_RULES_PLACEHOLDER: &str = "@RDM_DESIGN_RULES@";
+/// The placeholder for the whole [`DESIGN_RULES`] document, frontmatter
+/// included, in a manifest prompt that has the session write it as a file
+/// ([`fill_design_rules`]). It stands on a line of its own.
+pub const DESIGN_RULES_FILE_PLACEHOLDER: &str = "@RDM_DESIGN_RULES_FILE@";
 
-/// Puts the rules of `document` (the text of [`DESIGN_RULES`]) in place of
-/// every [`DESIGN_RULES_PLACEHOLDER`] in `template`.
+/// Puts the design rules of `document` (the text of [`DESIGN_RULES`]) in place
+/// of the two placeholders in `template`:
 ///
-/// The document's frontmatter is left out, because it is addressed to rdm and
-/// a control arm shows no trace of rdm (`bench/scbench/README.md#design-rules-arm`).
-/// The rest goes into a Jinja `raw` block, so SCBench copies it and evaluates
-/// nothing in it. The one text it cannot hold is a literal `{% endraw %}`.
+/// - [`DESIGN_RULES_PLACEHOLDER`] gets the rules alone. The document's
+///   frontmatter is left out, because it is addressed to rdm and a control arm
+///   shows no trace of rdm (`bench/scbench/README.md#design-rules-arm`).
+/// - [`DESIGN_RULES_FILE_PLACEHOLDER`] gets the whole document, because rdm
+///   reads the file the session writes
+///   (`bench/scbench/README.md#full-lane-with-design-rules`). Only its one
+///   final newline is left out: the line break after the placeholder stands
+///   for it.
+///
+/// Either text goes into a Jinja `raw` block, so SCBench copies it and
+/// evaluates nothing in it. The one text it cannot hold is a literal
+/// `{% endraw %}`.
 ///
 /// # Errors
 ///
-/// When `document` has no frontmatter.
+/// When `document` has no frontmatter, which `rdm guidance` would refuse too.
 pub fn fill_design_rules(template: &str, document: &str) -> Result<String, String> {
     let (_, rules) =
         rdm_kernel::markdown::split_frontmatter(document).map_err(|e| e.to_string())?;
-    let block = format!("{{% raw %}}{}{{% endraw %}}", rules.trim());
-    Ok(template.replace(DESIGN_RULES_PLACEHOLDER, &block))
+    let file = document.strip_suffix('\n').unwrap_or(document);
+    let raw = |text: &str| format!("{{% raw %}}{text}{{% endraw %}}");
+    Ok(template
+        .replace(DESIGN_RULES_PLACEHOLDER, &raw(rules.trim()))
+        .replace(DESIGN_RULES_FILE_PLACEHOLDER, &raw(file)))
 }
 
 /// Fills an rdm prompt template's `@RDM_ROADMAP@` ([`ROADMAP`]),
@@ -741,8 +756,25 @@ mod tests {
     }
 
     #[test]
+    fn the_design_rules_file_reaches_the_agent_character_for_character() {
+        let document = "---\ntitle: T\nkind: architecture\n---\n\n### R-1 — One\n\n\
+                        {{ spec }} {% if x %} {# note #} $HOME `ls` 'one' \"two\"\n";
+        let filled = fill_design_rules("<@RDM_DESIGN_RULES_FILE@\n>", document)
+            .expect("the document has frontmatter");
+        let shown = minijinja::Environment::new()
+            .render_str(&filled, minijinja::context! { spec => "SPEC" })
+            .expect("renders");
+        assert_eq!(shown, format!("<{document}>"));
+    }
+
+    #[test]
     fn design_rules_without_frontmatter_are_refused() {
-        assert!(fill_design_rules("@RDM_DESIGN_RULES@", "### R-1 — One\n").is_err());
+        for placeholder in ["@RDM_DESIGN_RULES@", "@RDM_DESIGN_RULES_FILE@"] {
+            assert!(
+                fill_design_rules(placeholder, "### R-1 — One\n").is_err(),
+                "{placeholder}"
+            );
+        }
     }
 
     fn write_plan_repo(dir: &Path, toml: &str) {

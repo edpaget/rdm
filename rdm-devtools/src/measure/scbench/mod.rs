@@ -172,13 +172,14 @@ fn refuse_used_out(out: &std::path::Path) -> Result<(), String> {
 }
 
 /// Reads every `prompt_from = "manifest"` arm's prompt template, keyed by arm
-/// name, and fills the placeholder whose text comes from a file:
-/// [`lane::DESIGN_RULES_PLACEHOLDER`], from [`lane::DESIGN_RULES`] beside the
-/// manifest. [`lane::render_prompt`] fills all others later.
+/// name, and fills the placeholders whose text comes from a file:
+/// [`lane::DESIGN_RULES_PLACEHOLDER`] and
+/// [`lane::DESIGN_RULES_FILE_PLACEHOLDER`], from [`lane::DESIGN_RULES`] beside
+/// the manifest. [`lane::render_prompt`] fills all others later.
 ///
 /// # Errors
 ///
-/// When a prompt cannot be read; when a prompt has the design rules
+/// When a prompt cannot be read; when a prompt has a design rules
 /// placeholder and the document cannot be read (`arm <name>: cannot read
 /// design rules <path>: <cause>`) or has no frontmatter (`arm <name>: design
 /// rules <path>: <cause>`); or when an arm sets dispatch flags but its
@@ -204,7 +205,9 @@ pub(crate) fn read_prompts(manifest: &Manifest) -> Result<BTreeMap<String, Strin
                     lane::DISPATCH_FLAGS_PLACEHOLDER
                 ));
             }
-            if text.contains(lane::DESIGN_RULES_PLACEHOLDER) {
+            if text.contains(lane::DESIGN_RULES_PLACEHOLDER)
+                || text.contains(lane::DESIGN_RULES_FILE_PLACEHOLDER)
+            {
                 let source = manifest.dir.join(lane::DESIGN_RULES);
                 let document = std::fs::read_to_string(&source).map_err(|e| {
                     format!(

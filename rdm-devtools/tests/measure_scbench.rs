@@ -4837,50 +4837,121 @@ fn just_solve_rules_is_just_solve_with_the_design_rules_in_its_prompt() {
     assert!(!cache.exists() && !out.exists());
 }
 
-/// A stock arm whose prompt marks the place of the design rules.
+/// A stock arm whose prompt has a placeholder of the design rules.
 const RULES_ARM: &str = "\n[[arm]]\nname = \"rules\"\nprompt = \"prompts/rules.jinja\"\n\
                          prompt_from = \"manifest\"\n";
 
 #[test]
 fn a_prompt_with_design_rules_needs_the_document_and_the_run_keeps_its_text() {
-    let b = Bench::new(&Spec {
-        extra_arms: RULES_ARM,
-        ..Spec::default()
-    });
-    let dir = b.rdm_dir().join("bench/scbench");
-    write(
-        &dir.join("prompts/rules.jinja"),
-        "Follow:\n@RDM_DESIGN_RULES@\n{{ spec }}\n",
-    );
-    let document = dir.join("design-rules.md");
-    let refused = |want: &str| {
-        for extra in [&[][..], &["--dry-run"][..]] {
-            let err = fails(&b.run(extra));
-            assert!(err.contains(want), "{extra:?} stderr: {err}");
-            for role in ["uv", "docker", "claude"] {
-                assert!(
-                    !b.record_path(role).exists(),
-                    "{extra:?}: {role} was spawned"
-                );
+    for (placeholder, keeps_frontmatter) in [
+        ("@RDM_DESIGN_RULES@", false),
+        ("@RDM_DESIGN_RULES_FILE@", true),
+    ] {
+        let b = Bench::new(&Spec {
+            extra_arms: RULES_ARM,
+            ..Spec::default()
+        });
+        let dir = b.rdm_dir().join("bench/scbench");
+        write(
+            &dir.join("prompts/rules.jinja"),
+            &format!("Follow:\n{placeholder}\n{{{{ spec }}}}\n"),
+        );
+        let document = dir.join("design-rules.md");
+        let refused = |want: &str| {
+            for extra in [&[][..], &["--dry-run"][..]] {
+                let err = fails(&b.run(extra));
+                assert!(err.contains(want), "{extra:?} stderr: {err}");
+                for role in ["uv", "docker", "claude"] {
+                    assert!(
+                        !b.record_path(role).exists(),
+                        "{extra:?}: {role} was spawned"
+                    );
+                }
+                assert!(!b.cache.exists(), "{extra:?}: --cache-dir was created");
+                assert!(!b.out.exists(), "{extra:?}: --out was created");
             }
-            assert!(!b.cache.exists(), "{extra:?}: --cache-dir was created");
-            assert!(!b.out.exists(), "{extra:?}: --out was created");
-        }
-    };
-    refused(&format!(
-        "arm rules: cannot read design rules {}",
-        p(&document)
-    ));
-    write(&document, "### R-1 — One\n");
-    refused(&format!("arm rules: design rules {}", p(&document)));
+        };
+        refused(&format!(
+            "arm rules: cannot read design rules {}",
+            p(&document)
+        ));
+        write(&document, "### R-1 — One\n");
+        refused(&format!("arm rules: design rules {}", p(&document)));
 
-    write(
-        &document,
-        "---\ntitle: T\nkind: architecture\nstages: [plan]\n---\n\n### R-1 — One\n\nDo it.\n",
+        write(
+            &document,
+            "---\ntitle: T\nkind: architecture\nstages: [plan]\n---\n\n### R-1 — One\n\nDo it.\n",
+        );
+        ok(&b.run(&["--arms", "rules"]));
+        let kept = std::fs::read_to_string(b.out.join("rules/prompt.jinja")).expect("prompt.jinja");
+        has(&kept, "### R-1 — One\n\nDo it.");
+        assert_eq!(
+            kept.contains("title: T\nkind: architecture"),
+            keeps_frontmatter,
+            "{placeholder}: {kept}"
+        );
+    }
+}
+
+// --- The committed full-lane-rules arm ---------------------------------------
+
+#[test]
+fn full_lane_rules_is_full_lane_with_the_design_rules_in_the_repository() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    let default = committed_plan(&cache, &out);
+    assert!(
+        !plan_arm_names_of(&default).contains(&"full-lane-rules"),
+        "full-lane-rules runs without --arms"
     );
-    ok(&b.run(&["--arms", "rules"]));
-    let kept = std::fs::read_to_string(b.out.join("rules/prompt.jinja")).expect("prompt.jinja");
-    has(&kept, "### R-1 — One\n\nDo it.");
+
+    let body = committed_plan_for(&cache, &out, "full-lane,full-lane-rules");
+    let mut full = plan_arm(&body, "full-lane").clone();
+    let mut own = plan_arm(&body, "full-lane-rules").clone();
+    assert_eq!(full["opt_in"], false);
+    assert_eq!(own["opt_in"], true);
+    assert_eq!(own["image"], "rdm");
+    for arm in [&mut full, &mut own] {
+        let agent = arm["agent_config"].as_object_mut().expect("agent config");
+        // The path of the arm's own copy of the same template.
+        agent.remove("docker_template").expect("template path");
+        let run = arm["run_config"].as_object_mut().expect("run config");
+        for path in ["prompt", "agent", "save_dir"] {
+            run.remove(path).expect("a path of the arm's own");
+        }
+    }
+    for key in [
+        "image",
+        "group",
+        "verify",
+        "overrides",
+        "docker_template",
+        "agent_config",
+        "run_config",
+    ] {
+        assert!(!own[key].is_null(), "{key}");
+        assert_eq!(own[key], full[key], "{key}");
+    }
+
+    let first = jinja(own["prompt"].as_str().expect("rendered prompt"), false);
+    let (_, fenced) = first.split_once("\n````sh\n").expect("the command");
+    let (command, _) = fenced.split_once("\n````\n").expect("the fence's end");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    let o = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&repo)
+        .output()
+        .expect("sh runs");
+    assert!(o.status.success(), "{o:?}");
+    let written = std::fs::read(repo.join("docs/guidance/design-rules.md")).expect("written");
+    let source =
+        std::fs::read(repo_root().join("bench/scbench/design-rules.md")).expect("the document");
+    assert_eq!(
+        String::from_utf8_lossy(&written),
+        String::from_utf8_lossy(&source)
+    );
+    assert!(!cache.exists() && !out.exists());
 }
 
 fn plan_arm_names_of(body: &Value) -> Vec<&str> {
@@ -5277,9 +5348,10 @@ fn a_run_records_its_models_and_a_resume_keeps_them() {
 // --- The efforts and the auto-compact window --------------------------------
 
 /// Every committed arm that runs only when `--arms` names it.
-const OPT_IN_ARMS: [&str; 10] = [
+const OPT_IN_ARMS: [&str; 11] = [
     "roadmap-lane",
     "just-solve-rules",
+    "full-lane-rules",
     "plan-floor.low-escalating",
     "plan-floor.shipped",
     "plan-floor.low-flat",

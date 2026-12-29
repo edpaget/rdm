@@ -378,7 +378,8 @@ pub enum PromptFrom {
     #[default]
     Scbench,
     /// rdm's own template beside the manifest: the runner fills its
-    /// `@RDM_DESIGN_RULES@` ([`super::lane::fill_design_rules`]) and its
+    /// `@RDM_DESIGN_RULES@`/`@RDM_DESIGN_RULES_FILE@`
+    /// ([`super::lane::fill_design_rules`]) and its
     /// `@RDM_ROADMAP@`/`@RDM_PROJECT@`/`@RDM_VERIFY@`/`@RDM_DISPATCH_FLAGS@`
     /// placeholders ([`super::lane::render_prompt`]), whichever it has, and
     /// writes it to `<out>/<arm>/prompt.jinja`.

@@ -18,9 +18,11 @@ Arms run in this order. The manifest's `plan-floor.*` and `model-mix.*` arms
 are opt-in variants of `full-lane` for model-policy sweeps, not rungs: the
 ladder never runs them. Nor does it run the opt-in arms `roadmap-lane`, which
 plans each checkpoint as a roadmap (see
-[`README.md`](README.md#roadmap-arm)), and `just-solve-rules`, which is
+[`README.md`](README.md#roadmap-arm)), `just-solve-rules`, which is
 `just-solve` with written design rules (see
-[`README.md`](README.md#design-rules-arm)).
+[`README.md`](README.md#design-rules-arm)), and `full-lane-rules`, which is
+`full-lane` with the same rules and an architecture review of every change (see
+[`README.md`](README.md#full-lane-with-design-rules)).
 
 | arm | `group` | image | prompt | shipped entrypoints | limits (step / cost / net cost) |
 |---|---|---|---|---|---|
@@ -137,6 +139,9 @@ arm, so a lint gain measures the process, not obedience to the grader's rules.
 - **`planned` → `full-lane`**: the rest of the lane, which is the implementer
   subagent, the verify gate, code review with triage, and `rdm:land`'s
   checks. Both rungs run the same `dispatch-phase` planner and plan review.
+- **`full-lane` → `full-lane-rules`** (opt-in, no rung): written design rules
+  and the architecture review together, not either one alone. Compare it with
+  `just-solve` → `just-solve-rules`, which shows what the rules do without rdm.
 
 Confounds to keep in mind:
 

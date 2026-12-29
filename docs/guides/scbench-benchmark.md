@@ -89,7 +89,10 @@ each checkpoint, is no rung either: see
 [Roadmap arm](../../bench/scbench/README.md#roadmap-arm). Nor is the opt-in
 control `just-solve-rules`, which is `just-solve` with written design rules in
 its prompt: see
-[Design rules arm](../../bench/scbench/README.md#design-rules-arm).
+[Design rules arm](../../bench/scbench/README.md#design-rules-arm). Nor is the
+opt-in arm `full-lane-rules`, which is `full-lane` with the same rules in the
+program's repository and an architecture review of every change: see
+[Full lane with design rules](../../bench/scbench/README.md#full-lane-with-design-rules).
 `scbench ladder --problems mvvault,xjq` keeps the earlier
 two-problem subset (11 checkpoints): 8 × 3 × 11 = **264 checkpoint runs** in
 **48 problem sessions**.
