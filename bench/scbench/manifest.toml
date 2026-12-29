@@ -150,6 +150,16 @@ step_limit = 1000
 cost_limit = 0
 net_cost_limit = 0
 
+# just-solve with the rules of design-rules.md in its prompt at every
+# checkpoint (README.md § "Design rules arm"); stock image, no rdm. All other
+# settings are just-solve's.
+[[arm]]
+name = "just-solve-rules"
+group = "control"
+prompt = "prompts/just-solve-rules.jinja"
+prompt_from = "manifest"
+opt_in = true
+
 # The plan-floor arms (opt_in: not ladder rungs; they run only when --arms
 # names them). Three variants of full-lane that differ only in [models]: no
 # dispatch flags, so every arm keeps full-lane's revise and rework
@@ -285,7 +295,7 @@ project = "bench"
 # [agent] thinking does not (README.md § "The pinned models").
 session_effort = "medium"
 # The verify gate (ladder.md § "The verify gate"): the wrapper sets it as the
-# plan repo's dispatch.verify for every rdm arm, and every manifest-rendered
-# prompt (@RDM_VERIFY@) names it. The project's tests plus ruff's default
-# rules; never SCBench's own RUFF_CODES.
+# plan repo's dispatch.verify for every rdm arm, and a manifest prompt with
+# @RDM_VERIFY@ in it names it. The project's tests plus ruff's default rules;
+# never SCBench's own RUFF_CODES.
 verify = '(/workspace/.venv/bin/python -m pytest -q || [ $? -eq 5 ]) && uvx ruff@0.14.1 check --no-cache'

@@ -51,18 +51,48 @@ pub const BASELINE_EXTENSION: &str = "baseline";
 /// The placeholder a manifest prompt marks the `rdm:dispatch-phase`
 /// invocation's flags with ([`dispatch_flags`]).
 pub const DISPATCH_FLAGS_PLACEHOLDER: &str = "@RDM_DISPATCH_FLAGS@";
+/// The placeholder a manifest prompt names the arm's verify command with
+/// ([`Arm::verify`]).
+pub const VERIFY_PLACEHOLDER: &str = "@RDM_VERIFY@";
+/// The design rules document, beside the manifest: the only copy of the rules.
+pub const DESIGN_RULES: &str = "design-rules.md";
+/// The placeholder a manifest prompt marks the place of the design rules with
+/// ([`fill_design_rules`]).
+pub const DESIGN_RULES_PLACEHOLDER: &str = "@RDM_DESIGN_RULES@";
+
+/// Puts the rules of `document` (the text of [`DESIGN_RULES`]) in place of
+/// every [`DESIGN_RULES_PLACEHOLDER`] in `template`.
+///
+/// The document's frontmatter is left out, because it is addressed to rdm and
+/// a control arm shows no trace of rdm (`bench/scbench/README.md#design-rules-arm`).
+/// The rest goes into a Jinja `raw` block, so SCBench copies it and evaluates
+/// nothing in it. The one text it cannot hold is a literal `{% endraw %}`.
+///
+/// # Errors
+///
+/// When `document` has no frontmatter.
+pub fn fill_design_rules(template: &str, document: &str) -> Result<String, String> {
+    let (_, rules) =
+        rdm_kernel::markdown::split_frontmatter(document).map_err(|e| e.to_string())?;
+    let block = format!("{{% raw %}}{}{{% endraw %}}", rules.trim());
+    Ok(template.replace(DESIGN_RULES_PLACEHOLDER, &block))
+}
 
 /// Fills an rdm prompt template's `@RDM_ROADMAP@` ([`ROADMAP`]),
 /// `@RDM_PROJECT@` (`rdm.project`), `@RDM_VERIFY@` (`arm`'s effective verify,
 /// [`Arm::verify`]) and `@RDM_DISPATCH_FLAGS@` (`arm`'s dispatch flags,
 /// [`dispatch_flags`]), leaving SCBench's Jinja untouched.
+///
+/// It reads no file and cannot fail. A placeholder whose text comes from a
+/// file is filled earlier, where the template is read, so that a missing file
+/// stops the run before anything is spawned ([`fill_design_rules`]). That
+/// text passes through here too, and the placeholders above are filled in it.
 pub fn render_prompt(template: &str, rdm: &Rdm, arm: &Arm) -> String {
-    let verify = arm.verify(Some(rdm)).unwrap_or(&rdm.verify);
     template
         .replace(DISPATCH_FLAGS_PLACEHOLDER, &dispatch_flags(&arm.dispatch))
         .replace("@RDM_ROADMAP@", ROADMAP)
         .replace("@RDM_PROJECT@", &rdm.project)
-        .replace("@RDM_VERIFY@", verify)
+        .replace(VERIFY_PLACEHOLDER, arm.verify(rdm))
 }
 
 /// `flags` as they follow the dispatch invocation's other arguments: each
@@ -696,6 +726,23 @@ mod tests {
              --models fable run `pytest -x` {{ spec }}"
         );
         assert_eq!(dispatch_flags(&DispatchFlags::default()), "");
+    }
+
+    #[test]
+    fn design_rules_reach_the_agent_character_for_character_without_their_frontmatter() {
+        let rules = "Intro.\n\n### R-1 — One\n\n{{ spec }} {% if x %} {# note #} `{{`";
+        let document = format!("---\ntitle: T\nkind: architecture\n---\n\n{rules}\n");
+        let filled = fill_design_rules("<@RDM_DESIGN_RULES@>\n{{ spec }}", &document)
+            .expect("the document has frontmatter");
+        let shown = minijinja::Environment::new()
+            .render_str(&filled, minijinja::context! { spec => "SPEC" })
+            .expect("renders");
+        assert_eq!(shown, format!("<{rules}>\nSPEC"));
+    }
+
+    #[test]
+    fn design_rules_without_frontmatter_are_refused() {
+        assert!(fill_design_rules("@RDM_DESIGN_RULES@", "### R-1 — One\n").is_err());
     }
 
     fn write_plan_repo(dir: &Path, toml: &str) {

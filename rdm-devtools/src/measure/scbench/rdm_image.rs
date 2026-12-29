@@ -151,7 +151,7 @@ pub fn agent_config(
         extra_args.extend(["--effort".to_owned(), effort.to_string()]);
     }
     config["extra_args"] = json!(extra_args);
-    let verify = arm.and_then(|a| a.verify(Some(rdm))).unwrap_or(&rdm.verify);
+    let verify = arm.map_or(rdm.verify.as_str(), |a| a.verify(rdm));
     for (name, value) in [
         ("RDM_ROOT", rdm.plan_root.as_str()),
         ("RDM_PROJECT", &rdm.project),

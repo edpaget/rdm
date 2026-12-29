@@ -140,8 +140,10 @@ pub struct ArmPlan {
     /// only because `--arms` named it.
     pub opt_in: bool,
     /// The verify command the arm runs under
-    /// ([`super::manifest::Arm::verify`], its `config.dispatch.verify` when
-    /// set); `None` for an upstream stock control.
+    /// ([`super::manifest::Arm::verify`]): the wrapper sets it for an arm in
+    /// the rdm image, and a manifest prompt names it with
+    /// [`lane::VERIFY_PLACEHOLDER`]. `None` for a stock arm whose prompt does
+    /// not name it.
     pub verify: Option<String>,
     /// `<out>/<arm>/agent.yaml`.
     pub agent_config_path: PathBuf,
@@ -490,8 +492,8 @@ pub(super) fn checkout(repo: &str, sha: &str, dir: PathBuf) -> Checkout {
 /// `--dry-run`, where rdm arms show [`rdm_image::SHA_PLACEHOLDER`]).
 /// `template` is the unrendered [`rdm_image::TEMPLATE`]; the caller reads it
 /// when an arm selects the rdm image. `prompts` maps each
-/// `prompt_from = "manifest"` arm's name to its unrendered template, which
-/// the caller reads. `models` is the manifest's model files as read
+/// `prompt_from = "manifest"` arm's name to its template, which the caller
+/// reads, with the text of [`lane::fill_design_rules`] already in it. `models` is the manifest's model files as read
 /// ([`RunModels::read`]): every rdm arm's agent config pins its lane aliases.
 #[allow(
     clippy::too_many_arguments,
@@ -538,6 +540,14 @@ pub fn build_plan(
             let run_config_path = seed_dir.join("run.yaml");
             let run_dir = seed_dir.join("output");
             let limits = arm.limits(a);
+            let names_verify = prompts
+                .get(&arm.name)
+                .is_some_and(|raw| raw.contains(lane::VERIFY_PLACEHOLDER));
+            let verify = manifest
+                .rdm
+                .as_ref()
+                .filter(|_| arm.image == ArmImage::Rdm || names_verify)
+                .map(|rdm| arm.verify(rdm).to_owned());
             let (prompt_path, prompt) = match (prompts.get(&arm.name), &manifest.rdm) {
                 (Some(raw), Some(rdm)) if manifest.manifest_prompt_source(arm).is_some() => (
                     Some(dir.join("prompt.jinja")),
@@ -594,7 +604,7 @@ pub fn build_plan(
                 image: arm.image,
                 group: arm.group(),
                 opt_in: arm.opt_in,
-                verify: arm.verify(manifest.rdm.as_ref()).map(str::to_owned),
+                verify,
                 docker_template_path,
                 docker_template,
                 prompt_path,
@@ -641,7 +651,7 @@ pub fn build_plan(
 mod tests {
     use rdm_core::model::Effort;
 
-    use super::super::manifest::Rdm;
+    use super::super::manifest::{Arm, PromptFrom, Rdm};
     use super::*;
 
     fn manifest() -> Manifest {
@@ -684,6 +694,14 @@ prompt = "configs/prompts/a2.jinja"
     }
 
     fn plan_of(manifest: &Manifest, seeds: &[u64]) -> RunPlan {
+        plan_with_prompts(manifest, seeds, &BTreeMap::new())
+    }
+
+    fn plan_with_prompts(
+        manifest: &Manifest,
+        seeds: &[u64],
+        prompts: &BTreeMap<String, String>,
+    ) -> RunPlan {
         build_plan(
             manifest,
             &Paths {
@@ -700,9 +718,52 @@ prompt = "configs/prompts/a2.jinja"
             1,
             None,
             None,
-            &BTreeMap::new(),
+            prompts,
             &RunModels::default(),
         )
+    }
+
+    #[test]
+    fn an_arm_has_a_verify_command_only_when_its_image_or_its_prompt_uses_one() {
+        let mut m = manifest();
+        m.rdm = Some(Rdm {
+            plan_root: "/rdm-plan".to_owned(),
+            project: "bench".to_owned(),
+            verify: "pytest -q".to_owned(),
+            session_effort: None,
+        });
+        let arm = |name: &str, image: ArmImage, prompt_from: PromptFrom| Arm {
+            name: name.to_owned(),
+            image,
+            prompt_from,
+            ..m.arms[0].clone()
+        };
+        m.arms = vec![
+            arm("upstream", ArmImage::Stock, PromptFrom::Scbench),
+            arm("rdm", ArmImage::Rdm, PromptFrom::Scbench),
+            arm("names-it", ArmImage::Stock, PromptFrom::Manifest),
+            arm("does-not", ArmImage::Stock, PromptFrom::Manifest),
+        ];
+        let prompts = BTreeMap::from([
+            ("names-it".to_owned(), "run `@RDM_VERIFY@`".to_owned()),
+            ("does-not".to_owned(), "solve it".to_owned()),
+        ]);
+        let p = plan_with_prompts(&m, &[1], &prompts);
+        let verify: Vec<_> = p
+            .arms
+            .iter()
+            .map(|a| (a.name.as_str(), a.verify.as_deref()))
+            .collect();
+        assert_eq!(
+            verify,
+            [
+                ("upstream", None),
+                ("rdm", Some("pytest -q")),
+                ("names-it", Some("pytest -q")),
+                ("does-not", None),
+            ]
+        );
+        assert_eq!(p.arms[2].prompt.as_deref(), Some("run `pytest -q`"));
     }
 
     #[test]

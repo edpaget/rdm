@@ -4763,6 +4763,126 @@ fn roadmap_lane_differs_from_full_lane_only_in_planning_and_landing() {
     assert!(!cache.exists() && !out.exists());
 }
 
+// --- The committed just-solve-rules arm --------------------------------------
+
+/// Upstream's `configs/prompts/just-solve.jinja` at the pinned commit, with
+/// `spec | trim` for `spec.strip()`, which plain minijinja does not have.
+const UPSTREAM_JUST_SOLVE: &str = "\
+Implement a program that 100% solves the specification. That is all you need to do.
+{% if not is_continuation -%}
+Use a virtual environment and ensure that a `requirements.txt` is present with any dependencies you need to solve the problem.
+{% else -%}
+Keep using the same virtual environment you started with, update `requirements.txt` with any new dependencies you need.
+{% endif -%}
+
+Your task is:
+{{ spec | trim }}
+";
+
+#[test]
+fn just_solve_rules_is_just_solve_with_the_design_rules_in_its_prompt() {
+    use rdm_ext_guidance::document::{Kind, Stage, parse};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    let default = committed_plan(&cache, &out);
+    assert!(
+        !plan_arm_names_of(&default).contains(&"just-solve-rules"),
+        "just-solve-rules runs without --arms"
+    );
+
+    let body = committed_plan_for(&cache, &out, "just-solve,just-solve-rules");
+    let mut base = plan_arm(&body, "just-solve").clone();
+    let mut own = plan_arm(&body, "just-solve-rules").clone();
+    assert_eq!(base["opt_in"], false);
+    assert_eq!(own["opt_in"], true);
+    assert_eq!(own["image"], "stock");
+    assert_eq!(own["group"], "control");
+    for arm in [&mut base, &mut own] {
+        let run = arm["run_config"].as_object_mut().expect("run config");
+        for path in ["prompt", "agent", "save_dir"] {
+            run.remove(path).expect("a path of the arm's own");
+        }
+    }
+    for key in [
+        "image",
+        "group",
+        "agent_config",
+        "overrides",
+        "verify",
+        "run_config",
+    ] {
+        assert_eq!(own[key], base[key], "{key}");
+    }
+
+    let path = "docs/guidance/design-rules.md";
+    let text = std::fs::read_to_string(repo_root().join("bench/scbench/design-rules.md"))
+        .expect("the design rules document");
+    let parsed = parse(path, &text).expect("a guidance document");
+    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+    let rules = parsed.document;
+    assert_eq!(rules.kind, Kind::Architecture);
+    assert_eq!(rules.stages, Stage::ALL);
+    assert!(!rules.anchors.is_empty());
+
+    let prompt = own["prompt"].as_str().expect("rendered prompt");
+    for is_continuation in [false, true] {
+        let upstream = jinja(UPSTREAM_JUST_SOLVE, is_continuation);
+        let task = upstream.find("Your task is:").expect("the task");
+        let shown = jinja(prompt, is_continuation);
+        assert!(shown.starts_with(&upstream[..task]), "{shown}");
+        assert!(shown.ends_with(&upstream[task..]), "{shown}");
+        has(&shown, rules.body.trim());
+    }
+    assert!(!cache.exists() && !out.exists());
+}
+
+/// A stock arm whose prompt marks the place of the design rules.
+const RULES_ARM: &str = "\n[[arm]]\nname = \"rules\"\nprompt = \"prompts/rules.jinja\"\n\
+                         prompt_from = \"manifest\"\n";
+
+#[test]
+fn a_prompt_with_design_rules_needs_the_document_and_the_run_keeps_its_text() {
+    let b = Bench::new(&Spec {
+        extra_arms: RULES_ARM,
+        ..Spec::default()
+    });
+    let dir = b.rdm_dir().join("bench/scbench");
+    write(
+        &dir.join("prompts/rules.jinja"),
+        "Follow:\n@RDM_DESIGN_RULES@\n{{ spec }}\n",
+    );
+    let document = dir.join("design-rules.md");
+    let refused = |want: &str| {
+        for extra in [&[][..], &["--dry-run"][..]] {
+            let err = fails(&b.run(extra));
+            assert!(err.contains(want), "{extra:?} stderr: {err}");
+            for role in ["uv", "docker", "claude"] {
+                assert!(
+                    !b.record_path(role).exists(),
+                    "{extra:?}: {role} was spawned"
+                );
+            }
+            assert!(!b.cache.exists(), "{extra:?}: --cache-dir was created");
+            assert!(!b.out.exists(), "{extra:?}: --out was created");
+        }
+    };
+    refused(&format!(
+        "arm rules: cannot read design rules {}",
+        p(&document)
+    ));
+    write(&document, "### R-1 — One\n");
+    refused(&format!("arm rules: design rules {}", p(&document)));
+
+    write(
+        &document,
+        "---\ntitle: T\nkind: architecture\nstages: [plan]\n---\n\n### R-1 — One\n\nDo it.\n",
+    );
+    ok(&b.run(&["--arms", "rules"]));
+    let kept = std::fs::read_to_string(b.out.join("rules/prompt.jinja")).expect("prompt.jinja");
+    has(&kept, "### R-1 — One\n\nDo it.");
+}
+
 fn plan_arm_names_of(body: &Value) -> Vec<&str> {
     body["plan"]["arms"]
         .as_array()
@@ -5157,8 +5277,9 @@ fn a_run_records_its_models_and_a_resume_keeps_them() {
 // --- The efforts and the auto-compact window --------------------------------
 
 /// Every committed arm that runs only when `--arms` names it.
-const OPT_IN_ARMS: [&str; 9] = [
+const OPT_IN_ARMS: [&str; 10] = [
     "roadmap-lane",
+    "just-solve-rules",
     "plan-floor.low-escalating",
     "plan-floor.shipped",
     "plan-floor.low-flat",

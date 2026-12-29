@@ -378,9 +378,10 @@ pub enum PromptFrom {
     #[default]
     Scbench,
     /// rdm's own template beside the manifest: the runner fills its
+    /// `@RDM_DESIGN_RULES@` ([`super::lane::fill_design_rules`]) and its
     /// `@RDM_ROADMAP@`/`@RDM_PROJECT@`/`@RDM_VERIFY@`/`@RDM_DISPATCH_FLAGS@`
-    /// placeholders and writes it to
-    /// `<out>/<arm>/prompt.jinja` (see [`super::lane::render_prompt`]).
+    /// placeholders ([`super::lane::render_prompt`]), whichever it has, and
+    /// writes it to `<out>/<arm>/prompt.jinja`.
     Manifest,
 }
 
@@ -423,17 +424,11 @@ impl Arm {
         group_for(self.group, self.image)
     }
 
-    /// The verify command this arm runs under, when the arm runs in the rdm
-    /// image (the wrapper sets the gate) or its prompt is rendered from the
-    /// manifest (the prompt names the command): its `config.dispatch.verify`
-    /// when set, else `rdm.verify`. `None` for an upstream-prompt stock
-    /// control.
-    pub fn verify<'a>(&'a self, rdm: Option<&'a Rdm>) -> Option<&'a str> {
-        if self.image == ArmImage::Rdm || self.prompt_from == PromptFrom::Manifest {
-            self.config.verify().or(rdm.map(|r| r.verify.as_str()))
-        } else {
-            None
-        }
+    /// The verify command that applies to this arm: its
+    /// `config.dispatch.verify` when set, else `rdm.verify`. Whether the arm
+    /// uses it at all is [`super::plan::ArmPlan::verify`]'s to say.
+    pub fn verify<'a>(&'a self, rdm: &'a Rdm) -> &'a str {
+        self.config.verify().unwrap_or(&rdm.verify)
     }
 
     /// The arm's fully resolved overrides.
@@ -926,8 +921,9 @@ pub struct Rdm {
     /// The plan repo's default project (`[a-z0-9-]+`).
     pub project: String,
     /// The verify gate command (a non-empty single line): the wrapper sets
-    /// it as the plan repo's `dispatch.verify`, and every manifest-rendered
-    /// prompt names it (see [`Arm::verify`]).
+    /// it as the plan repo's `dispatch.verify`, and a manifest prompt with
+    /// [`super::lane::VERIFY_PLACEHOLDER`] in it names it. An arm may replace
+    /// it (see [`Arm::verify`]).
     pub verify: String,
     /// The effort of the main thread of an arm that runs in the rdm image,
     /// set so that it leaves each agent the lane starts at its own effort.
@@ -1563,19 +1559,6 @@ prompt = "configs/prompts/anti_slop.jinja"
     }
 
     #[test]
-    fn arm_verify_is_the_bench_gate_for_rdm_image_and_manifest_prompt_arms_only() {
-        let m = parse(&with_manifest_prompt_arm(
-            &with_rdm_arm(&format!("{RDM}{}", text())),
-            "",
-        ))
-        .expect("valid");
-        let rdm = m.rdm.as_ref();
-        assert_eq!(m.arms[0].verify(rdm), None, "upstream stock control");
-        assert_eq!(m.arms[2].verify(rdm), Some("pytest -q"), "rdm image");
-        assert_eq!(m.arms[3].verify(rdm), Some("pytest -q"), "manifest prompt");
-    }
-
-    #[test]
     fn unknown_image_fails() {
         fails_naming(
             &text().replace(
@@ -1902,7 +1885,7 @@ prompt = "configs/prompts/anti_slop.jinja"
             BTreeMap::from([("dispatch.verify".to_owned(), "pytest".to_owned())])
         );
         assert_eq!(v.config_lines(), None, "the gate has a variable of its own");
-        assert_eq!(v.verify(m.rdm.as_ref()), Some("pytest"));
+        assert_eq!(v.verify(m.rdm_table().expect("rdm table")), "pytest");
         assert_eq!(arm(&m, "just-solve").config_lines(), None);
     }
 

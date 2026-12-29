@@ -16,9 +16,11 @@ dropped rungs are listed below.
 
 Arms run in this order. The manifest's `plan-floor.*` and `model-mix.*` arms
 are opt-in variants of `full-lane` for model-policy sweeps, not rungs: the
-ladder never runs them. Nor does it run the opt-in arm `roadmap-lane`, which
+ladder never runs them. Nor does it run the opt-in arms `roadmap-lane`, which
 plans each checkpoint as a roadmap (see
-[`README.md`](README.md#roadmap-arm)).
+[`README.md`](README.md#roadmap-arm)), and `just-solve-rules`, which is
+`just-solve` with written design rules (see
+[`README.md`](README.md#design-rules-arm)).
 
 | arm | `group` | image | prompt | shipped entrypoints | limits (step / cost / net cost) |
 |---|---|---|---|---|---|
@@ -83,11 +85,12 @@ The bench sets it, not the agent. The rdm image's wrapper (`agent/claude-rdm.sh`
 reads it from `RDM_SCBENCH_VERIFY` in the rdm agent config and, on its first
 call in a container, runs `rdm config set dispatch.verify` with it right after
 `rdm init`, then commits both as the plan repo's first commit. A later
-checkpoint or resume never overwrites it. Every manifest-rendered prompt names
-the same command through `@RDM_VERIFY@`: the rdm rungs write it under
+checkpoint or resume never overwrites it. A manifest prompt gets the same
+command only where it names it with `@RDM_VERIFY@`: the rdm rungs write it under
 `## Checks` in `CLAUDE.md`, which `rdm:land` re-runs, and `just-solve-lint`
 names it as the check to run before finishing. The dry-run plan and the run
-record carry it per arm as `verify` (`null` for the upstream-prompt controls).
+record carry it per arm as `verify` (`null` for a stock-image arm whose prompt
+does not name it).
 An arm's `config.dispatch.verify` replaces it for that arm, in both places
 (`README.md` § "Variants and sweeps").
 
@@ -126,6 +129,8 @@ arm, so a lint gain measures the process, not obedience to the grader's rules.
   before finishing buys, with no rdm. Compare it with control → `tracked`,
   whose rungs run the same command as their gate, to separate the linter's
   effect from rdm's process.
+- **`just-solve` → `just-solve-rules`** (opt-in, no rung): what written design
+  rules do, with no rdm.
 - **`just-solve` → `plan_first` / `plan-and-test`**: any planning at all,
   using upstream's own prompts. Compare this with `tracked` → `planned` to
   separate the value of "planning" from the value of rdm's reviewed plan.

@@ -148,9 +148,9 @@ pub struct ArmRecord {
     /// Whether the arm is opt-in: it ran only because `--arms` named it.
     pub opt_in: bool,
     /// The verify command the arm ran under (its `config.dispatch.verify`,
-    /// else `[rdm] verify`, which the wrapper sets as `dispatch.verify` and
-    /// manifest-rendered prompts name); `null` for an upstream stock
-    /// control.
+    /// else `[rdm] verify`), which the wrapper sets as `dispatch.verify` or
+    /// the arm's prompt names; `null` for a stock arm whose prompt does not
+    /// name it.
     pub verify: Option<String>,
     /// SCBench's graded directory (the environment's `docker.workdir`), read
     /// for an rdm arm; `null` for a stock arm.
@@ -953,7 +953,7 @@ pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// step, and returns the plan it ran. The plan is built once the rdm SHA is
 /// resolved, so rdm arms carry it;
 /// `template` is the unrendered [`super::rdm_image::TEMPLATE`] and `prompts`
-/// the unrendered manifest prompts (see [`plan::build_plan`]). `models` goes
+/// the templates of the manifest prompts (see [`plan::build_plan`]). `models` goes
 /// into the plan and, unchanged, into the record. Between an rdm
 /// arm's run and its eval, its plan repos are copied out and classified
 /// (`lane::collect`) and a `<landed>/<total>` line goes to `stderr`. Every

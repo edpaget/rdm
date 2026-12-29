@@ -587,7 +587,7 @@ inside SCBench's `output/` trees. It holds:
   (`manifest.agent.environment` holds the manifest's value either way)
 - one entry per unit (arm and seed) in run order, with its `seed`, `group`,
   `verify` (the verify command the arm ran under, `[rdm] verify`; `null` for
-  an upstream-prompt control), generated configs and run directory, and `finished`: the time its eval
+  a stock-image arm whose prompt does not name it), generated configs and run directory, and `finished`: the time its eval
   exited 0, `null` until then
 - for an rdm arm, each checkpoint's copied plan repo and lane
   classification (`lane`, see "Full-lane arm")
@@ -1186,8 +1186,8 @@ the rdm lane without a hand-written prompt or arm. It copies its base's
   merges into its base's. It needs `prompt_from = "manifest"`, and the run
   refuses an arm whose prompt has no `@RDM_DISPATCH_FLAGS@`, before
   anything is spawned. `full-lane.jinja`, `roadmap-lane.jinja` and
-  `planned.jinja` carry the placeholder; `tracked.jinja` and `just-solve-lint.jinja` invoke no
-  dispatch and do not.
+  `planned.jinja` carry the placeholder; `tracked.jinja`, `just-solve-lint.jinja` and
+  `just-solve-rules.jinja` invoke no dispatch and do not.
 - **`models`**: a table written into the arm plan repo's `rdm.toml` as its
   `[models]` section (the model policy: `plan_floor`, `escalation`,
   `steps`, `profiles`, `presets`, `preset`, `cross_find`, `providers` and
@@ -1323,8 +1323,9 @@ its 8 rungs:
   | `model-mix.fable-plans-sonnet-builds` | fable | sonnet | opus |
   | `model-mix.sonnet-reviews` | opus | opus | sonnet |
 
-The committed arm `roadmap-lane` is opt-in too. It is a plain arm, because it
-has a prompt of its own (see "Roadmap arm").
+The committed arms `roadmap-lane` and `just-solve-rules` are opt-in too. They
+are plain arms, because each has a prompt of its own (see "Roadmap arm" and
+"Design rules arm").
 
 The main thread runs on the session's model in every arm, so an arm that
 builds on Sonnet still has Opus usage in its implementation stage. Tiers are
@@ -1596,6 +1597,31 @@ and the tests already under `tests/`.
 Only a live run shows whether the skill divides a specification well without a
 person, whether the agent lands each phase before it starts the next, and
 whether 6 resumes for each landed phase are enough.
+
+## Design rules arm
+
+`just-solve-rules` is the control `just-solve` with written design rules in its
+prompt, at every checkpoint. It is opt-in, runs in the stock image, uses no rdm,
+and has `just-solve`'s model, effort and limits. It shows what the rules do by
+themselves, so that their effect is not taken for rdm's.
+
+The rules are in [`design-rules.md`](design-rules.md), a
+[guidance document](../../docs/specs/review/guidance-documents.md) and their
+only copy. A manifest prompt marks their place with `@RDM_DESIGN_RULES@`, and
+the runner puts the document there without its frontmatter, which is addressed
+to rdm. A run whose prompt has the placeholder is refused before anything is
+spawned when the document is missing or has no frontmatter.
+
+`<out>/<arm>/prompt.jinja` holds the rules a run used, also when the checkout
+had uncommitted changes. It is written before the first unit, and a resume does
+not write it again.
+
+The rules name no benchmark problem, no hidden test, and no metric or threshold
+of the checker. An arm that is told what the checker counts shows how well it
+obeys the checker, and not what design rules do. Whoever edits the document has
+to keep it so.
+
+Only a live run shows whether an agent follows the rules.
 
 ## Cost figures under a subscription
 

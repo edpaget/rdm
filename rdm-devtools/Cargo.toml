@@ -60,5 +60,6 @@ tree-sitter = { workspace = true }
 tree-sitter-python = { workspace = true }
 
 [dev-dependencies]
+rdm-ext-guidance = { path = "../rdm-ext-guidance" }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 minijinja = { workspace = true }

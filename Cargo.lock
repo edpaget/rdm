@@ -2290,6 +2290,7 @@ dependencies = [
  "jiff",
  "minijinja",
  "rdm-core",
+ "rdm-ext-guidance",
  "rdm-ext-models",
  "rdm-ext-plans",
  "rdm-ext-reviews",
