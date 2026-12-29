@@ -325,7 +325,7 @@ rdm serve --port 8400
 
 ## Contributing
 
-rdm uses [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), TDD, and `cargo nextest run` for testing. See [CLAUDE.md](CLAUDE.md) for development practices and build instructions.
+rdm uses [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), TDD, and `cargo nextest run` for testing. See [AGENTS.md](AGENTS.md) for development practices and build instructions.
 
 ### Release prerequisites
 

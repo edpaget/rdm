@@ -76,6 +76,8 @@ cargo nextest run -p rdm-cli --test workflow_review
 
 A session looks for changes only in directories that were there when it began. After you add the first file to a new directory, such as `.claude/agents/`, start a new session.
 
+Claude Code finds the agent definitions of a project from the current directory upwards. A session started outside this repository does not see the ones here.
+
 ## Looking at the listing
 
 Claude Code makes the list of skills and scripts itself, so no test here can check it. After a change of names, ask a real client:

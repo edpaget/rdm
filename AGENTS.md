@@ -1,60 +1,58 @@
-# Working on rdm with Codex
+# Working on rdm
 
-rdm is a Rust CLI with a separate git-backed plan repository. Run
-`"$RDM_BIN" guidance show --stage implement --path <path>` for the paths you
-will change before implementation
-([how documents are selected](docs/specs/review/guidance-selection.md)). Domain logic belongs in the
-extension crate (`rdm-ext-*`) that owns it, over `rdm-core`'s shared layer;
-CLI/server are thin adapters, and plan persistence goes through `Store`.
-“Zero-dependency” means users need only the binary, not that Cargo dependencies
-are forbidden.
+rdm is a Rust CLI and server for roadmaps, phases and tasks. This repository is the tool. The plans, those for rdm's own development too, are in a separate git repository, the plan repo. "Zero-dependency" means that users need only the binary. Cargo dependencies are fine.
 
-## Bootstrap
+## Run the rdm that you build
 
-Follow [Codex setup and capability boundaries](docs/guides/codex-support.md). For this
-repository, set `RDM_BIN` to the absolute path of **this checkout's** executable
-`scripts/rdm-dev.sh`; it rebuilds before invoking rdm. Never use a globally
-installed `rdm` for dogfooding source changes. Carry explicit `RDM_ROOT` (the
-separate plan repo), `RDM_PROJECT=rdm`, and one stable `RDM_SESSION` into every
-shell call; exports in one tool call may not survive the next. Do not reuse a
-different conversation's session ID. Obtain normal filesystem approval for
-external plan/worktree paths; do not relax sandbox settings.
+**Never run an installed `rdm`.** Run the build of the checkout that you are editing, as `"$RDM_BIN" <command>`:
 
-## Development and gates
+```bash
+cargo build                                # first, and after each change to rdm's source
+export RDM_BIN="$PWD/target/debug/rdm"     # again in each worktree
+```
 
-Write a failing test first, then implement and run `cargo nextest run` with
-appropriate crate/test filters. Before review run `cargo fmt --check`,
-`cargo clippy -- -D warnings`, and the relevant broader tests/harnesses. CI
-configuration is authoritative for landing checks. Shell changes use
-`shellcheck` and `shfmt`. Public core APIs need docs, including `# Errors` on
-fallible functions. No unsafe without a documented safety invariant.
+`.mise.toml` sets `RDM_BIN` to the checkout in which the session began, which is wrong in a worktree. An export may not last until your next command. `scripts/rdm-dev.sh` can stand in for the binary: it builds before each command, and needs `RDM_ROOT` and `RDM_SESSION`.
 
-Use Conventional Commits. Every user-facing commit includes its corresponding
-`CHANGELOG.md` entry. Never write a test or harness that asserts on changelog
-prose; release automation moves it. Preserve unrelated work and stage only
-your files. Source git commits and session-scoped `rdm commit` in the plan repo
-are separate. Do not use `rdm commit --all` to mask session problems.
+## Reach the plan repo only through rdm
 
-Use the discoverable `.agents/skills/rdm-*` manual lane. Read the selected skill
-fully. `rdm-roadmap` authors plans; `rdm-do` implements one authorized item and
-stops at `needs-review`; `rdm-revise` addresses document feedback; `rdm-land`
-requires explicit landing authorization and independent review evidence.
-The selected item needs an independent plan review before implementation.
-Author checks do not clear independent code
-review. If no independent review host is available, leave the gate pending
-and hand off; never claim a workflow ran or mark the item `reviewed`/`done`.
+**Do not read, search, list or change files under `$RDM_ROOT`,** with any tool. Everything goes through `"$RDM_BIN"`. If it cannot do what you need, that is a bug to fix in rdm.
 
-Use one shared worktree per roadmap (`rdm worktree add <roadmap>`), inspect any
-existing work before editing, and rebind `RDM_BIN` to the returned checkout.
-Do not merge or add completion directives during ordinary implementation.
-Landing follows [landing policy](docs/specs/review/landing.md) with the explicit Codex
-boundaries above; Claude-specific runtime and permission advice does not
-apply. `.claude/` workflows are not executable Codex tools.
+- `"$RDM_BIN" agent-config agents-md --project rdm` prints how to use the commands.
+- `rdm commit` commits what your session changed in the plan repo. Do not use `rdm commit --all` or `rdm discard --force`: other sessions work there too.
+- Setting an item to `reviewed` needs an approved plan and review. [The override](docs/specs/review/gate-settings.md#the-override) is for people.
 
-Local Codex skills and runtime templates are generated: change their source, as
-[`GEN-1`](docs/standards/generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand)
-says. One of the modules, `scripts/lib/json-schema.mjs`, is also part of the pi
-extension, which ships the generated copy: a change to it changes both.
-After generation changes run `cargo nextest run -p rdm-core -E 'test(codex)'`
-and `cargo nextest run -p rdm-cli --test cli_agent_config --test codex_distribution --test distribution`.
-Codex acceptance uses Rust-owned tests, not standalone `verify-*.sh` harnesses.
+## Before you change something
+
+Print the rules for the paths you will change, and follow them:
+
+```bash
+"$RDM_BIN" guidance show --stage implement --path <path> --project rdm
+```
+
+They are the documents in [`docs/standards/`](docs/standards/README.md). Some files are generated: [change the source and run its generator](docs/standards/generated-files.md). [`docs/README.md`](docs/README.md) leads to everything else.
+
+The phases of a roadmap share [one worktree](docs/specs/review/worktrees.md#one-worktree-per-roadmap). `"$RDM_BIN" worktree add <roadmap>` makes it, or prints the path of the one that is there. Look at the work already in it before you edit.
+
+## Tests and checks
+
+Write a failing test first. In a new clone, run `mise install` and `git config core.hooksPath .githooks`. Before a review or a merge, these pass:
+
+```bash
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo nextest run
+cargo test --doc --workspace
+cargo deny check
+shellcheck $(git ls-files '*.sh')
+shfmt -d $(git ls-files '*.sh')
+```
+
+`.github/workflows/ci.yml` decides what has to pass. [Which checks run where](docs/guides/dev-harnesses.md#which-checks-run-where) lists the rest.
+
+## Commits
+
+Use Conventional Commits, with the `CHANGELOG.md` entry in the same commit when users notice the change ([the rule](docs/standards/commits.md)). Others may work in the same checkout: stage only your own files, and leave the rest as it is. Merge to `main` [only when you are asked to land](docs/specs/review/landing.md).
+
+## Your own tools
+
+[Changing the lane](docs/guides/changing-the-lane.md) says which skills and workflow scripts run here, and [Codex setup](docs/guides/codex-support.md#working-on-rdm-with-codex) what Codex needs. This file is loaded into every agent, so what concerns one agent or one topic goes into `docs/`.
