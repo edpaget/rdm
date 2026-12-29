@@ -3265,10 +3265,8 @@ function summarizeFindings(findings) {
 //      built by the consumer (`persistTargetFor` in lib/plan-review.mjs,
 //      `persistReviewTarget` in rdm-wf-review-refute-fix.js). That is what lets a
 //      future target kind reuse this writer unchanged.
-//   2. NO `agentType` literal appears anywhere below. The agent type running the
-//      step is a per-consumer parameter: the local-only plan-review workflow
-//      passes `rdm-mechanical`, the DISTRIBUTED review workflow passes nothing
-//      (see CLAUDE.md § `.claude/agents/`).
+//   2. NO `agentType` literal appears anywhere below: this file is shipped, and
+//      the definition it would name may not exist where it runs.
 
 // PERSIST_VERDICT — outcome → the `rdm review submit --verdict` value. `rework`
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human
@@ -6001,11 +5999,8 @@ function projectFlag(cfg) {
 // repo-local build path to pass. The stale-global-build hazard the earlier
 // fail-closed stance guarded is real but DOGFOOD-SCOPED to this repo, where
 // `RDM_BIN` in `.mise.toml` is the compensating control the calling skill
-// resolves (no harness gates it: the shell harness that did was retired with
-// the dispatch engine in agent-orchestrated-dispatch phase 7, and
-// CLAUDE.md's development-build rule states it now). A present-but-wrong-
-// TYPE value still throws rather than silently degrading to PATH. No existence
-// preflight — a plain fallback only.
+// resolves. A present-but-wrong-TYPE value still throws rather than silently
+// degrading to PATH. No existence preflight — a plain fallback only.
 function resolveRdmBin(value) {
   if (typeof value === 'string' && value.trim() !== '') return value;
   if (value === undefined || value === null || typeof value === 'string') return 'rdm';

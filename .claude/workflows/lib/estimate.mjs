@@ -75,11 +75,8 @@ function projectFlag(cfg) {
 // repo-local build path to pass. The stale-global-build hazard the earlier
 // fail-closed stance guarded is real but DOGFOOD-SCOPED to this repo, where
 // `RDM_BIN` in `.mise.toml` is the compensating control the calling skill
-// resolves (no harness gates it: the shell harness that did was retired with
-// the dispatch engine in agent-orchestrated-dispatch phase 7, and
-// CLAUDE.md's development-build rule states it now). A present-but-wrong-
-// TYPE value still throws rather than silently degrading to PATH. No existence
-// preflight — a plain fallback only.
+// resolves. A present-but-wrong-TYPE value still throws rather than silently
+// degrading to PATH. No existence preflight — a plain fallback only.
 function resolveRdmBin(value) {
   if (typeof value === 'string' && value.trim() !== '') return value;
   if (value === undefined || value === null || typeof value === 'string') return 'rdm';

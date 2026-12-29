@@ -6,8 +6,9 @@ import "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Builtin
 local linters = new Mapping<String, Step> {
     ["cargo_fmt"] = Builtins.cargo_fmt
     // Custom (not Builtins.cargo_clippy): the builtin omits `-D warnings`, which
-    // CLAUDE.md mandates and the prior hook enforced. Self-contained so the gate
-    // does not depend on RUSTFLAGS being present in the committer's environment.
+    // .github/workflows/ci.yml mandates and the prior hook enforced. Self-contained
+    // so the gate does not depend on RUSTFLAGS being present in the committer's
+    // environment.
     ["cargo_clippy"] {
         glob = "**/*.rs"
         check = "cargo clippy --workspace --all-targets -- -D warnings"

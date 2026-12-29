@@ -3317,10 +3317,8 @@ function summarizeFindings(findings) {
 //      built by the consumer (`persistTargetFor` in lib/plan-review.mjs,
 //      `persistReviewTarget` in rdm-wf-review-refute-fix.js). That is what lets a
 //      future target kind reuse this writer unchanged.
-//   2. NO `agentType` literal appears anywhere below. The agent type running the
-//      step is a per-consumer parameter: the local-only plan-review workflow
-//      passes `rdm-mechanical`, the DISTRIBUTED review workflow passes nothing
-//      (see CLAUDE.md § `.claude/agents/`).
+//   2. NO `agentType` literal appears anywhere below: this file is shipped, and
+//      the definition it would name may not exist where it runs.
 
 // PERSIST_VERDICT — outcome → the `rdm review submit --verdict` value. `rework`
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human

@@ -22,7 +22,7 @@ There is one definition for each effort and not one for each role, because the e
 
 Workflow scripts can name the effort in the call, and need no definition.
 
-**What a definition cannot do** is make an agent cheap to start. It can take away tools, but not the project's `CLAUDE.md`, which every agent loads. In this repository that was about 19,000 tokens.
+**What a definition cannot do** is make an agent cheap to start. It can take away tools, but not the project's instructions file, which every agent loads. In this repository that was about 19,000 tokens.
 
 ## Rejected
 
