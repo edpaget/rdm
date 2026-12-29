@@ -77,7 +77,7 @@ Codex's `rdm-do` has fewer steps than that of Claude Code. Codex's own review an
 
 ## Working on rdm with Codex
 
-The `AGENTS.md` of this repository is written by hand. The skills in `.agents/skills` are generated: change their templates and run [the command for them](../standards/generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand). These tests check that they are current, and run the installed runtime in a repository of its own:
+This repository has no skills for Codex. The templates of the runtime are generated: change their sources and run [the command for them](../standards/generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand). These tests check that they are current, and run the installed runtime in a repository of its own:
 
 ```sh
 cargo nextest run -p rdm-ext-agent-config -E 'test(codex)'

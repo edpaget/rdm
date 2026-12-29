@@ -29,8 +29,8 @@ local linters = new Mapping<String, Step> {
     // still needs the hook's GIT_INDEX_FILE (e.g. `git commit <paths>`).
     //
     // The glob is the inputs of the covered crates' tests: the build itself, the
-    // assets and templates compiled into them, and the agent, workflow, skill and
-    // script files rdm-ext-agent-config compares with its embedded copies.
+    // assets and templates compiled into them, and the agent, workflow and script
+    // files rdm-ext-agent-config compares with its embedded copies.
     ["cargo_nextest"] {
         glob = List(
             "**/*.rs",
@@ -43,7 +43,6 @@ local linters = new Mapping<String, Step> {
             "rdm-ext-agent-config/**",
             ".claude/agents/**",
             ".claude/workflows/**",
-            ".agents/skills/**",
             "scripts/**/*.mjs"
         )
         check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo nextest run --workspace --exclude rdm-cli --exclude rdm-devtools --features rdm-server/git"

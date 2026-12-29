@@ -1,16 +1,11 @@
 //! The Codex manual-distribution channel: which skills are withheld and
 //! said so, the emitted skills' commands executed against a foreign plan,
-//! the checked-in `.agents/skills` kept equal to what the real
-//! `scripts/gen-codex-skills.sh` generates, and the `scripts/rdm-dev.sh`
-//! development entrypoint.
+//! and the `scripts/rdm-dev.sh` development entrypoint.
 //!
-//! Both scripts end in `cargo run … -- <args>`. They run against a fake
-//! `cargo` first on `PATH` — a two-line exec stub this module writes into the
-//! test's temp tree — that records the call and execs the binary under test
-//! on the arguments after `--`, so no nested build runs. `gen-codex-skills.sh`
-//! runs from a scratch copy (it derives its output root from its own
-//! location, so it can only write into scratch); `rdm-dev.sh` runs in place
-//! and writes nothing.
+//! `rdm-dev.sh` ends in `cargo run … -- <args>`. It runs in place, writes
+//! nothing, and gets a fake `cargo` first on `PATH` — an exec stub this
+//! module writes into the test's temp tree — that records the call and execs
+//! the binary under test on the arguments after `--`, so no nested build runs.
 //!
 //! Project and user placement, the obsolete-path negatives and the `--plugin`
 //! rejection are `cli_agent_config.rs`'s
@@ -28,7 +23,7 @@ use serde_json::Value;
 use crate::downstream::{BRANCH, Downstream, PHASE, PROJECT, ROADMAP};
 use crate::sandbox::Sandbox;
 use crate::skill_commands::{bash_lines, words};
-use crate::support::{Emit, entries, repo_root, tree, tree_diff};
+use crate::support::{Emit, entries, repo_root};
 
 /// The lines of `markdown`'s bash blocks whose subcommand (the words after
 /// the binary) starts with `sub`.
@@ -209,68 +204,6 @@ impl FakeCargo {
     }
 }
 
-#[test]
-fn local_skills_match_gen_codex_skills_output() {
-    let tmp = tempfile::TempDir::new().expect("tempdir");
-    let scratch = tmp.path().join("scratch");
-    // gen-codex-skills.sh first runs gen-codex-runtime.mjs, which packages
-    // scripts/ and .claude/workflows/lib/ modules into rdm-ext-agent-config's templates.
-    for rel in ["scripts", ".claude/workflows/lib"] {
-        copy_tree(&repo_root().join(rel), &scratch.join(rel));
-    }
-    let node = rdm_devtools::workflow::resolve_node().expect("node for gen-codex-runtime.mjs");
-    let node_dir = node.parent().expect("node has a parent dir");
-    let cargo = FakeCargo::new(tmp.path());
-    let sandbox = Sandbox::new(&tmp.path().join("user")).expect("sandbox");
-    let out = sandbox
-        .command("sh")
-        .arg(scratch.join("scripts/gen-codex-skills.sh"))
-        .env(
-            "PATH",
-            format!("{}:{}", cargo.bin.display(), node_dir.display()) + ":/usr/bin:/bin",
-        )
-        .current_dir(&scratch)
-        .output()
-        .expect("run gen-codex-skills.sh");
-    assert!(
-        out.status.success(),
-        "gen-codex-skills.sh failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let calls = cargo.calls();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    let manifest = calls[0]
-        .iter()
-        .skip_while(|a| *a != "--manifest-path")
-        .nth(1)
-        .map(PathBuf::from)
-        .expect("a --manifest-path argument");
-    assert_eq!(
-        manifest.parent().and_then(|p| p.canonicalize().ok()),
-        scratch.canonicalize().ok(),
-        "the generator targets the scratch copy, never the checkout"
-    );
-    assert_eq!(
-        entries(&scratch),
-        BTreeSet::from([
-            ".agents".to_owned(),
-            ".claude".to_owned(),
-            "rdm-ext-agent-config".to_owned(),
-            "scripts".to_owned()
-        ]),
-        "the generators write only the skills tree and the Codex runtime templates into scratch"
-    );
-    let drift = tree_diff(
-        &tree(&repo_root().join(".agents/skills")),
-        &tree(&scratch.join(".agents/skills")),
-    );
-    assert!(
-        drift.is_empty(),
-        "the checked-in .agents/skills differ from generator output (first tree: checked in; second: generated):\n  {}\nRegenerate with:\n  sh scripts/gen-codex-skills.sh",
-        drift.join("\n  ")
-    );
-}
-
 /// `scripts/rdm-dev.sh <args>` from a foreign cwd with `env` added to the
 /// sandbox and the fake `cargo` on `PATH`.
 fn dev_wrapper(tmp: &Path, cargo: &FakeCargo, env: &[(&str, &Path)], args: &[&str]) -> Output {
@@ -371,18 +304,4 @@ fn dev_wrapper_refuses_missing_session_or_plan_repo() {
         "cargo is never invoked: {:?}",
         cargo.calls()
     );
-}
-
-/// Copies `from` recursively into `to`, preserving file modes.
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("mkdir scratch subtree");
-    for entry in std::fs::read_dir(from).expect("read source dir") {
-        let entry = entry.expect("dir entry");
-        let (src, dst) = (entry.path(), to.join(entry.file_name()));
-        if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&src, &dst);
-        } else {
-            std::fs::copy(&src, &dst).expect("copy into scratch");
-        }
-    }
 }

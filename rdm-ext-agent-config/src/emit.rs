@@ -1876,22 +1876,6 @@ mod tests {
     }
 
     #[test]
-    fn codex_local_skills_match_downstream_generation() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        for skill in generate_codex_skills(&SkillOptions {
-            project: Some("rdm".into()),
-        }) {
-            let local = repo.join(".agents/skills").join(skill.relative_path);
-            assert_eq!(
-                std::fs::read_to_string(&local).unwrap(),
-                skill.content,
-                "{} drifted; run sh scripts/gen-codex-skills.sh",
-                local.display()
-            );
-        }
-    }
-
-    #[test]
     fn codex_platform_and_skills_are_self_contained() {
         assert_eq!("CoDeX".parse::<Platform>().unwrap(), Platform::Codex);
         assert_eq!(Platform::Codex.to_string(), "codex");

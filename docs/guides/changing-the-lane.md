@@ -10,11 +10,10 @@ There are three copies of the lane here, and they are not the same:
 |---|---|---|
 | The shipped one | `rdm-ext-agent-config/src/templates/` | It is built into the binary. `rdm agent-config <host> --skills` writes it into a project |
 | The plugin | `plugins/rdm/` | Everyone who installs the plugin `rdm@rdm`. A command writes it from the first |
-| The local one | `.claude/`, and `.agents/` for Codex | Sessions in this repository |
+| The local one | `.claude/` | Sessions in this repository |
 
 - **Workflow scripts and agent definitions** are the same in all three. The plugin has no `rdm-mechanical`.
 - **The skills in `.claude/skills/` are edited by hand.** They run `./target/debug/rdm` and hold what is true for this repository alone. A change to a shipped skill does not reach them. Decide for each change whether it belongs in both.
-- **The skills in `.agents/skills/`** are the shipped ones for Codex, written by the generator.
 
 A session here should run the local copy. [This repository does not install its own plugin](../decisions/this-repository-does-not-install-its-plugin.md). If you have it installed for yourself, its skills and scripts are listed beside the local ones: those that begin with `rdm:` are the plugin's.
 

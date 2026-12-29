@@ -2,7 +2,7 @@
 title: Workflows and skills
 kind: architecture
 stages: [plan, implement, review]
-scope: [".claude/{agents,skills,workflows}/**", ".agents/skills/**", "plugins/rdm/**", "rdm-ext-agent-config/src/templates/**"]
+scope: [".claude/{agents,skills,workflows}/**", "plugins/rdm/**", "rdm-ext-agent-config/src/templates/**"]
 reviewers: [correctness, architecture, architectural-fit]
 ---
 
@@ -22,7 +22,7 @@ A stopped run resumes from cached agent results, and a cached result is reused o
 
 A shipped file names no fixed binary path and no project name. Both reach it as arguments, or are filled in when `rdm agent-config` emits it.
 
-The shipped files are the templates in `rdm-ext-agent-config/src/templates/`, the plugin tree `plugins/rdm/` and the workflow scripts, which are shipped as they stand in `.claude/workflows/`. The local copies in `.claude/skills/` and `.agents/skills/` are not shipped: they are this repository's own, and name its binary or its project on purpose.
+The shipped files are the templates in `rdm-ext-agent-config/src/templates/`, the plugin tree `plugins/rdm/` and the workflow scripts, which are shipped as they stand in `.claude/workflows/`. The local copies in `.claude/skills/` are not shipped: they are this repository's own, and name its binary or its project on purpose.
 
 A shipped file names a document of this repository by its whole web address, or not at all, because other projects do not have it. The rule binds new and changed text.
 
